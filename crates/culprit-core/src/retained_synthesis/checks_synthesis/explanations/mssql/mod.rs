@@ -1,7 +1,7 @@
 use super::{
     DefinitionPayload, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact,
-    Explanation, IncidentHistoryEvidence, LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result,
-    RetainedAccess, Roster, TelemetryRecord, invalid, native_rows, source,
+    Explanation, LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster,
+    TelemetryRecord, invalid, native_rows, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
@@ -15,7 +15,6 @@ use crate::telemetry::{
 };
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
-use culprit_model::message;
 use culprit_model::plan::ActivityClient;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::{memory, page_waits::report::incident};
@@ -409,74 +408,6 @@ impl DiagnosticEpisode {
             }));
         }
         Ok(None)
-    }
-}
-
-impl TelemetryRecord {
-    pub(super) fn retained_cleanup_point(&self) -> Option<&crate::Observation> {
-        match self {
-            TelemetryRecord::Operational(point)
-                if matches!(
-                    point.body,
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::MssqlCleanupHorizon(_)
-                    ))
-                ) =>
-            {
-                Some(point)
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn explain_retained_cleanup(
-        original: &dyn OriginalProjection<NativeProjection>,
-        position: usize,
-    ) -> Result<Explanation> {
-        let point = original
-            .records()
-            .get(position)
-            .and_then(|row| row.row().record.retained_cleanup_point())
-            .ok_or_else(|| locate_error!(invalid()))?;
-        let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
-        let Some(entry) = report
-            .entries
-            .iter()
-            .find(|entry| entry.reference.source == point.source && entry.reference.observation_key == point.key)
-        else {
-            return Ok(Explanation::default());
-        };
-        let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-        for sibling in report.entries.iter().filter(|sibling| sibling.reference != entry.reference) {
-            let sibling_position = original
-                .records()
-                .iter()
-                .position(|row| {
-                    matches!(
-                        &row.row().record,
-                        TelemetryRecord::Operational(candidate)
-                            if candidate.source == sibling.reference.source
-                                && candidate.key == sibling.reference.observation_key
-                    )
-                })
-                .ok_or_else(|| locate_error!(invalid()))?;
-            let reference = original.reference(sibling_position)?;
-            explanation.merge_followup(Explanation::words(
-                &sibling.explanation,
-                &sibling.investigation,
-                &sibling.verify,
-            ));
-            if !explanation.context_evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&reference)) {
-                explanation.context_evidence.push(IncidentHistoryEvidence {
-                    label: sibling.title.clone(),
-                    capture: reference.capture_ref(),
-                    reference: Some(reference),
-                    availability: message!("view.incident_history.evidence.referenced").into(),
-                });
-            }
-        }
-        explanation.add_limits(report.limitations);
-        Ok(explanation)
     }
 }
 

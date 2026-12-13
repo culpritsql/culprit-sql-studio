@@ -146,6 +146,19 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
         })
         .unwrap();
     let pvs_reference = basis_original.reference(pvs_position).unwrap();
+    let horizon_position = basis_original
+        .records()
+        .iter()
+        .position(|record| {
+            matches!(&record.row().record,
+            TelemetryRecord::Operational(row) if row.source == source_id::OPEN_TRANSACTIONS)
+        })
+        .unwrap();
+    let roster = crate::fixture_admission::fixture_roster();
+    let answer = original_observation_in(&basis_original, horizon_position, roster).unwrap();
+    assert_eq!(answer.context_evidence.len(), 1);
+    assert_eq!(answer.context_evidence[0].reference.as_ref(), Some(&pvs_reference));
+    assert!(original_observation_in(&basis_original, pvs_position, roster).is_err());
     let active_episode = observe_episode(&basis, "2020-01-01T12:00:02Z");
     let checkpoint = DiagnosticCheckpoint {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,

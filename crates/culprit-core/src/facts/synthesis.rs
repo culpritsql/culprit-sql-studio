@@ -25,10 +25,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn is_retained_cleanup_owner(&self) -> bool {
-        matches!(self, Self::Mssql(_))
-    }
-
     pub(crate) fn retained_failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
         match self {
             Self::Mssql(fact) => fact.failure_context(),
