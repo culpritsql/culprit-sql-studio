@@ -1,4 +1,5 @@
 //! A frozen slice of activity and its final proof share one held reader.
+pub mod pages;
 pub mod statements;
 use super::ActivityReader;
 use crate::session::SqlServerSession;
@@ -8,16 +9,21 @@ use culprit_protocol::SourceShutdown;
 #[async_trait::async_trait]
 pub trait HeldRequest: Send + Sync {
     type Frame: Send;
-    type Proof: Send + Sync;
+    type Proof: HeldProof;
 
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)>;
+}
 
-    /// A self-contained point already includes final authority. Other families recheck the same owner.
-    async fn verify<S: SqlServerSession>(
-        &self,
-        _reader: &mut ActivityReader<S>,
-        proof: Option<&Self::Proof>,
-    ) -> Result<bool> {
+/// The proof type determines how this family confirms the captured observation.
+#[async_trait::async_trait]
+pub trait HeldProof: Sized + Send + Sync {
+    async fn verify<S: SqlServerSession>(proof: Option<&Self>, reader: &mut ActivityReader<S>) -> Result<bool>;
+}
+
+/// A self-contained point already includes final authority.
+#[async_trait::async_trait]
+impl HeldProof for () {
+    async fn verify<S: SqlServerSession>(proof: Option<&Self>, _reader: &mut ActivityReader<S>) -> Result<bool> {
         Ok(proof.is_some())
     }
 }
@@ -43,7 +49,12 @@ impl<S: SqlServerSession, D: HeldRequest> HeldCapture<S, D> {
         Ok(frame)
     }
     pub async fn verify(&mut self) -> Result<bool> {
-        self.request.verify(&mut self.reader, self.original.as_ref()).await
+        let proof = self.original.take();
+        let confirmed = D::Proof::verify(proof.as_ref(), &mut self.reader).await?;
+        if confirmed {
+            self.original = proof;
+        }
+        Ok(confirmed)
     }
     pub async fn close(&mut self) -> SourceShutdown {
         self.original = None;
