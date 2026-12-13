@@ -186,3 +186,40 @@ fn changed_original_bytes_source_clock_and_wrong_family_are_refused_before_rende
     changed.read.streams[0].stream = TelemetryStream::QueryWaits;
     assert!(explain(&changed).is_err());
 }
+
+#[test]
+fn history_admission_stops_before_an_invalid_stream_and_at_the_first_repeated_position() {
+    let source = original();
+    let roster = culprit_portable_roster::builtin_subset(&[source.description.target.engine()]).unwrap();
+    let row = ExportedRecord::new_in(
+        &source.description,
+        &source.read.capture,
+        TelemetryRecord::QueryRuntime(source.rows[0].fragment.runtime().unwrap().clone()),
+        roster.require(&source.description.target.engine()).unwrap(),
+    )
+    .unwrap();
+    for (stream, expected) in [(TelemetryStream::QueryDefinitions, 0), (TelemetryStream::QueryRuntime, 2)] {
+        let read = CapturedReadRef::new(
+            &source.description,
+            source.read.capture.clone(),
+            source.read.manifest_sha256.clone(),
+            vec![CapturedStreamRows { stream, rows: 4 }],
+        )
+        .unwrap();
+        let visited = std::cell::Cell::new(0);
+        let rows = [0, 0, 1, 2].into_iter().map(|pos| {
+            visited.set(visited.get() + 1);
+            (row.clone(), pos)
+        });
+        let result = CapturedQueryHistoryRead::from_exports(
+            source.description.clone(),
+            read,
+            source.reference_coverage.clone(),
+            (source.collected_from.clone(), source.collected_until.clone()),
+            rows,
+            false,
+        );
+        assert!(result.is_err());
+        assert_eq!(visited.get(), expected, "{stream:?}");
+    }
+}
