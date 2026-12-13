@@ -20,6 +20,8 @@ pub use paged_capture::NativePagedCapture;
 mod profile;
 pub mod provider_observation;
 mod session;
+mod snapshot_pages;
+pub use snapshot_pages::SnapshotPages;
 mod statement_accounting;
 pub use statement_accounting::{ReadMetricsRecorder, ReadTaskOutcome};
 
