@@ -172,16 +172,18 @@ impl<Source: PartialEq, Signal: PartialEq> EpisodeHistory<'_, Source, Signal> {
 impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticRevision<Episode, Event> {
     /// Verify the join after each immutable revision has been authenticated independently.
     pub fn check_predecessor(&self, before: Option<&Episode>) -> Result<(), TransitionViolation> {
-        if self.previous_revision.as_deref() != before.map(Episode::revision) {
+        let prior = before.map(Episode::history);
+        let current = self.episode.history();
+        if self.previous_revision.as_deref() != prior.as_ref().map(|history| history.revision) {
             return Err(TransitionViolation::PreviousRevision);
         }
-        if let Some(before) = before {
-            before.history().check_successor(&self.episode.history())?;
+        if let Some((before, previous)) = before.zip(prior.as_ref()) {
+            previous.check_successor(&current)?;
             if !before.accepts_read_transition(&self.episode) {
                 return Err(TransitionViolation::SourceRead);
             }
         }
-        let event_changed = before.and_then(Episode::event_key) != self.episode.event_key();
+        let event_changed = prior.and_then(|history| history.event_key) != current.event_key;
         if event_changed != self.investigation.is_some()
             || self
                 .investigation

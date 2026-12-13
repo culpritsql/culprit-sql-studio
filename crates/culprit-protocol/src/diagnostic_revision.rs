@@ -55,13 +55,7 @@ pub trait RevisionEpisode<Event>: crate::CheckpointEpisode + PartialEq + Seriali
     fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal>;
     fn signal_key(&self) -> Result<String>;
     fn accepts_read_transition(&self, next: &Self) -> bool;
-    fn revision(&self) -> &str {
-        self.history().revision
-    }
     fn advance_to(&mut self, revision: u64);
-    fn event_key(&self) -> Option<&str> {
-        self.history().event_key
-    }
     fn install_event(&mut self, key: String);
     fn visit_originals<'a>(&'a self, event: Option<&'a Event>, evidence: &mut RevisionEvidence<'a>) -> Result<()>;
 }
@@ -98,7 +92,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
     }
 
     fn follows_previous(&self) -> bool {
-        let Some(number) = revision_number(self.episode.revision()) else { return false };
+        let Some(number) = revision_number(self.episode.history().revision) else { return false };
         match &self.previous_revision {
             Some(previous) => revision_number(previous).and_then(|value| value.checked_add(1)) == Some(number),
             None => number == 1,
@@ -109,9 +103,9 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         match self.investigation.as_deref() {
             Some(event) => {
                 event.matches_episode(&self.episode)
-                    && event.key().is_ok_and(|key| self.episode.event_key() == Some(key.as_str()))
+                    && event.key().is_ok_and(|key| self.episode.history().event_key == Some(key.as_str()))
             }
-            None => self.previous_revision.is_some() || self.episode.event_key().is_none(),
+            None => self.previous_revision.is_some() || self.episode.history().event_key.is_none(),
         }
     }
 
@@ -157,7 +151,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
-        if before.and_then(Episode::event_key) != next.event_key() {
+        if before.map(Episode::history).and_then(|history| history.event_key) != next.history().event_key {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Self::transition(before, next, None, at, focused_inputs)
@@ -169,7 +163,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         let key = event.key()?;
-        let changed = before.event_key() != Some(&key);
+        let changed = before.history().event_key != Some(&key);
         next.install_event(key);
         Self::transition(Some(before), next, changed.then(|| Box::new(event)), at, &[])
     }
@@ -191,7 +185,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             if before == &next {
                 return Ok(None);
             }
-            let number = revision_number(before.revision())
+            let number = revision_number(before.history().revision)
                 .and_then(|value| value.checked_add(1))
                 .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
             next.advance_to(number);
@@ -210,7 +204,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             id: String::new(),
             controller_version: Episode::CONTROLLER_VERSION,
             episode: next,
-            previous_revision: before.map(|episode| episode.revision().to_owned()),
+            previous_revision: before.map(|episode| episode.history().revision.to_owned()),
             inputs,
             analyzed_at: at.into(),
             investigation,
