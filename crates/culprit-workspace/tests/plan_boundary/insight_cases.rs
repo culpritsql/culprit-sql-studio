@@ -1,5 +1,6 @@
 use crate::fixture_admission::granted_advice;
 use culprit_core::analysis::plan_catalog::CatalogColumn;
+use culprit_model::i18n::ReportText;
 use culprit_plans::insights::CHANGED_SINCE_CAPTURE;
 mod compilation;
 mod conversions;
@@ -2262,10 +2263,10 @@ fn a_cheap_plan_states_no_share() {
         index_hint: None,
         nodes: vec![1],
         title: String::new(),
-        detail: culprit_model::i18n::ReportText::display_only(String::new()),
-        fix: culprit_model::i18n::ReportText::display_only(String::new()),
+        detail: ReportText::display_only(String::new()),
+        fix: ReportText::display_only(String::new()),
         fix_sql: None,
-        verify: culprit_model::i18n::ReportText::display_only(String::new()),
+        verify: ReportText::display_only(String::new()),
     };
     let share = |plan: &Plan| {
         let evidence = culprit_core::PlanInsights { scan_context: None, items: vec![insight.clone()], note: None };
