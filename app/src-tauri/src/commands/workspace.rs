@@ -27,7 +27,17 @@ pub(crate) async fn blocking_workspace<T: Send + 'static>(
     language: LanguageContext,
     update: impl FnOnce(&Workspace) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    ws.blocking().run(move || language.run(|| update(&ws))).await
+    blocking_workspace_with_language(ws, move || language, update).await
+}
+
+/// A standalone plan may wait in the queue. Resolve its language when the worker starts.
+pub(super) async fn blocking_workspace_with_language<T: Send + 'static>(
+    ws: Arc<Workspace>,
+    language: impl FnOnce() -> LanguageContext + Send + 'static,
+    work: impl FnOnce(&Workspace) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let queue = ws.blocking().clone();
+    queue.run(move || language().run(|| work(&ws))).await
 }
 
 #[cfg(test)]
