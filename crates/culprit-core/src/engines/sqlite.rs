@@ -60,13 +60,6 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources
     { culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES.len() + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() },
 >(&culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES);
 
-static SQL_LINT_CONTRIBUTION: culprit_checks::sql_lint::SqlLintContribution =
-    culprit_checks::sql_lint::SqlLintContribution {
-        volatile_default_functions: &["RANDOM"],
-        transaction_begin_keywords: &["DEFERRED", "IMMEDIATE", "EXCLUSIVE"],
-        ..culprit_checks::sql_lint::SqlLintContribution::EMPTY
-    };
-
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
@@ -78,8 +71,8 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Sqlite {
-    fn sql_lint_contribution(&self) -> &'static culprit_checks::sql_lint::SqlLintContribution {
-        &SQL_LINT_CONTRIBUTION
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {

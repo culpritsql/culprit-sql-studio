@@ -18,10 +18,10 @@ use culprit_model::profile::{WaitPolicyPeriod, storage_file_name};
 use culprit_model::{
     Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, DateCastIndexUse, EngineAbilities, Fix, IndexState, IndexWriteAccounting,
-    LockCapture, LockHistory, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanCoverageWording, PlanPolicy,
-    PlanningStep, ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
-    SequenceAllocationAdvice, ServerPolicyInput, SessionIdFormat, SettingChange, StatisticsFreshness,
-    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key, key, t,
+    LockCapture, LockHistory, MeasurementScope, PartitionTail, PlanCoverageWording, PlanPolicy, PlanningStep,
+    ProductDescriptor, Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice,
+    ServerPolicyInput, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
+    TextSpec, UnstableQueryGuidance, WriteLog, catalog_key, key, t,
 };
 
 use crate::dialect::validate_session_id;
@@ -449,7 +449,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: false,
     foreign_key_requires_backing_index: false,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::None,
     supports_vacuum_and_not_valid_constraints: false,
     refusals: &[],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },

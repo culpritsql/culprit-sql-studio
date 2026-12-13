@@ -921,7 +921,7 @@ fn lint_and_apply_refuse_scripts_over_the_input_byte_bound() {
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let access = crate::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
-    let oversized = "SELECT 1;\n".repeat((culprit_checks::sql_lint::MAX_LINT_SQL_BYTES / 10) + 2);
+    let oversized = "SELECT 1;\n".repeat((culprit_check_kit::sql_lint::MAX_LINT_SQL_BYTES / 10) + 2);
     assert!(super::lint_sql_in(&snapshot, &oversized, access, plans).is_err());
     assert!(super::apply_sql_fixes_in(&snapshot, &oversized, access, plans).is_err());
 }
@@ -952,7 +952,7 @@ fn lint_sql_in_surfaces_subject_statement_and_workload_bound_limitations() {
     {
         query.text = format!(
             "SELECT {} FROM public.orders WHERE id = 1",
-            "a, ".repeat((culprit_checks::sql_lint::MAX_LINT_SQL_BYTES / 3) + 16)
+            "a, ".repeat((culprit_check_kit::sql_lint::MAX_LINT_SQL_BYTES / 3) + 16)
         );
         query.plan = None;
         query.last_seen = None;

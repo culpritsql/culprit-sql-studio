@@ -18,8 +18,8 @@ use culprit_model::profile::{WaitPolicyPeriod, storage_file_name};
 use culprit_model::{
     Ability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
-    LockHistory, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanPolicy, PlanningStep, ProductDescriptor,
-    Profile, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange,
+    LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep, ProductDescriptor, Profile, ReadUnit,
+    ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange,
     StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
     WriteRows, catalog_key, key, t,
 };
@@ -254,7 +254,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: false,
     foreign_key_requires_backing_index: false,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::None,
     supports_vacuum_and_not_valid_constraints: false,
     refusals: &[
         (

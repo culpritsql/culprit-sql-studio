@@ -17,11 +17,10 @@ use culprit_model::profile::{WaitPolicyPeriod, wait_per_unit};
 use culprit_model::{
     Capability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
-    LockHistory, MeasurementScope, OnlineIndexDdlKind, PartitionTail, PlanPolicy, PlanningStep, Platform,
-    ProductDescriptor, Profile, QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind,
-    SequenceAllocationAdvice, SessionAction, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping,
-    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
-    catalog_key, key, t,
+    LockHistory, MeasurementScope, PartitionTail, PlanPolicy, PlanningStep, Platform, ProductDescriptor, Profile,
+    QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SessionAction,
+    SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec,
+    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows, catalog_key, key, t,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{FileKind, SignalScope, WaitScope};
@@ -415,7 +414,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     advisor_strips_database_prefix: true,
     foreign_key_requires_backing_index: false,
     requires_native_index_definition: false,
-    online_index_ddl: OnlineIndexDdlKind::OnlineOn,
     supports_vacuum_and_not_valid_constraints: false,
     refusals: &[],
     refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },

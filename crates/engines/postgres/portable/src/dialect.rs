@@ -112,6 +112,10 @@ pub const RESERVED_IDENTIFIERS: &[&str] = &[
 pub struct Postgres;
 
 impl Dialect for Postgres {
+    fn online_index_ddl(&self) -> culprit_model::OnlineIndexDdlKind {
+        culprit_model::OnlineIndexDdlKind::Concurrently
+    }
+
     fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         family::quote(ident, RESERVED_IDENTIFIERS)
     }

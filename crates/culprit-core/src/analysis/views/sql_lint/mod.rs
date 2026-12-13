@@ -7,21 +7,22 @@ use std::sync::LazyLock;
 
 use crate::analysis::plan_presentation::PlanInput;
 use crate::{CheckId, CheckPlans, EngineAccess, Error, Finding, SnapshotDraft as Snapshot};
-use culprit_checks::sql_lint::{
+use culprit_check_kit::sql_lint::{
     LintIndex, LintTable, MAX_LINT_SQL_BYTES, SqlLintCatalog, SqlLintLimitation, SqlLintRefusal, SqlLintWorkload,
-    try_apply_sql_fixes_with, try_contains_identifier, try_lint_sql_with,
+    try_contains_identifier,
 };
+use culprit_checks::sql_lint::{try_apply_sql_fixes_with, try_lint_sql_with};
 #[cfg(test)]
 mod alter_table {
     pub(super) use culprit_checks::sql_lint::normalized_base_type;
 }
 #[cfg(test)]
 mod lex {
-    pub(super) use culprit_checks::sql_lint::{compact_sql, split_statement_spans, split_statements};
+    pub(super) use culprit_check_kit::sql_lint::{compact_sql, split_statement_spans, split_statements};
 }
 #[cfg(test)]
 mod rewrite {
-    pub(super) use culprit_checks::sql_lint::confirmed_statement_spans;
+    pub(super) use culprit_check_kit::sql_lint::confirmed_statement_spans;
 }
 use culprit_model::Profile;
 use culprit_model::finding::QueryRef;

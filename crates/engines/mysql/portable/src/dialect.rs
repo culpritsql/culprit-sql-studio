@@ -4,6 +4,10 @@ use culprit_model::dialect::{Dialect, EmptyIdentifier, IndexKeys, NewIndex, uniq
 pub struct Mysql;
 
 impl Dialect for Mysql {
+    fn online_index_ddl(&self) -> culprit_model::OnlineIndexDdlKind {
+        culprit_model::OnlineIndexDdlKind::InplaceLockNone
+    }
+
     fn quote(&self, ident: &str) -> Result<String, EmptyIdentifier> {
         if ident.is_empty() {
             return Err(EmptyIdentifier);

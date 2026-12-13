@@ -2,19 +2,18 @@
 
 use culprit_check_kit::index_findings::{create_statement_index_sql_in, subject};
 use culprit_check_kit::severity_score as base_score;
+use culprit_check_kit::sql_lint::{
+    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable, SqlLintContribution,
+    SqlLintOutcome, compact_sql, established_table, find_table, is_large_table, lint_finding, parse_paren_list,
+    push_table_metrics, split_top_level_commas, table_bytes, table_matches, table_rows, table_size_label,
+    unquote_ident_for_grammar,
+};
 use culprit_model::dialect::strip_direction;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
 use culprit_model::{Fix, Profile, Severity, t};
 
 use super::index_ddl::check_workload_references;
-use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, unquote_ident_for_grammar};
-use super::rewrite::{AlterForeignKeyRewrite, AlterTableRewrite};
-use super::target::established_table;
-use super::{
-    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, LintTable, SqlLintContribution,
-    SqlLintOutcome, find_table, is_large_table, lint_finding, push_table_metrics, table_bytes, table_matches,
-    table_rows, table_size_label,
-};
+use culprit_check_kit::sql_lint::rewrite::{AlterForeignKeyRewrite, AlterTableRewrite};
 
 pub(super) fn check_alter_table(
     ctx: &LintStatementContext<'_>,

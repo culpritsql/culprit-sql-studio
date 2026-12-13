@@ -771,6 +771,11 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// Non-blocking index syntax for this table dialect. Special table kinds opt in explicitly.
+    fn online_index_ddl(&self) -> crate::OnlineIndexDdlKind {
+        crate::OnlineIndexDdlKind::None
+    }
+
     /// `DROP INDEX`, without blocking where the engine can.
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String;
 
