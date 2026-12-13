@@ -2,7 +2,7 @@
 //! another machine. It has no authority to name new product SQL, checks, or public finding aliases.
 
 use crate::reports;
-use culprit_core::{Digest, DigestCounts, DigestFinding, PlanBaseline};
+use culprit_model::reports::digest::{Digest, DigestCounts, DigestFinding, PlanBaseline};
 use culprit_model::{
     CheckId, FindingId, Roster, Severity, UtcInstant,
     error::{Error, Result},

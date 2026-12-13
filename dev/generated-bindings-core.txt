@@ -75,9 +75,7 @@ DiagnosticInputIneligibility.ts DiagnosticInputQualification.ts DiagnosticInvest
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
 DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
 DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
-Digest.ts DigestChanges.ts DigestCounts.ts DigestDay.ts DigestDeadlockPattern.ts DigestDeadlocks.ts
-DigestDetail.ts DigestFinding.ts DigestIndexAdvice.ts DigestIndexCreate.ts DigestIndexDrop.ts DigestMetric.ts
-DigestQuery.ts DigestTopQuery.ts DistributionPopulation.ts
+DistributionPopulation.ts
 Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
 EscalationBaseline.ts
 FileFeedPosition.ts FileFeedRange.ts
@@ -138,7 +136,7 @@ PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts
 ParallelWorkerCounts.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
-PerformanceCounterReport.ts PlanBaseline.ts
+PerformanceCounterReport.ts
 PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts

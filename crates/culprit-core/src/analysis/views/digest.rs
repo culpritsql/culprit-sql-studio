@@ -1,39 +1,23 @@
 //! The digest: one report, compared with the previous one when there is one, in the few facts a scheduled job posts.
 
-use culprit_model::reports::advice::IndexAdvice;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::checks::identities::{tuning_create_index_finding_id, tuning_drop_index_finding_id};
-use crate::{
-    Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
-    DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, Finding, PlanBaseline, Report,
-};
-#[cfg(test)]
-use culprit_checks::views::digest::STATEMENT_CHARS;
+use crate::{Finding, Report};
 use culprit_checks::views::digest::{
-    self as portable, ComparisonEvidence, DigestBaseline, DigestChangesOutput, DigestComposeInput, DigestCountsOutput,
-    DigestDayOutput, DigestDeadlockPatternOutput, DigestDeadlocksOutput, DigestFindingInput, DigestFindingOutput,
-    DigestIndexAdviceOutput, DigestIndexCreateOutput, DigestIndexDropOutput, DigestOutput, DigestQueryCandidate,
-    DigestTopQueryOutput,
+    self as portable, ComparisonEvidence, DigestBaseline, DigestComposeInput, DigestFindingInput, DigestQueryCandidate,
 };
 #[cfg(test)]
 use culprit_model::Severity;
 use culprit_model::engine_access::{CheckPlans, EngineAccess};
 #[cfg(test)]
 use culprit_model::finding::SubjectKind;
-use culprit_model::reports::advice::CleanupKind;
+use culprit_model::reports::advice::{CleanupKind, IndexAdvice};
+use culprit_model::reports::digest::{
+    Digest, DigestDeadlocks, DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery,
+};
 use culprit_model::{Profile, t};
-
-#[cfg(test)]
-fn day_over_day<P, C, V, W, T>(w: &culprit_model::workload::Workload<P, C, V, W, T>) -> Option<DigestDay> {
-    portable::day_over_day(w).map(map_day)
-}
-
-#[cfg(test)]
-fn day_sentence(d: &DigestDay) -> String {
-    portable::day_sentence(&DigestDayOutput { last_ms: d.last_ms, before_ms: d.before_ms })
-}
 
 pub fn digest_in(
     report: &Report,
@@ -119,7 +103,7 @@ impl<'a> DigestView<'a> {
         &self.findings
     }
 
-    fn inputs(&self) -> impl Iterator<Item = DigestFindingInput<'_, PlanBaseline>> {
+    fn inputs(&self) -> impl Iterator<Item = DigestFindingInput<'_>> {
         self.report.findings.iter().zip(self.findings()).map(|(raw, display)| finding_input(raw, display))
     }
 
@@ -134,8 +118,7 @@ impl<'a> DigestView<'a> {
         let baseline = previous
             .filter(|p| p.report.snapshot.report_comparison(&self.report.snapshot).allows_comparison())
             .map(|p| {
-                let findings =
-                    p.inputs().filter(|f| !f.inactive).map(|f| map_finding(portable::finding_item(&f, None))).collect();
+                let findings = p.inputs().filter(|f| !f.inactive).map(|f| portable::finding_item(&f, None)).collect();
                 (culprit_model::identity::ScanReference::of(&p.report.snapshot), findings)
             });
         build(self, baseline, top, top_queries, engine, plans)
@@ -150,7 +133,7 @@ impl<'a> DigestView<'a> {
         plans: CheckPlans<'_>,
     ) -> culprit_model::error::Result<Digest> {
         // An imported digest can only carry the published identity.
-        let baseline = previous.comparison(self.snapshot()).allows_comparison().then(|| {
+        let baseline = self.snapshot().digest_comparison(previous).allows_comparison().then(|| {
             (
                 culprit_model::identity::ScanReference {
                     id: None,
@@ -206,38 +189,32 @@ fn build(
     let mut advice = crate::analysis::index_advice_in(report, engine, plans)?;
     (view.project_advice_messages)(&mut advice);
     let finding_inputs: Vec<_> = view.inputs().collect();
-    let active_inputs: Vec<&DigestFindingInput<'_, PlanBaseline>> =
-        finding_inputs.iter().filter(|f| f.is_actionable()).collect();
+    let active_inputs: Vec<&DigestFindingInput<'_>> = finding_inputs.iter().filter(|f| f.is_actionable()).collect();
     let active_core: Vec<&Finding> = report.findings.iter().filter(|f| f.is_actionable()).collect();
     let previous_at =
         baseline.as_ref().and_then(|(reference, _)| culprit_model::UtcInstant::parse(&reference.taken_at).ok());
     let paired = view.snapshot.checked_pair()?;
     let comparison = select_comparison_evidence(report, baseline.as_ref());
-    let portable_baseline = baseline.map(|(reference, findings)| DigestBaseline {
-        taken_at: reference.taken_at,
-        findings: findings.into_iter().map(digest_finding_to_output).collect(),
-    });
-    let top_queries_out = heaviest_queries(view, &active_inputs, top_queries, engine.profile())?;
-    let index_advice_out = index_advice(report, advice, &active_core, top);
-    let deadlocks_out =
-        deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, engine.profile());
+    let baseline = baseline.map(|(reference, findings)| DigestBaseline::new(reference.taken_at, findings));
+    let top_queries = heaviest_queries(view, &active_inputs, top_queries, engine.profile())?;
+    let index_advice = index_advice(report, advice, &active_core, top);
+    let deadlocks = deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, engine.profile());
 
-    let output = portable::compose(DigestComposeInput {
+    Ok(portable::compose(DigestComposeInput {
         base: paired.base(),
         findings: &finding_inputs,
         headline: &view.headline,
         measurement: view.snapshot.identified_measurement(),
         comparison,
-        baseline: portable_baseline,
-        top_queries: top_queries_out,
-        index_advice: index_advice_out,
-        deadlocks: deadlocks_out,
+        baseline,
+        top_queries,
+        index_advice,
+        deadlocks,
         top,
-    });
-    Ok(map_digest(output))
+    }))
 }
 
-fn finding_input<'a>(f: &'a Finding, display: &'a Finding) -> DigestFindingInput<'a, PlanBaseline> {
+fn finding_input<'a>(f: &'a Finding, display: &'a Finding) -> DigestFindingInput<'a> {
     DigestFindingInput {
         id: f.id.as_str(),
         title: &display.title,
@@ -269,10 +246,10 @@ fn absence_assessed(report: &Report, finding: &DigestFinding) -> bool {
 
 fn heaviest_queries(
     view: &DigestView<'_>,
-    active: &[&DigestFindingInput<'_, PlanBaseline>],
+    active: &[&DigestFindingInput<'_>],
     n: usize,
     profile: &Profile,
-) -> culprit_model::error::Result<Vec<DigestTopQueryOutput>> {
+) -> culprit_model::error::Result<Vec<DigestTopQuery>> {
     let s = &view.report.snapshot;
     let Some(w) = &s.workload else { return Ok(Vec::new()) };
     let mut candidates = Vec::new();
@@ -295,11 +272,11 @@ fn heaviest_queries(
 }
 
 /// The index advisor's plan, capped at `top` per list, with Azure SQL's own recommendations after it.
-fn index_advice(report: &Report, advice: IndexAdvice, active: &[&Finding], top: usize) -> DigestIndexAdviceOutput {
-    let mut create: Vec<DigestIndexCreateOutput> = advice
+fn index_advice(report: &Report, advice: IndexAdvice, active: &[&Finding], top: usize) -> DigestIndexAdvice {
+    let mut create: Vec<DigestIndexCreate> = advice
         .candidates
         .iter()
-        .map(|c| DigestIndexCreateOutput {
+        .map(|c| DigestIndexCreate {
             table: format!("{}.{}", c.schema, c.table),
             keys: c.keys.clone(),
             include: c.include.clone(),
@@ -310,10 +287,10 @@ fn index_advice(report: &Report, advice: IndexAdvice, active: &[&Finding], top: 
             finding: c.finding_id.clone(),
         })
         .collect();
-    let mut drop: Vec<DigestIndexDropOutput> = advice
+    let mut drop: Vec<DigestIndexDrop> = advice
         .cleanups
         .iter()
-        .map(|c| DigestIndexDropOutput {
+        .map(|c| DigestIndexDrop {
             kind: match c.kind {
                 CleanupKind::Unused => "unused",
                 CleanupKind::Duplicate => "duplicate",
@@ -344,7 +321,7 @@ fn index_advice(report: &Report, advice: IndexAdvice, active: &[&Finding], top: 
             let Some(f) = kept(tuning_create_index_finding_id(&table, &ix.columns)) else {
                 continue;
             };
-            create.push(DigestIndexCreateOutput {
+            create.push(DigestIndexCreate {
                 table,
                 keys: ix.columns.clone(),
                 include: ix.include.clone(),
@@ -362,7 +339,7 @@ fn index_advice(report: &Report, advice: IndexAdvice, active: &[&Finding], top: 
                     && i.table.eq_ignore_ascii_case(&ix.table)
                     && i.name.eq_ignore_ascii_case(name)
             });
-            drop.push(DigestIndexDropOutput {
+            drop.push(DigestIndexDrop {
                 kind: "azure".into(),
                 table,
                 index: name.clone(),
@@ -378,7 +355,7 @@ fn index_advice(report: &Report, advice: IndexAdvice, active: &[&Finding], top: 
     portable::compose_index_advice(create, drop, advice.counters, advice.notes, top)
 }
 
-fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profile: &Profile) -> DigestDeadlocksOutput {
+fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profile: &Profile) -> DigestDeadlocks {
     let s = view.snapshot();
     let missing_note = s.deadlocks.is_none().then(|| {
         s.source_problem(&[culprit_model::coverage::sources::DEADLOCKS]).or_else(|| {
@@ -439,172 +416,11 @@ fn event_count_since(
     baseline.since(&report.snapshot, schema, table)
 }
 
-fn digest_finding_to_output(f: DigestFinding) -> DigestFindingOutput<PlanBaseline> {
-    DigestFindingOutput {
-        id: f.id,
-        title: f.title,
-        severity: f.severity,
-        actionability: f.actionability,
-        verification_basis: f.verification_basis,
-        db_time_share: f.db_time_share,
-        impact: f.impact,
-        was: f.was,
-        also: f.also,
-        count: f.count,
-        count_since: f.count_since,
-        check: f.check,
-        queries: f.queries,
-        plan_baseline: f.plan_baseline,
-    }
-}
-
-fn map_day(d: DigestDayOutput) -> DigestDay {
-    DigestDay { last_ms: d.last_ms, before_ms: d.before_ms }
-}
-
-fn map_counts(c: DigestCountsOutput) -> DigestCounts {
-    DigestCounts { active: c.active, high: c.high, medium: c.medium, low: c.low, stopped: c.stopped }
-}
-
-fn map_finding(f: DigestFindingOutput<PlanBaseline>) -> DigestFinding {
-    DigestFinding {
-        id: f.id,
-        title: f.title,
-        severity: f.severity,
-        actionability: f.actionability,
-        verification_basis: f.verification_basis,
-        db_time_share: f.db_time_share,
-        impact: f.impact,
-        was: f.was,
-        also: f.also,
-        detail: None,
-        count: f.count,
-        count_since: f.count_since,
-        check: f.check,
-        queries: f.queries,
-        plan_baseline: f.plan_baseline,
-    }
-}
-
-fn map_changes(c: DigestChangesOutput<PlanBaseline>) -> DigestChanges {
-    DigestChanges {
-        taken_at: c.taken_at,
-        new: c.new.into_iter().map(map_finding).collect(),
-        fixed: c.fixed.into_iter().map(map_finding).collect(),
-        worse: c.worse.into_iter().map(map_finding).collect(),
-        again: c.again.into_iter().map(map_finding).collect(),
-    }
-}
-
-fn map_top_query(q: DigestTopQueryOutput) -> DigestTopQuery {
-    DigestTopQuery {
-        id: q.id,
-        label: q.label,
-        statement: q.statement,
-        tables: q.tables,
-        object: q.object,
-        db_time_share: q.db_time_share,
-        total_ms: q.total_ms,
-        runs: q.runs,
-        mean_ms: q.mean_ms,
-        stopped: q.stopped,
-        findings: q.findings,
-    }
-}
-
-fn map_index_advice(a: DigestIndexAdviceOutput) -> DigestIndexAdvice {
-    DigestIndexAdvice {
-        create: a
-            .create
-            .into_iter()
-            .map(|c| DigestIndexCreate {
-                table: c.table,
-                keys: c.keys,
-                include: c.include,
-                source: c.source,
-                reason: c.reason,
-                db_time_share: c.db_time_share,
-                sql: c.sql,
-                finding: c.finding,
-            })
-            .collect(),
-        create_total: a.create_total,
-        drop: a
-            .drop
-            .into_iter()
-            .map(|c| DigestIndexDrop {
-                kind: c.kind,
-                table: c.table,
-                index: c.index,
-                keys: c.keys,
-                other: c.other,
-                size_bytes: c.size_bytes,
-                reason: c.reason,
-                sql: c.sql,
-                finding: c.finding,
-            })
-            .collect(),
-        drop_total: a.drop_total,
-        counters: a.counters,
-        notes: a.notes,
-    }
-}
-
-fn map_deadlocks(d: DigestDeadlocksOutput) -> DigestDeadlocks {
-    DigestDeadlocks {
-        count: d.count,
-        counted: d.counted,
-        counted_since: d.counted_since,
-        since_hours: d.since_hours,
-        source: d.source,
-        latest_at: d.latest_at,
-        new_since: d.new_since,
-        patterns: d
-            .patterns
-            .into_iter()
-            .map(|p: DigestDeadlockPatternOutput| DigestDeadlockPattern {
-                pattern: p.pattern,
-                label: p.label,
-                count: p.count,
-                latest_at: p.latest_at,
-                tables: p.tables,
-                statements: p.statements,
-                lock_modes: p.lock_modes,
-                headline: p.headline,
-                fix: p.fix,
-            })
-            .collect(),
-        note: d.note,
-    }
-}
-
-fn map_digest(d: DigestOutput<PlanBaseline>) -> Digest {
-    Digest {
-        identity: d.identity,
-        measurement: d.measurement,
-        connection: d.connection,
-        server: d.server,
-        database: d.database,
-        environment: d.environment,
-        taken_at: d.taken_at,
-        server_started_at: d.server_started_at,
-        window: d.window,
-        headline: d.headline,
-        database_time: d.database_time,
-        day: d.day.map(map_day),
-        counts: map_counts(d.counts),
-        since: d.since.map(map_changes),
-        top: d.top.into_iter().map(map_finding).collect(),
-        findings: d.findings.into_iter().map(map_finding).collect(),
-        top_queries: d.top_queries.into_iter().map(map_top_query).collect(),
-        index_advice: Some(map_index_advice(d.index_advice)),
-        deadlocks: Some(map_deadlocks(d.deadlocks)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{DigestDay, Report, STATEMENT_CHARS, Severity, SubjectKind, day_over_day, day_sentence};
+    use super::{Report, Severity, SubjectKind};
+    use culprit_checks::views::digest::{STATEMENT_CHARS, day_over_day, day_sentence};
+    use culprit_model::reports::digest::DigestDay;
 
     fn report() -> Report {
         let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))

@@ -4,11 +4,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_model::{Fix, Severity};
+use crate::{Fix, Severity};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Digest {
     pub connection: String,
     /// "Azure SQL Database", "PostgreSQL 17.2".
@@ -47,15 +46,14 @@ pub struct Digest {
     /// The deadlocks the scan read, grouped by pattern; `count` is `None` when they couldn't be read (see `note`).
     pub deadlocks: Option<DigestDeadlocks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity: Option<culprit_model::identity::DatabaseIdentity>,
+    pub identity: Option<crate::identity::DatabaseIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub measurement: Option<culprit_model::time::MeasurementContext>,
+    pub measurement: Option<crate::time::MeasurementContext>,
 }
 
 /// One of the queries that used the most database time. Its statement is redacted: literal values are placeholders.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestTopQuery {
     /// The query's id in the report (`culprit show <connection> <id>`).
     pub id: String,
@@ -68,12 +66,12 @@ pub struct DigestTopQuery {
     /// The stored procedure or function it ran in.
     pub object: Option<String>,
     /// Share of database time, 0–1, as every surface states it: over Culprit's scans where they measured it (a source
-    /// of running totals), otherwise over the window ([`crate::Workload::statement_share`]).
+    /// of running totals), otherwise over the window ([`crate::workload::Workload::statement_share`]).
     pub db_time_share: Option<f64>,
     /// Its time and runs in the source's totals, over the window.
     pub total_ms: f64,
     pub runs: f64,
-    /// Its average run, the same way as its share ([`crate::Workload::statement_mean_ms`]).
+    /// Its average run, the same way as its share ([`crate::workload::Workload::statement_mean_ms`]).
     pub mean_ms: f64,
     /// It stopped running before the window ended: a deploy may have changed it.
     pub stopped: bool,
@@ -81,9 +79,8 @@ pub struct DigestTopQuery {
     pub findings: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestIndexAdvice {
     /// Indexes to create, most valuable first, capped like the findings.
     pub create: Vec<DigestIndexCreate>,
@@ -98,9 +95,8 @@ pub struct DigestIndexAdvice {
     pub notes: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestIndexCreate {
     /// `schema.table`.
     pub table: String,
@@ -113,14 +109,13 @@ pub struct DigestIndexCreate {
     pub db_time_share: Option<f64>,
     /// The CREATE statement, to copy: Culprit never runs it.
     #[ts(as = "Option<String>")]
-    pub sql: Option<culprit_model::SuggestedSql>,
+    pub sql: Option<crate::SuggestedSql>,
     /// The finding about it, when there is one.
     pub finding: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestIndexDrop {
     /// "unused", "duplicate", "prefix", "overlap", or "azure" when Azure SQL's automatic tuning recommends it.
     pub kind: String,
@@ -134,13 +129,12 @@ pub struct DigestIndexDrop {
     pub reason: String,
     /// The statement that drops or disables it, to copy.
     #[ts(as = "Option<String>")]
-    pub sql: Option<culprit_model::SuggestedSql>,
+    pub sql: Option<crate::SuggestedSql>,
     pub finding: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestDeadlocks {
     /// Deadlocks the scan read; `None` when it couldn't tell (no graphs to read, see `note`).
     pub count: Option<u32>,
@@ -161,9 +155,8 @@ pub struct DigestDeadlocks {
     pub note: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestDeadlockPattern {
     /// "key-lookup", "lock-conversion", "opposite-order", "lock-escalation", "parallelism" or "cycle".
     pub pattern: String,
@@ -183,9 +176,8 @@ pub struct DigestDeadlockPattern {
     pub fix: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestCounts {
     /// Findings about the database as it runs now.
     pub active: u32,
@@ -197,9 +189,8 @@ pub struct DigestCounts {
 }
 
 /// Database time per day, from the query history's timeline.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestDay {
     /// Database time in the last 24 hours, in milliseconds.
     pub last_ms: f64,
@@ -207,9 +198,8 @@ pub struct DigestDay {
     pub before_ms: Option<f64>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestChanges {
     /// When the previous digest's scan was taken (UTC, ISO 8601).
     pub taken_at: String,
@@ -225,16 +215,25 @@ pub struct DigestChanges {
     pub again: Vec<DigestFinding>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+/// No SQL or parameters: safe to keep in a digest between scans.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct PlanBaseline {
+    pub query: String,
+    pub mean_ms: f64,
+    // Last observed run of the regressed plan. Recovery needs fresh runs after this observation.
+    pub observed_until: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestFinding {
     /// The finding's stable id (`culprit show <connection> <id>` opens it): what digests are compared by.
     pub id: String,
     pub title: String,
     pub severity: Severity,
-    pub actionability: culprit_model::finding::Actionability,
-    pub verification_basis: culprit_model::finding::VerificationBasis,
+    pub actionability: crate::finding::Actionability,
+    pub verification_basis: crate::finding::VerificationBasis,
     /// Share of database time behind it, 0–1, when it is about queries.
     pub db_time_share: Option<f64>,
     /// How big it is in a few words: "11% of DB time", "2.0 MB unused".
@@ -262,15 +261,14 @@ pub struct DigestFinding {
     pub queries: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub plan_baseline: Option<crate::PlanBaseline>,
+    pub plan_baseline: Option<PlanBaseline>,
 }
 
 /// A finding in full, in the app's order: what's happening, the numbers, the queries and where their plans spend,
 /// the fix, how to verify it and what to check first. Literal values in SQL, predicates and code spans are
 /// placeholders, so it can be posted where the database's data must not go.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestDetail {
     /// "high", "medium" or "low".
     pub confidence: String,
@@ -282,18 +280,16 @@ pub struct DigestDetail {
     pub caveats: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestMetric {
     pub label: String,
     /// Formatted: "18%", "87K", "0.12 ms".
     pub value: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DigestQuery {
     /// "10% of database time · 87K runs a day · 0.12 ms on average".
     pub stats: String,
