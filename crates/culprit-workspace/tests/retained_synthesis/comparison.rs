@@ -1,13 +1,13 @@
 //! Every comparison starts from the existing canonical proof/EOF owner, never a fabricated Workload or capture.
 use super::{analyze_window, capture, case, standard, window};
-use crate::collected_analysis::{CollectedQueryPopulation, CollectedRuntimeTimeTotal};
-use crate::evidence::test_support::{self, QueryCohortCase};
-use crate::retained_synthesis::collected_evidence::window_fixture::{move_interval, rebind};
-use crate::telemetry::{
+use culprit_core::collected_analysis::{CollectedQueryPopulation, CollectedRuntimeTimeTotal};
+use culprit_core::evidence::test_support::window::{move_interval, rebind};
+use culprit_core::evidence::test_support::{self, QueryCohortCase};
+use culprit_core::telemetry::{
     CollectionDescription, CollectionTarget, MeasurementValue, QueryHistoryPopulationBinding, RuntimeMetricKey,
     SourceObservation, TelemetryRecord, canonical_time,
 };
-use crate::{CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison, TimelineSource};
+use culprit_core::{CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison, TimelineSource};
 
 fn scale_duration(rows: &mut [TelemetryRecord], factor: f64) {
     for row in rows {
@@ -49,7 +49,7 @@ async fn compatible_periods_keep_native_weighted_totals_and_feed_existing_regres
     assert_eq!(changes.recent_total.mean_ms, Some(380.0));
     assert_eq!(report.sections[0].analysis.workload.as_ref().unwrap().total_time_ms, 28500.0);
     let [query] = changes.queries.as_slice() else { panic!() };
-    assert_eq!(query.status, crate::ChangeStatus::Regressed);
+    assert_eq!(query.status, culprit_core::ChangeStatus::Regressed);
     assert_eq!(query.ratio, Some(2.0));
     assert!(
         query.plan_switch.is_none(),
@@ -77,7 +77,7 @@ async fn higher_execution_volume_is_not_a_per_execution_regression_or_a_running_
     assert_eq!(changes.baseline_total.total_ms, Some(9500.0));
     assert_eq!(changes.recent_total.total_ms, Some(19000.0));
     assert_eq!(changes.baseline_total.mean_ms, changes.recent_total.mean_ms);
-    assert!(changes.queries.iter().all(|query| query.status == crate::ChangeStatus::Unchanged));
+    assert!(changes.queries.iter().all(|query| query.status == culprit_core::ChangeStatus::Unchanged));
     assert_eq!(changes.unchanged, 1);
     assert_eq!(report.sections[0].analysis.runtime_totals.as_ref().unwrap().executions, "150");
 }
@@ -114,12 +114,12 @@ async fn a_query_unobserved_in_one_period_is_not_declared_new_stopped_or_zero() 
     let report = analyze_window(&[&before, &after], &window(6, 8)).unwrap();
     let result = comparison(&report);
     let changes = result.changes.as_ref().unwrap();
-    assert!(changes.queries.iter().any(|query| query.status == crate::ChangeStatus::NotComparable));
+    assert!(changes.queries.iter().any(|query| query.status == culprit_core::ChangeStatus::NotComparable));
     assert!(
-        changes
-            .queries
-            .iter()
-            .all(|query| !matches!(query.status, crate::ChangeStatus::New | crate::ChangeStatus::Stopped))
+        changes.queries.iter().all(|query| !matches!(
+            query.status,
+            culprit_core::ChangeStatus::New | culprit_core::ChangeStatus::Stopped
+        ))
     );
     assert!(result.gaps.iter().any(|gap| matches!(gap, CollectedComparisonGap::QueryMissingFromPeriod { .. })));
 }
@@ -197,4 +197,36 @@ async fn native_generation_and_unknown_population_never_create_a_cross_section_c
         result.sections.iter().find(|section| section.population == CollectedQueryPopulation::Unknown).unwrap();
     assert!(unknown.comparison.changes.is_none());
     assert!(unknown.comparison.gaps.iter().any(|gap| matches!(gap, CollectedComparisonGap::UnknownPopulation)));
+}
+
+#[tokio::test]
+async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopening_originals() {
+    use culprit_core::MAX_COLLECTED_WINDOW_INPUTS;
+    use culprit_core::evidence::NativeProjection;
+    use culprit_core::retained_synthesis::collected_evidence::analyze_window_originals;
+    use culprit_core::telemetry::{CollectionStop, DeliveryProblem};
+    use culprit_evidence::original_projection::OriginalProjection;
+    use std::cell::Cell;
+    let capture = standard(6, 1).await;
+    let owner = capture.source().target.engine();
+    let roster = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
+    let original = capture.verified_original().unwrap();
+    let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
+    let calls = Cell::new(0);
+    let error = analyze_window_originals(
+        &originals,
+        &window(6, 7),
+        &culprit_core::analysis::Pipeline::builtin(),
+        &roster,
+        &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() > 2 { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
+    let copies = vec![&capture; MAX_COLLECTED_WINDOW_INPUTS + 1];
+    assert_eq!(analyze_window(&copies, &window(6, 7)).unwrap_err().detail, DeliveryProblem::Capacity.error().detail);
+    assert!(capture.is_read_complete());
+    assert_eq!(capture.records().len(), 8);
 }

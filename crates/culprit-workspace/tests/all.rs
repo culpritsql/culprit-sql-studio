@@ -60,7 +60,7 @@ mod population_scans;
 mod provenance;
 #[cfg(any(feature = "mssql", feature = "postgres", feature = "mysql"))]
 mod provider_reads;
-#[cfg(feature = "evidence")]
+mod retained_originals;
 mod retained_synthesis;
 mod services;
 mod session_actions;

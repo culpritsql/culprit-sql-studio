@@ -1,8 +1,6 @@
 //! The archive and the directly supplied proof path have identical ownership and receipt requirements.
 use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source, test_support};
-use culprit_core::retained_synthesis::collected_evidence::window_fixture::{
-    capture_selected, capture_selected_for_foreign_owner_refusal,
-};
+use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::telemetry::*;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::Roster;
@@ -46,8 +44,14 @@ fn replay_with_both_policies(
 #[tokio::test]
 async fn scoped_incident_redaction_preserves_the_serialized_incident() {
     let (source, rows) = test_support::diagnostic_evidence_cases().remove(0);
-    let primary =
-        capture_selected(source, rows, 501, "2020-01-01T12:15:00Z", &[EvidenceFamily::OperationalSamples]).await;
+    let primary = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        501,
+        "2020-01-01T12:15:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
     let (full, scoped) = replay_with_both_policies(&primary, &[]);
     assert_eq!(full.description.inputs[0].role, DerivedInputRole::Revision);
     assert_eq!(full.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
@@ -58,8 +62,14 @@ async fn scoped_incident_redaction_preserves_the_serialized_incident() {
 #[tokio::test]
 async fn scoped_job_redaction_preserves_the_serialized_change() {
     let (source, rows) = test_support::job_execution_evidence(test_support::JobExecutionCase::TimescaleFailed);
-    let primary =
-        capture_selected(source, rows, 502, "2026-11-22T10:00:00Z", &[EvidenceFamily::OperationalSamples]).await;
+    let primary = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        502,
+        "2026-11-22T10:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
     let (full, scoped) = replay_with_both_policies(&primary, &[]);
     assert!(full.changes.iter().any(|change| change.change.job_execution.is_some()));
     assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
@@ -90,7 +100,14 @@ async fn rep_gauge_capture(minute: u8, queue: u64) -> EvidenceCapture {
     point.observed_until = until;
     point.receive_queue = Some(queue.to_string());
     row.key = point.key().unwrap();
-    capture_selected(source, rows, 510 + u64::from(minute), &from, &[EvidenceFamily::OperationalSamples]).await
+    ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        510 + u64::from(minute),
+        &from,
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await
 }
 
 #[tokio::test]
@@ -122,14 +139,14 @@ async fn changed_setting(primary: &CollectionDescription, at: &str, value: &str,
     let (mut source, rows) = settings_source(primary, at, value);
     source.source = "native-settings".into();
     source.continuity = SourceContinuity::Unverified;
-    capture_selected(source, rows, sequence, at, &[EvidenceFamily::SettingObservations]).await
+    ReadOnlyFixture::capture_selected(source, rows, sequence, at, &[EvidenceFamily::SettingObservations]).await
 }
 
 #[tokio::test]
 async fn scoped_setting_redaction_preserves_the_serialized_change() {
     let fixture = test_support::query_compilation_followup_original();
     let original = fixture.source.clone();
-    let primary = capture_selected(
+    let primary = ReadOnlyFixture::capture_selected(
         fixture.source,
         fixture.records,
         520,
@@ -159,8 +176,14 @@ async fn scoped_setting_redaction_preserves_the_serialized_change() {
 async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let (source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
     assert_eq!(source.target.engine(), culprit_core::engine_ids::POSTGRES);
-    let activity =
-        capture_selected(source, rows, 580, "2020-01-01T12:00:01Z", &[EvidenceFamily::ActivityObservations]).await;
+    let activity = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        580,
+        "2020-01-01T12:00:01Z",
+        &[EvidenceFamily::ActivityObservations],
+    )
+    .await;
     let original = activity.verified_original().unwrap();
     let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!() };
     let reference = original.reference(0).unwrap();
@@ -192,7 +215,7 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     header.parent = reference.capture_ref();
     header.analyzed_at = at.into();
 
-    let primary = capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
+    let primary = ReadOnlyFixture::capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
     for roster in [
         culprit_portable_roster::builtin_roster(),
@@ -243,9 +266,9 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         let at = "2020-01-01T12:00:01Z";
         let families = &[EvidenceFamily::ActivityObservations];
         let activity = if foreign_native {
-            capture_selected_for_foreign_owner_refusal(source.clone(), rows, 583, at, families).await
+            ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(source.clone(), rows, 583, at, families).await
         } else {
-            capture_selected(source.clone(), rows, 583, at, families).await
+            ReadOnlyFixture::capture_selected(source.clone(), rows, 583, at, families).await
         };
         let original = activity.verified_original().unwrap();
         let exported = original.records()[0].row();
@@ -303,7 +326,8 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         header.parent = reference.capture_ref();
         header.analyzed_at = at.into();
         header.scope_bindings = [(scope.key().unwrap(), scope.clone())].into();
-        let primary = capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;
+        let primary =
+            ReadOnlyFixture::capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;
         let display =
             DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
         for roster in [

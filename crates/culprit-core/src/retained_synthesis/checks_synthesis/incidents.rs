@@ -1,5 +1,3 @@
-#[cfg(test)]
-use super::DefinitionPayload;
 use super::{
     CollectionDescription, DerivedDiagnosisDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode,
     DiagnosticEvidenceRef, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal,
@@ -289,27 +287,4 @@ pub(super) fn distinct(queries: Vec<DerivedIncidentQuery>) -> Result<Vec<Derived
         }
     }
     Ok(output)
-}
-
-#[cfg(test)]
-mod redaction_tests {
-    use super::DefinitionPayload;
-
-    use crate::evidence::test_support;
-
-    #[test]
-    fn the_incident_row_masks_dollar_quotes_with_the_supplied_grammar() {
-        let mut incident = test_support::derived_diagnosis_output(false, false).1.incidents.remove(0);
-        let query = incident.affected_queries.first_mut().unwrap();
-        let canary = "orders-grammar-canary";
-        let owner = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL])
-            .unwrap()
-            .require(&crate::engine_ids::MSSQL)
-            .unwrap();
-        query.sql = DefinitionPayload::sql_with_grammar(&format!("SELECT $token${canary}$token$"), owner.grammar());
-        assert!(!serde_json::to_string(&query.sql).unwrap().contains(canary));
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-        incident.redact_for_grammar(roster.require(&crate::engine_ids::POSTGRES).unwrap().grammar());
-        assert!(!serde_json::to_string(&incident.affected_queries[0].sql).unwrap().contains(canary));
-    }
 }
