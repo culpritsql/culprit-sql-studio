@@ -10,8 +10,9 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlanExt;
 
-use crate::analysis::checks::signals::*;
 use crate::analysis::evidence::Requirement as Evidence;
+use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
+use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_mssql::lock_escalations::{
     self as owner, BulkWrite, EscalationIndex, EscalationRead, LockEscalationsDiagnosis, ParentForeignKey, TableReading,
