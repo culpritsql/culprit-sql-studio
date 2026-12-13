@@ -265,6 +265,7 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
     });
     let result = PlanNode {
         facts: PlanNodeFacts {
+            locks_rows: (map.get("Node Type").and_then(Value::as_str) == Some("LockRows")).then_some(true),
             join_kind,
             inner_join: join_kind.map(|kind| kind == PlanJoinKind::Inner),
             bitmap_operation: match op.as_str() {
@@ -466,6 +467,20 @@ mod tests {
 
     fn operator(value: Value) -> PlanNode {
         node(value.as_object().unwrap(), &mut 0, 1.0, None).0
+    }
+
+    #[test]
+    fn only_a_native_lock_rows_node_records_locking_work() {
+        let locking = operator(json!({"Node Type": "LockRows"}));
+        assert_eq!(locking.facts().locks_rows, Some(true));
+        for other in [
+            json!({"Node Type": ["LockRows"]}),
+            json!({"Node Type": "Seq Scan", "Relation Name": "LockRows"}),
+            json!({"Node Type": "Result", "Output": ["LockRows"]}),
+            json!({"Node Type": "lockrows"}),
+        ] {
+            assert_eq!(operator(other).facts().locks_rows, None);
+        }
     }
 
     #[test]

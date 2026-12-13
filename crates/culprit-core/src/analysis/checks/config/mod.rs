@@ -3,8 +3,6 @@
 
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{check_query_plan, statement_handle_of};
-use culprit_check_kit::statement_handle::Handle;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::t;
@@ -54,14 +52,4 @@ pub(crate) fn kit_check<'s>(
 
 pub(crate) fn is_on(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
-}
-
-/// SQL shape identifies a candidate, but aggregate lock waits cannot establish what caused a wait.
-pub(crate) fn row_versioning_candidate(
-    query: &crate::QueryStat,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> bool {
-    matches!(statement_handle_of(&query.text), Handle::Read(_))
-        && crate::analysis::queries::kind_of_with_plan(query, check_query_plan(query, plans).map(|p| p.wire()))
-            != crate::analysis::queries::StatementKind::Locking
 }

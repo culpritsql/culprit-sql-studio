@@ -1,7 +1,7 @@
 use super::{
     EngineAccess, Finding, HeavyDiagnosis, HeavyQueryCheck, Observations, QueryProof, QueryStat, ReadUnit, Readings,
-    ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time, kind_of_with_plan,
-    late_filter_rewrite_in, slow_log_only, statement_kind,
+    ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time, late_filter_rewrite_in,
+    slow_log_only,
 };
 use crate::SnapshotDraft as Snapshot;
 use culprit_checks::heavy_query as portable;
@@ -117,10 +117,6 @@ fn heavy_and_log_advice_refuse_a_catalog_from_another_scan_with_identical_metada
     let foreign = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
     assert!(heavy.decide(&foreign).is_err());
     assert!(log.decide(&foreign).is_err());
-}
-
-fn kind_of(q: &QueryStat) -> StatementKind {
-    kind_of_with_plan(q, q.plan.as_ref())
 }
 
 fn node(id: u32, op: &str, kind: NodeKind, children: Vec<PlanNode>) -> PlanNode {
@@ -490,14 +486,17 @@ fn a_display_operation_cannot_establish_a_locking_read() {
 
 #[test]
 fn a_read_that_locks_its_rows_is_a_locking_statement() {
-    for text in [
-        "SELECT id FROM orders WHERE id = $1 FOR UPDATE",
-        "SELECT id FROM jobs WHERE state = $1 LIMIT $2 FOR UPDATE SKIP LOCKED",
-        "SELECT id FROM orders WHERE id = $1 FOR NO KEY UPDATE",
-        "SELECT * FROM accounts WHERE id = ? LOCK IN SHARE MODE",
-        "SELECT [id] FROM [shop].[orders] WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1",
+    let pg = postgres_demo();
+    let mysql = mysql_demo();
+    let ms = mssql_demo();
+    for (owner, text) in [
+        (&pg, "SELECT id FROM orders WHERE id = $1 FOR UPDATE"),
+        (&pg, "SELECT id FROM jobs WHERE state = $1 LIMIT $2 FOR UPDATE SKIP LOCKED"),
+        (&pg, "SELECT id FROM orders WHERE id = $1 FOR NO KEY UPDATE"),
+        (&mysql, "SELECT * FROM accounts WHERE id = ? LOCK IN SHARE MODE"),
+        (&ms, "SELECT [id] FROM [shop].[orders] WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1"),
     ] {
-        assert_eq!(statement_kind(text), StatementKind::Locking, "{text}");
+        assert_eq!(classified_read(owner, text, None), StatementKind::Locking, "{text}");
     }
     for (text, kind) in [
         ("SELECT updated_for, for_update FROM t WHERE x = $1", StatementKind::Read),
@@ -507,15 +506,19 @@ fn a_read_that_locks_its_rows_is_a_locking_statement() {
             StatementKind::Write,
         ),
     ] {
-        assert_eq!(statement_kind(text), kind, "{text}");
+        assert_eq!(classified_read(&pg, text, None), kind, "{text}");
     }
-    // A plan that locks the rows it returns says so whatever the text shows.
-    let mut q = postgres_demo().workload.unwrap().queries[0].clone();
-    q.text = "SELECT id FROM orders WHERE id = $1".into();
+    let text = "SELECT id FROM orders WHERE id = $1";
     let mut plan = apps_plan();
-    crate::analysis::plan_fixture::edit(&mut plan, |plan| plan.root.op = "LockRows".into());
-    q.plan = Some(plan);
-    assert_eq!(kind_of(&q), StatementKind::Locking);
+    crate::analysis::plan_fixture::edit(&mut plan, |plan| {
+        plan.root.op = "LockRows".into();
+        plan.root.facts_mut().locks_rows = Some(true);
+    });
+    assert_eq!(classified_read(&pg, text, Some(plan.clone())), StatementKind::Locking);
+    crate::analysis::plan_fixture::edit(&mut plan, |plan| plan.root.op = "Other".into());
+    assert_eq!(classified_read(&mysql, text, Some(plan.clone())), StatementKind::Locking);
+    let relabelled = crate::analysis::plan_fixture::for_owner(&plan, culprit_portable_roster::engine_ids::MYSQL);
+    assert_eq!(classified_read(&pg, text, Some(relabelled)), StatementKind::Read);
 }
 
 #[test]
@@ -1781,7 +1784,8 @@ fn idle_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
         "unknown-cause/locking-plan",
         pg_update_with("SELECT id FROM orders WHERE id = $1", |q| {
             crate::analysis::plan_fixture::edit(q.plan.as_mut().expect("plan"), |plan| {
-                plan.root.op = "LockRows".into()
+                plan.root.op = "LockRows".into();
+                plan.root.facts_mut().locks_rows = Some(true);
             });
         }),
         UPDATE_ID,

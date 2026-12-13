@@ -189,6 +189,14 @@ pub const DEADLOCK_RETRY_DETAIL: TextSpec =
     TextSpec { key: catalog_key!("core.deadlock.fix.retry.detail_code"), args: &[("code", "SQLSTATE 40P01")] };
 
 pub static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    locking_read_clauses: &[
+        &["FOR", "UPDATE"],
+        &["FOR", "NO", "KEY", "UPDATE"],
+        &["FOR", "SHARE"],
+        &["FOR", "KEY", "SHARE"],
+    ],
+    locking_table_hint: None,
+    reports_row_locks: true,
     inspect_hints: None,
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::Subplan,

@@ -347,6 +347,12 @@ pub type PlanHintReader = fn(&crate::plan::PortablePlan) -> Option<crate::plan::
 
 /// Native evidence and wording for portable rules about repeated query work.
 pub struct PlanQueryWork {
+    /// Complete keyword sequences that request row locks on a read.
+    pub locking_read_clauses: &'static [&'static [&'static str]],
+    /// Whether a closed statement carries a lock-retaining table hint. Unresolved syntax stays unknown.
+    pub locking_table_hint: Option<fn(&str) -> Option<bool>>,
+    /// The native plan codec reports row-locking operations as structured evidence.
+    pub reports_row_locks: bool,
     /// The plan owner recognizes native hint syntax and validates saved evidence.
     pub inspect_hints: Option<PlanHintReader>,
     pub not_in: Option<PlanNotInWork>,
@@ -358,12 +364,19 @@ pub struct PlanQueryWork {
 
 impl PlanQueryWork {
     pub const NONE: Self = Self {
+        locking_read_clauses: &[],
+        locking_table_hint: None,
+        reports_row_locks: false,
         inspect_hints: None,
         not_in: None,
         correlated_subquery: None,
         buffered_loop: None,
         exclude_loop_inner: None,
     };
+
+    pub fn locks_rows(&self, plan: &crate::plan::PortablePlan) -> bool {
+        self.reports_row_locks && plan.nodes().iter().any(|node| node.facts().locks_rows == Some(true))
+    }
 
     pub fn statement_hints(&self, plan: &crate::plan::PortablePlan) -> Option<crate::plan::PlanStatementHints> {
         (self.inspect_hints?)(plan)

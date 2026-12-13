@@ -40,6 +40,7 @@ mod writes;
 pub use fix::{KindAdvice, Remedy, RunsLever, ScanStep, measure_fix, operator_fix, session_fix, write_cost};
 pub use idle::{DominantWait, ExaminedWait, Idle, IdleKind, WaitOn, WaitWords, dominant_wait, idle_time};
 pub use rewrite::{Narrowing, RewriteCatalog, or_across_tables};
+pub(crate) use shape::locking_syntax;
 pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
 pub use shared::{average_metrics, describe_node, reads_table};
 pub use writes::WriteFacts;
@@ -97,7 +98,12 @@ impl Context<'_> {
     pub fn read(&self, position: usize, query: &QueryStat) -> QueryProof {
         let mut proof = self.support.read(position);
         proof.position = position;
-        proof.material_index_work = proof.plan_policy.is_some()
+        let plan = admitted_plan(query, &proof);
+        proof.kind = Some(statement_kind(&query.text, self.profile, plan));
+        proof.verb = culprit_check_kit::statement_handle::first_verb(culprit_model::sql::main_statement(&query.text))
+            .map(|(_, verb)| verb);
+        proof.session_statement = culprit_model::sql::is_session_statement(&query.text);
+        proof.material_index_work = plan.is_some()
             && culprit_check_kit::workload_finding::index_work_is_material(
                 self.snapshot.workload.as_ref(),
                 self.complete,
