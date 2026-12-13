@@ -176,15 +176,31 @@ impl DiagnosticOriginalCondition {
         }
     }
 
-    pub(super) fn groups_originals(&self) -> bool {
+    /// An owner may group multiple rows under one typed subject. Counter crossings
+    /// retain the exact row, except for a replication trend's qualified span.
+    fn group_namespace(&self) -> Option<&'static str> {
         match self {
-            Self::ClickHouse(condition) => condition.groups_originals(),
-            Self::Mssql(condition) => condition.query_history().is_some(),
-            Self::Provider { incident } => {
-                incident.group_namespace().is_some() || self.replication_pressure().is_some()
-            }
-            _ => false,
+            Self::ClickHouse(condition) => condition.group_namespace(),
+            Self::Mssql(condition) => condition.group_namespace(),
+            Self::Provider { incident } => incident.group_namespace(),
+            _ => None,
         }
+    }
+
+    pub(super) fn groups_originals(&self) -> bool {
+        self.group_namespace().is_some() || self.replication_pressure().is_some()
+    }
+
+    pub(super) fn group_digest(&self) -> Option<Result<String>> {
+        if let Some(trigger) = self.replication_pressure() {
+            return Some(digest_value(&(
+                "diagnostic-replication-pressure-v1",
+                trigger.gauge,
+                &trigger.binding,
+                trigger.database_writable,
+            )));
+        }
+        self.group_namespace().map(|namespace| digest_value(&(namespace, self)))
     }
 
     pub(super) fn has_current_lifecycle(&self) -> bool {

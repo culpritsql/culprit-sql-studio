@@ -242,36 +242,12 @@ impl DiagnosticSignal {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        match self {
-            Self::OriginalObservation {
-                condition:
-                    DiagnosticOriginalCondition::Provider { incident: ProviderIncident::ReplicationPressure { trigger } },
-                ..
-            } => digest_value(&(
-                "diagnostic-replication-pressure-v1",
-                trigger.gauge,
-                &trigger.binding,
-                trigger.database_writable,
-            )),
-            Self::OriginalObservation { condition: condition @ DiagnosticOriginalCondition::Mssql(_), .. }
-                if condition.groups_originals() =>
-            {
-                digest_value(&("diagnostic-original-history-population-v1", condition))
-            }
-            Self::OriginalObservation {
-                condition: condition @ DiagnosticOriginalCondition::Provider { incident },
-                ..
-            } => match incident.group_namespace() {
-                Some(namespace) => digest_value(&(namespace, condition)),
-                None => digest_value(&("diagnostic-signal-v1", self)),
-            },
-            Self::OriginalObservation { condition: condition @ DiagnosticOriginalCondition::ClickHouse(_), .. }
-                if condition.groups_originals() =>
-            {
-                digest_value(&("diagnostic-clickhouse-subject-v1", condition))
-            }
-            _ => digest_value(&("diagnostic-signal-v1", self)),
+        if let Self::OriginalObservation { condition, .. } = self
+            && let Some(key) = condition.group_digest()
+        {
+            return key;
         }
+        digest_value(&("diagnostic-signal-v1", self))
     }
     pub fn activity_key(&self) -> Option<&ActivityKey> {
         match self {
