@@ -1,11 +1,12 @@
 use super::{
-    CollectionDescription, MssqlCatalogAvailability, MssqlFullTextChangeTracking, MssqlFullTextIndex,
-    MssqlTableFullText, MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration,
-    MssqlTableTemporalConfiguration, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText, MssqlTableSizeSource,
+    MssqlTableSnapshot, MssqlTableStorageConfiguration, MssqlTableTemporalConfiguration, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::database_properties::{DatabasePropertiesCase, database_properties_evidence};
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_protocol::SourcePartition;
 
 pub use crate::fixture_admission::cases::TableFullTextCase;

@@ -5,7 +5,6 @@ use crate::backup_history::{
     MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
     MssqlBackupType, MssqlMsdbBackup,
 };
-use crate::catalog::MssqlCatalogAvailability;
 use crate::columnstore_rowgroups::{
     ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
 };
@@ -56,16 +55,9 @@ fn export_engine_declarations() {
     crate::query_store::page_server_reads::PageServerReadAvailability::export(&config).unwrap();
     crate::query_store::page_server_reads::PageServerReadStatistics::export(&config).unwrap();
     crate::query_store::page_server_reads::PageServerReadSummary::export(&config).unwrap();
-    crate::catalog::database_properties::DatabasePropertiesReport::export(&config).unwrap();
-    crate::catalog::database_properties::DatabasePropertyField::export(&config).unwrap();
     crate::operations::cdc::CdcReport::export(&config).unwrap();
     crate::operations::change_capture::ChangeCaptureReports::export(&config).unwrap();
     crate::operations::change_feed::ChangeFeedReport::export(&config).unwrap();
-    crate::catalog::tables::TableFullTextEntry::export(&config).unwrap();
-    crate::catalog::tables::TableFullTextReport::export(&config).unwrap();
-    crate::catalog::tables::TableTemporalField::export(&config).unwrap();
-    crate::catalog::tables::TableTemporalEntry::export(&config).unwrap();
-    crate::catalog::tables::TableTemporalReport::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryMemoryReport::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryPopulationComparison::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryRetainedChange::export(&config).unwrap();
@@ -283,13 +275,10 @@ fn export_engine_declarations() {
     crate::catalog::index_operations::MssqlIndexIdentity::export(&config).unwrap();
     crate::catalog::index_operations::MssqlIndexCounter::export(&config).unwrap();
     crate::catalog::index_operations::MssqlIndexOperations::export(&config).unwrap();
-    crate::catalog::indexes::MssqlIndexUsageCounters::export(&config).unwrap();
-    crate::catalog::indexes::MssqlIndexUsage::export(&config).unwrap();
     crate::catalog::indexes::MssqlIndexSnapshot::export(&config).unwrap();
     crate::catalog::indexes::MssqlStoredIndexOptions::export(&config).unwrap();
     crate::catalog::indexes::MssqlPartitionCompression::export(&config).unwrap();
     crate::catalog::indexes::MssqlIndexConfiguration::export(&config).unwrap();
-    crate::catalog::indexes::MssqlIndexParentKind::export(&config).unwrap();
     crate::catalog::indexes::MssqlIndexedViewCatalog::export(&config).unwrap();
     crate::catalog::indexes::MssqlColumnstoreColumn::export(&config).unwrap();
     crate::catalog::indexes::MssqlColumnstoreConfiguration::export(&config).unwrap();
@@ -380,7 +369,6 @@ fn export_engine_declarations() {
     ManagedInstanceResourceField::export(&config).unwrap();
     ManagedInstanceResourceInterval::export(&config).unwrap();
     ManagedInstanceResourceReport::export(&config).unwrap();
-    MssqlCatalogAvailability::export(&config).unwrap();
     MssqlHyperscaleReplica::export(&config).unwrap();
     AvailabilityGroupContext::export(&config).unwrap();
     AvailabilityReplicaContext::export(&config).unwrap();

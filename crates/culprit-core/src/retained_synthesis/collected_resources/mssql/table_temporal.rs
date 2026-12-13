@@ -2,10 +2,11 @@
 use super::super::{
     CapturedOperationalRead, CapturedState, CollectionDescription, EvidenceCapture, Result, SnapshotDataset, invalid,
 };
+use crate::collected_resource_analysis::CollectedTableTemporalAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use crate::{TableTemporalReport, collected_resource_analysis::CollectedTableTemporalAnalysis};
 use culprit_model::coverage::{StateSourceCoverage, read_outcome};
 use culprit_model::locate_error;
+use culprit_mssql_portable::reports::catalog::TableTemporalReport;
 
 pub fn table_temporal(capture: &EvidenceCapture) -> Result<CollectedTableTemporalAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Tables)?;

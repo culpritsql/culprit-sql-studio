@@ -1,5 +1,5 @@
 //! Original/current views share one bounded canonical projection; no selected table is inferred from names.
-use culprit_core::IndexedViewsReport;
+use crate::reports::mssql::IndexedViewsReport;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 

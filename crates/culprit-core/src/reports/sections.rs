@@ -227,12 +227,12 @@ details! {
 details! {
     Native, NativeDetail {
         index_configuration => IndexConfiguration(Vec<crate::IndexConfigurationReport>),
-        indexed_views => IndexedViews(Vec<crate::IndexedViewsReport>),
+        indexed_views => IndexedViews(Vec<culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport>),
         numa_nodes => NumaNodes(Vec<crate::InstanceResourceReport>),
         runtime_fragments => RuntimeFragments(Box<crate::query_runtime_report::QueryRuntimeFragmentReport>),
         query_wait_fragments => QueryWaitFragments(Box<crate::query_wait_report::QueryWaitFragmentReport>),
-        table_full_text => TableFullText(Box<crate::TableFullTextReport>),
-        table_temporal => TableTemporal(Box<crate::TableTemporalReport>),
+        table_full_text => TableFullText(Box<culprit_mssql_portable::reports::catalog::TableFullTextReport>),
+        table_temporal => TableTemporal(Box<culprit_mssql_portable::reports::catalog::TableTemporalReport>),
         instance_resources => InstanceResources(Box<crate::InstanceResourceReport>),
         storage => Storage(Box<crate::StorageReport>),
         performance_counters => PerformanceCounters(Vec<crate::PerformanceCounterReport>),

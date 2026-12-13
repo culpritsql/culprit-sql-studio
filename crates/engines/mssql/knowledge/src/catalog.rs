@@ -34,17 +34,7 @@ use ts_rs::TS;
 
 use crate::row::{NativeRow, integer, invalid_data, text};
 
-/// Availability of a selected native catalog projection, independent of presence, configuration or health.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum MssqlCatalogAvailability {
-    Available,
-    Unsupported,
-    PermissionDenied,
-    Unknown,
-}
+pub use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
 pub const EDITIONS: &[i64] = &[2, 3, 4, 5, 8];
 

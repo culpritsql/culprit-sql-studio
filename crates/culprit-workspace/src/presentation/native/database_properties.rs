@@ -1,5 +1,5 @@
 use super::{SourceQualification, Summary, append_remaining_limitations, render_summary};
-use culprit_core::reports::mssql::DatabasePropertiesReport;
+use crate::reports::mssql::DatabasePropertiesReport;
 use culprit_model::t;
 
 pub fn database_properties(report: &DatabasePropertiesReport) -> String {

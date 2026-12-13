@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::indexed_views::IndexedViewsCase;
 use crate::capture_fixtures::indexed_views::indexed_views_evidence;
 use crate::presentation::waits::wire::indexed_views::value as public_json;
+use crate::reports::mssql::IndexedViewsReport;
 use culprit_core::telemetry::*;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::t;

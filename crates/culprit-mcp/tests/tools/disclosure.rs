@@ -2402,7 +2402,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         source.reason = Some(culprit_model::LocalizedText::raw("CANARY_ENGINE_ERR_TABLES_SOURCE_3319"));
     }
     base.snapshot.tables[0].mssql_mut().full_text = Some(culprit_core::telemetry::MssqlTableFullText {
-        availability: culprit_core::telemetry::MssqlCatalogAvailability::Available,
+        availability: culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability::Available,
         index: Some(culprit_core::telemetry::MssqlFullTextIndex {
             unique_index_id: Some(1),
             catalog_id: Some(2),

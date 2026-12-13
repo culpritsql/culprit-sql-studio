@@ -1,4 +1,4 @@
-use culprit_core::TableFullTextReport;
+use culprit_mssql_portable::reports::catalog::TableFullTextReport;
 use serde_json::{Value, json};
 
 pub(super) fn value(report: &TableFullTextReport) -> Value {

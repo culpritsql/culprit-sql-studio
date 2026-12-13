@@ -1,8 +1,9 @@
 //! Row names, native clocks and visibility come from the same authorized catalog.
 use crate::presentation::text::compact_label;
-use culprit_core::{IndexStat, SnapshotDraft, TableFullTextEntry, TableStat};
+use culprit_core::{IndexStat, SnapshotDraft, TableStat};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{ResolvedEngine, coverage::SourceState, error::Result, t};
+use culprit_mssql_portable::reports::catalog::TableFullTextEntry;
 use culprit_portable_roster::engine_ids;
 use serde_json::{Value, json};
 

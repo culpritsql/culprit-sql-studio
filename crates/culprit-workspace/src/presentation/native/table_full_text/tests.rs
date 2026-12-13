@@ -2,7 +2,7 @@ use super::*;
 use crate::capture_fixtures::table_full_text::TableFullTextCase;
 use crate::capture_fixtures::table_full_text::table_full_text_evidence;
 use culprit_core::telemetry::*;
-fn report(case: TableFullTextCase) -> culprit_core::TableFullTextReport {
+fn report(case: TableFullTextCase) -> culprit_mssql_portable::reports::catalog::TableFullTextReport {
     let (description, records) = table_full_text_evidence(case);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
     let source = culprit_model::coverage::SourceOutcome {

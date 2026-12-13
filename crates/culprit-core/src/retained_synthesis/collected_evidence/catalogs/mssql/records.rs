@@ -1,8 +1,8 @@
 use super::super::{
-    CatalogContext, MssqlIndexParentKind, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset,
-    TelemetryRecord, relational,
+    CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, TelemetryRecord, relational,
 };
 use culprit_mssql::synthesis::catalog_projection::{project_column_info, project_index_presentation};
+use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
 impl CatalogContext {
     pub(in crate::retained_synthesis::collected_evidence::catalogs) fn project_mssql_record(
         &mut self,

@@ -1,7 +1,6 @@
 use super::{
-    CollectionDescription, MssqlCatalogEvidence, MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage,
-    MssqlIndexUsageCounters, MssqlIndexedViewCatalog, RecordedOperationalRead, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, explain, explain_snapshot,
+    CollectionDescription, MssqlCatalogEvidence, MssqlIndexSnapshot, MssqlIndexedViewCatalog, RecordedOperationalRead,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, explain, explain_snapshot,
 };
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::DatabaseIdentity;
@@ -11,6 +10,7 @@ use culprit_model::{
     t,
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage, MssqlIndexUsageCounters};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn view() -> MssqlIndexSnapshot {
     MssqlIndexSnapshot {
