@@ -928,24 +928,39 @@ mod tests {
         assert!(after.candidates.iter().all(|c| c.finding_id.as_deref() != Some(id.as_str())));
     }
 
+    fn advice_for(report: &Report) -> culprit_model::reports::advice::IndexAdvice {
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        index_advice_in(report, EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans()).unwrap()
+    }
+
+    #[test]
+    fn a_foreign_optimizer_request_cannot_change_postgres_advice() {
+        let mut postgres = report("pg-demo.report.json");
+        let before = advice_for(&postgres);
+        let mut request = report("mssql-demo.report.json").snapshot.missing_indexes.remove(0);
+        request.schema = "public".into();
+        request.table = "orders".into();
+        request.query_hashes.clear();
+        postgres.snapshot.missing_indexes.push(request);
+        assert_eq!(advice_for(&postgres).candidates, before.candidates);
+    }
+
     #[test]
     fn sql_server_candidates_carry_their_queries_and_requests() {
-        let advice = {
-            let report: &crate::Report = &report("mssql-demo.report.json");
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
-        };
+        let report = report("mssql-demo.report.json");
+        let advice = advice_for(&report);
         let optimizer: Vec<&IndexCandidate> =
             advice.candidates.iter().filter(|c| c.source == CandidateSource::Optimizer).collect();
         assert!(!optimizer.is_empty());
         assert!(optimizer.iter().all(|c| !c.requests.is_empty()));
+        for candidate in optimizer {
+            let id = candidate.finding_id.as_deref().expect("an optimizer finding");
+            let finding = report.findings.iter().find(|f| f.id == id).unwrap();
+            assert_eq!(candidate.sql.as_ref(), finding.fix.as_ref().and_then(|fix| fix.sql.as_ref()));
+            assert_eq!(candidate.lookups, Some(candidate.requests.iter().map(|request| request.lookups).sum()));
+        }
         assert!(advice.notes.is_empty() || advice.notes.iter().all(|n| !n.contains("PostgreSQL")));
     }
 
