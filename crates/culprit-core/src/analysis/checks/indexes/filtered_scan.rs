@@ -76,7 +76,7 @@ pub(super) fn select_scans<'s>(
     use culprit_checks::indexes::filter_groups::{self, PlanReading};
     let reading = admitted.filter_map(|(position, query, input)| {
         let share = query_impact(snapshot, &[query])?.share;
-        Some(PlanReading { position, query, plan: input.wire().portable(), share })
+        Some(PlanReading { position, query, input: input.portable(), share })
     });
     let owner = crate::native_spec(access.resolved());
     filter_groups::select(reading, access.profile(), &IndexCatalogRows::from_snapshot(snapshot), |schema, table| {

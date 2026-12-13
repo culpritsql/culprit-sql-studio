@@ -12,7 +12,7 @@ use culprit_model::{format, t};
 pub struct PlanReading<'a, Q> {
     pub position: usize,
     pub query: &'a Q,
-    pub plan: &'a PortablePlan,
+    pub input: culprit_plans::insights::PlanInput<'a>,
     pub share: f64,
 }
 
@@ -104,13 +104,16 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
 ) -> Vec<ScanGroup<'a>> {
     let reads_count_examined_rows = profile.statement_metrics().reads == culprit_model::ReadUnit::RowsExamined;
     let mut groups: Vec<ScanGroup> = Vec::new();
-    for PlanReading { position, query, plan, share } in queries {
+    for PlanReading { position, query, input, share } in queries {
         if share < 0.005 {
             continue;
         }
+        // A pasted plan owns its catalog references. Measurements still belong to the workload.
+        let policy = input.policy().plan_profile();
+        let plan = input.wire();
         let nodes = plan.nodes();
         for &node in &nodes {
-            if culprit_plans::insights::original_indexed_view_input(profile.plan, node) {
+            if culprit_plans::insights::original_indexed_view_input(policy, node) {
                 continue;
             }
             if !matches!(node.kind, NodeKind::Scan | NodeKind::Seek) {
@@ -129,7 +132,7 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
             {
                 continue;
             }
-            let Some((schema, table)) = plan_target_in(catalog.database(), profile.plan, node) else { continue };
+            let Some((schema, table)) = plan_target_in(catalog.database(), policy, node) else { continue };
             if !permits_table(&schema, &table) {
                 continue;
             }
