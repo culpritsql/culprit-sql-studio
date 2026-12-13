@@ -133,20 +133,15 @@ impl CatalogProjection for YugabyteCatalog {
         original: &dyn OriginalProjection<NativeProjection>,
     ) -> Result<()> {
         let projected = match native.dataset {
-            SnapshotDataset::Tables => self.tables(input, catalog_points(original)),
-            SnapshotDataset::Indexes => Some(self.indexes(catalog_points(original))),
-            dataset => Some(relation_definitions(&mut self.relations, dataset, original, yugabyte_check)),
+            SnapshotDataset::Tables => YugabyteCatalog::tables(catalog_points(original)),
+            SnapshotDataset::Indexes => self.indexes(catalog_points(original)),
+            dataset => relation_definitions(&mut self.relations, dataset, original, yugabyte_check),
         };
-        if let Some(projected) = projected {
-            catalog.bind_projection(native.dataset, input, projected);
-        }
+        catalog.bind_projection(native.dataset, input, projected);
         Ok(())
     }
 
     fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        if let Some((input, projected)) = self.finish_legacy_tables() {
-            catalog.bind_projection(SnapshotDataset::Tables, input, projected);
-        }
         catalog.finish_constraint_coverage();
     }
 }
