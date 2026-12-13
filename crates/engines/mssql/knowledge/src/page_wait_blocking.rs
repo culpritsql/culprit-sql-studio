@@ -38,7 +38,7 @@ pub fn agrees_with_originals<'a, Receipt: Eq + 'a>(
 pub struct OriginalFrame<'a, Row> {
     pub source: &'a str,
     pub native: &'a ActivitySnapshotDescription,
-    pub context: NativeReadContext,
+    pub context: &'a NativeReadContext,
     pub index: &'a ActivityIndex<'a, Row>,
     pub references: &'a BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>,
     pub read_complete: bool,

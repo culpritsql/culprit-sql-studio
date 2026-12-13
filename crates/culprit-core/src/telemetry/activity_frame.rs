@@ -75,6 +75,10 @@ impl<'a> ActivityFrameEvidence<'a> {
         self.native
     }
 
+    pub(super) fn native_context(&self) -> &NativeReadContext {
+        &self.context
+    }
+
     pub fn context(&self) -> NativeReadContext {
         self.context.clone()
     }

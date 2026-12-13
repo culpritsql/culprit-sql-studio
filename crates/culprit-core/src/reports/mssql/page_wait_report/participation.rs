@@ -5,22 +5,9 @@ use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_mssql::page_wait_blocking::OriginalFrame;
+use culprit_mssql::request_work::page_waits::focus::PageActivityFrame;
 use culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation;
 use culprit_protocol::DiagnosticEvidenceRef;
-
-impl ActivityFrameEvidence<'_> {
-    pub(crate) fn page_activity(&self) -> OriginalFrame<'_, ActivityObservation> {
-        OriginalFrame {
-            source: &self.source().source,
-            native: self.native(),
-            context: self.context(),
-            index: self.index(),
-            references: self.references(),
-            read_complete: self.read_complete(),
-        }
-    }
-}
 
 impl CollectionDescription {
     pub fn page_wait_blocking_contexts(

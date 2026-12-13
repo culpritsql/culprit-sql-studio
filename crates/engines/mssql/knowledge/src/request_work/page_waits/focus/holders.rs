@@ -156,8 +156,11 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
         })
     }
 
-    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool {
-        self.is_valid() && frame.matches_page_activity(&self.participant)
+    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        self.is_valid() && frame.page_activity().matches_participant(frame.activity_source(), &self.participant)
     }
 
     pub fn accepts_observation(
