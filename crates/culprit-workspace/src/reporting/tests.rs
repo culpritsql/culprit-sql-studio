@@ -20,20 +20,20 @@ fn detached_digest_input(path: &Path) -> analysis::Input {
     input
 }
 
-fn fixture_shared(input: analysis::Input) -> Report {
+fn fixture_source(input: analysis::Input) -> Report {
     let (owner, roster) = fixture_scope(&input.snapshot);
-    analysis::shared_in(input, &[], roster, owner).unwrap()
+    analysis::digest_source(input, &[], roster, owner).unwrap()
 }
 
 fn fixture_digest(report: &Report, previous: Option<&Report>, top: usize, top_queries: usize) -> culprit_core::Digest {
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
-    culprit_core::analysis::digest_in(report, previous, top, top_queries, engine, plans).unwrap()
-}
-
-fn fixture_digest_details(report: &Report, digest: culprit_core::Digest) -> culprit_core::Digest {
-    let (owner, roster) = fixture_scope(&report.snapshot);
-    with_details_in(report, digest, roster, owner, None, None).unwrap()
+    let source = resolve_report(report, roster).unwrap();
+    let view = DigestView::redacted(&source).unwrap();
+    let prior = previous.map(|p| DigestView::redacted(&resolve_report(p, roster).unwrap()).unwrap());
+    let advice = digest_advice(&source, engine, plans).unwrap();
+    let digest = view.digest(prior.as_ref(), top, top_queries, engine, advice).unwrap();
+    with_details_in(&source, &view, digest, None, previous).unwrap()
 }
 
 fn save(paths: &Paths, at: &str, population: Option<NativeIdentity>) -> (PathBuf, Report) {
@@ -440,8 +440,8 @@ fn digest_preserves_single_report_redacted_output() {
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = report_reader(&paths, &store, &roster, None);
     let input = detached_digest_input(&path);
-    let expected_report = fixture_shared(input);
-    let expected = fixture_digest_details(&expected_report, fixture_digest(&expected_report, None, 5, 5));
+    let expected_report = fixture_source(input);
+    let expected = fixture_digest(&expected_report, None, 5, 5);
     let scoped = service
         .digest(crate::DigestOptions { name: None, report: Some(&path), since: None, top: 5, top_queries: 5 })
         .unwrap();
@@ -512,25 +512,23 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = report_reader(&paths, &store, &roster, None);
-    let prior = fixture_shared(detached_digest_input(&prior_path));
+    let prior = fixture_source(detached_digest_input(&prior_path));
     let top = 100;
     let top_queries = 5;
 
-    let input = detached_digest_input(&path);
-    let mut redacted =
-        culprit_core::redact::redact_snapshot_in(&crate::fixture_admission::admit_snapshot(&input.snapshot)).unwrap();
-    redacted.escalations_before = prior
+    let mut input = detached_digest_input(&path);
+    input.snapshot.escalations_before = prior
         .snapshot
-        .report_comparison(&redacted)
+        .report_comparison(&input.snapshot)
         .allows_comparison()
-        .then(|| culprit_core::EscalationBaseline::from_scan(&prior.snapshot, &redacted))
+        .then(|| culprit_core::EscalationBaseline::from_scan(&prior.snapshot, &input.snapshot))
         .flatten();
-    if redacted.evictions_before.is_none() {
-        redacted.evictions_before = culprit_core::analysis::history::eviction_comparison(&prior.snapshot, &redacted);
+    if input.snapshot.evictions_before.is_none() {
+        input.snapshot.evictions_before =
+            culprit_core::analysis::history::eviction_comparison(&prior.snapshot, &input.snapshot);
     }
-    let (owner, roster) = fixture_scope(&input.snapshot);
-    let report = analysis::admitted_shared(input, redacted, &[], roster, owner).unwrap();
-    let expected = fixture_digest_details(&report, fixture_digest(&report, Some(&prior), top, top_queries));
+    let report = fixture_source(input);
+    let expected = fixture_digest(&report, Some(&prior), top, top_queries);
     let actual = service
         .digest(crate::DigestOptions { name: None, report: Some(&path), since: Some(&prior_path), top, top_queries })
         .unwrap();
@@ -549,12 +547,14 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     std::fs::write(&prior_digest_path, serde_json::to_vec(&prior_digest).unwrap()).unwrap();
     let mut input = detached_digest_input(&path);
     input.snapshot.escalations_before = None;
-    let report = fixture_shared(input);
+    let report = fixture_source(input);
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
-    let expected =
-        culprit_core::analysis::digest_since_in(&report, &prior_digest, top, top_queries, engine, plans).unwrap();
-    let expected = fixture_digest_details(&report, expected);
+    let source = resolve_report(&report, roster).unwrap();
+    let view = DigestView::redacted(&source).unwrap();
+    let advice = digest_advice(&source, engine, plans).unwrap();
+    let expected = view.since(&prior_digest, top, top_queries, engine, advice).unwrap();
+    let expected = with_details_in(&source, &view, expected, None, None).unwrap();
     let actual = service
         .digest(crate::DigestOptions {
             name: None,

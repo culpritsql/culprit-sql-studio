@@ -623,9 +623,9 @@ mod tests {
 
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = roster.require(&engine_ids::MSSQL).unwrap();
-        let shared_a = crate::analysis::shared_in(snapshot.into(), &[], &roster, owner).unwrap();
-        let shared_b = crate::analysis::shared_in(same_workspace_second.into(), &[], &roster, owner).unwrap();
-        let shared_other = crate::analysis::shared_in(other_workspace.into(), &[], &roster, owner).unwrap();
+        let shared_a = shared_from_input(snapshot.into(), &[], &roster, owner).unwrap();
+        let shared_b = shared_from_input(same_workspace_second.into(), &[], &roster, owner).unwrap();
+        let shared_other = shared_from_input(other_workspace.into(), &[], &roster, owner).unwrap();
 
         // Same workspace key produces identical tokens across scans.
         assert_eq!(shared_a.snapshot.identity, shared_b.snapshot.identity);
@@ -668,6 +668,16 @@ mod tests {
         );
     }
 
+    fn shared_from_input(
+        input: crate::analysis::Input,
+        extra: &[std::sync::Arc<dyn culprit_core::Check>],
+        roster: &culprit_model::Roster,
+        owner: culprit_model::ResolvedEngine,
+    ) -> culprit_model::error::Result<culprit_core::Report> {
+        let report = crate::analysis::digest_source(input, extra, roster, owner)?;
+        crate::presentation::disclosure::report(&crate::resolve_report(&report, roster)?)
+    }
+
     #[test]
     fn nested_plan_redaction_stays_fail_closed_under_keyed_ingress() {
         use culprit_portable_roster::engine_ids;
@@ -685,14 +695,14 @@ mod tests {
         // An excluded plan owner still fails closed even after workspace stamping.
         let mssql_only = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = mssql_only.require(&engine_ids::MSSQL).unwrap();
-        let err = crate::analysis::shared_in(snapshot.clone().into(), &[], &mssql_only, owner).unwrap_err();
+        let err = shared_from_input(snapshot.clone().into(), &[], &mssql_only, owner).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert_eq!(err.hint.as_deref(), Some("postgres"));
 
         // With both owners admitted, nested plan literals and statement text are redacted.
         let both = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap();
         let owner = both.require(&engine_ids::MSSQL).unwrap();
-        let shared = crate::analysis::shared_in(snapshot.into(), &[], &both, owner).unwrap();
+        let shared = shared_from_input(snapshot.into(), &[], &both, owner).unwrap();
         let wire = serde_json::to_string(&shared).unwrap();
         assert!(!wire.contains("secret-val"));
     }

@@ -63,7 +63,7 @@ pub use brief::{
     agent_brief_in, finding_step_in, finding_step_share_in, gone_after_rescan, metric_text, metric_text_in, query_share,
 };
 pub use dashboard::{dashboard_in, dashboard_with_policies};
-pub use digest::{digest_in, digest_since_in};
+pub use digest::{DigestView, digest_in, digest_since_in};
 pub use drift::{drift_in, drift_with_policies};
 pub use pipeline::{Pipeline, Prepare, Refine};
 pub use plan_advice::annotate_admitted_plans as annotate_plans_in;
