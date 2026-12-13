@@ -28,6 +28,10 @@ pub struct RetentionHorizon {
     pub transactions_behind: Option<String>,
 }
 impl RetentionHorizon {
+    fn distance(&self) -> Option<u64> {
+        Some(culprit_model::Counter::parse(self.transactions_behind.as_deref()?).ok()?.get())
+    }
+
     fn is_valid(&self) -> bool {
         let mut protections = BTreeSet::new();
         !self.protects.is_empty()
@@ -35,7 +39,7 @@ impl RetentionHorizon {
             && self.protects.iter().all(|horizon| protections.insert(*horizon))
             && valid_key(&self.native_name)
             && valid_key(&self.native_value)
-            && self.transactions_behind.as_deref().is_none_or(|value| culprit_model::Counter::parse(value).is_ok())
+            && (self.transactions_behind.is_none() || self.distance().is_some())
     }
 }
 
@@ -146,11 +150,18 @@ impl RetentionObservation {
             && [&self.native_state, &self.database].into_iter().flatten().all(text)
             && self.age_seconds.is_none_or(|age| age.is_finite() && age >= 0.0)
     }
+    /// The built-in reader measures age(xid) as a signed 32-bit distance.
+    /// Embedded sources can report the full range of their exact counters.
+    fn qualified_distance(&self, horizon: &RetentionHorizon) -> Option<u64> {
+        let age = horizon.distance()?;
+        (read::Kind::declared(&self.source).is_none() || i32::try_from(age).is_ok()).then_some(age)
+    }
+
     pub fn transactions_behind(&self, kind: CleanupHorizon) -> Option<u64> {
         self.horizons
             .iter()
             .filter(|horizon| horizon.protects.contains(&kind))
-            .filter_map(|horizon| horizon.transactions_behind.as_deref()?.parse().ok())
+            .filter_map(RetentionHorizon::distance)
             .max()
     }
     /// Existing presentation vocabulary, projected from a selected native horizon; never used as a fallback read.
@@ -333,11 +344,9 @@ fn every_distance_known<'a>(
     holders: impl IntoIterator<Item = &'a RetentionObservation>,
     horizon: CleanupHorizon,
 ) -> bool {
-    holders
-        .into_iter()
-        .flat_map(|holder| &holder.horizons)
-        .filter(|h| h.protects.contains(&horizon))
-        .all(|h| h.transactions_behind.as_deref().and_then(|age| age.parse::<i32>().ok()).is_some_and(|age| age >= 0))
+    holders.into_iter().all(|holder| {
+        holder.horizons.iter().filter(|h| h.protects.contains(&horizon)).all(|h| holder.qualified_distance(h).is_some())
+    })
 }
 
 /// Age is the engine's XID distance. Equal ages retain each observed holder of the same boundary.
@@ -367,7 +376,7 @@ pub mod read;
 
 /// Exact source identifiers produced by the native cleanup and transaction readers.
 pub fn declares_source(name: &str) -> bool {
-    read::Kind::ALL.into_iter().any(|reader| reader.source() == name)
+    read::Kind::declared(name).is_some()
         || matches!(
             name,
             RetentionCoverage::SOURCE
