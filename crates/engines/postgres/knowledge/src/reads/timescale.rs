@@ -2,11 +2,12 @@
 //! neither its row count nor its physical size. Managed chunks remain linked to their owner; internal compressed and
 //! continuous-aggregate materialization tables never receive application schema/index advice.
 
-use crate::reads::read::QueryRead;
-use crate::reads::{probe::Probe, read::Row};
+use crate::probe::Probe;
 use crate::scan::PostgresWorkload as Workload;
 use crate::scan::{ScanCatalog, ScanOperations};
 use culprit_model::Coverage;
+use culprit_protocol::text_query::QueryRead;
+use culprit_protocol::text_query::Row;
 
 use crate::timescale::{
     ExtensionRead, apply_hypertables, apply_index_sizes, assign_chunk_storage, chunks_sql, decode_chunk,

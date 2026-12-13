@@ -3,7 +3,6 @@ use std::collections::HashMap;
 
 use crate::maintenance;
 use crate::probe::{Probe, StatementsAccess};
-use crate::reads::read::{QueryRead, query, query_one};
 use crate::reads::sources;
 use crate::scan::pressure::ScanPressure as Pressure;
 use crate::scan::{PostgresStatement as QueryStat, PostgresWorkload as Workload, ScanCatalog};
@@ -11,6 +10,7 @@ use crate::statements as pg_statements;
 use culprit_model::catalog::{ConstraintIssue, Setting, TableStorage};
 use culprit_model::{Coverage, resources::FileIo};
 use culprit_protocol::text_query::ArrayParameter;
+use culprit_protocol::text_query::{QueryRead, query, query_one};
 
 /// Read additional catalog, workload and pressure measurements under their original coverage.
 pub async fn collect(

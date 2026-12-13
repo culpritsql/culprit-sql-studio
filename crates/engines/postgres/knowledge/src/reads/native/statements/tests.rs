@@ -1,9 +1,9 @@
 use super::*;
-use crate::reads::read::Row;
 use culprit_model::{
     ErrorCode, MeasurementScope, ResetMarker, runtime_measurement::RuntimeMetricKey, time::canonical_time,
     workload::StatementTemporaryWork,
 };
+use culprit_protocol::text_query::Row;
 
 use crate::fixtures::statement_rows::*;
 #[test]

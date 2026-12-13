@@ -1,14 +1,12 @@
 //! Tables, indexes, columns, foreign keys and configuration. No workload planning or scan orchestration.
-use crate::reads::read::QueryRead;
-use crate::reads::{
-    probe::Probe,
-    read::{query, query_one},
-};
+use crate::probe::Probe;
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::{
     Result,
     catalog::{ColumnInfo, ForeignKey, Setting},
 };
+use culprit_protocol::text_query::QueryRead;
+use culprit_protocol::text_query::{query, query_one};
 
 use crate::family::catalog::{self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText};
 use crate::family::row_helpers::invalid;
@@ -93,8 +91,8 @@ pub async fn settings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reads::read::Row;
     use culprit_protocol::CollectionStop;
+    use culprit_protocol::text_query::Row;
 
     struct CatalogSession(Result<Vec<Row>>);
 

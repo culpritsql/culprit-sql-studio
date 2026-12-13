@@ -1,12 +1,9 @@
 //! One bounded owner brackets actor, native progress and metadata. Missing rows never prove completion.
 use super::{copy, maintenance};
-use crate::reads::{
-    native::{
-        self,
-        local_context::{self, Context},
-        metadata,
-    },
-    read::QueryRead,
+use crate::reads::native::{
+    self,
+    local_context::{self, Context},
+    metadata,
 };
 use crate::{
     family::activity_point::{self, BackendPoint},
@@ -16,6 +13,7 @@ use culprit_model::{
     Error, ErrorCode, Result, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
+use culprit_protocol::text_query::QueryRead;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
     request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin},

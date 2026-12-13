@@ -19,8 +19,7 @@ pub mod snapshot;
 pub mod statement_profile;
 pub mod timescale;
 pub mod workload;
-use crate::{probe, scan_sources as sources};
-use culprit_protocol::text_query as read;
+use crate::scan_sources as sources;
 
 #[cfg(test)]
 fn fixture_owner() -> culprit_model::ResolvedEngine {

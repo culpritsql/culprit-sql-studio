@@ -1,6 +1,6 @@
 //! The selected COPY view is read once on the same actor/context owner as Live and retained work.
 use super::reader;
-use crate::reads::{native, read::QueryRead, read::Row};
+use crate::reads::native;
 use crate::{
     family::activity_point::BackendPoint,
     maintenance_progress::{decode_selected_actor, selected_sql},
@@ -10,6 +10,7 @@ use culprit_model::{
     ActivityScopeBasis, ErrorCode, GrammarProfile, Result, plan::DefinitionPayload, time::canonical_time,
 };
 use culprit_protocol::CollectionStop;
+use culprit_protocol::text_query::{QueryRead, Row};
 
 use crate::request_work::copy::COPY_COLUMNS;
 pub(super) use crate::request_work::copy::{COPY_MINIMUM_VERSION, COPY_SOURCE};

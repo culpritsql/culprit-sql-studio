@@ -21,9 +21,9 @@ pub mod transaction_metadata;
 #[cfg(any(test, feature = "native-test-support"))]
 pub use crate::family::iso_micros as iso;
 pub use crate::family::row_helpers::{invalid, json_oid, one, text};
-use crate::reads::{read::QueryRead, read::Row};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
+use culprit_protocol::text_query::{QueryRead, Row};
 
 pub mod readable_secondary_recovery;
 

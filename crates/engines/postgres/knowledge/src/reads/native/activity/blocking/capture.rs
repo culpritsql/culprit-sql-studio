@@ -1,12 +1,9 @@
 //! A focused original request selects exactly one bounded closure on its held PostgreSQL session.
 use crate::backend_activity::{BLOCKING_SOURCE as SOURCE, BlockingRead};
-use crate::reads::{
-    native::{
-        self, activity as native_activity,
-        local_context::{self, Context},
-        metadata::{self, Metadata},
-    },
-    read::QueryRead,
+use crate::reads::native::{
+    self, activity as native_activity,
+    local_context::{self, Context},
+    metadata::{self, Metadata},
 };
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, MeasurementScope, Result, StateSourceCoverage,
@@ -14,6 +11,7 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
+use culprit_protocol::text_query::QueryRead;
 use culprit_protocol::text_query::ReadBinding;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, NativeReadContext, SourcePartition,
