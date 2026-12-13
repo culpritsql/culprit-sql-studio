@@ -1,15 +1,15 @@
 //! Run a declared catalog read on the original bounded stream and report its work.
 use crate::{
     conn::Pool,
-    read::{NativeStreamRead, ReadError, ReadSession},
+    read::{NativeStreamRead, ReadSession},
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::{
     capture::{CatalogHeader, CatalogRead, CatalogRow},
-    reads::capture::{CatalogCapture as CatalogDeclaration, CatalogRecipe},
+    reads::capture::CatalogCapture as CatalogDeclaration,
 };
-use culprit_protocol::{CollectionBudget, SnapshotRecheck, SourceShutdown};
-use culprit_read::{NativePagedCapture, ReadBatch};
+use culprit_protocol::CollectionBudget;
+use culprit_read::NativePagedCapture;
 use std::{convert::Infallible, sync::Arc};
 const CATALOG_READER_QUERIES: u32 = 12;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
@@ -19,47 +19,6 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(in crate::telemetry) struct CatalogReader<D: CatalogRecipe, R> {
-    pub(in crate::telemetry) io: R,
-    declaration: CatalogDeclaration<D>,
-}
-impl<D: CatalogRecipe, R> CatalogReader<D, R> {
-    pub(in crate::telemetry) fn new(recipe: D, io: R, budget: CollectionBudget, host: String, port: u16) -> Self {
-        Self { io, declaration: CatalogDeclaration::new(recipe, budget, host, port) }
-    }
-}
-#[async_trait::async_trait]
-impl<D: CatalogRecipe, R: NativeStreamRead> NativePagedCapture for CatalogReader<D, R> {
-    type Header = CatalogHeader;
-    type Row = CatalogRow;
-    type Settings = Infallible;
-    type Work = crate::SourceReadMetrics;
-
-    async fn describe(&mut self) -> Result<CatalogHeader> {
-        self.declaration.describe(&mut self.io).await
-    }
-    async fn begin(&mut self) -> Result<()> {
-        let query = self.declaration.begin(&mut self.io).await?;
-        self.io.begin_read(query).await.map_err(ReadError::into_error)
-    }
-    async fn next_batch(&mut self) -> Result<ReadBatch<CatalogRow>> {
-        let batch = self.io.next_batch().await.map_err(ReadError::into_error)?;
-        let rows = self.declaration.decode(&batch.rows)?;
-        Ok(ReadBatch { rows, complete: batch.complete })
-    }
-    async fn recheck(&mut self) -> Result<SnapshotRecheck<Infallible>> {
-        self.declaration.recheck(&mut self.io).await
-    }
-    fn query_count(&self) -> u32 {
-        self.io.queries()
-    }
-    fn read_metrics(&self) -> Option<Self::Work> {
-        self.io.source_metrics()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
-    }
-}
 pub type CatalogCapture = Box<
     dyn NativePagedCapture<
             Header = CatalogHeader,
@@ -92,7 +51,7 @@ pub(super) fn from_reader(
     };
     macro_rules! reader {
         ($recipe:expr) => {
-            Box::new(CatalogReader::new($recipe, io, budget, host, port))
+            Box::new(super::StreamReader::bind(io, CatalogDeclaration::new($recipe, budget, host, port)))
         };
     }
     match read {

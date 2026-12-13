@@ -64,7 +64,12 @@ impl<D: CatalogRecipe> CatalogCapture<D> {
     fn original(&self) -> Result<&ObservedCatalog<D::Layout>> {
         self.observed.as_ref().ok_or_else(invalid_data)
     }
-    pub async fn describe(&mut self, io: &mut impl SqlServerSession) -> Result<CatalogHeader> {
+}
+#[async_trait::async_trait]
+impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
+    type Header = CatalogHeader;
+    type Row = CatalogRow;
+    async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CatalogHeader> {
         self.observed = None;
         let profile = profile::observed_profile(io, GovernanceProjection::Identity).await?;
         let (authority, target, partition, observed_from, visible) =
@@ -93,13 +98,17 @@ impl<D: CatalogRecipe> CatalogCapture<D> {
         Ok(CatalogHeader { read: D::READ, target, partition, observed_from })
     }
 
-    pub async fn begin(&self, io: &mut impl SqlServerSession) -> Result<StreamQuery> {
+    async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
         let original = self.original()?;
         original.authority.admit(io).await?;
         let row_limit = self.budget.max_snapshot_rows as usize + 1;
-        Ok(StreamQuery { sql: self.recipe.query(&original.layout), parameters: limit_parameter(row_limit)?, row_limit })
+        Ok(Some(StreamQuery {
+            sql: self.recipe.query(&original.layout),
+            parameters: limit_parameter(row_limit)?,
+            row_limit,
+        }))
     }
-    pub fn decode(&self, rows: &[NativeRow]) -> Result<Vec<CatalogRow>> {
+    fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CatalogRow>> {
         let original = self.original()?;
         if let Authority::Local(owner) = &original.authority {
             for row in rows {
@@ -109,18 +118,12 @@ impl<D: CatalogRecipe> CatalogCapture<D> {
         }
         rows.iter().map(|row| self.recipe.decode(row, &original.layout)).collect()
     }
-    pub async fn recheck(&self, io: &mut impl SqlServerSession) -> Result<SnapshotRecheck<Infallible>> {
+    async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
         let (observed_until, execution, complete, visible) = match &self.original()?.authority {
             Authority::Azure { database, physical } => {
                 let current = profile::identity(io, &self.host, self.port).await?;
                 if database != &current.0 || physical != &current.1 {
-                    return Ok(SnapshotRecheck {
-                        unchanged: false,
-                        observed_until: String::new(),
-                        execution: None,
-                        settings_context: None,
-                        scopes: vec![],
-                    });
+                    return Ok(SnapshotRecheck::changed());
                 }
                 let (at, visible) = clock(io).await?;
                 let complete = !self.needs_visibility() || visible;
