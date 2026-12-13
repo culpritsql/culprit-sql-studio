@@ -11,7 +11,7 @@ doctest = false
 
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-auth.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
