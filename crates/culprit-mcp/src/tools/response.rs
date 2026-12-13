@@ -3,7 +3,7 @@ pub(super) use super::registry::OUTPUT_LIMIT as MAX_OUTPUT_BYTES;
 use culprit_model::{
     error::Result,
     error_detail::DeliveryProblem,
-    plan::{JsonSizeError, json_size},
+    serialization::{JsonSizeError, json_size},
 };
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;

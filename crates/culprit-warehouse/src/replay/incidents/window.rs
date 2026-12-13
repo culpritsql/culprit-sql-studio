@@ -10,7 +10,7 @@ use super::{
 use crate::replay::resources::SelectedPublications;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_evidence::original_projection::{context::read_metrics, references::from_capture as reference};
-use culprit_model::plan::JsonSizeError;
+use culprit_model::serialization::JsonSizeError;
 use culprit_protocol::{WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS};
 mod published;
 mod selection;
@@ -238,7 +238,7 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
 }
 
 fn check_size(value: &impl serde::Serialize) -> Result<()> {
-    culprit_model::plan::json_size(value, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
+    culprit_model::serialization::json_size(value, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
         JsonSizeError::LimitExceeded => capacity(),
         JsonSizeError::Serialization => invalid(),
     })?;

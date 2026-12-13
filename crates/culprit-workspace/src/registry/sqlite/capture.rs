@@ -4,7 +4,7 @@ use super::{SqliteBinding, recipes};
 use culprit_core::{
     TelemetryProvider,
     facts::sqlite::selected::bind_rows,
-    read_adapter::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource},
+    read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource},
     telemetry::*,
 };
 use culprit_model::error::{Error, ErrorCode, Result};
@@ -41,7 +41,7 @@ impl TelemetryProvider for SqliteBinding {
 struct Reader {
     native: CaptureReader,
     dataset: SnapshotDataset,
-    records: Option<SnapshotBuffer>,
+    records: Option<Vec<SnapshotRecord>>,
     observed_until: String,
     scope: Option<SnapshotScope>,
 }
@@ -49,7 +49,7 @@ struct Reader {
 #[async_trait::async_trait]
 impl SnapshotReader for Reader {
     type Row = SnapshotRecord;
-    async fn describe(&mut self, request: &CollectionRequest) -> Result<CollectionDescription> {
+    async fn describe(&mut self, _: &CollectionRequest) -> Result<CollectionDescription> {
         let captured = self.native.observe().await?;
         let source = captured.source;
         let selection = captured.selection;
@@ -57,7 +57,7 @@ impl SnapshotReader for Reader {
             .into_iter()
             .map(|record| SnapshotRecord { source: source.into(), record, complete_scope: true })
             .collect();
-        self.records = Some(SnapshotBuffer::new(records, &request.budget)?);
+        self.records = Some(records);
         self.observed_until = selection.until.as_str().into();
         self.scope = Some(if selection.applicable {
             SnapshotScope::Available { source: source.into(), complete: true, error_code: None }
@@ -80,7 +80,7 @@ impl SnapshotReader for Reader {
         Ok(())
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<SnapshotRecord>> {
-        self.records.as_mut().ok_or_else(invalid)?.next_batch()
+        Ok(ReadBatch { rows: self.records.take().ok_or_else(invalid)?, complete: true })
     }
     fn decode(&self, row: SnapshotRecord, _: &CollectionDescription) -> Result<SnapshotRecord> {
         Ok(row)

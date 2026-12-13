@@ -248,7 +248,7 @@ impl<Summary> ProviderAcquisitionSummary<Summary> {
                         }
                     }
             })
-            && culprit_model::plan::json_size(self, MAX_PROVIDER_ACQUISITION_BYTES).is_ok()
+            && culprit_model::serialization::json_size(self, MAX_PROVIDER_ACQUISITION_BYTES).is_ok()
     }
     pub fn has_ordered_client_clocks(&self) -> bool {
         ObservationBounds::new(&self.client_started_at, &self.client_finished_at).is_some()

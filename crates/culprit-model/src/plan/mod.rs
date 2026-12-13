@@ -23,7 +23,6 @@ mod portable;
 mod redact;
 #[cfg(test)]
 pub(crate) use redact::sanitize_deadlock_identifier;
-mod serialization;
 pub mod view;
 mod wire;
 
@@ -57,7 +56,6 @@ pub use redact::{
     redact_text_plan_for_profile, sanitize_plan_index_hint, sanitize_plan_relation_name, sanitize_scanner_identifier,
     sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
 };
-pub use serialization::{JsonSizeError, json_size};
 pub use view::*;
 pub use wire::{
     PLAN_WIRE_VERSION, PlanAdmission, PlanInputWire, PlanWire, WireDepth, WireShape, admit_plan_owners,

@@ -147,7 +147,7 @@ async fn read<D: ArchiveDomain>(
     if !report.gaps.is_empty() {
         report.qualifications.push(t!("artifact.reader.partial"));
     }
-    culprit_model::plan::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+    culprit_model::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
     session.check()?;
     let roster = roster.clone();
     session.analyze(move |fence| interpret::<D>(report, allowance, &roster, fence)).await
@@ -172,17 +172,18 @@ fn interpret<D: ArchiveDomain>(
                 continue;
             }
             fence.check()?;
-            let before = culprit_model::plan::json_size(artifact, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+            let before =
+                culprit_model::serialization::json_size(artifact, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
             match D::retained_plan(text, owner, roster)? {
                 RetainedPlan::Parsed(plan) => artifact.plan = Some(plan),
                 RetainedPlan::Unavailable(reason) => artifact.limitations.push(reason),
             }
             let limit = before.checked_add(allowance.bytes).ok_or_else(capacity)?;
-            let after = culprit_model::plan::json_size(artifact, limit).map_err(|_| capacity())?;
+            let after = culprit_model::serialization::json_size(artifact, limit).map_err(|_| capacity())?;
             allowance.bytes = limit.checked_sub(after).ok_or_else(capacity)?;
         }
     }
-    culprit_model::plan::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+    culprit_model::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
     fence.check()?;
     Ok(report)
 }
@@ -284,11 +285,11 @@ struct ArtifactAllowance {
 }
 impl ArtifactAllowance {
     fn new(query: &WarehouseArtifactQuery) -> Result<Self> {
-        let size = culprit_model::plan::json_size(query, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+        let size = culprit_model::serialization::json_size(query, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
         Ok(Self { bytes: MAX_DERIVED_OUTPUT_BYTES.checked_sub(size).ok_or_else(capacity)?, payloads: 0 })
     }
     fn admit<Plan: serde::Serialize>(&mut self, artifact: &WarehouseDefinitionArtifact<Plan>) -> Result<()> {
-        let bytes = culprit_model::plan::json_size(artifact, self.bytes).map_err(|_| capacity())?;
+        let bytes = culprit_model::serialization::json_size(artifact, self.bytes).map_err(|_| capacity())?;
         self.bytes = self.bytes.checked_sub(bytes).ok_or_else(capacity)?;
         self.payloads = self
             .payloads

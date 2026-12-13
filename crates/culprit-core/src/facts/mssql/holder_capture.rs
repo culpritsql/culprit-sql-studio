@@ -57,7 +57,7 @@ pub fn holder_request(request: &CollectionRequest) -> Result<HolderLookup> {
 /// A provisional holder observation has the same encoded fields as a retained holder observation.
 pub fn holder_wire_size(row: &NativeHolderObservation, limit: usize) -> Result<usize> {
     let observation = row.clone().map_requests(bind_activity_point);
-    culprit_model::plan::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
+    culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
 }
 
 pub fn bind_holder_observation(
@@ -71,7 +71,7 @@ pub fn bind_holder_observation(
         return Err(invalid());
     }
     let limit = budget.page_bytes.min(budget.total_bytes) as usize;
-    culprit_model::plan::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
+    culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
     Ok(observation)
 }
 

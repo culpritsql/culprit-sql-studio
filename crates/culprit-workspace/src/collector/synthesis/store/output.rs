@@ -8,7 +8,7 @@ use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
-use culprit_model::plan::{JsonSizeError, json_size};
+use culprit_model::serialization::{JsonSizeError, json_size};
 use culprit_model::{
     error_detail::{DeliveryProblem, OutboxProblem},
     plan::digest,

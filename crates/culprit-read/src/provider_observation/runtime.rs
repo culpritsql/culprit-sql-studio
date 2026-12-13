@@ -228,7 +228,7 @@ fn freeze<Summary: Clone + serde::Serialize>(
     if !summary.has_ordered_client_clocks() {
         add_gap(&mut summary, ProviderReadGap::ClientClockChanged);
     }
-    if culprit_model::plan::json_size(&summary, MAX_PROVIDER_ACQUISITION_BYTES).is_err() {
+    if culprit_model::serialization::json_size(&summary, MAX_PROVIDER_ACQUISITION_BYTES).is_err() {
         summary.omitted_readers = summary.omitted_readers.saturating_add(summary.readers.len() as u32);
         summary.readers.clear();
         summary.coverage = ProviderReadCoverage::Unavailable { reason: ProviderReadGap::Oversized };

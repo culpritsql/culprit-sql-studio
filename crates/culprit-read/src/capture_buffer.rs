@@ -1,9 +1,14 @@
 //! Paging over bounded native records. The driver owns native completion independently of page delivery.
 use crate::{ReadBatch, capture::invalid_source};
-use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_model::{
+    Result,
+    error_detail::CollectionStop,
+    serialization::{JsonSizeError, json_size},
+};
 use culprit_protocol::{CollectionBudget, CollectionReadFields, SnapshotRecord, TelemetryStream};
 use serde::Serialize;
 use std::collections::VecDeque;
+
 /// Bytes reserved for the exported record envelope in addition to the serialized native record.
 #[derive(Clone, Copy)]
 pub struct RecordEnvelope(usize);
@@ -13,54 +18,88 @@ impl RecordEnvelope {
         Self(bytes)
     }
 
-    fn encoded_size(self, record: &impl Serialize) -> Result<usize> {
-        serde_json::to_vec(record).map_err(|_| invalid_source())?.len().checked_add(self.0).ok_or_else(invalid_source)
+    /// Select a prefix before moving any records. A malformed record cannot consume an earlier good row.
+    fn page_len(
+        self,
+        budget: &CollectionBudget,
+        sizes: impl Iterator<Item = std::result::Result<usize, JsonSizeError>>,
+    ) -> Result<usize> {
+        let mut remaining = budget.page_bytes as usize;
+        let mut count = 0;
+        for size in sizes.take(budget.page_rows as usize) {
+            let bytes = match size {
+                Ok(bytes) => bytes,
+                Err(JsonSizeError::LimitExceeded) => break,
+                Err(JsonSizeError::Serialization) => return Err(invalid_source()),
+            };
+            let Some(left) = remaining.checked_sub(self.0).and_then(|left| left.checked_sub(bytes)) else {
+                break;
+            };
+            remaining = left;
+            count += 1;
+        }
+        Ok(count)
     }
 }
+
 impl Default for RecordEnvelope {
     fn default() -> Self {
         Self(1024)
     }
 }
 
-pub struct SnapshotBuffer<R> {
-    rows: VecDeque<SnapshotRecord<R>>,
-    budget: CollectionBudget,
+struct Measured<R> {
+    value: R,
+    bytes: usize,
 }
+
+pub struct SnapshotBuffer<R> {
+    rows: VecDeque<Measured<SnapshotRecord<R>>>,
+    budget: CollectionBudget,
+    payload_bytes: usize,
+}
+
 impl<R: Serialize> SnapshotBuffer<R> {
     pub fn new(rows: Vec<SnapshotRecord<R>>, budget: &CollectionBudget) -> Result<Self> {
         budget.validate()?;
+        Self::measure(rows.into_iter().map(Ok), budget, budget.total_bytes as usize)
+    }
+
+    pub(super) fn measure(
+        rows: impl ExactSizeIterator<Item = Result<SnapshotRecord<R>>>,
+        budget: &CollectionBudget,
+        remaining: usize,
+    ) -> Result<Self> {
         if rows.len() > budget.max_snapshot_rows as usize {
             return Err(CollectionStop::RowLimit.error());
         }
-        let bytes = rows.iter().try_fold(0usize, |sum, row| {
-            serde_json::to_vec(&row.record)
-                .ok()
-                .and_then(|bytes| sum.checked_add(bytes.len()))
-                .ok_or_else(invalid_source)
-        })?;
-        if bytes > budget.total_bytes as usize {
+        let mut measured = VecDeque::with_capacity(rows.len());
+        let mut payload_bytes = 0;
+        for row in rows {
+            let row = row?;
+            let bytes = json_size(&row.record, remaining - payload_bytes).map_err(|error| match error {
+                JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
+                JsonSizeError::Serialization => invalid_source(),
+            })?;
+            payload_bytes += bytes;
+            measured.push_back(Measured { value: row, bytes });
+        }
+        Ok(Self { rows: measured, budget: budget.clone(), payload_bytes })
+    }
+}
+
+impl<R> SnapshotBuffer<R> {
+    /// Sum of native payloads at admission, before reserving each exported record's envelope.
+    pub fn payload_bytes(&self) -> usize {
+        self.payload_bytes
+    }
+
+    pub fn next_batch(&mut self) -> Result<ReadBatch<SnapshotRecord<R>>> {
+        let count = RecordEnvelope::default().page_len(&self.budget, self.rows.iter().map(|row| Ok(row.bytes)))?;
+        if count == 0 && !self.rows.is_empty() {
             return Err(CollectionStop::ByteLimit.error());
         }
-        Ok(Self { rows: rows.into(), budget: budget.clone() })
-    }
-    pub fn next_batch(&mut self) -> Result<ReadBatch<SnapshotRecord<R>>> {
-        let mut rows = vec![];
-        let mut bytes = 0usize;
-        while rows.len() < self.budget.page_rows as usize {
-            let Some(next) = self.rows.front() else {
-                break;
-            };
-            let size = RecordEnvelope::default().encoded_size(&next.record)?;
-            if bytes + size > self.budget.page_bytes as usize {
-                if rows.is_empty() {
-                    return Err(CollectionStop::ByteLimit.error());
-                }
-                break;
-            }
-            bytes += size;
-            rows.push(self.rows.pop_front().ok_or_else(invalid_source)?);
-        }
+        let rows = self.rows.drain(..count).map(|row| row.value).collect();
         Ok(ReadBatch { rows, complete: self.rows.is_empty() })
     }
 }
@@ -68,87 +107,61 @@ impl<R: Serialize> SnapshotBuffer<R> {
 pub struct FrozenStream<R> {
     envelope: RecordEnvelope,
     stream: TelemetryStream,
-    records: Vec<R>,
+    records: VecDeque<R>,
+    /// A page may end before a measured record. Retain its charge for the next page or retry.
+    measured: VecDeque<usize>,
     position: usize,
     finished: bool,
 }
-impl<R: Clone + Serialize> FrozenStream<R> {
+
+impl<R> FrozenStream<R> {
     pub fn new(stream: TelemetryStream, records: Vec<R>) -> Self {
         Self::with_envelope(stream, records, RecordEnvelope::default())
     }
+
     pub fn with_envelope(stream: TelemetryStream, records: Vec<R>, envelope: RecordEnvelope) -> Self {
-        Self { envelope, stream, records, position: 0, finished: false }
+        Self { envelope, stream, records: records.into(), measured: VecDeque::new(), position: 0, finished: false }
     }
+
     pub fn stream(&self) -> TelemetryStream {
         self.stream
     }
 
     pub fn push(&mut self, record: R) {
-        self.records.push(record);
+        self.records.push_back(record);
     }
 
     pub fn is_drained(&self) -> bool {
         self.finished
     }
+}
 
+impl<R: Serialize> FrozenStream<R> {
     pub fn page(&mut self, cursor: Option<&str>, budget: &CollectionBudget) -> Result<CollectionReadFields<R, String>> {
         let expected = (self.position > 0).then(|| self.position.to_string());
         if self.finished || cursor != expected.as_deref() {
             return Err(invalid_source());
         }
-        let mut records = Vec::new();
-        let mut bytes = 0;
-        for record in self.records.iter().skip(self.position).take(budget.page_rows as usize) {
-            let size = self.envelope.encoded_size(record)?;
-            if size > budget.page_bytes as usize - bytes {
-                if records.is_empty() {
-                    return Ok(CollectionReadFields::Stopped(CollectionStop::ByteLimit));
-                }
-                break;
+        budget.validate()?;
+        let sizes = self.records.iter().enumerate().map(|(index, record)| {
+            if let Some(size) = self.measured.get(index) {
+                return Ok(*size);
             }
-            bytes += size;
-            records.push(record.clone());
+            let size = json_size(record, budget.page_bytes as usize)?;
+            self.measured.push_back(size);
+            Ok(size)
+        });
+        let count = self.envelope.page_len(budget, sizes)?;
+        if count == 0 && !self.records.is_empty() {
+            return Ok(CollectionReadFields::Stopped(CollectionStop::ByteLimit));
         }
-        self.position += records.len();
-        self.finished = self.position == self.records.len();
+        self.measured.drain(..count);
+        let records = self.records.drain(..count).collect();
+        self.position += count;
+        self.finished = self.records.is_empty();
         Ok(CollectionReadFields::Page { records, next_cursor: (!self.finished).then(|| self.position.to_string()) })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        CollectionBudget, CollectionReadFields, CollectionStop, FrozenStream, SnapshotBuffer, SnapshotRecord,
-        TelemetryStream,
-    };
-
-    #[test]
-    fn typed_frozen_and_paged_records_use_the_same_encoded_row_charge() {
-        let budget = CollectionBudget { page_rows: 1, page_bytes: 1040, ..Default::default() };
-        let mut frozen = FrozenStream::new(TelemetryStream::ActivityObservations, vec![1_u32, 2]);
-        let record = |record| SnapshotRecord { source: "fixture".into(), record, complete_scope: true };
-        let mut paged = SnapshotBuffer::new(vec![record(1_u32), record(2)], &budget).unwrap();
-        for (cursor, expected) in [(None, 1_u32), (Some("1"), 2)] {
-            let CollectionReadFields::Page { records, next_cursor } = frozen.page(cursor, &budget).unwrap() else {
-                panic!("expected a page")
-            };
-            let batch = paged.next_batch().unwrap();
-            assert_eq!(records, [expected]);
-            assert_eq!(batch.rows[0].record, expected);
-            assert_eq!(batch.complete, next_cursor.is_none());
-        }
-        assert!(frozen.is_drained());
-
-        let budget = CollectionBudget { page_bytes: 1024, ..budget };
-        let mut frozen = FrozenStream::new(TelemetryStream::ActivityObservations, vec![1_u32]);
-        assert!(matches!(
-            frozen.page(None, &budget).unwrap(),
-            CollectionReadFields::Stopped(CollectionStop::ByteLimit)
-        ));
-        assert!(!frozen.is_drained());
-        let mut paged = SnapshotBuffer::new(vec![record(1)], &budget).unwrap();
-        assert!(
-            matches!(paged.next_batch(), Err(err) if CollectionStop::from_error(&err) == CollectionStop::ByteLimit)
-        );
-    }
-}
+mod tests;

@@ -68,7 +68,7 @@ impl<R: NativeHistoryCapture<Header = DeadlockHistoryHeader, Row = DeadlockEvent
 
 /// Charge the actual archive record, including its tagged envelope.
 pub fn deadlock_record_size(row: &DeadlockEvent) -> Result<usize> {
-    culprit_model::plan::json_size(&TelemetryRecord::Deadlock(row.clone()), usize::MAX)
+    culprit_model::serialization::json_size(&TelemetryRecord::Deadlock(row.clone()), usize::MAX)
         .map_err(|_| culprit_mssql::row::invalid_data())
 }
 
