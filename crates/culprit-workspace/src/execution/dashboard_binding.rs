@@ -1,7 +1,7 @@
 //! Keep the exact admitted dashboard associated with a process-local live selection.
 use super::SavedRoute;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use culprit_core::Dashboard;
+use culprit_model::reports::dashboard::Dashboard;
 use culprit_model::{
     error::{Error, Result},
     t,

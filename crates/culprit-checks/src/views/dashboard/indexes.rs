@@ -4,9 +4,7 @@ use std::collections::HashSet;
 
 use culprit_model::{catalog_key, format, t};
 
-use super::{
-    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-};
+use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
 pub struct IndexTileQuery<'a> {
     pub id: &'a str,
@@ -40,7 +38,7 @@ pub struct IndexesTileInput<'a> {
     pub first_note: Option<&'a str>,
 }
 
-pub fn indexes(input: IndexesTileInput<'_>) -> TileOutput {
+pub fn indexes(input: IndexesTileInput<'_>) -> Tile {
     // A query that asks for two indexes still only takes its share of time once. A foreign key's index is for deletes on
     // the parent: the queries that merely name the key wouldn't necessarily get faster, so they don't count here.
     let mut seen = HashSet::new();
@@ -106,49 +104,49 @@ pub fn indexes(input: IndexesTileInput<'_>) -> TileOutput {
         }
     };
     let status = if adds > 0 && share >= 0.1 {
-        TileStatusOutput::Watch
+        TileStatus::Watch
     } else if adds + cleanups > 0 || !history {
-        TileStatusOutput::Info
+        TileStatus::Info
     } else {
-        TileStatusOutput::Good
+        TileStatus::Good
     };
-    let mut tile = TileOutput::new(TileKeyOutput::Indexes, status, takeaway);
+    let mut tile = Tile::new(TileKey::Indexes, status, takeaway);
     tile.detail = input.first_note.map(ToString::to_string).or_else(|| {
         (!input.counters.is_empty()).then(|| t!("view.dashboard.indexes.counted", period = input.counters))
     });
     tile.metrics = vec![
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "add",
             catalog_key!("view.dashboard.indexes.metric.add"),
             Some(adds as f64),
             MetricFormat::Integer,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "cleanup",
             catalog_key!("view.dashboard.indexes.metric.cleanup"),
             Some(cleanups as f64),
             MetricFormat::Integer,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "reclaim",
             catalog_key!("view.dashboard.indexes.metric.reclaim"),
             Some(reclaim),
             MetricFormat::Bytes,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "tables",
             catalog_key!("view.dashboard.indexes.metric.tables"),
             Some(input.tables_count as f64),
             MetricFormat::Integer,
         ),
     ];
-    let mut items: Vec<TileItemOutput> = input
+    let mut items: Vec<TileItem> = input
         .candidates
         .iter()
         .take(3)
         .map(|c| {
-            let mut item = TileItemOutput::new(
-                ItemKindOutput::IndexAdd,
+            let mut item = TileItem::new(
+                ItemKind::IndexAdd,
                 format!("{}.{}({})", c.schema, c.table, c.keys.join(", ")),
                 format!("{} ({})", c.table, c.keys.join(", ")),
             );
@@ -160,8 +158,8 @@ pub fn indexes(input: IndexesTileInput<'_>) -> TileOutput {
         })
         .collect();
     items.extend(input.cleanups.iter().take(2).map(|c| {
-        let mut item = TileItemOutput::new(
-            ItemKindOutput::IndexCleanup,
+        let mut item = TileItem::new(
+            ItemKind::IndexCleanup,
             format!("{}.{}.{}", c.schema, c.table, c.index),
             t!("view.dashboard.indexes.cleanup_item", index = c.index, table = c.table),
         );

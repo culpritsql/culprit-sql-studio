@@ -10,10 +10,8 @@ use culprit_model::{
     t,
 };
 
-use super::{
-    ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
-    no_workload, severity_status,
-};
+use super::{no_workload, severity_status};
+use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
 /// Short inline/initial labels for the engine-independent [`PortablePlanRule`] set.
 pub const PORTABLE_SHORT_RULE_LABELS: &[RuleLabel] = &[
@@ -62,26 +60,26 @@ pub struct PlansTileInput<'a> {
     pub owner_short_rule_labels: &'a [RuleLabel],
 }
 
-pub fn plans(input: PlansTileInput<'_>) -> TileOutput {
+pub fn plans(input: PlansTileInput<'_>) -> Tile {
     if !input.has_workload {
-        return no_workload(TileKeyOutput::Plans, t!("view.dashboard.no_workload.plans"));
+        return no_workload(TileKey::Plans, t!("view.dashboard.no_workload.plans"));
     }
     let total = input.total_captured;
     if input.active_plans.is_empty() {
         if total > 0 {
-            let mut tile = TileOutput::new(
-                TileKeyOutput::Plans,
-                TileStatusOutput::Info,
+            let mut tile = Tile::new(
+                TileKey::Plans,
+                TileStatus::Info,
                 t!("view.dashboard.plans.all_history", count = total.to_string()),
             );
             tile.metrics = vec![
-                TileMetricOutput::measured(
+                TileMetric::measured(
                     "captured",
                     catalog_key!("view.dashboard.plans.metric.current"),
                     Some(0.0),
                     MetricFormat::Integer,
                 ),
-                TileMetricOutput::measured(
+                TileMetric::measured(
                     "all",
                     catalog_key!("view.dashboard.metric.with_plans"),
                     Some(total as f64),
@@ -91,9 +89,9 @@ pub fn plans(input: PlansTileInput<'_>) -> TileOutput {
             tile.detail = Some(t!("view.dashboard.plans.history_detail"));
             return tile;
         }
-        let mut tile = TileOutput::new(
-            TileKeyOutput::Plans,
-            TileStatusOutput::Unavailable,
+        let mut tile = Tile::new(
+            TileKey::Plans,
+            TileStatus::Unavailable,
             match input.missing_reason {
                 Some(reason) => t!("view.dashboard.plans.none_captured_because", reason = reason),
                 None => t!("view.dashboard.plans.none_captured"),
@@ -148,17 +146,17 @@ pub fn plans(input: PlansTileInput<'_>) -> TileOutput {
     ranked.sort_by(|a, b| b.1.severity.cmp(&a.1.severity).then(b.1.share.total_cmp(&a.1.share)).then(a.0.cmp(&b.0)));
     let (status, takeaway) = match ranked.first() {
         None if observations > 0 => (
-            TileStatusOutput::Info,
+            TileStatus::Info,
             t!("view.dashboard.plans.observations", n = observations, count = observations.to_string()),
         ),
-        None => (TileStatusOutput::Good, t!("view.dashboard.plans.clean", n = captured, count = captured.to_string())),
+        None => (TileStatus::Good, t!("view.dashboard.plans.clean", n = captured, count = captured.to_string())),
         Some((rule, g)) => {
             let status = if (g.severity == Severity::High && g.share >= input.min_share)
                 || (g.severity == Severity::Medium && g.share >= 0.1)
             {
-                TileStatusOutput::Watch
+                TileStatus::Watch
             } else {
-                TileStatusOutput::Info
+                TileStatus::Info
             };
             let what = short_rule(rule.as_str(), input.owner_short_rule_labels, LabelPosition::Inline);
             let share = format::percent(g.share.min(1.0));
@@ -187,7 +185,7 @@ pub fn plans(input: PlansTileInput<'_>) -> TileOutput {
             (status, takeaway)
         }
     };
-    let mut tile = TileOutput::new(TileKeyOutput::Plans, status, takeaway);
+    let mut tile = Tile::new(TileKey::Plans, status, takeaway);
     let excluded = total - captured;
     let mut coverage = t!("view.dashboard.plans.coverage", n = captured, captured = captured.to_string(),);
     if excluded > 0 {
@@ -196,13 +194,13 @@ pub fn plans(input: PlansTileInput<'_>) -> TileOutput {
     }
     tile.detail = Some(coverage);
     tile.metrics = vec![
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "captured",
             catalog_key!("view.dashboard.plans.metric.current"),
             Some(captured as f64),
             MetricFormat::Integer,
         ),
-        TileMetricOutput::measured(
+        TileMetric::measured(
             "flagged",
             catalog_key!("view.dashboard.plans.metric.flagged"),
             Some(flagged as f64),
@@ -213,8 +211,8 @@ pub fn plans(input: PlansTileInput<'_>) -> TileOutput {
         .iter()
         .take(4)
         .map(|(rule, g)| {
-            let mut item = TileItemOutput::new(
-                ItemKindOutput::Rule,
+            let mut item = TileItem::new(
+                ItemKind::Rule,
                 rule.as_str().to_owned(),
                 short_rule(rule.as_str(), input.owner_short_rule_labels, LabelPosition::Initial),
             );

@@ -427,7 +427,7 @@ fn a_foreign_key_index_does_not_claim_the_database_time_of_queries_that_name_the
         .flat_map(|c| &c.queries)
         .filter_map(|q| q.share)
         .sum();
-    let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Indexes).unwrap();
+    let tile = dashboard.tiles.iter().find(|t| t.key == culprit_model::reports::dashboard::TileKey::Indexes).unwrap();
     if measured < 0.01 {
         assert!(!tile.takeaway.contains("of database time"), "{}", tile.takeaway);
     }

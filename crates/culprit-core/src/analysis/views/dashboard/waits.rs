@@ -6,8 +6,9 @@ use culprit_checks::views::dashboard::{
 };
 use culprit_model::{Capability, Profile, WaitScope, format, t};
 
-use super::{Snapshot, Tile, TileKey, TileStatus, map_tile, missing_reason, setting};
+use super::{Snapshot, missing_reason, setting};
 use culprit_checks::views::dashboard::family_in;
+use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
 pub(super) fn waits(s: &Snapshot, owner: culprit_model::ResolvedEngine, profile: &Profile) -> Tile {
     let report = crate::analysis::waits::explain_with(s, owner, profile);
@@ -34,7 +35,7 @@ pub(super) fn waits(s: &Snapshot, owner: culprit_model::ResolvedEngine, profile:
         shared_since_startup,
         slow_log_lock_takeaway,
     }) {
-        Some(tile) => map_tile(tile),
+        Some(tile) => tile,
         None => waits_missing(s, owner, profile),
     }
 }
@@ -103,7 +104,8 @@ pub(super) fn waits_missing(s: &Snapshot, owner: culprit_model::ResolvedEngine, 
 
 #[cfg(test)]
 mod tests {
-    use super::{Capability, TileStatus, waits};
+    use super::{Capability, waits};
+    use culprit_model::reports::dashboard::TileStatus;
 
     #[test]
     fn slow_log_native_lock_totals_do_not_become_elapsed_shares_or_pressure_grades() {

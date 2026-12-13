@@ -133,7 +133,7 @@ pub use crate::commit_pipeline::{
 };
 pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
 pub use crate::coverage::source_id;
-pub use crate::dashboard::{Dashboard, DashboardLive, ItemKind, Tile, TileItem, TileKey, TileMetric, TileStatus};
+pub use crate::dashboard::DashboardLive;
 pub use crate::derived_diagnosis::{
     DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentMessages,
     DerivedIncidentQuery, DerivedQueryIdentity,
