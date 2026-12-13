@@ -475,6 +475,34 @@ fn a_read_that_locks_its_rows_is_a_locking_statement() {
 }
 
 #[test]
+fn rewrite_uses_the_same_enabled_prefix_in_the_plan_and_finding() {
+    let mut snapshot = with_rewrite_query(postgres_demo(), Some(2_000.0));
+    let mut disabled = index(&snapshot, "apps", "disabled_owner", &["owner_id"]);
+    disabled.is_disabled = true;
+    let mut elsewhere = index(&snapshot, "apps", "other_owner", &["owner_id"]);
+    elsewhere.schema = "other".into();
+    let mut partial = index(&snapshot, "apps", "active_owner", &["owner_id DESC"]);
+    partial.filter = Some("archived = 0".into());
+    let full = snapshot.indexes.remove(0);
+    snapshot.indexes = vec![disabled, elsewhere, partial];
+    let check = |snapshot: &Snapshot, expected: &str, excluded: &str| {
+        let query = &snapshot.queries()[0];
+        let insight = rewrite_for_fixture(snapshot, query, query.plan.as_ref().unwrap()).unwrap();
+        let fix = scan_fix_on(snapshot, 2.0);
+        for text in [insight.fix.as_str(), fix.summary.as_str()] {
+            assert!(text.contains(expected), "{text}");
+            for wrong in [excluded, "other_owner", "disabled_owner"] {
+                assert!(!text.contains(wrong), "{text}");
+            }
+        }
+        assert!(insight.fix_sql.is_none() && fix.sql.is_none());
+    };
+    check(&snapshot, "active_owner", "idx_apps_owner");
+    snapshot.indexes.push(full);
+    check(&snapshot, "idx_apps_owner", "active_owner");
+}
+
+#[test]
 fn each_side_of_a_union_names_the_index_it_has_or_the_one_it_needs() {
     // apps has an index on owner_id; app_shares' key leads with app_id, so the email side has none.
     let mut snapshot = postgres_demo();

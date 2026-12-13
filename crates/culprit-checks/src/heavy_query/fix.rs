@@ -221,7 +221,7 @@ fn folds_many_rows(q: &QueryStat) -> bool {
 #[derive(Clone, Copy)]
 pub enum ScanStep<'a> {
     /// The scan keeps most of its table, yet runs return an order of magnitude fewer rows: a condition later in the
-    /// plan narrows them, and the advice is about that condition ([`narrowed_later_fix`]).
+    /// plan narrows them, and the advice is about that condition (`RewriteCatalog::narrowed_later_fix`).
     NarrowedLater { plan: &'a Plan, table: Option<&'a str>, kept: f64, returned: f64, narrowing: Narrowing<'a> },
     /// The scan keeps too much for an index, about what the runs return: read less.
     ReadLess { table: Option<&'a str>, kept: f64 },
@@ -279,7 +279,7 @@ impl ScanStep<'_> {
         let named = |table: Option<&str>| table.map_or_else(|| t!("check.heavy_query.the_table"), str::to_string);
         match *self {
             ScanStep::NarrowedLater { plan, table, kept, returned, narrowing } => {
-                narrowed_later_fix(&catalog(cx), plan, &named(table), kept, returned, narrowing)
+                catalog(cx).narrowed_later_fix(plan, &named(table), kept, returned, narrowing)
             }
             ScanStep::ReadLess { table, kept } => {
                 advice(t!("check.heavy_query.fix.scan.read_less", table = named(table), kept = format::percent(kept)))
@@ -615,7 +615,7 @@ fn finds_nothing(cx: &Context<'_>, plan: Option<&Plan>) -> String {
     // The unique index its plan seeks: its name, its table, and the rows it holds where it is filtered.
     let unique = plan.and_then(|plan| {
         plan.nodes().into_iter().filter(|n| n.kind == NodeKind::Seek).find_map(|n| {
-            let (schema, table) = plan_target(&cx.snapshot.server.database, cx.profile.plan, n)?;
+            let (schema, table) = plan_target_in(&cx.snapshot.server.database, cx.profile.plan, n)?;
             let name = n.names.index.as_ref()?.as_str();
             let index = indexes_on(&cx.snapshot.indexes, &schema, &table)
                 .find(|i| i.name.eq_ignore_ascii_case(name) && (i.is_unique || i.is_primary_key) && !i.is_disabled)?;
@@ -716,9 +716,9 @@ pub(super) fn residual_read<'a>(
             })?;
             Some((seek, seek))
         })?;
-    let mut keys = (cx.support.predicate_columns())(seek.seek_predicate.as_deref().unwrap_or_default());
+    let mut keys = predicate_columns(seek.seek_predicate.as_deref().unwrap_or_default());
     keys.equality.append(&mut keys.range);
-    let checked_columns = (cx.support.predicate_columns())(check.predicate.as_deref()?);
+    let checked_columns = predicate_columns(check.predicate.as_deref()?);
     let mut checked = checked_columns.equality.clone();
     checked.extend(checked_columns.range.into_iter().take(1));
     if keys.equality.is_empty()
@@ -727,7 +727,7 @@ pub(super) fn residual_read<'a>(
     {
         return None;
     }
-    let (schema, table) = plan_target(&cx.snapshot.server.database, cx.profile.plan, seek)?;
+    let (schema, table) = plan_target_in(&cx.snapshot.server.database, cx.profile.plan, seek)?;
     Some(ResidualRead { seek, check, schema, table, sought: keys.equality, checked, read_unit, reads, returns })
 }
 

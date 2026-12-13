@@ -2,8 +2,8 @@
 
 use super::{
     Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, IndexWriteCost, QueryStat, Severity,
-    Snapshot, check_query_plan, diagnosis, index_write_cost, large_includes_in, lower_set, predicate_columns,
-    query_impact, severity_for_time_of, supports_online_index_in, widen_fix_in,
+    Snapshot, check_query_plan, diagnosis, index_write_cost, large_includes_in, query_impact, severity_for_time_of,
+    supports_online_index_in, widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::indexed_app_queries;
@@ -79,148 +79,28 @@ pub(super) fn select_scans<'s>(
         let share = query_impact(snapshot, &[query])?.share;
         Some(PlanReading { position, query, plan: input.wire().portable(), share })
     });
-    let profile = access.profile();
-    filter_groups::select(
-        reading,
-        profile.statement_metrics().reads == culprit_model::ReadUnit::RowsExamined,
-        &FilterMeasurements { snapshot, access },
-    )
-}
-
-struct FilterMeasurements<'a> {
-    snapshot: &'a Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-}
-
-impl culprit_checks::indexes::filter_groups::Measurements<QueryStat> for FilterMeasurements<'_> {
-    fn query_id<'a>(&self, query: &'a QueryStat) -> &'a str {
-        &query.id
-    }
-    fn original_indexed_view_input(&self, node: &culprit_model::plan::PlanNode) -> bool {
-        culprit_plans::insights::original_indexed_view_input(self.access.profile().plan, node)
-    }
-    fn scan_target(&self, node: &culprit_model::plan::PlanNode) -> Option<(String, String)> {
-        plan_target(self.snapshot, self.access.profile().plan, node)
-    }
-    fn permits_table(&self, schema: &str, table: &str) -> bool {
-        crate::native_spec(self.access.resolved()).permits_table_index_advice(self.snapshot, schema, table)
-    }
-    fn scan_rows(&self, node: &culprit_model::plan::PlanNode, schema: &str, table: &str) -> Option<f64> {
-        scan_rows(self.snapshot, node, schema, table)
-    }
-    fn measured_keeps_few(&self, query: &QueryStat, rows: f64) -> Option<bool> {
-        measured_keeps_few(self.access.profile(), query, rows)
-    }
-    fn predicate_columns(&self, predicate: &str) -> culprit_checks::indexes::filter_groups::PredicateColumns {
-        predicate_columns(predicate)
-    }
-    fn existing_leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> bool {
-        leading_index_exists(self.snapshot, schema, table, equality, keys)
-    }
-}
-
-/// Rows a plan's scan reads. A scan of a filtered index reads only that index's rows, which the plan's estimate of
-/// rows read gives; its table cardinality is the whole table's, and would make a scan of an empty filtered index (a
-/// queue's "pending" rows, say) look like a read of every row. Any other scan is taken at the table's size: under a
-/// TOP, the estimate of rows read assumes matches come early, which is exactly when a costly scan would hide.
-pub(crate) fn scan_rows(
-    snapshot: &Snapshot,
-    node: &culprit_model::plan::PlanNode,
-    schema: &str,
-    table: &str,
-) -> Option<f64> {
-    portable::scan_rows_in(
-        node,
-        |name| {
-            snapshot.indexes.iter().any(|i| {
-                i.schema.eq_ignore_ascii_case(schema)
-                    && i.table.eq_ignore_ascii_case(table)
-                    && i.name.eq_ignore_ascii_case(name)
-                    && i.filter.is_some()
-            })
-        },
-        || snapshot.table(schema, table).and_then(|t| t.rows),
-    )
-}
-
-fn measured_keeps_few(profile: &culprit_model::Profile, q: &QueryStat, table_rows: f64) -> Option<bool> {
-    portable::measured_keeps_few_in(profile, q, table_rows)
-}
-
-/// Put what the runs measured of each scan's filter on the scan itself ([`culprit_core::plan::MEASURED_KEPT`]), where
-/// they can say ([`measured_keeps_few`]): the share of the rows examined that the runs returned.
-pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_model::engine_access::EngineAccess) {
-    let database = snapshot.server.database.clone();
-    let tables = snapshot.tables.clone();
-    let indexes = snapshot.indexes.clone();
-    let Some(workload) = snapshot.workload.as_mut() else { return };
-    portable::mark_measured_kept_plans(&mut workload.queries, &database, engine.profile(), |node, schema, table| {
-        portable::scan_rows_in(
-            node,
-            |name| {
-                indexes.iter().any(|i| {
-                    i.schema.eq_ignore_ascii_case(schema)
-                        && i.table.eq_ignore_ascii_case(table)
-                        && i.name.eq_ignore_ascii_case(name)
-                        && i.filter.is_some()
-                })
-            },
-            || {
-                tables
-                    .iter()
-                    .find(|t| t.schema.eq_ignore_ascii_case(schema) && t.name.eq_ignore_ascii_case(table))
-                    .and_then(|t| t.rows)
-            },
-        )
-    });
-}
-
-pub(crate) fn plan_target(
-    snapshot: &Snapshot,
-    policy: &culprit_model::PlanProfile,
-    node: &culprit_model::plan::PlanNode,
-) -> Option<(String, String)> {
-    portable::plan_target_in(&snapshot.server.database, policy, node)
-}
-
-pub(crate) fn relation_target(snapshot: &Snapshot, name: &culprit_model::PlanRelationName) -> Option<(String, String)> {
-    portable::relation_target_in(&snapshot.server.database, name)
-}
-
-/// A disabled index that would lead with the scan's columns ([`leading_index`]'s rule): the fix is to bring it back,
-/// not to build its twin.
-pub(crate) fn disabled_leading_index<'a>(snapshot: &'a Snapshot, g: &ScanGroup<'_>) -> Option<(usize, &'a IndexStat)> {
-    let cols = predicate_columns(&g.predicate);
-    let wanted: &[String] = if g.keys.len() > cols.equality.len() + cols.range.len().min(1) {
-        &g.keys
-    } else if cols.equality.is_empty() {
-        g.keys.get(..1)?
-    } else {
-        &cols.equality
-    };
-    snapshot.indexes.iter().enumerate().find(|(_, i)| {
-        let existing = i.key_names();
-        i.schema.eq_ignore_ascii_case(&g.schema)
-            && i.can_seek(&cols.equality)
-            && i.table.eq_ignore_ascii_case(&g.table)
-            && i.is_disabled
-            && existing.len() >= wanted.len()
-            && lower_set(&existing[..wanted.len()]) == lower_set(wanted)
+    let owner = crate::native_spec(access.resolved());
+    filter_groups::select(reading, access.profile(), &IndexCatalogRows::from_snapshot(snapshot), |schema, table| {
+        owner.permits_table_index_advice(snapshot, schema, table)
     })
 }
 
-/// An index already leads with the equality columns: the scan has another cause (type mismatch, function on the column, stale stats).
-pub(super) fn leading_index_exists(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    equality: &[String],
-    keys: &[String],
-) -> bool {
-    leading_index(snapshot, schema, table, equality, keys).is_some()
+/// Borrow the catalog separately from the workload whose plans are updated.
+pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_model::engine_access::EngineAccess) {
+    let Some(workload) = snapshot.workload.as_mut() else { return };
+    let catalog =
+        IndexCatalogRows { database: &snapshot.server.database, tables: &snapshot.tables, indexes: &snapshot.indexes };
+    portable::mark_measured_kept_plans(&mut workload.queries, &catalog, engine.profile());
 }
 
-/// The index that leads with the equality columns (or, without any, with the first key), in any order.
+pub(crate) fn disabled_leading_index<'a>(
+    snapshot: &'a Snapshot,
+    group: &ScanGroup<'_>,
+) -> Option<(usize, &'a IndexStat)> {
+    let position = portable::disabled_leading_index(&IndexCatalogRows::from_snapshot(snapshot), group)?;
+    Some((position, &snapshot.indexes[position]))
+}
+
 pub(crate) fn leading_index<'a>(
     snapshot: &'a Snapshot,
     schema: &str,
@@ -228,16 +108,8 @@ pub(crate) fn leading_index<'a>(
     equality: &[String],
     keys: &[String],
 ) -> Option<&'a IndexStat> {
-    let wanted = if equality.is_empty() { keys.get(..1)? } else { equality };
-    snapshot.indexes.iter().find(|i| {
-        let existing = i.key_names();
-        i.schema.eq_ignore_ascii_case(schema)
-            && i.can_seek(equality)
-            && i.table.eq_ignore_ascii_case(table)
-            && !i.is_disabled
-            && existing.len() >= wanted.len()
-            && lower_set(&existing[..wanted.len()]) == lower_set(wanted)
-    })
+    let position = portable::leading_index(&IndexCatalogRows::from_snapshot(snapshot), schema, table, equality, keys)?;
+    snapshot.indexes.get(position)
 }
 
 pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_model::FindingId> {
@@ -293,10 +165,6 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
 
     fn disabled(&self, group: &ScanGroup<'_>) -> Option<usize> {
         disabled_leading_index(self.snapshot, group).map(|(position, _)| position)
-    }
-
-    fn relation_target(&self, relation: &culprit_model::PlanRelationName) -> Option<(String, String)> {
-        relation_target(self.snapshot, relation)
     }
 
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<culprit_model::i18n::Message> {

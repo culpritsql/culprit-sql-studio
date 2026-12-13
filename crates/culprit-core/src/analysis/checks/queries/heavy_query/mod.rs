@@ -3,8 +3,7 @@
 use super::{
     Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, first_verb,
     heavy_share, index_work_is_material, inserts_repeatable_key, is_monitoring_query_for_check, is_monitoring_query_in,
-    main_statement, names_table, predicate_columns, query_handle, query_handle_of, since_phrase_in, squeeze, t,
-    write_targets_with,
+    main_statement, names_table, query_handle, query_handle_of, since_phrase_in, squeeze, t, write_targets_with,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -13,9 +12,8 @@ use crate::{
 };
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::{
-    heavy_query::{self as portable, Catalog, ExaminedWait, HeavyDiagnosis, Observations, QueryProof, TriggerEvent},
-    indexes::filter_groups::PredicateColumns,
+use culprit_checks::heavy_query::{
+    self as portable, ExaminedWait, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog, TriggerEvent,
 };
 use culprit_model::{
     ReadUnit,
@@ -138,9 +136,6 @@ impl Observations for Readings<'_> {
     fn lock_holder(&self, position: usize) -> LockHolder {
         find_lock_holder_in(self.snapshot, &self.snapshot.queries()[position], None, self.access.profile())
     }
-    fn predicate_columns(&self) -> fn(&str) -> PredicateColumns {
-        predicate_columns
-    }
     fn index_epoch(&self) -> String {
         since_phrase_in(self.snapshot, self.access)
     }
@@ -249,15 +244,13 @@ pub(crate) fn late_filter_rewrite_in(
     }
     let qualified =
         engine.is_some_and(|access| crate::analysis::evidence::index_catalog_in(snapshot, access).is_none());
-    let indexes = snapshot.indexes.iter().cloned().map(Into::into).collect::<Vec<_>>();
-    let catalog = Catalog {
+    let catalog = RewriteCatalog {
         plan: input.policy().plan,
         database: &snapshot.server.database,
-        indexes: &indexes,
+        indexes: snapshot.indexes.iter().map(crate::analysis::indexes::diagnosis::search_index),
         qualified,
-        predicate_columns,
     };
-    portable::late_filter_rewrite(&catalog, q.rows_handled_per_execution(), input.portable(), kind)
+    catalog.late_filter_rewrite(q.rows_handled_per_execution(), input.portable(), kind)
 }
 
 #[cfg(test)]
