@@ -2,10 +2,11 @@
 use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
-    DiagnosticRevision, FocusSourceState, ReferencedObservation, Result, TelemetryRecord, invalid,
+    DiagnosticRevision, ReferencedObservation, Result, TelemetryRecord, invalid,
 };
 use crate::telemetry::{ActivityRequestMemoryFocusResult, ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS};
 use culprit_mssql::request_work::memory::{MAX_REQUEST_MEMORY_OBSERVATIONS, receipts::GrantReceipts};
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 pub type DiagnosticMemoryRow<'a> = ReferencedObservation<'a, ExecutionGrantObservation>;

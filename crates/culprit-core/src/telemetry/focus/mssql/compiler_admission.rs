@@ -1,24 +1,14 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
-use crate::telemetry::{ActivityRequestFocus, FocusSourceState};
+use crate::telemetry::ActivityRequestFocus;
 use culprit_model::NativeIdentity;
 use culprit_model::Result;
 use culprit_mssql::operations::compiler_receipts::{CompilationAdmissionReport, CompilerPoint};
 use culprit_mssql::request_work::compiler::CompilerParticipants;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
+use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::{CollectionStop, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum CompilationAdmissionMembership {
-    Observed,
-    /// The original statement is not currently verified as waiting. This does not clear the original episode.
-    NotObserved,
-    Unverified,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

@@ -1,7 +1,6 @@
 use super::{
     ActivityRequestFocus, ActivityWait, ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription,
-    ExportedRecord, FocusSourceState, PageWaitObservation, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    ExportedRecord, PageWaitObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_evidence_cases, activity_sample, fixture};
 use culprit_core::telemetry::NativeDataset;
@@ -22,6 +21,7 @@ use culprit_mssql::{
     },
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_waits::{
     PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
 };

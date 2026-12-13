@@ -1,9 +1,9 @@
 use super::{
     ActivityPopulation, CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload,
     DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus,
-    DiagnosticLifecycle, DiagnosticPopulation, ExportedRecord, FocusSourceState, MeasurementScope, NativeIdentity,
-    PageWaitRelation, PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation,
-    SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
+    DiagnosticLifecycle, DiagnosticPopulation, ExportedRecord, MeasurementScope, NativeIdentity, PageWaitRelation,
+    PageWaitRequestState, PayloadUnavailable, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
+    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, frame, observe,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
@@ -18,6 +18,7 @@ use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCou
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::RecipeSubject;

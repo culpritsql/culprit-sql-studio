@@ -1,7 +1,7 @@
 //! SQL Server focused request follow-ups.
 
 mod compiler_admission;
-pub use compiler_admission::{ActivityCompilationAdmissionFocusResult, CompilationAdmissionMembership};
+pub use compiler_admission::ActivityCompilationAdmissionFocusResult;
 mod question;
 pub use question::MssqlDiagnosticFocus;
 

@@ -7,6 +7,7 @@ use culprit_model::{
 use culprit_model::{ErrorDetail, Result};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus,

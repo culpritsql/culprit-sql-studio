@@ -1,9 +1,10 @@
 //! Supply the request evidence behind the five native focus variants.
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestMemoryFocusResult, ActivityWaitFocusResult,
-    CompilationAdmissionMembership, PageTaskHolderFocus, PageWaitWriterFocus, RequestMemoryMembership,
+    PageTaskHolderFocus, PageWaitWriterFocus,
 };
 use culprit_mssql::facts::{FocusedResult, PageRole};
+use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, RequestMemoryMembership};
 use culprit_protocol::StateSnapshotDescription;
 
 impl FocusedResult for ActivityRequestMemoryFocusResult {

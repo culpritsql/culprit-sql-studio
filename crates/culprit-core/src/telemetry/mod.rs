@@ -252,9 +252,9 @@ pub use diagnostics::{
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
-    ActivityWaitFocusResult, CompilationAdmissionMembership, DiagnosticFocus, DiagnosticFocusPlan, FocusSourceState,
-    MssqlDiagnosticFocus, PageWaitFocusPlan, RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy,
-    RequestMemoryMembership, plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers,
+    ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, MssqlDiagnosticFocus, PageWaitFocusPlan,
+    RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, plan_page_task_holder_focus,
+    plan_page_wait_writer_focus, supports_page_wait_writers,
 };
 pub(crate) use focused_request::focused_request_coverage_fits_context;
 pub use focused_request::{

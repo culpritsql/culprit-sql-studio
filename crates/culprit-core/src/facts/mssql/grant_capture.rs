@@ -3,6 +3,7 @@
 use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 
 use super::bind_execution_grant;
 use crate::{

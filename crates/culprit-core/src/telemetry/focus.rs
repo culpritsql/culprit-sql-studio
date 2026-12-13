@@ -4,6 +4,7 @@ use super::{ActivityObservation, CollectionDescription, Deserialize, PageWaitObs
 use culprit_model::{ActivityScopeBasis, NativeIdentity, ObservationBounds, error_detail::CollectionStop};
 use culprit_mssql::request_work::page_waits::RequestPageEvidence;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::activity::{ActivityFocusSource, OriginalActivity};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition, TelemetryStream};
 
@@ -17,13 +18,13 @@ mod recorded;
 pub use recorded::{RecordedExecutionFocus, RecordedExecutionLookup};
 mod question;
 mod request_memory;
-pub use mssql::{ActivityCompilationAdmissionFocusResult, CompilationAdmissionMembership, MssqlDiagnosticFocus};
+pub use mssql::{ActivityCompilationAdmissionFocusResult, MssqlDiagnosticFocus};
 pub use plan::{
     DiagnosticFocusPlan, PageWaitFocusPlan, plan_page_task_holder_focus, plan_page_wait_writer_focus,
     supports_page_wait_writers,
 };
 pub use question::DiagnosticFocus;
-pub use request_memory::{ActivityRequestMemoryFocusResult, RequestMemoryMembership};
+pub use request_memory::ActivityRequestMemoryFocusResult;
 
 pub type ActivityRequestFocus = culprit_protocol::activity::ActivityRequestFocus<ActivityObservation>;
 pub type ActivityWaitFocus = culprit_protocol::activity::ActivityWaitFocus<ActivityObservation>;
@@ -48,16 +49,6 @@ impl ActivityFocusSource for CollectionDescription {
 
 #[cfg(test)]
 mod tests;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum FocusSourceState {
-    Matched,
-    Changed,
-    Unverified,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
