@@ -1,4 +1,8 @@
-use super::{MeasurementScope, SourceOutcome, SourceState, explain};
+use super::explain;
+use culprit_model::{
+    MeasurementScope,
+    coverage::{SourceOutcome, SourceState},
+};
 use culprit_model::{
     identity::NativeIdentity,
     time::ResetMarker,
@@ -81,6 +85,19 @@ fn empty_and_unavailable_sources_never_imply_a_healthy_distribution_or_parameter
         assert!(report.entries.is_empty());
         assert_eq!(report.sources[0].state, state);
         assert!(report.summary.contains("does not establish"));
+    }
+}
+
+#[test]
+fn a_late_runtime_point_cannot_contradict_the_scope_of_its_recorded_envelope() {
+    let first = row("summary", false);
+    let mut second = row("histogram", true);
+    let sources = [outcome("summary", SourceState::Collected), outcome("histogram", SourceState::Collected)];
+    let report = explain(&[&first, &second], &sources).unwrap();
+    assert_eq!(report.entries.len(), 2);
+    second.scope = MeasurementScope::Server;
+    for observations in [[&first, &second], [&second, &first]] {
+        assert!(explain(&observations, &sources).is_err());
     }
 }
 
