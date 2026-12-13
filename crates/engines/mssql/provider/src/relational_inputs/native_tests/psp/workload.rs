@@ -38,7 +38,11 @@ pub(super) async fn read(
         let mut reader = crate::query_store::Reader::new(recording);
         let result = AssertUnwindSafe(crate::test_support::owned_case::until_cancelled(cancellation, async {
             let probe = crate::probe::run(&mut reader).await?;
-            assert_eq!(probe.major, 16, "this experiment is SQL2022 PSP, not a claim for later versions");
+            assert_eq!(
+                probe.capabilities.major,
+                Some(16),
+                "this experiment is SQL2022 PSP, not a claim for later versions"
+            );
             let server = crate::probe::server_info(
                 &probe,
                 vec![Capability::IntervalHistory, Capability::QueryPlans],

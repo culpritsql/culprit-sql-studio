@@ -97,6 +97,11 @@ pub fn invalid_data() -> Error {
     Error::new(culprit_model::ErrorCode::QueryFailed, culprit_model::t!("collection.invalid_source"))
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
 }
+/// Narrow a native count or bound without wrapping or replacing an invalid value.
+pub fn narrow<T>(value: impl TryInto<T>) -> Result<T> {
+    value.try_into().map_err(|_| invalid_data())
+}
+
 pub fn integer(row: &NativeRow, name: &str) -> culprit_model::Result<i64> {
     signed_integer(row, name).and_then(|value| if value >= 0 { Ok(value) } else { Err(invalid_data()) })
 }

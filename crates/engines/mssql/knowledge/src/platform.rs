@@ -1,6 +1,6 @@
 //! One source-native deployment interpretation for resource percentages and virtual-file accounting.
 //! Edition is a native DATABASEPROPERTYEX value, never a configured tier or localized server label.
-use crate::row::{NativeRow, optional_integer, optional_text};
+use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text};
 use culprit_model::{Result, resources::DataIoAccounting};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeDeployment {
@@ -52,9 +52,60 @@ impl NativeDeployment {
 
 use crate::SqlServerVersion;
 
-pub const INSTANCE_RESOURCE_EDITIONS: &[i64] = &[2, 3, 4, 8];
+pub const ENGINE_EDITION_PERSONAL: i64 = 1;
+pub const ENGINE_EDITION_STANDARD: i64 = 2;
+pub const ENGINE_EDITION_ENTERPRISE: i64 = 3;
+pub const ENGINE_EDITION_EXPRESS: i64 = 4;
 pub const ENGINE_EDITION_AZURE_SQL_DATABASE: i64 = 5;
+pub const ENGINE_EDITION_SYNAPSE: i64 = 6;
 pub const ENGINE_EDITION_MANAGED_INSTANCE: i64 = 8;
+pub const ENGINE_EDITION_SERVERLESS_SYNAPSE: i64 = 11;
+
+pub const BOXED_EDITIONS: &[i64] = &[ENGINE_EDITION_STANDARD, ENGINE_EDITION_ENTERPRISE, ENGINE_EDITION_EXPRESS];
+pub const INSTANCE_RESOURCE_EDITIONS: &[i64] =
+    &[ENGINE_EDITION_STANDARD, ENGINE_EDITION_ENTERPRISE, ENGINE_EDITION_EXPRESS, ENGINE_EDITION_MANAGED_INSTANCE];
+pub const CATALOG_EDITIONS: &[i64] = &[
+    ENGINE_EDITION_STANDARD,
+    ENGINE_EDITION_ENTERPRISE,
+    ENGINE_EDITION_EXPRESS,
+    ENGINE_EDITION_AZURE_SQL_DATABASE,
+    ENGINE_EDITION_MANAGED_INSTANCE,
+];
+
+/// The live probe requires an observed positive edition. Unknown positive codes keep their identity
+/// and are never admitted by a read that requires a qualified edition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EngineEdition(u32);
+
+impl EngineEdition {
+    pub fn from_native(value: i64) -> Result<Self> {
+        let value = crate::row::narrow::<u32>(value)?;
+        if value == 0 {
+            return Err(invalid_data());
+        }
+        Ok(Self(value))
+    }
+
+    pub const fn code(self) -> i64 {
+        self.0 as i64
+    }
+
+    pub const fn is_azure_database(self) -> bool {
+        self.code() == ENGINE_EDITION_AZURE_SQL_DATABASE
+    }
+
+    pub const fn is_managed(self) -> bool {
+        matches!(self.code(), ENGINE_EDITION_AZURE_SQL_DATABASE | ENGINE_EDITION_MANAGED_INSTANCE)
+    }
+
+    pub const fn is_boxed(self) -> bool {
+        matches!(self.code(), ENGINE_EDITION_STANDARD | ENGINE_EDITION_ENTERPRISE | ENGINE_EDITION_EXPRESS)
+    }
+
+    pub const fn supports_instance(self) -> bool {
+        self.is_boxed() || self.code() == ENGINE_EDITION_MANAGED_INSTANCE
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deployment {
@@ -80,11 +131,15 @@ impl Deployment {
             ENGINE_EDITION_AZURE_SQL_DATABASE if database_edition == Some("Hyperscale") => Self::AzureHyperscale,
             ENGINE_EDITION_AZURE_SQL_DATABASE => Self::AzureSqlDatabase,
             ENGINE_EDITION_MANAGED_INSTANCE => Self::ManagedInstance,
-            6 | 11 => Self::AzureSynapse,
+            ENGINE_EDITION_SYNAPSE | ENGINE_EDITION_SERVERLESS_SYNAPSE => Self::AzureSynapse,
             _ if rds => Self::Rds,
-            4 => Self::Express,
-            1..=3 if version_banner.is_some_and(|banner| banner.contains(" on Linux")) => Self::Linux,
-            1..=3 => Self::Boxed,
+            ENGINE_EDITION_EXPRESS => Self::Express,
+            ENGINE_EDITION_PERSONAL..=ENGINE_EDITION_ENTERPRISE
+                if version_banner.is_some_and(|banner| banner.contains(" on Linux")) =>
+            {
+                Self::Linux
+            }
+            ENGINE_EDITION_PERSONAL..=ENGINE_EDITION_ENTERPRISE => Self::Boxed,
             _ => Self::Unknown,
         }
     }
@@ -102,7 +157,8 @@ impl Deployment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlatformCapabilities {
     pub deployment: Deployment,
-    pub version: SqlServerVersion,
+    pub edition: EngineEdition,
+    pub major: Option<u32>,
     pub database_writable: Option<bool>,
 }
 
@@ -112,18 +168,40 @@ impl PlatformCapabilities {
             .str("major")
             .as_deref()
             .or_else(|| product_version.split_once('.').map(|(major, _)| major))
-            .and_then(|major| major.parse().ok())
-            .unwrap_or_default();
-        let edition = optional_integer(row, "engine_edition")?.unwrap_or_default();
+            .map(|major| {
+                major.parse::<std::num::NonZeroU32>().map(std::num::NonZeroU32::get).map_err(|_| invalid_data())
+            })
+            .transpose()?;
+        let edition = EngineEdition::from_native(integer(row, "engine_edition")?)?;
         let tier = optional_probe_text(row, "database_edition");
         let banner = optional_probe_text(row, "version_banner");
         let rds = crate::row::boolean(row, "rds")?;
         let database_writable = crate::row::database_writable(row)?;
         Ok(Self {
-            deployment: Deployment::from_observation(edition, banner.as_deref(), rds, tier.as_deref()),
-            version: SqlServerVersion { edition: edition.try_into().map_err(|_| crate::row::invalid_data())?, major },
+            deployment: Deployment::from_observation(edition.code(), banner.as_deref(), rds, tier.as_deref()),
+            edition,
+            major,
             database_writable,
         })
+    }
+
+    /// Archived records require both components. A missing product version is never written as zero.
+    pub fn version(self) -> Option<SqlServerVersion> {
+        Some(SqlServerVersion { edition: self.edition.0, major: self.major? })
+    }
+
+    pub fn supports_instance(self) -> bool {
+        self.version().is_some_and(SqlServerVersion::is_local_instance)
+    }
+
+    /// Missing or non-boxed version evidence leaves catalog probing available.
+    pub fn query_store_catalog_possible(self) -> bool {
+        let traditional = self.edition.is_boxed() || self.edition.code() == ENGINE_EDITION_PERSONAL;
+        !(traditional && self.major.is_some_and(|major| major < 13))
+    }
+
+    pub fn supports_current_type_schema(self) -> bool {
+        self.edition.is_managed() || self.major.is_some_and(|major| major >= 13)
     }
 
     /// Read-only is not by itself proof that this connection is on a readable replica.
@@ -151,13 +229,8 @@ pub fn database_role(database_writable: Option<bool>, native_secondary: Option<b
     }
 }
 
-/// Missing or non-boxed version evidence leaves catalog probing available.
-pub const fn query_store_catalog_possible(edition: i64, major: u32) -> bool {
-    !(matches!(edition, 1..=4) && matches!(major, 1..=12))
-}
-
-pub const fn supports_current_type_schema(edition: i64, major: u32) -> bool {
-    major >= 13 || matches!(edition, ENGINE_EDITION_AZURE_SQL_DATABASE | ENGINE_EDITION_MANAGED_INSTANCE)
+pub fn supports_current_type_schema(edition: i64, major: u32) -> bool {
+    EngineEdition::from_native(edition).is_ok_and(|edition| edition.is_managed() || major >= 13)
 }
 
 #[cfg(test)]
@@ -198,6 +271,21 @@ mod tests {
     }
 
     #[test]
+    fn unknown_edition_and_absent_major_are_retained_without_claiming_an_instance() {
+        let row = NativeRow::of(&[
+            ("engine_edition", Val::Int(73)),
+            ("rds", Val::Bool(false)),
+            ("updateability", Val::Text("READ_WRITE".into())),
+        ]);
+        let platform = PlatformCapabilities::from_probe(&row, "").unwrap();
+        assert_eq!(platform.edition.code(), 73);
+        assert_eq!(platform.deployment, Deployment::Unknown);
+        assert_eq!(platform.version(), None);
+        assert!(!platform.supports_instance());
+        assert!(!platform.supports_current_type_schema());
+    }
+
+    #[test]
     fn read_only_without_replica_evidence_is_not_a_readable_secondary() {
         let row = NativeRow::of(&[
             ("engine_edition", Val::Int(3)),
@@ -205,7 +293,7 @@ mod tests {
             ("updateability", Val::Text("READ_ONLY".into())),
         ]);
         let caps = PlatformCapabilities::from_probe(&row, "16.0").unwrap();
-        assert_eq!(caps.version.major, 16);
+        assert_eq!(caps.major, Some(16));
         assert_eq!(caps.database_role(None), ObservedDatabaseRole::Unknown);
         assert_eq!(caps.database_role(Some(true)), ObservedDatabaseRole::ReadableSecondary);
         assert_eq!(

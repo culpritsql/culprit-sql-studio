@@ -373,9 +373,8 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
     };
     let probe = crate::probe::Probe {
         version: "16.0.0.0".into(),
-        major: 16,
+        capabilities: crate::probe::observed(3, Some(16), false),
         edition: "fixture".into(),
-        engine_edition: 3,
         database: "unopened".into(),
         data_bytes: None,
         can_view_database_state: Some(true),
@@ -386,7 +385,6 @@ async fn a_scan_without_workload_selectors_keeps_a_source_gap_without_opening_ca
         user: "fixture".into(),
         started_at: None,
         query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
-        deployment: culprit_mssql_knowledge::platform::Deployment::Boxed,
     };
     let mut coverage = Coverage::default();
     assert!(collect_application(&crate::collect::Scan(&provider), &probe, &mut coverage, &[]).await.is_none());

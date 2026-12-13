@@ -15,7 +15,7 @@ pub async fn collect(
     probe: &crate::probe::Probe,
     coverage: &mut Coverage,
 ) -> Option<CollectedGateways> {
-    if !gateways_available(probe.major, probe.is_azure_sql_database()) {
+    if !gateways_available(probe.capabilities.major, probe.is_azure_sql_database()) {
         coverage.not_applicable(
             &crate::sources::COMPILATION_GATEWAYS,
             culprit_model::message!("provider.mssql.compiler_gateways.unavailable_version"),

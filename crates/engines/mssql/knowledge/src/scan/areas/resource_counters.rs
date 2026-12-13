@@ -41,8 +41,8 @@ pub async fn collect(sessions: &impl crate::scan::ScanSessions, probe: &Probe, r
     collect_from(
         &mut reader,
         requested,
-        probe.major >= u32::from(memory_clerks::MIN_SQL_SERVER_MAJOR),
-        crate::instance::supports_profile(probe.engine_edition, probe.major),
+        probe.capabilities.major.is_some_and(|major| major >= u32::from(memory_clerks::MIN_SQL_SERVER_MAJOR)),
+        probe.capabilities.supports_instance(),
         grant.as_deref(),
     )
     .await
