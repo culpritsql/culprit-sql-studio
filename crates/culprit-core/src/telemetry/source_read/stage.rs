@@ -8,7 +8,7 @@ use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_protocol::{
     ActivityCondition, DiagnosticCaptureRef, DiagnosticLifecycle,
-    source_read::{ReadAnswer, ReadFocus},
+    source_read::{ReadAnswer, ReadFocus, ReadQuestion},
 };
 
 impl SourceReadFocus {

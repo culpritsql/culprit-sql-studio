@@ -738,6 +738,11 @@ fn a_resolved_episode_cannot_start_a_live_read_while_its_recovery_update_is_pend
                 .is_ok()
         );
         assert!(!resolved.has_owed_question());
+        assert!(!resolved.source_read_needs_admission(focus).unwrap());
+        assert!(matches!(
+            resolved.plan_source_read_focus(focus, &original.source, &original.original).unwrap(),
+            DiagnosticFocusPlan::NotRequired
+        ));
         assert!(resolved.accepts_source_read_transition(&resolved.recover_source_read_stages().unwrap()));
         assert!(resolved.transition_source_read(focus, SourceReadStageState::Collecting).is_err());
         assert!(!resolved.accepts_source_read_transition(&admitted));

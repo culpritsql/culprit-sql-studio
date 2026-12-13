@@ -8,6 +8,7 @@ use crate::telemetry::{
     DiagnosticSignal, SnapshotCaptureHeader, SourceObservation,
 };
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{
     ActivityCondition, DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
 };
@@ -59,9 +60,7 @@ impl DiagnosticEpisode {
         self.source_reads.iter().any(|stage| self.owes_source_read(stage))
     }
     fn owes_unenrolled_question(&self) -> bool {
-        let eligible = |question: SourceReadQuestion| {
-            self.lifecycle != DiagnosticLifecycle::Resolved || !question.requires_live_episode()
-        };
+        let eligible = |question: SourceReadQuestion| question.can_start_during(self.lifecycle);
         match &self.signal {
             DiagnosticSignal::ClientResultOutput { .. } => self.output_grant_question().is_some_and(eligible),
             DiagnosticSignal::Mssql(signal) => {
@@ -72,11 +71,7 @@ impl DiagnosticEpisode {
     }
 
     pub(super) fn owes_source_read(&self, stage: &SourceReadStage) -> bool {
-        stage.needs_work()
-            && self.source_read_context_reuse(&stage.focus).is_none()
-            && !(self.lifecycle == DiagnosticLifecycle::Resolved
-                && stage.needs_admission()
-                && stage.focus.question.requires_live_episode())
+        stage.owes_work(self.lifecycle) && self.source_read_context_reuse(&stage.focus).is_none()
     }
     /// One terminal sibling never changes another question's owed work.
     pub fn needs_question(&self, focus: &DiagnosticFocus) -> bool {
@@ -88,6 +83,14 @@ impl DiagnosticEpisode {
                 _ => self.owes_primary_analysis(),
             }
     }
+    /// The scheduler and both planning paths must agree before reading or reserving native work.
+    pub fn source_read_needs_admission(&self, focus: &SourceReadFocus) -> Result<bool> {
+        if !self.is_valid() || !focus.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(self.source_reads.needs_admission(focus, self.lifecycle) && self.source_read_context_reuse(focus).is_none())
+    }
+
     /// Reuse the exact caller-authenticated original receipt for this selected question.
     pub fn plan_source_read_focus(
         &self,
@@ -95,19 +98,14 @@ impl DiagnosticEpisode {
         source: &CollectionDescription,
         row: &ExportedRecord,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if self.source_reads.get_focus(focus).is_some_and(|stage| !stage.needs_admission())
-            || self.source_read_context_reuse(focus).is_some()
-        {
+        if !self.source_read_needs_admission(focus)? {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
         let context = focus.original_context(source)?;
         let Ok(execution) = SourceReadExecutionScope::from_context(focus.question, &context) else {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         };
-        self.plan_source_read_for_execution(focus, source, row, &execution)
+        self.plan_admissible_read(focus, source, row, &execution)
     }
     /// Current native execution is independent of the original focus and the state of every sibling.
     pub fn plan_source_read_for_execution(
@@ -117,15 +115,19 @@ impl DiagnosticEpisode {
         row: &ExportedRecord,
         execution: &SourceReadExecutionScope,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.is_valid() || !focus.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if self.source_reads.get_focus(focus).is_some_and(|stage| !stage.needs_admission())
-            || self.source_read_context_reuse(focus).is_some()
-            || self.lifecycle == DiagnosticLifecycle::Resolved && focus.question.requires_live_episode()
-        {
+        if !self.source_read_needs_admission(focus)? {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
+        self.plan_admissible_read(focus, source, row, execution)
+    }
+
+    fn plan_admissible_read(
+        &self,
+        focus: &SourceReadFocus,
+        source: &CollectionDescription,
+        row: &ExportedRecord,
+        execution: &SourceReadExecutionScope,
+    ) -> Result<DiagnosticFocusPlan> {
         if self.enrolled_or_nominated(focus.question).as_ref() != Some(focus) {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
@@ -142,27 +144,28 @@ impl DiagnosticEpisode {
         let stage = SourceReadStage { focus, state: SourceReadStageState::Pending };
         if !stage.matches_episode(self)
             || self.source_reads.get_focus(&stage.focus).is_none()
-                && (self.lifecycle == DiagnosticLifecycle::Resolved && stage.focus.question.requires_live_episode()
-                    || matches!(&stage.focus.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original())
-                        && stage.focus.basis.as_ref() != &self.latest)
+                && matches!(&stage.focus.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original())
+                && stage.focus.basis.as_ref() != &self.latest
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut next = self.clone();
-        next.source_reads.enroll(stage)?;
+        next.source_reads.enroll(stage, self.lifecycle)?;
         if !next.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(next)
     }
+    fn permits_source_read_state(&self, focus: &SourceReadFocus, state: &SourceReadStageState) -> bool {
+        !matches!(state, SourceReadStageState::Collecting) || self.source_read_context_reuse(focus).is_none()
+    }
+
     pub fn transition_source_read(&self, focus: &SourceReadFocus, state: SourceReadStageState) -> Result<Self> {
-        if !self.is_valid()
-            || matches!(state, SourceReadStageState::Collecting) && self.source_read_context_reuse(focus).is_some()
-        {
+        if !self.is_valid() || !self.permits_source_read_state(focus, &state) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut next = self.clone();
-        next.source_reads.transition(focus, state)?;
+        next.source_reads.transition(focus, state, self.lifecycle)?;
         if !next.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
@@ -207,12 +210,9 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut next = self.clone();
-        for stage in self
-            .source_reads
-            .iter()
-            .filter(|stage| stage.needs_admission() && stage.focus.question.requires_live_episode())
-        {
-            next = next.transition_source_read(&stage.focus, SourceReadStageState::Recovered)?;
+        next.source_reads.recover_pending(self.lifecycle)?;
+        if !next.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(next)
     }
@@ -223,7 +223,9 @@ impl DiagnosticEpisode {
         self.source_reads.iter().filter_map(SourceReadStage::result)
     }
     pub fn accepts_source_read_transition(&self, next: &Self) -> bool {
-        if !self.source_reads.accepts_transition(&next.source_reads) {
+        if !self.source_reads.accepts_transition(&next.source_reads, next.lifecycle)
+            || next.source_reads.iter().any(|stage| !self.permits_source_read_state(&stage.focus, &stage.state))
+        {
             return false;
         }
         // A primary-only update cannot consume, replace or advance a child stage.
@@ -234,7 +236,7 @@ impl DiagnosticEpisode {
             && matches!(self.analysis, DiagnosticAnalysisStatus::Pending | DiagnosticAnalysisStatus::Deferred)
             && next.analysis == DiagnosticAnalysisStatus::Deferred
             && self.report == next.report
-            && self.source_reads.accepts_admission_refresh(&next.source_reads)
+            && self.source_reads.accepts_admission_refresh(&next.source_reads, next.lifecycle)
         {
             return true;
         }

@@ -29,6 +29,11 @@ fn complete_current_context_with_unknown_type_reuses_exact_evidence_without_fabr
     );
     assert!(!fixture.episode.has_owed_question());
     assert!(fixture.episode.source_read_admission_order().is_empty());
+    assert!(!fixture.episode.source_read_needs_admission(&stage.focus).unwrap());
+    assert!(fixture.episode.transition_source_read(&stage.focus, SourceReadStageState::Collecting).is_err());
+    let mut revision = fixture.episode.clone();
+    revision.source_reads.transition(&stage.focus, SourceReadStageState::Collecting, revision.lifecycle).unwrap();
+    assert!(!fixture.episode.accepts_source_read_transition(&revision));
     assert!(
         fixture.episode.source_read_capture(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).is_none()
     );

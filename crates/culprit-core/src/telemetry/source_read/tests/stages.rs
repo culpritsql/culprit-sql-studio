@@ -11,6 +11,7 @@ use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_protocol::source_read::ReadQuestion;
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {
     SourceReadStage { focus: focus.clone(), state: SourceReadStageState::Pending }
@@ -40,8 +41,8 @@ fn recorded_question_collection_is_bounded_unique_and_canonical_without_becoming
 fn exact_focus_transition_preserves_siblings_and_rejects_same_question_rebinding() {
     let (compiler, log, mut stages) = independent_stages();
     let sibling = stages.get(log.focus.question).unwrap().clone();
-    assert!(stages.transition(&compiler.focus, SourceReadStageState::Recovered).is_err());
-    stages.transition(&compiler.focus, SourceReadStageState::Collecting).unwrap();
+    assert!(stages.transition(&compiler.focus, SourceReadStageState::Recovered, DiagnosticLifecycle::Active).is_err());
+    stages.transition(&compiler.focus, SourceReadStageState::Collecting, DiagnosticLifecycle::Active).unwrap();
     assert_eq!(stages.get(log.focus.question), Some(&sibling));
     let mut foreign = compiler.focus.clone();
     foreign.basis.manifest_sha256 = digest(b"foreign-native-original");
@@ -49,31 +50,41 @@ fn exact_focus_transition_preserves_siblings_and_rejects_same_question_rebinding
     let before = stages.clone();
     assert!(
         stages
-            .transition(&foreign, SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::SourceChanged })
+            .transition(
+                &foreign,
+                SourceReadStageState::Stopped { issue: DiagnosticAnalysisIssue::SourceChanged },
+                DiagnosticLifecycle::Active
+            )
             .is_err()
     );
-    assert!(stages.enroll(pending(&foreign)).is_err());
+    assert!(stages.enroll(pending(&foreign), DiagnosticLifecycle::Active).is_err());
     assert_eq!(stages, before);
-    assert!(stages.accepts_transition(&before));
-    assert!(!stages.accepts_transition(&SourceReadStages::new()));
+    assert!(stages.accepts_transition(&before, DiagnosticLifecycle::Active));
+    assert!(!stages.accepts_transition(&SourceReadStages::new(), DiagnosticLifecycle::Active));
 }
 #[test]
 fn terminal_sibling_cannot_hide_or_rewind_another_admitted_question_after_roundtrip() {
     let (compiler, log, mut stages) = independent_stages();
-    stages.transition(&compiler.focus, SourceReadStageState::Collecting).unwrap();
+    stages.transition(&compiler.focus, SourceReadStageState::Collecting, DiagnosticLifecycle::Active).unwrap();
     let capture = result_capture(&compiler);
-    stages.transition(&compiler.focus, SourceReadStageState::Captured { capture: capture.clone() }).unwrap();
+    stages
+        .transition(
+            &compiler.focus,
+            SourceReadStageState::Captured { capture: capture.clone() },
+            DiagnosticLifecycle::Active,
+        )
+        .unwrap();
     let terminal = stages.get(compiler.focus.question).unwrap().clone();
     let mut empty = SourceReadStages::new();
-    assert!(empty.enroll(terminal.clone()).is_err());
+    assert!(empty.enroll(terminal.clone(), DiagnosticLifecycle::Active).is_err());
     assert!(empty.is_empty());
-    stages.transition(&log.focus, SourceReadStageState::Collecting).unwrap();
+    stages.transition(&log.focus, SourceReadStageState::Collecting, DiagnosticLifecycle::Active).unwrap();
     let mut stored: SourceReadStages = serde_json::from_slice(&serde_json::to_vec(&stages).unwrap()).unwrap();
     assert_eq!(stored.get(compiler.focus.question), Some(&terminal));
     assert!(stored.get(log.focus.question).unwrap().needs_work());
     assert!(!stored.get(log.focus.question).unwrap().needs_admission());
-    assert!(stored.transition(&compiler.focus, SourceReadStageState::Collecting).is_err());
-    stored.enroll(pending(&compiler.focus)).unwrap();
+    assert!(stored.transition(&compiler.focus, SourceReadStageState::Collecting, DiagnosticLifecycle::Active).is_err());
+    stored.enroll(pending(&compiler.focus), DiagnosticLifecycle::Active).unwrap();
     assert_eq!(stored.get(compiler.focus.question), Some(&terminal));
     let results = stored.iter().filter_map(SourceReadStage::result).collect::<Vec<_>>();
     assert_eq!(results, vec![&capture]);

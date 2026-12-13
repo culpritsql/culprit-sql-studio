@@ -17,7 +17,7 @@ impl EvidencePlanner<'_> {
         if episode.source_reads.get_focus(&stage.focus) != Some(stage) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        if !stage.needs_admission() || episode.source_read_context_reuse(&stage.focus).is_some() {
+        if !episode.source_read_needs_admission(&stage.focus)? {
             return Ok(None);
         }
         let Some((source, row)) =
