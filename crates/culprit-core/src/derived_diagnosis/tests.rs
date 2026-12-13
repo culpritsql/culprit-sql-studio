@@ -497,6 +497,32 @@ fn missing_context_selection_changes_analysis_identity_without_turning_a_retry_i
 }
 
 #[test]
+fn saved_incident_queries_reject_conflicting_receipts_even_when_each_is_valid_alone() {
+    let first = reference("original");
+    let mut query = DerivedIncidentQuery {
+        causal_role: None,
+        identity: None,
+        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        caller: None,
+        evidence: vec![first.clone(), reference("later")],
+    };
+    assert!(query.is_valid(), "a record may recur across distinct captures");
+
+    let mut changed_body = first.clone();
+    changed_body.payload_sha256 = digest(b"changed payload");
+    let mut moved_row = first.clone();
+    moved_row.row_ordinal = 1;
+    let mut conflicting_capture = moved_row.clone();
+    conflicting_capture.record_id = digest(b"another record");
+    conflicting_capture.manifest_sha256 = digest(b"another manifest");
+    for reference in [changed_body, moved_row, conflicting_capture] {
+        assert!(reference.is_valid());
+        query.evidence[1] = reference;
+        assert!(!query.is_valid(), "a single native claim cannot have two histories");
+    }
+}
+
+#[test]
 fn retained_candidate_queries_require_the_same_attribution_as_the_projection() {
     let mut row = incident();
     assert!(row.is_valid());
