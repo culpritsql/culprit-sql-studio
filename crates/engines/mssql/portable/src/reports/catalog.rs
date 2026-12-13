@@ -63,6 +63,29 @@ pub struct PartitionConfigurationEntry {
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
+pub struct IndexConfigurationReport<Dataset, Context> {
+    /// Unknown for an explicitly withdrawn original. A current scan never supplies its missing scope.
+    pub dataset: Option<Dataset>,
+    /// Authenticated originals retain this context independently of the current scan. Ordinary scan fields have none.
+    pub context: Option<Context>,
+    pub title: culprit_model::i18n::ReportText,
+    pub summary: String,
+    pub qualification: String,
+    pub source_state: Option<SourceState>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
+    pub read_complete: Option<bool>,
+    pub native_rows: Option<u32>,
+    pub observed_rows: u32,
+    pub presented_rows: u32,
+    pub entries_limited: bool,
+    pub entries: Vec<IndexConfigurationEntry>,
+    pub limitations: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct IndexConfigurationEntry {
     pub observation_key: Option<String>,
     pub parent_kind: MssqlIndexParentKind,
