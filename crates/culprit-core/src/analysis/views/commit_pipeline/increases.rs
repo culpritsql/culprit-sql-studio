@@ -18,7 +18,7 @@ pub(super) fn record<'a>(
         SnapshotDataset::Cleanup => {
             for row in &original.rows {
                 let TelemetryRecord::Operational(point) = row.record else { return Err(locate_error!(invalid())) };
-                let Some(crate::facts::CleanupObservation::Horizon(horizon)) = point.body.cleanup_observation() else {
+                let Some(crate::facts::CleanupObservation::Horizon(horizon)) = point.cleanup_point() else {
                     continue;
                 };
                 let coverage = read.source_coverage(&point.source).ok_or_else(|| locate_error!(invalid()))?;

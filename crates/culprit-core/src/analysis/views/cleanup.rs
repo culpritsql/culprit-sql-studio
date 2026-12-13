@@ -30,7 +30,7 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
     let mut holders = Vec::new();
     let mut metadata = None;
     for row in evidence.native {
-        match row.body.cleanup_observation() {
+        match row.cleanup_point() {
             Some(CleanupObservation::Holder(holder)) => holders.push(holder),
             Some(CleanupObservation::Coverage(coverage)) if metadata.is_none() => metadata = Some(coverage),
             Some(CleanupObservation::Horizon(horizon)) => {
@@ -60,7 +60,7 @@ pub(crate) fn native_row(row: &crate::Observation) -> NativeRow<'_> {
     NativeRow {
         source: row.source.as_str(),
         key: &row.key,
-        empty_horizon: row.body.cleanup_observation().is_some_and(|observation| observation.is_empty_horizon()),
+        empty_horizon: row.cleanup_point().is_some_and(|observation| observation.is_empty_horizon()),
     }
 }
 
