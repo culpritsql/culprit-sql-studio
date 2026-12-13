@@ -43,8 +43,8 @@ fn page_waits_impl(
     let parent = activity.map(super::super::activity::CapturedActivity::new).transpose()?;
     let frame = parent.as_ref().map(super::super::activity::CapturedActivity::frame).transpose()?;
     let observations = input
-        .rows()?
-        .into_iter()
+        .rows()
+        .iter()
         .map(|row| {
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                 observation,
@@ -69,7 +69,7 @@ fn page_waits_impl(
             Ok(observation.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
-    let source = input.outcome(observations.len())?;
+    let source = input.outcome()?;
     let participation = frame.as_ref().map(|frame| match &capture.source().observation {
         SourceObservation::Snapshot {
             header: None,

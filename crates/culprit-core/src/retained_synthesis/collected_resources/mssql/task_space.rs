@@ -8,8 +8,8 @@ pub fn task_space_in(capture: &EvidenceCapture, roster: &culprit_model::Roster) 
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::TaskSpace))?;
     let database = input.database()?;
     let bounds = input.bounds()?;
-    let observations = task_allocations(input.rows()?, &database.database, &bounds)?;
-    let source = input.outcome(observations.len())?;
+    let source = input.outcome()?;
+    let observations = task_allocations(input.into_rows(), &database.database, &bounds)?;
     admit_selected(capture, roster)?;
     let engine =
         culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);

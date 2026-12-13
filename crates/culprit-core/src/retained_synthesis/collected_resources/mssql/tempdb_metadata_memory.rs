@@ -14,11 +14,11 @@ pub fn tempdb_metadata_memory(capture: &EvidenceCapture) -> Result<CollectedTemp
         .source()
         .snapshot_read_context()
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let rows = input.rows()?;
+    let rows = input.rows();
     let report = culprit_core::analysis::tempdb_metadata_memory::explain(TempdbMetadataMemoryEvidence {
         context: &context,
         coverage: input.coverage,
-        observations: &rows,
+        observations: rows,
         read_complete: capture.is_read_complete(),
     })
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

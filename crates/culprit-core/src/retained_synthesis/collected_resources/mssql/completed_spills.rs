@@ -1,11 +1,11 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
 use super::super::{
-    CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedSnapshotPosition, CapturedState, DeliveryProblem,
-    EvidenceCapture, EvidenceFamily, Result, SnapshotDataset, SourceOutcome, TelemetryRecord, cached_statement_read_id,
-    invalid,
+    CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedSnapshotPosition, DeliveryProblem, EvidenceCapture,
+    ObjectDefinitionRecord, Result, SnapshotDataset, SourceOutcome, TelemetryRecord, cached_statement_read_id, invalid,
 };
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
+use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
@@ -17,14 +17,11 @@ pub fn completed_spills(
     if definitions.is_some_and(|definitions| definitions.range_id() == capture.range_id()) {
         return Err(DeliveryProblem::InvalidContract.error());
     }
-    let runtime = CapturedSpills::new(
-        capture,
-        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
-        EvidenceFamily::OperationalSamples,
-    )?;
+    let runtime =
+        CapturedSpills::new::<crate::Observation>(capture, SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))?;
     let definitions = definitions
         .map(|capture| {
-            CapturedSpills::new(
+            CapturedSpills::new::<ObjectDefinitionRecord>(
                 capture,
                 capture
                     .source()
@@ -38,7 +35,6 @@ pub fn completed_spills(
                     })
                     .ok_or_else(|| locate_error!(invalid()))?
                     .dataset,
-                EvidenceFamily::ObjectDefinitions,
             )
         })
         .transpose()?;
@@ -64,20 +60,18 @@ struct CapturedSpills<'a> {
     sources: Vec<SourceOutcome>,
 }
 impl<'a> CapturedSpills<'a> {
-    fn new(capture: &'a EvidenceCapture, dataset: SnapshotDataset, family: EvidenceFamily) -> Result<Self> {
+    fn new<Point: SnapshotRow<TelemetryRecord>>(
+        capture: &'a EvidenceCapture,
+        dataset: SnapshotDataset,
+    ) -> Result<Self> {
         culprit_evidence::original_projection::references::validate_capture(capture)?;
         let read_id = cached_statement_read_id(capture.capture())?;
-        let inputs = CapturedState::sources_for(capture, dataset, family)?;
+        let inputs = CapturedRows::<Point>::sources(capture, dataset)?;
         let mut sources = Vec::with_capacity(inputs.len());
         for input in inputs {
             input.database()?;
             input.bounds()?;
-            let count = match family {
-                EvidenceFamily::OperationalSamples => input.rows()?.len(),
-                EvidenceFamily::ObjectDefinitions => input.definitions()?.len(),
-                _ => return Err(locate_error!(invalid())),
-            };
-            sources.push(input.outcome(count)?);
+            sources.push(input.outcome()?);
         }
         let runtime = if dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) {
             let observations = capture

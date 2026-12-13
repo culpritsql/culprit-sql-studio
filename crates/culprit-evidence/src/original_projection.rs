@@ -16,6 +16,7 @@ mod domain;
 mod proof;
 pub mod references;
 pub mod settings;
+pub mod state;
 pub mod waits;
 pub mod window;
 pub use proof::{

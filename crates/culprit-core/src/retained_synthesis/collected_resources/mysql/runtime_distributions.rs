@@ -12,15 +12,15 @@ pub fn runtime_distributions(capture: &EvidenceCapture) -> Result<CollectedRunti
     for input in inputs {
         input.database()?;
         let bounds = input.bounds()?;
-        let rows = input.rows()?;
-        for row in &rows {
+        let rows = input.rows();
+        for row in rows {
             let crate::ObservationBody::RuntimeDistribution(point) = &row.body else {
                 return Err(locate_error!(invalid()));
             };
             culprit_mysql_knowledge::synthesis::verify_runtime_distribution_bounds(&bounds, point)?;
         }
-        sources.push(input.outcome(rows.len())?);
-        observations.extend(rows);
+        sources.push(input.outcome()?);
+        observations.extend(input.into_rows());
     }
     let report = culprit_core::analysis::runtime_distributions::explain(&observations, &sources)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

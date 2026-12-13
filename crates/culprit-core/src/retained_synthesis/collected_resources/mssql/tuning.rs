@@ -3,6 +3,7 @@
 use crate::collected_resource_analysis::CollectedTuningAnalysis;
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -18,19 +19,14 @@ pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {
             return Err(locate_error!(invalid()));
         }
     }
-    let inputs = CapturedState::sources_for(
-        capture,
-        SnapshotDataset::Mssql(MssqlDataset::Tuning),
-        EvidenceFamily::TuningObservations,
-    )?;
+    let inputs = CapturedRows::<TuningObservation>::sources(capture, SnapshotDataset::Mssql(MssqlDataset::Tuning))?;
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     for input in inputs {
         input.database()?;
         input.bounds()?;
-        let rows = input.tuning()?;
-        sources.push(input.outcome(rows.len())?);
-        observations.extend(rows);
+        sources.push(input.outcome()?);
+        observations.extend(input.into_rows());
     }
     let report = culprit_core::analysis::tuning::explain(&observations, &sources)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

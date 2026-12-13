@@ -37,14 +37,14 @@ impl<'a> CapturedMaintenance<'a> {
         culprit_evidence::original_projection::references::validate_capture(capture)?;
         let input = CapturedState::new(capture, SnapshotDataset::MaintenanceProgress)?;
         input.database()?;
-        let observations = input.rows()?.into_iter().cloned().collect::<Vec<_>>();
-        let outcome = input.outcome(observations.len())?;
+
+        let outcome = input.outcome()?;
         let snapshot = MaintenanceProgressSnapshot {
             source: input.coverage.source.clone(),
             context: result.read_context(capture.source(), native),
             coverage: input.coverage.clone(),
             result: result.clone(),
-            observations,
+            observations: input.into_rows().into_iter().cloned().collect(),
         };
         if !snapshot.is_valid_read(capture.is_read_complete()) {
             return Err(locate_error!(invalid()));

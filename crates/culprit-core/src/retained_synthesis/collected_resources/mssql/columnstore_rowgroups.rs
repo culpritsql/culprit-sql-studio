@@ -5,11 +5,11 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn columnstore_rowgroups(capture: &EvidenceCapture) -> Result<CollectedColumnstoreRowgroupAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups))?;
-    let rows = input.rows()?;
+    let rows = input.rows();
     let report = culprit_core::analysis::columnstore_rowgroups::explain(
         culprit_core::analysis::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
             source: capture.source(),
-            observations: &rows,
+            observations: rows,
             read_complete: capture.is_read_complete(),
         },
     )?;

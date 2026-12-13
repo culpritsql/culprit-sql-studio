@@ -39,18 +39,18 @@ fn compilation_impl(
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     input.bounds()?;
-    let rows = input.rows()?;
-    let source = input.outcome(rows.len())?;
+    let rows = input.rows();
+    let source = input.outcome()?;
     let context = capture.source().snapshot_read_context()?;
     let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
     let definitions_read = definition_capture.as_ref().map(QueryStoreDefinitionCapture::evidence);
     let bind_error = |cause| remap_integrity(&cause, |error| locate_error!(error));
-    let bound = check_definition_binding(Some(&context), &rows, Some(&source), definitions_read).map_err(bind_error)?;
+    let bound = check_definition_binding(Some(&context), rows, Some(&source), definitions_read).map_err(bind_error)?;
     let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(&context.target.engine())?);
     let evidence = CompilationEvidence {
         engine,
         context: Some(&context),
-        observations: &rows,
+        observations: rows,
         source: Some(&source),
         definitions: definitions_read,
     };
@@ -83,13 +83,13 @@ fn select_baseline(baseline: &EvidenceCapture) -> Result<CompilationBaseline> {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     before.bounds()?;
-    let rows = before.rows()?;
-    let source = before.outcome(rows.len())?;
+    let rows = before.rows();
+    let source = before.outcome()?;
     crate::telemetry::compilation_baseline_from_observations(
         &before.coverage.source,
         Some(baseline.source().snapshot_read_context()?),
         Some(source.state),
-        &rows,
+        rows,
         None,
     )
 }

@@ -9,11 +9,11 @@ pub fn memory_clerks(capture: &EvidenceCapture) -> Result<CollectedMemoryClerkAn
         .into_iter()
         .find(|input| input.coverage.source == crate::source_id::MEMORY_CLERKS)
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let rows = input.rows()?;
+    let rows = input.rows();
     let report = culprit_core::analysis::memory_clerks::explain_source(
         capture.source(),
         input.coverage,
-        &rows,
+        rows,
         capture.is_read_complete(),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

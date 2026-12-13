@@ -10,8 +10,8 @@ use culprit_mssql_portable::reports::catalog::TableTemporalReport;
 
 pub fn table_temporal(capture: &EvidenceCapture) -> Result<CollectedTableTemporalAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Tables)?;
-    let rows = input.rows()?;
-    let report = explain(capture.source(), input.coverage, &rows, capture.is_read_complete())?;
+    let rows = input.rows();
+    let report = explain(capture.source(), input.coverage, rows, capture.is_read_complete())?;
     Ok(CollectedTableTemporalAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),

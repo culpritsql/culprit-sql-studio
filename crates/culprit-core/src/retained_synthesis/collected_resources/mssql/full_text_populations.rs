@@ -5,10 +5,10 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn full_text_populations(capture: &EvidenceCapture) -> Result<CollectedFullTextPopulationAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations))?;
-    let rows = input.rows()?;
+    let rows = input.rows();
     let report = culprit_core::telemetry::full_text_populations_from_original(
         capture.source(),
-        &rows,
+        rows,
         capture.is_read_complete(),
     )?;
     Ok(CollectedFullTextPopulationAnalysis {

@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 pub fn cdc(capture: &EvidenceCapture) -> Result<CollectedCdcAnalysis> {
     let mut rows = Vec::new();
     for source in CapturedState::sources(capture, SnapshotDataset::Mssql(MssqlDataset::Cdc))? {
-        rows.extend(source.rows()?);
+        rows.extend(source.into_rows());
     }
     let report = culprit_core::telemetry::cdc_from_original(capture.source(), &rows, capture.is_read_complete())?;
     Ok(CollectedCdcAnalysis {

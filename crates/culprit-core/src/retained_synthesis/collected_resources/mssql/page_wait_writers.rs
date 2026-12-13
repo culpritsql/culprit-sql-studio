@@ -42,7 +42,7 @@ pub fn page_wait_writers(
             Ok(observation.as_ref())
         })
         .transpose()?;
-    let source = input.outcome(usize::from(row.is_some()))?;
+    let source = input.outcome()?;
     let owner = roster.require(&context.target.engine())?;
     let report =
         culprit_core::analysis::page_waits::explain_writers(focus, &context, observation, Some(&source), owner)?;
