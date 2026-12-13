@@ -11,6 +11,7 @@
       "check.sqlite_wal.info.title": "53d47cace3f4ea6ed2acd70845c378d0ef258886caec31a2754d4569805e83b4",
       "check.sqlite_wal.title": "3cac3231cedfc9ff701031795133fa907d28f09368217cd36a01eb0fefa9beba",
       "common.bring_back.sqlite": "f1c9e930043b37b84dda7f1644024798b21fd9ffcbfe51dd4384a6c49f025327",
+      "ui.schema_model.virtual_missing": "5c327710ef8740d0c2b55020fddf41fd19fb1b13b9ade58d1079a036ad7806dd",
       "view.dashboard.replication.none_sqlite": "5b718db3693abe72657d3f433c79c3cc59284e71f653600ec6836f4a7c68a676",
       "view.dashboard.waits.sqlite": "61bec10b3847e52680a985efcd98052c06a70f95cf5e48f210d022c5b6592fac",
       "view.waits.source.sqlite": "cafa80b397636cf3b9b8bb5ffe5cc63840ea2a1eefcfc80a9ebc9e214a85fa41"
@@ -26,6 +27,7 @@
   "check.sqlite_wal.info.title": "SQLite WAL 파일 크기 및 증가",
   "check.sqlite_wal.title": "SQLite WAL 파일이 {size}를 차지하고 있습니다",
   "common.bring_back.sqlite": "{index}에 이 키들이 있으며, SQLite에서는 다시 빌드하는 방법만 제공됩니다. 읽는 쿼리가 없어 보류해 두었던 것이라면, 이제 아래 쿼리들이 이 인덱스를 사용하게 됩니다.",
+  "ui.schema_model.virtual_missing": "가상 테이블의 원본 정의가 수집되지 않았습니다. 다시 생성하기 전에 데이터베이스에서 원본 정의를 확인하세요.",
   "view.dashboard.replication.none_sqlite": "SQLite 파일에는 복제본이 없어 지연될 대상이 없습니다.",
   "view.dashboard.waits.sqlite": "SQLite는 서버가 없으므로 대기 기록을 보관하지 않으며, 대기해야 하는 쓰기 작업은 애플리케이션에서 SQLITE_BUSY를 받습니다.",
   "view.waits.source.sqlite": "SQLite는 대기 통계를 유지하지 않음"

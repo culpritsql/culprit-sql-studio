@@ -172,6 +172,10 @@ impl NativeEngineSpec for Sqlite {
         crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
     }
 
+    fn table_ddl_source(&self, table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+        guidance::table_ddl_source(table.is_virtual())
+    }
+
     fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
         guidance::SKIP_UNDEFINED_SECONDARY_INDEX_DDL
     }

@@ -3,11 +3,44 @@
 use std::collections::BTreeMap;
 
 use crate::scan::{ScanCatalog, ScanOperations};
-use culprit_model::{Counter, Result, SourceState, catalog::TableStorage};
+use culprit_model::{
+    Counter, Result, SourceState,
+    catalog::{TableDdlSource, TableStorage},
+};
+use culprit_postgres_portable::UNRESOLVED_TABLE_KIND;
 
 use culprit_protocol::{CollectionStop, NativeRow};
 
 pub mod jobs;
+
+const HYPERTABLE_KIND: &str = "hypertable";
+
+fn managed_table(kind: Option<&str>) -> bool {
+    matches!(kind, Some(HYPERTABLE_KIND | UNRESOLVED_TABLE_KIND))
+}
+
+pub fn table_ddl_source(kind: Option<&str>) -> TableDdlSource {
+    if managed_table(kind) {
+        TableDdlSource::Unavailable(culprit_model::message!("ui.schema_model.timescale"))
+    } else {
+        TableDdlSource::catalog()
+    }
+}
+
+/// A unique key must cover all dimensions of the target hypertable. A missing
+/// or incomplete catalog cannot establish that the proposed key is legal.
+pub fn permits_drift_index(
+    kind: Option<&str>,
+    storage: Option<&HypertableStorage>,
+    unique: bool,
+    keys: &[&str],
+) -> bool {
+    !unique
+        || !managed_table(kind)
+        || storage.is_some_and(|table| {
+            !table.dimensions.is_empty() && table.dimensions.iter().all(|d| keys.contains(&d.as_str()))
+        })
+}
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
@@ -239,7 +272,7 @@ pub fn retain_application_catalog(catalog: &mut ScanCatalog, operations: &mut Sc
 
 pub fn unresolved_catalog(catalog: &mut ScanCatalog) {
     for table in &mut catalog.tables {
-        table.kind = Some("timescale-unresolved".into());
+        table.kind = Some(UNRESOLVED_TABLE_KIND.into());
         clear_parent_counters(table);
         table.rows = None;
         table.total_bytes = None;
@@ -284,7 +317,7 @@ fn bytes(value: Option<Counter>) -> Option<f64> {
 pub fn apply_hypertables(catalog: &mut ScanCatalog, rows: &BTreeMap<(&str, &str), Hypertable>) {
     for table in &mut catalog.tables {
         let Some(row) = rows.get(&(table.schema.as_str(), table.name.as_str())) else { continue };
-        table.kind = Some("hypertable".into());
+        table.kind = Some(HYPERTABLE_KIND.into());
         table.rows = row.rows;
         table.total_bytes = bytes(row.total_bytes);
         table.index_bytes = bytes(row.index_bytes);

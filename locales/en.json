@@ -9951,6 +9951,7 @@
   "ui.schema_data.sql": "SQL",
   "ui.schema_data.up_to": "{count, plural, one {Up to # matching row · read-only} other {Up to # matching rows · read-only}}",
   "ui.schema_model.docdb_missing": "Native DocDB sharding metadata was unavailable. Export this table's YSQL schema before recreating it.",
+  "ui.schema_model.generated_column_missing": "The definition of a generated column is missing. Export the original table schema from the database before recreating the table.",
   "ui.schema_model.generated_missing": "Complete native generated/identity column definitions were not collected. Export this table's YSQL schema before recreating it.",
   "ui.schema_model.index_definition_missing": "The native definition of {index} was unavailable; export it before recreating this index.",
   "ui.schema_model.logical_ysql": "Logical YSQL schema with captured sharding. Review tablespaces, placement, tablegroups and range split points against a native schema export.",
