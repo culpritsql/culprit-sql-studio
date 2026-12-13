@@ -33,7 +33,7 @@ impl Harness {
         let original = baseline(&mut files, vec![page_activity()], true, 0);
         let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
         let episode = page_episode(&input, &focus(&input));
-        files.commit_diagnostics(input.clone(), update(&input, vec![episode], vec![None], "page-baseline")).unwrap();
+        files.commit_diagnostics(input.clone(), update(&input, vec![episode], "page-baseline")).unwrap();
         let input = files.diagnostic_input(&original.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
         let intent = admitted_intent(&input);
         Self { root, files, original, intent }
@@ -285,7 +285,7 @@ fn events_must_refer_to_an_existing_episode_revision_not_the_revision_they_are_c
         source_work: SourceWorkState::NotStarted,
         outcome: DiagnosticInvestigationOutcome::Admitted,
     };
-    let mut native = update(&input, vec![page_episode(&input, &focus(&input))], vec![None], "forged-newborn-admission");
+    let mut native = update(&input, vec![page_episode(&input, &focus(&input))], "forged-newborn-admission");
     native.revisions[0].episode.investigation_event = Some(event.key().unwrap());
     native.revisions[0].investigation = Some(Box::new(event));
     native.revisions[0].id = native.revisions[0].expected_id().unwrap();

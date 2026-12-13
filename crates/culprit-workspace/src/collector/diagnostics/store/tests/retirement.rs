@@ -148,7 +148,7 @@ async fn archived_metadata_stays_bounded_across_restarts_without_closing_an_unkn
     let mut latest_replay = None;
     for cycle in 0..72 {
         let (input, native) = fixture.native(vec![], 1).await;
-        let update = update(&input, vec![], vec![], &format!("quiet-{cycle}"));
+        let update = update(&input, vec![], &format!("quiet-{cycle}"));
         let derived = fixture.derive(input.clone(), update.clone(), true).await;
         assert!(fixture.files.evict(&native).unwrap());
         if first_replay.is_none() {
@@ -208,7 +208,7 @@ async fn archived_metadata_stays_bounded_across_restarts_without_closing_an_unkn
 async fn archive_acknowledgement_compacts_only_committed_results_and_preserves_the_current_retry_receipt() {
     let mut fixture = Fixture::new().await;
     let (input, native) = fixture.native(vec![], 0).await;
-    let update = update(&input, vec![], vec![], "initial");
+    let update = update(&input, vec![], "initial");
     let capture = fixture.files.commit_diagnostics(input.clone(), update.clone()).unwrap();
     let committed = fixture.archive(&capture, false).await;
     let json: Option<String> = fixture
@@ -245,11 +245,11 @@ async fn archive_acknowledgement_compacts_only_committed_results_and_preserves_t
 async fn a_stale_pending_proof_cannot_install_work_after_metadata_retirement() {
     let mut fixture = Fixture::new().await;
     let (first, native) = fixture.native(vec![], 0).await;
-    fixture.derive(first.clone(), update(&first, vec![], vec![], "first"), true).await;
+    fixture.derive(first.clone(), update(&first, vec![], "first"), true).await;
     assert!(fixture.files.evict(&native).unwrap());
     let stale_generation = fixture.files.journal.with_conn(super::super::retirement::generation).unwrap();
     let (second, native_second) = fixture.native(vec![], 1).await;
-    fixture.derive(second.clone(), update(&second, vec![], vec![], "second"), true).await;
+    fixture.derive(second.clone(), update(&second, vec![], "second"), true).await;
     assert!(fixture.files.evict(&native_second).unwrap());
     assert!(fixture.files.journal.with_conn(super::super::retirement::generation).unwrap() > stale_generation);
     let recovered = load_diagnostic_input(&fixture.store, &native.manifest().range_id).await.unwrap();
@@ -331,20 +331,14 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
     let mut episode = initial.checkpoint.episodes[0].clone();
     episode.analysis = DiagnosticAnalysisStatus::Deferred;
     episode.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
-    initial = update(&input, vec![episode.clone()], vec![None], "deferred");
+    initial = update(&input, vec![episode.clone()], "deferred");
     fixture.derive(input.clone(), initial.clone(), true).await;
     assert!(fixture.files.evict(&native).unwrap());
     let (empty, empty_native) = fixture.native(vec![], 10).await;
     episode.lifecycle = DiagnosticLifecycle::Resolved;
     episode.revision = "2".parse().unwrap();
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: empty.parent.clone() });
-    fixture
-        .derive(
-            empty.clone(),
-            update(&empty, vec![episode.clone()], vec![Some("1".into())], "recovered-deferred"),
-            true,
-        )
-        .await;
+    fixture.derive(empty.clone(), update(&empty, vec![episode.clone()], "recovered-deferred"), true).await;
     assert!(fixture.files.evict(&empty_native).unwrap());
     assert_eq!(
         fixture.files.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 1).unwrap().checkpoints[0].episodes,
@@ -373,9 +367,7 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
         fixture.files.diagnostic_input(&empty.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.revision = "3".parse().unwrap();
-    let terminal = fixture
-        .derive(current.clone(), update(&current, vec![episode], vec![Some("2".into())], "terminal"), false)
-        .await;
+    let terminal = fixture.derive(current.clone(), update(&current, vec![episode], "terminal"), false).await;
     assert!(
         fixture.files.diagnostic_input(&input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).is_ok(),
         "the unarchived terminal result still owns its native inputs"
@@ -395,11 +387,11 @@ async fn resolved_but_deferred_work_keeps_original_metadata_until_its_terminal_r
 async fn interruption_of_archive_retirement_rolls_back_acknowledgement_and_retries_once_after_restart() {
     let mut fixture = Fixture::new().await;
     let (first, native) = fixture.native(vec![], 0).await;
-    fixture.derive(first.clone(), update(&first, vec![], vec![], "first"), true).await;
+    fixture.derive(first.clone(), update(&first, vec![], "first"), true).await;
     assert!(fixture.files.evict(&native).unwrap());
     let (next, native_next) = fixture.native(vec![], 1).await;
     // Keep the previous head until this derived result seals, then hold its archive acknowledgement.
-    let derived = fixture.derive(next.clone(), update(&next, vec![], vec![], "next"), false).await;
+    let derived = fixture.derive(next.clone(), update(&next, vec![], "next"), false).await;
     assert!(fixture.files.evict(&native_next).unwrap());
     // Cache an unreferenced authenticated older row so this transaction must retire metadata.
     let recovered = load_diagnostic_input(&fixture.store, &native.manifest().range_id).await.unwrap();
