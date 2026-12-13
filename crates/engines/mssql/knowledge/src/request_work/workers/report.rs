@@ -57,7 +57,7 @@ pub fn render(
                     WorkerContributionKind::PreemptiveAssignedWorkers => "preemptive",
                     WorkerContributionKind::LockWaitingAssignedWorkers => "blocked",
                 }),
-                count = MessageValue::Digits(count.to_string())
+                count = count
             ));
         }
     }
@@ -86,9 +86,9 @@ pub fn render(
 pub fn summary<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> Message {
     message!(
         "view.worker_starvation.summary",
-        tasks = MessageValue::Digits(evidence.observed_tasks.to_string()),
-        workers = MessageValue::Digits(evidence.assigned_workers.to_string()),
-        waits = MessageValue::Digits(evidence.observed_threadpool_waits.to_string())
+        tasks = evidence.observed_tasks,
+        workers = evidence.assigned_workers,
+        waits = evidence.observed_threadpool_waits
     )
 }
 
@@ -103,10 +103,7 @@ pub fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>, max_presen
         reasons.push(message!("view.worker_starvation.limited"));
     }
     if evidence.unassigned_threadpool_waits > 0 {
-        reasons.push(message!(
-            "view.worker_starvation.unassigned",
-            count = MessageValue::Digits(evidence.unassigned_threadpool_waits.to_string())
-        ));
+        reasons.push(message!("view.worker_starvation.unassigned", count = evidence.unassigned_threadpool_waits));
     }
     if evidence.impacted_schedulers.is_empty() {
         reasons.push(message!("view.worker_starvation.scheduler_unknown"));
@@ -151,7 +148,9 @@ mod tests {
             unqualified_requests: 1,
             unverified_worker_bindings: 0,
         };
+        assert!(summary(&evidence).is_catalog_message());
         let reasons = limitations(&evidence, 8);
+        assert!(reasons.iter().all(Message::is_catalog_message));
         assert!(reasons.contains(&message!("view.worker_starvation.limited")));
         assert!(reasons.contains(&message!("view.worker_starvation.scheduler_unknown")));
         assert!(reasons.contains(&message!("view.worker_starvation.request_unverified")));
