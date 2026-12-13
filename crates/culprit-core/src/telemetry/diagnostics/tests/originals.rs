@@ -1,0 +1,87 @@
+//! A saved signal has to meet the same native scope requirements as the original capture.
+use super::{
+    DiagnosticEpisode, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, SnapshotDataset,
+    TelemetryStream, reference,
+};
+use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSourceKind, TelemetryCollection};
+use culprit_model::{
+    EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
+};
+use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
+use culprit_protocol::{SourcePartition, TelemetryRange, batch_id};
+
+fn database_queue(
+    owner: EngineId,
+    measurement: MeasurementScope,
+    partition: SourcePartition,
+) -> culprit_model::Result<DiagnosticEpisode> {
+    let source = culprit_mssql::source_read::WORKER_QUEUE_SOURCE;
+    let mut point = reference("queue");
+    point.stream = TelemetryStream::OperationalSamples;
+    point.batch_id = batch_id("queue", point.stream).unwrap();
+    point.native_key = NativeRecordIdentity::Operational { source: source.into(), key: "scheduler-1".into() };
+    DiagnosticEpisode::start(
+        DiagnosticScope {
+            target: DatabaseIdentity::server(owner, "db", "fixture.invalid", 1433, None).into(),
+            source: source.into(),
+            native_epoch: partition.native_epoch().map(str::to_owned),
+            partition,
+            population: DiagnosticPopulation::Source {
+                source: DiagnosticSourceKind::WorkerQueues,
+                range: TelemetryRange::Current,
+            },
+            measurement_scope: measurement,
+        },
+        DiagnosticSignal::OriginalObservation {
+            condition: DiagnosticOriginalCondition::MssqlWorkerQueue,
+            native_key: point.native_key.clone(),
+        },
+        "2026-11-14T08:00:00Z".into(),
+        point,
+    )
+}
+
+fn local(owner: EngineId, kind: SharedResourceKind) -> SourcePartition {
+    SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: owner,
+            kind,
+            namespace: NativeIdentity::new("deployment"),
+            native: NativeIdentity::new("member"),
+        }),
+        epoch: Some("startup".into()),
+    }
+}
+
+#[test]
+fn a_saved_worker_queue_needs_the_native_owner_and_server_measurement() {
+    use MeasurementScope::{Database, Server};
+    use SharedResourceKind::{Instance, Node};
+    for kind in [Instance, Node] {
+        let partition = local(MSSQL, kind);
+        database_queue(MSSQL, Server, partition.clone()).unwrap();
+        assert!(database_queue(MSSQL, Database, partition).is_err());
+    }
+    assert!(database_queue(MYSQL, Server, local(MYSQL, Instance)).is_err());
+}
+
+#[test]
+fn a_saved_worker_queue_cannot_replace_the_qualified_member_with_a_database_route() {
+    let mut unqualified = local(MSSQL, SharedResourceKind::Instance);
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut unqualified else { unreachable!() };
+    *epoch = None;
+    for partition in [
+        SourcePartition::Target,
+        SourcePartition::InstanceLocal { member: None, epoch: Some("startup".into()) },
+        unqualified,
+    ] {
+        assert!(database_queue(MSSQL, MeasurementScope::Server, partition).is_err());
+    }
+}
+
+#[test]
+fn a_digest_only_schedule_is_eligible_for_original_diagnostics() {
+    let supports = |dataset| DiagnosticSourceKind::supports_collection(TelemetryCollection::Snapshot(dataset));
+    assert!(supports(SnapshotDataset::StatementCounters));
+    assert!(!supports(SnapshotDataset::StatementDefinitions));
+}
