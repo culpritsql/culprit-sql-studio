@@ -1,5 +1,20 @@
 //! Qualified stale-statistics evidence, prior to workload attachment and wording.
 
+use culprit_model::catalog::{Setting, StatisticsInfo, TableStat};
+
+/// Catalog observations from one admitted engine. Query plans never establish refresh thresholds.
+pub struct StatisticsCatalog<'a> {
+    pub tables: &'a [TableStat],
+    pub statistics: &'a [StatisticsInfo],
+    pub settings: &'a [Setting],
+}
+
+#[derive(Default)]
+pub struct StatisticsAssessment {
+    pub automatic_updates: bool,
+    pub stale: Vec<StaleStatistics>,
+}
+
 #[derive(Clone, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct StaleStatistics {

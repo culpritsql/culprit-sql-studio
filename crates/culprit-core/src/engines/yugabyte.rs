@@ -9,6 +9,7 @@ pub(super) struct Yugabyte;
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        assess_statistics: |_| Default::default(),
         modify_existing_index: culprit_yugabyte_knowledge::index_advice::modify_existing_index,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &portable::BRIEF_RULES,

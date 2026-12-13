@@ -59,7 +59,7 @@ pub(super) fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     (source, rows)
 }
 fn report(source: &CollectionDescription, rows: &[crate::Observation], complete: bool) -> Result<ChangeFeedReport> {
-    change_feed_from_original(source, &rows.iter().collect::<Vec<_>>(), complete)
+    change_feed_from_original(source, rows, complete)
 }
 #[test]
 fn native_aggregate_unknown_task_and_snapshot_nulls_keep_meaning_without_event_or_current_lag_claims() {

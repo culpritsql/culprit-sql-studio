@@ -9,6 +9,7 @@ use culprit_model::{Engine, EngineId, PlanPolicy, RosterBuildError};
 
 use crate::index_remedy::{ExistingIndexAdvice, ExistingIndexChange};
 use crate::plan_rule_labels::{InsightRule, PORTABLE_RULES, RuleLabel};
+use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
 
 /// Engine-declared plan-advice and plan-catalog enrichment decisions.
 #[derive(Clone)]
@@ -60,6 +61,10 @@ impl PlanAnalysisPolicy {
 /// through an admitted engine handle or roster without consulting a closed engine-id table.
 pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn engine_id(&self) -> &'static EngineId;
+    /// Assess only statistics that the source can attribute to a native refresh threshold.
+    fn assess_statistics(&self, _catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
+        StatisticsAssessment::default()
+    }
     /// Change the recorded definition in place only where the engine permits it.
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         change.unsupported()
@@ -87,6 +92,7 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
 /// Static value supplied by an engine for portable plan-analysis and agent-brief rules.
 pub struct EngineAnalysisPolicy {
     pub id: &'static EngineId,
+    pub assess_statistics: fn(StatisticsCatalog<'_>) -> StatisticsAssessment,
     pub modify_existing_index: fn(&ExistingIndexChange<'_>) -> ExistingIndexAdvice,
     pub plan: &'static PlanAnalysisPolicy,
     pub brief_rules: &'static BriefRules,
@@ -99,6 +105,7 @@ impl EngineAnalysisPolicy {
     pub const fn default_for(id: &'static EngineId) -> Self {
         Self {
             id,
+            assess_statistics: |_| StatisticsAssessment::default(),
             modify_existing_index: |change| change.unsupported(),
             plan: &PlanAnalysisPolicy::DEFAULT,
             brief_rules: &BriefRules::EMPTY,
@@ -116,6 +123,10 @@ impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         (self.modify_existing_index)(change)
+    }
+
+    fn assess_statistics(&self, catalog: StatisticsCatalog<'_>) -> StatisticsAssessment {
+        (self.assess_statistics)(catalog)
     }
 
     fn plan_analysis(&self) -> &'static PlanAnalysisPolicy {
@@ -185,6 +196,22 @@ impl AnalysisPolicies {
         self.entries
             .get(engine.id().as_str())
             .map_or_else(|| change.unsupported(), |entry| entry.modify_existing_index(&change))
+    }
+
+    pub fn assess_statistics(&self, engine: Engine, base: &culprit_model::SnapshotBase) -> StatisticsAssessment {
+        let fields = base.fields();
+        let owner = engine.id();
+        if fields.server.engine != owner {
+            return StatisticsAssessment::default();
+        }
+        let Some(entry) = self.entries.get(owner.as_str()) else {
+            return StatisticsAssessment::default();
+        };
+        entry.assess_statistics(StatisticsCatalog {
+            tables: &fields.tables,
+            settings: &fields.settings,
+            statistics: &fields.statistics,
+        })
     }
 
     pub fn plan_for_engine(&self, engine: Engine) -> &'static PlanAnalysisPolicy {

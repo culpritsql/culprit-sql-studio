@@ -1,8 +1,5 @@
 //! Synthetic original CDC conformance points. Native acceptance is a separate owned experiment.
-use super::{
-    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    cdc_header_is_valid,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 pub use crate::fixture_admission::cases::CdcCase;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::ErrorCode;
@@ -11,6 +8,8 @@ use culprit_mssql::operations::cdc::{
     MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
     MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
 };
+use culprit_mssql::operations::change_capture::ChangeCaptureSource;
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -130,7 +129,7 @@ pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecor
             sources,
         }),
     };
-    assert!(cdc_header_is_valid(source.observation.snapshot().unwrap()));
+    assert!(MssqlChangeCaptureFamily::Cdc.accepts_header(source.observation.snapshot().unwrap()));
     assert!(rows.iter().all(TelemetryRecord::is_valid));
     (source, rows)
 }

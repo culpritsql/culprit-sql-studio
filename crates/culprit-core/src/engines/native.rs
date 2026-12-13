@@ -196,18 +196,6 @@ pub trait NativeEngineSpec: Send + Sync {
         true
     }
 
-    /// Statistics age rules supplied by the native owner for a selected catalog.
-    fn stale_statistics(
-        &self,
-        _snapshot: &crate::SnapshotDraft,
-    ) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
-        Vec::new()
-    }
-
-    fn automatic_statistics_updates(&self, _snapshot: &crate::SnapshotDraft) -> bool {
-        false
-    }
-
     /// Native worker queue and source-qualified accumulated waits.
     fn worker_queue(
         &self,

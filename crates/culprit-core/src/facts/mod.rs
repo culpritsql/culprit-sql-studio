@@ -294,13 +294,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn change_capture_family(&self) -> Option<culprit_mssql_portable::capture::MssqlChangeCaptureFamily> {
-        match self {
-            Self::Mssql(fact) => fact.change_capture_family(),
-            _ => None,
-        }
-    }
-
     pub fn is_valid_jobs_read(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_jobs_read(),

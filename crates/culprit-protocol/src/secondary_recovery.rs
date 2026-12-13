@@ -1,6 +1,6 @@
 //! A recovery sample belongs to an observed read-only request on a qualified local member.
 //! Engines validate the pair of native endpoints before exposing the verified window.
-use crate::{CollectionStop, DiagnosticEvidenceRef, NativeReadContext};
+use crate::{DiagnosticEvidenceRef, NativeReadContext};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
     i18n::ReportText,

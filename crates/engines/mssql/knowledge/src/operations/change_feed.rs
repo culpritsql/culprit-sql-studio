@@ -1,7 +1,7 @@
 //! Current native change-feed history caches, distinct from CDC and from a complete delivery/event feed.
 use super::change_capture::{counter, local_time, lsn};
 use culprit_model::{Result, time::ObservationBounds};
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -231,19 +231,6 @@ impl MssqlChangeFeedObservation {
                 }
                 MssqlChangeFeedData::Error(_) => (1..=MAX_MSSQL_CHANGE_FEED_ERROR_ROWS as u32).contains(&self.position),
             }
-    }
-    pub fn fits_original(
-        &self,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        from: &str,
-        until: &str,
-    ) -> bool {
-        self.is_valid()
-            && &self.context.target == target
-            && &self.context.partition == partition
-            && super::same_time(&self.context.observed_from, from)
-            && super::same_time(&self.context.observed_until, until)
     }
 }
 

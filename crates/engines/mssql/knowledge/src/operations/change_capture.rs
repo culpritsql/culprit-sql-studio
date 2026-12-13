@@ -11,9 +11,11 @@ use super::{
     valid_counter,
 };
 use crate::dataset::MssqlDataset;
+use crate::facts::snapshot::SnapshotSample;
+use culprit_model::SourceContinuity;
 use culprit_model::{Result, SourceState, StateSourceCoverage, locate_error};
+use culprit_protocol::captured_snapshot::population;
 use culprit_protocol::{CollectionStop, NativeReadContext};
-use std::collections::{BTreeMap, BTreeSet};
 
 pub mod history;
 mod presentation;
@@ -89,69 +91,121 @@ pub enum ChangeCaptureRecord {
     ChangeFeed(MssqlChangeFeedObservation),
 }
 
-pub struct ChangeCaptureRow<'a, T> {
+pub trait ChangeCaptureSample: SnapshotSample {
+    fn change_capture_point(&self) -> Option<ChangeCapturePoint<'_>>;
+}
+
+pub(super) struct ChangeCaptureRow<'a, T> {
     pub source: &'a str,
     pub key: &'a str,
-    pub point: &'a T,
+    pub point: T,
 }
 
-pub struct ChangeCaptureRead<'a> {
-    pub context: NativeReadContext,
-    pub sources: &'a [StateSourceCoverage],
-    pub read_complete: bool,
+pub struct ChangeCaptureRead<'s> {
+    family: MssqlChangeCaptureFamily,
+    context: NativeReadContext,
+    pub(super) sources: &'s [StateSourceCoverage],
+    pub(super) read_complete: bool,
 }
 
-impl ChangeCaptureRead<'_> {
-    pub(super) fn qualify<'a, T>(
-        &self,
+impl<'s> ChangeCaptureRead<'s> {
+    pub fn from_snapshot<D: From<MssqlDataset> + PartialEq>(
         family: MssqlChangeCaptureFamily,
-        rows: &[ChangeCaptureRow<'a, T>],
-        native_point: impl Fn(&'a T) -> ChangeCapturePoint<'a>,
-    ) -> Result<NativeReadContext> {
-        if self.context.target.engine() != crate::ID
-            || !self.context.has_qualified_local_owner()
-            || !family.has_valid_coverage(self.sources)
-            || self.sources.iter().any(|source| !source.is_valid())
+        header: &'s culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+        context: NativeReadContext,
+        continuity: &SourceContinuity,
+        read_complete: bool,
+    ) -> Result<Self> {
+        if *continuity != SourceContinuity::Unverified
+            || context.target.engine() != crate::ID
+            || !context.has_qualified_local_owner()
+            || !family.accepts_header(header)
+            || !super::same_time(&context.observed_from, &header.observed_from)
+            || !super::same_time(&context.observed_until, &header.observed_until)
         {
             return Err(locate_error!(invalid()));
         }
-        let mut sources =
-            self.sources.iter().map(|source| (source.source.as_str(), (source, 0usize))).collect::<BTreeMap<_, _>>();
-        let mut keys = BTreeSet::new();
+        Ok(Self { family, context, sources: &header.sources, read_complete })
+    }
+
+    /// The intrinsic maximum bounds a native query. Each original can declare a smaller population.
+    pub fn accepts_point(&self, point: ChangeCapturePoint<'_>) -> bool {
+        self.coordinates(point).is_ok()
+    }
+
+    fn coordinates<'a>(&self, point: ChangeCapturePoint<'a>) -> Result<PointCoordinates<'a>> {
+        let coordinates = point.coordinates()?;
+        if self.family != point.family()
+            || !coordinates.matches_read(&self.context)
+            || !self.sources.iter().any(|coverage| {
+                coverage.source == coordinates.source
+                    && matches!(coverage.state, SourceState::Collected | SourceState::Partial)
+                    && coordinates.position <= coverage.records
+            })
+        {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(coordinates)
+    }
+
+    pub fn validate<'a, Row: ChangeCaptureSample + 'a>(&self, rows: impl IntoIterator<Item = &'a Row>) -> Result<()> {
+        self.check_rows(rows, |_| Ok(())).map(|_| ())
+    }
+
+    pub(super) fn qualify<'a, T: 'a, Row: ChangeCaptureSample + 'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a Row>,
+        select: impl Fn(ChangeCapturePoint<'a>) -> Option<&'a T>,
+    ) -> Result<(NativeReadContext, Vec<ChangeCaptureRow<'a, &'a T>>)> {
+        let mut selected = Vec::new();
+        let original = self.check_rows(rows, |row| {
+            let point = select(row.point).ok_or_else(|| locate_error!(invalid()))?;
+            selected.push(ChangeCaptureRow { source: row.source, key: row.key, point });
+            Ok(())
+        })?;
+        Ok((original.unwrap_or(&self.context).clone(), selected))
+    }
+
+    fn check_rows<'a, Row: ChangeCaptureSample + 'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a Row>,
+        mut accept: impl FnMut(ChangeCaptureRow<'a, ChangeCapturePoint<'a>>) -> Result<()>,
+    ) -> Result<Option<&'a NativeReadContext>> {
         let mut original = None;
-        for row in rows {
-            let Some((coverage, count)) = sources.get_mut(row.source) else {
-                return Err(locate_error!(invalid()));
-            };
-            let point = native_point(row.point).coordinates()?;
-            if row.source != point.source
-                || row.key != point.key
-                || !point.matches_read(&self.context)
-                || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
-                || point.position > coverage.records
-                || !keys.insert((row.source, row.key))
-                || original.is_some_and(|(id, context)| id != point.database_id || context != point.context)
+        let keys = rows.into_iter().map(|row| {
+            let sample = row.sample_identity();
+            let point = row.change_capture_point().ok_or_else(|| locate_error!(invalid()))?;
+            let coordinates = self.coordinates(point)?;
+            if !row.is_valid()
+                || sample.source.as_str() != coordinates.source
+                || sample.key != coordinates.key
+                || original.is_some_and(|(id, context)| id != coordinates.database_id || context != coordinates.context)
             {
                 return Err(locate_error!(invalid()));
             }
-            original = Some((point.database_id, point.context));
-            *count += 1;
-        }
-        if sources.values().any(|(source, count)| {
-            *count > source.records as usize || self.read_complete && *count != source.records as usize
-        }) {
-            return Err(locate_error!(invalid()));
-        }
-        Ok(original.map(|(_, context)| context).unwrap_or(&self.context).clone())
+            original = Some((coordinates.database_id, coordinates.context));
+            accept(ChangeCaptureRow { source: sample.source.as_str(), key: sample.key, point })?;
+            Ok((sample.source.as_str(), sample.key))
+        });
+        population::validate(self.sources, self.read_complete, keys, None).map_err(|_| locate_error!(invalid()))?;
+        Ok(original.map(|(_, context)| context))
     }
 }
 
-pub(super) enum ChangeCapturePoint<'a> {
+#[derive(Clone, Copy)]
+pub enum ChangeCapturePoint<'a> {
     Cdc(&'a MssqlCdcObservation),
     ChangeFeed(&'a MssqlChangeFeedObservation),
 }
 
 impl<'a> ChangeCapturePoint<'a> {
+    pub fn family(self) -> MssqlChangeCaptureFamily {
+        match self {
+            Self::Cdc(_) => MssqlChangeCaptureFamily::Cdc,
+            Self::ChangeFeed(_) => MssqlChangeCaptureFamily::ChangeFeed,
+        }
+    }
+
     fn coordinates(self) -> Result<PointCoordinates<'a>> {
         Ok(match self {
             Self::Cdc(point) => PointCoordinates {

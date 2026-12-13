@@ -19,6 +19,7 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        assess_statistics: culprit_postgres_knowledge::stale_statistics::assess,
         modify_existing_index: culprit_postgres_knowledge::index_advice::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
@@ -170,27 +171,6 @@ impl NativeEngineSpec for Postgres {
         Ok(Some(Box::new(crate::analysis::checks::postgres::config::PostgresConfigDiagnosis::from_snapshot(
             snapshot, access,
         )?)))
-    }
-
-    fn stale_statistics(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_check_kit::statistics::StaleStatistics> {
-        snapshot
-            .tables
-            .iter()
-            .filter_map(|table| {
-                let rows = table.rows?;
-                let options = table.storage.as_ref().map(|storage| storage.parsed_options()).unwrap_or_default();
-                let trigger = culprit_postgres_knowledge::autovacuum::Autovacuum::new(options, &snapshot.settings)
-                    .analyze_trigger(rows);
-                culprit_postgres_knowledge::stale_statistics::assess(
-                    &table.schema,
-                    &table.name,
-                    rows,
-                    table.modifications_since_analyze?,
-                    table.last_analyze.as_deref(),
-                    trigger,
-                )
-            })
-            .collect()
     }
 
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
