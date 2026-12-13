@@ -1,5 +1,6 @@
 //! A compact public view keeps native counts but never exposes the raw source body or physical cache labels.
-use culprit_core::{CounterRatioReport, Report};
+use culprit_core::Report;
+use culprit_mssql_portable::reports::performance::CounterRatioReport;
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 16;
 

@@ -16,8 +16,8 @@ mod tempdb_metadata_memory;
 use super::*;
 use crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
-use culprit_core::query_store_statement_report::QueryStoreStatementBinding;
 use culprit_model::{error::ErrorDetail, limits::OperationGuard};
+use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 mod snapshots;
 
 fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {

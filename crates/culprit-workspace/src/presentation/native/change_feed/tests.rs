@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::change_feed::ChangeFeedCase;
 use crate::capture_fixtures::change_feed::change_feed_evidence;
 use crate::reports::fixtures::ReportFixture;
+use crate::reports::mssql::ChangeFeedReport;
 use culprit_core::telemetry::*;
 use culprit_model::t;
 fn report(case: ChangeFeedCase) -> ChangeFeedReport {

@@ -1,6 +1,6 @@
 use super::{
-    ActivitySessionContext, ActivityWait, ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship,
-    RequestGrantAssociation, RequestMemorySnapshot, SourceState,
+    ActivitySessionContext, ActivityWait, ExecutionGrantObservation, ExecutionGrantState, RequestGrantAssociation,
+    RequestMemorySnapshot, SourceState,
 };
 use crate::analysis::checks::KitCheck;
 use crate::analysis::views::request_memory::tests::{associated, context, observation};
@@ -19,6 +19,7 @@ use culprit_model::{
     resources::{OpenTransaction, TransactionActivity},
 };
 use culprit_mssql::memory_queue::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
 

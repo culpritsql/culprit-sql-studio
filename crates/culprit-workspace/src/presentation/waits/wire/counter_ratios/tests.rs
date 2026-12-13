@@ -1,11 +1,11 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{CounterRatioEntry, CounterRatioReport};
 use culprit_model::{MeasurementScope, Metric, coverage::SourceState};
 use culprit_model::{
     identity::NativeIdentity,
     native_counters::{CounterRatioIssue, CounterRatioKind, NativeCounterSet},
 };
+use culprit_mssql_portable::reports::performance::{CounterRatioEntry, CounterRatioReport};
 
 fn report() -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(

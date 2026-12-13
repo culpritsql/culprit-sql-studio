@@ -1,4 +1,5 @@
 use super::*;
+use culprit_mssql_portable::reports::memory::TempdbMetadataMemoryEntry;
 
 fn entry() -> TempdbMetadataMemoryEntry {
     TempdbMetadataMemoryEntry {

@@ -1,12 +1,13 @@
 //! Bind tempdb metadata-memory observations to the owner's pure interpreter.
 
-use crate::{TempdbMetadataMemoryReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::{Result, locate_error};
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::{CollectionStop, DeliveryProblem},
 };
 use culprit_mssql::resources::tempdb_metadata_memory::report as owner;
+use culprit_mssql::resources::tempdb_metadata_memory::report::TempdbMetadataMemoryReport;
 use culprit_protocol::NativeReadContext;
 
 pub struct TempdbMetadataMemoryEvidence<'a> {

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::collector::outbox::CompletedSnapshot;
-use culprit_core::CompilationReport;
+use crate::reports::mssql::CompilationReport;
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};

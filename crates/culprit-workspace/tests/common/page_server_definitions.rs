@@ -1,6 +1,5 @@
 //! Controlled original compiler/runtime/definition captures share native facts, never forged receipt objects.
 //! These fixtures exercise codecs and binding semantics; they are not native cost or platform qualification.
-use culprit_core::query_store_statement_report::QueryStoreStatementBinding;
 use culprit_core::telemetry::{
     CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, PageServerReadAvailability,
     PageServerReadStatistics, TelemetryRecord,
@@ -10,6 +9,7 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, StatementReferences},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 
 pub(crate) struct QueryStoreStatementCase {
     pub name: &'static str,

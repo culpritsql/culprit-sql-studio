@@ -6,15 +6,16 @@
 
 use std::collections::BTreeMap;
 
+use crate::reports::mssql::QueryStoreStatementExplanation;
+use crate::reports::mssql::{CompilationExplanation, CompilationReport};
 use culprit_core::page_server_read_report::{
     PageServerReadEntry, PageServerReadEntryIdentity, PageServerReadExplanation, PageServerReadReport,
 };
-use culprit_core::reports::query_store_statement_report::QueryStoreStatementExplanation;
 use culprit_core::telemetry::TaskSpaceIdentity;
 use culprit_core::{
-    CompilationExplanation, CompilationReport, NativeDetail, PageWaitActivityReference, PageWaitBlockingContext,
-    PageWaitBlockingParticipation, PageWaitExplanation, PageWaitReport, PageWaitTaskReference, Report, ReportSection,
-    ResolvedReport, SectionSet, SharedDetail, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
+    NativeDetail, PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation,
+    PageWaitExplanation, PageWaitReport, PageWaitTaskReference, Report, ReportSection, ResolvedReport, SectionSet,
+    SharedDetail, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
@@ -1169,6 +1170,8 @@ pub fn query_progress(
 
 #[cfg(test)]
 mod tests {
+    use crate::reports::mssql::QueryStoreStatementExplanation;
+
     use culprit_model::finding::IndexNote;
 
     use super::*;
@@ -1176,8 +1179,8 @@ mod tests {
 
     #[test]
     fn query_store_publication_withholds_truncated_prefixes_and_masks_complete_statements() {
-        use culprit_core::reports::query_store_statement_report::QueryStoreStatementBinding;
         use culprit_model::workload::StatementOrigin;
+        use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 
         let roster = culprit_portable_roster::builtin_roster();
         let policy = SqlDisclosure::redacted(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());

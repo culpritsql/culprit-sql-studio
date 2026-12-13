@@ -1,6 +1,6 @@
+use crate::reports::mssql::CompilationReport;
 use culprit_core::{
-    CachedPlanEntry, CachedPlanReport, CompilationReport, MemoryParticipantsReport, RetainedFailureReport,
-    StatementWorkReport,
+    CachedPlanEntry, CachedPlanReport, MemoryParticipantsReport, RetainedFailureReport, StatementWorkReport,
     collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult},
 };
 use culprit_model::{
@@ -425,7 +425,7 @@ fn append_remaining_limitations(text: &mut String, limitations: &[impl AsRef<str
     }
 }
 
-pub fn compiler_admission(report: &culprit_core::CompilerAdmissionReport) -> String {
+pub fn compiler_admission(report: &culprit_mssql_portable::reports::admission::CompilerAdmissionReport) -> String {
     render_explanations(
         Summary {
             title: &report.title,
@@ -796,6 +796,8 @@ fn append_native_sources(text: &mut String, sources: &[SourceOutcome]) {
 
 #[cfg(test)]
 mod tests {
+    use crate::reports::mssql::CompilationReport;
+
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         derived_diagnosis::CollectedQueryPopulation,
@@ -809,8 +811,10 @@ mod tests {
 
     #[test]
     fn compilation_changes_show_exact_native_bounds_and_all_coverage_qualifications_without_implied_cost() {
-        use culprit_core::{CompilationChange, CompilationComparisonIssue, CompilationComparisonReport};
         use culprit_model::identity::NativeQueryIdentity;
+        use culprit_mssql_portable::reports::compilation::{
+            CompilationChange, CompilationComparisonIssue, CompilationComparisonReport,
+        };
         let identity = NativeQueryIdentity {
             query_id: "42".into(),
             qualifiers: [

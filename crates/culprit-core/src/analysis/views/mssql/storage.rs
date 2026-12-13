@@ -1,9 +1,10 @@
 //! Bind storage observations to the owner's pure storage interpreter.
 
-use crate::{SnapshotDraft as Snapshot, StorageReport, telemetry::*};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::space::report as owner;
+use culprit_mssql::resources::space::report::StorageReport;
 
 mod allocations;
 #[cfg(test)]

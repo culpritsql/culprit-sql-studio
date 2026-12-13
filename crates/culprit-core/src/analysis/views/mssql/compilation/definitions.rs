@@ -3,7 +3,7 @@ use super::{BoundStatement, MssqlQueryCompilation, QueryStoreDefinitionEvidence,
 use crate::analysis::views::query_store_definitions::{
     QueryStoreDefinitionBinding, QueryStoreDefinitions, QueryStoreStatementScope,
 };
-use crate::query_store_statement_report::QueryStoreDefinitionRead;
+use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionRead;
 use culprit_protocol::NativeReadContext;
 
 pub(super) struct Definitions<'a> {

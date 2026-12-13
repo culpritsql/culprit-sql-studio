@@ -1,5 +1,5 @@
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::StorageReport;
+use crate::reports::mssql::StorageReport;
 use culprit_model::{format, t};
 pub fn storage(report: &StorageReport) -> String {
     render_summary(

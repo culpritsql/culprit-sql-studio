@@ -87,15 +87,7 @@ pub enum RequestGrantAssociation {
     ChangedRequest,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum GrantStatementRelationship {
-    /// The current request's statement, which need not be the statement that acquired its reservation.
-    ObservedCurrentStatement,
-    Unresolved,
-}
+pub use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 
 /// Source-reported admission queue facts, local to this native read/resource. Unknown and NULL stay absent.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]

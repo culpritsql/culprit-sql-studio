@@ -1,8 +1,10 @@
 //! Read-only fixed native node populations. No physical-memory, application-data or instrumentation access.
 //! https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-nodes-transact-sql
 //! https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-memory-nodes-transact-sql
+
 use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
 use culprit_model::{Result, native_counters::NativeCounterSet};
+use culprit_mssql_knowledge::resources::numa_nodes::NumaNodeRead;
 use culprit_mssql_knowledge::resources::numa_nodes::{MssqlNumaNodeKind, MssqlNumaNodePoint};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;

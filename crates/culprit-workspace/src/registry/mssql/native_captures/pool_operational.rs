@@ -77,7 +77,10 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         ),
     )
     .unwrap();
-    assert_eq!(counters.population, culprit_core::PerformanceCounterPopulation::SharedPool);
+    assert_eq!(
+        counters.population,
+        culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedPool
+    );
     assert!(!counters.entries.is_empty());
     let schedulers = culprit_core::analysis::instance_resources::explain_captured(&original).unwrap();
     assert_eq!(schedulers.schedulers.unwrap().entries.len(), 1);

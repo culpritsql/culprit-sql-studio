@@ -193,7 +193,7 @@ fn maintenance_progress(analysis: &LocalSnapshotAnalysis, report: &culprit_core:
     value
 }
 
-fn storage(analysis: &LocalSnapshotAnalysis, report: &culprit_core::StorageReport) -> Value {
+fn storage(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql::StorageReport) -> Value {
     let mut value = summary(
         &report.title,
         &report.summary,

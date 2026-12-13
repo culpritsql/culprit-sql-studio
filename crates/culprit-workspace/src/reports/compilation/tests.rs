@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_fixtures::compilation_intervals::compilation_interval_evidence;
 use culprit_core::{
-    CompilationComparisonIssue, SnapshotDraft as Snapshot,
+    SnapshotDraft as Snapshot,
     telemetry::{CompilationSnapshot, TelemetryRecord},
 };
 use culprit_model::{
@@ -9,6 +9,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     identity::{BaselinePurpose, NativeIdentity},
 };
+use culprit_mssql_portable::reports::compilation::CompilationComparisonIssue;
 use culprit_portable_roster::engine_ids;
 
 fn snapshot(point: usize) -> Snapshot {
@@ -50,7 +51,10 @@ fn snapshot(point: usize) -> Snapshot {
     snapshot
 }
 
-fn comparison(snapshot: Snapshot, roster: &Roster) -> culprit_core::CompilationComparisonReport {
+fn comparison(
+    snapshot: Snapshot,
+    roster: &Roster,
+) -> culprit_mssql_portable::reports::compilation::CompilationComparisonReport {
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner)
         .unwrap()

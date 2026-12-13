@@ -3,6 +3,7 @@ use crate::capture_fixtures::counter_ratios::CounterRatioCase;
 use crate::capture_fixtures::counter_ratios::counter_ratio_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
+use culprit_mssql_portable::reports::performance::CounterRatioReport;
 
 fn report(case: CounterRatioCase) -> CounterRatioReport {
     let (source, records) = counter_ratio_evidence(case);

@@ -214,7 +214,6 @@ fn unrelated_query_store_gaps_do_not_create_a_page_server_measurement_or_unavail
 
 #[test]
 fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_authority() {
-    use culprit_core::query_store_statement_report::*;
     let mut data = data(1);
     let mut stale = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     stale.definition_read = Some(Box::new(QueryStoreDefinitionRead {
@@ -255,7 +254,6 @@ fn an_absent_original_definition_carrier_is_a_gap_and_never_stale_derived_sql_au
 
 #[test]
 fn captured_transport_keeps_the_binders_typed_statement_and_bounded_preview_without_reinterpreting_namespace() {
-    use culprit_core::query_store_statement_report::*;
     let data = data(1);
     let mut report = culprit_core::analysis::page_server_reads::explain_snapshot(&data.snapshot).unwrap().unwrap();
     let read = CapturedReadRef {

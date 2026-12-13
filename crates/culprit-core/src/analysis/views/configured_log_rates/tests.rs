@@ -1,9 +1,9 @@
 use super::{explain, explain_snapshot, t};
-use crate::ConfiguredLogRateScope;
 use crate::telemetry::*;
 use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceState;
 use culprit_model::{coverage::StateSourceCoverage, time::canonical_time};
+use culprit_mssql_portable::reports::capacity::ConfiguredLogRateScope;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn read() -> ConfiguredLogRateRead {

@@ -7,6 +7,7 @@ use culprit_model::{
     identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 const REBUILD: &str = "ALTER INDEX ix_orders_customer ON dbo.orders REBUILD";

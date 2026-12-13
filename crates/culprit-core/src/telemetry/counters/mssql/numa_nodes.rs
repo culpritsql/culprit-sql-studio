@@ -1,8 +1,8 @@
 //! Bind native NUMA samples to the host's local instance snapshot.
+
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation};
 pub use culprit_mssql::resources::numa_nodes::{
-    MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE, MSSQL_NUMA_NODES_SOURCE, MssqlNumaNodeKind, MssqlNumaNodePoint,
-    numa_node_candidate,
+    MSSQL_CPU_NODES_SOURCE, MSSQL_MEMORY_NODES_SOURCE, MSSQL_NUMA_NODES_SOURCE, MssqlNumaNodePoint, numa_node_candidate,
 };
 use culprit_mssql::resources::processor_capture::ProcessorRead;
 

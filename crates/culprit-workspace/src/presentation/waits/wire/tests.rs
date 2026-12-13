@@ -384,7 +384,8 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
 }
 
 fn compilation_report_data(entries: usize) -> Report {
-    use culprit_core::{CompilationExplanation, CompilationReport, telemetry::*};
+    use crate::reports::mssql::{CompilationExplanation, CompilationReport};
+    use culprit_core::telemetry::*;
     use culprit_model::{
         Metric,
         identity::NativeQueryIdentity,
@@ -525,9 +526,10 @@ fn compilation_output_bounds_entries_preserves_exact_metrics_and_omits_raw_nativ
 
 #[test]
 fn native_compilation_preview_requires_its_query_grant() {
-    use culprit_core::query_store_statement_report::{QueryStoreStatementBinding, QueryStoreStatementExplanation};
+    use crate::reports::mssql::QueryStoreStatementExplanation;
     use culprit_model::disclosure::QueryAccess;
     use culprit_model::workload::StatementOrigin;
+    use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 
     struct QueryGrant;
     impl QueryAccess for QueryGrant {
@@ -605,8 +607,10 @@ fn compact_compilation_output_preserves_empty_partial_and_unavailable_source_qua
 
 #[test]
 fn compilation_comparisons_are_bounded_exact_and_do_not_repeat_the_original_native_namespace() {
-    use culprit_core::{CompilationChange, CompilationComparisonIssue, CompilationComparisonReport};
     use culprit_model::identity::{DatabaseIdentity, ScanReference};
+    use culprit_mssql_portable::reports::compilation::{
+        CompilationChange, CompilationComparisonIssue, CompilationComparisonReport,
+    };
     let mut data = compilation_report_data(COMPILATION_ENTRIES + 3);
     let mut database = DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,

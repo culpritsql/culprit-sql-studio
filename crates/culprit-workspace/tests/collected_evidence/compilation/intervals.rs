@@ -1,12 +1,12 @@
 use super::*;
 use crate::capture_fixtures::compilation_intervals::compilation_interval_evidence;
-use culprit_core::CompilationComparisonIssue;
 use culprit_model::{
     coverage::SourceState,
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::compilation::CompilationComparisonIssue;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 #[tokio::test]

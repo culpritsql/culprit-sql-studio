@@ -4,6 +4,7 @@ use culprit_model::{
     native_counters::{CounterNature, CounterRatioIssue, CounterRatioKind, CounterUnit},
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 use culprit_protocol::TelemetryStream;
 
 use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
@@ -29,7 +30,10 @@ async fn original_governor_counters_keep_native_group_pool_ids_without_database_
             collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let report = analysis.report;
         assert_eq!(analysis.context.source, source);
-        assert_eq!(report.population, culprit_core::PerformanceCounterPopulation::SharedServer);
+        assert_eq!(
+            report.population,
+            culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedServer
+        );
         assert!(report.database.is_none() && report.native_database_id.is_none());
         let governed = report.entries.iter().filter(|entry| entry.resource_governor.is_some()).collect::<Vec<_>>();
         if matches!(case, Case::Denied | Case::NoRows) {
@@ -368,7 +372,10 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
             collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let report = &analysis.report;
         assert_eq!(analysis.context.source, source);
-        assert_eq!(report.population, culprit_core::PerformanceCounterPopulation::SharedServer);
+        assert_eq!(
+            report.population,
+            culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SharedServer
+        );
         assert!(report.database.is_none() && report.native_database_id.is_none());
         assert_eq!(report.read_complete, Some(true));
         assert_eq!(report.source_state, Some(source.observation.snapshot().unwrap().sources[0].state));

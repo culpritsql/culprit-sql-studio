@@ -1,5 +1,6 @@
 use crate::SnapshotDraft as Snapshot;
-use crate::{PerformanceCounterPopulation, PerformanceCounterReport, telemetry::RecordedPerformanceCounters};
+use crate::{PerformanceCounterReport, telemetry::RecordedPerformanceCounters};
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 
 pub(crate) fn explain(
     snapshot: &mut Snapshot,

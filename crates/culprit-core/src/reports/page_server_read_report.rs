@@ -1,7 +1,6 @@
 //! Explanations retain the original runtime/plan identity. Remote read statistics establish no current owner.
 use crate::{
     collected_analysis::CollectedEvidenceContext,
-    query_store_statement_report::{QueryStoreDefinitionRead, QueryStoreStatementExplanation},
     telemetry::{CapturedReadRef, CapturedRecordReference, PageServerReadAvailability},
 };
 use culprit_model::{
@@ -9,6 +8,8 @@ use culprit_model::{
     identity::{NativeIdentity, NativePlanIdentity},
     runtime_measurement::NativeMeasurementKey,
 };
+use culprit_mssql::query_store::statement_report::QueryStoreStatementExplanation;
+use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionRead;
 use culprit_protocol::ReferenceCoverage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

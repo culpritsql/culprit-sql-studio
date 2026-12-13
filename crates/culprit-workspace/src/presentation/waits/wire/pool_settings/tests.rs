@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::pool_settings::PoolSettingsCase;
 use crate::capture_fixtures::pool_settings::pool_settings_evidence;
+use crate::reports::mssql::PoolSettingsReport;
 use culprit_model::disclosure::QueryAccess;
 
 struct GrantedAccess;

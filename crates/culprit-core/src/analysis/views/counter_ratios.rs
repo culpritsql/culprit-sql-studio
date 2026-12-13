@@ -1,10 +1,10 @@
 //! Native fraction inputs are aggregate context, never a pressure grade, interval rate or query culprit.
-use crate::{CounterRatioEntry, CounterRatioReport};
 use culprit_model::{Metric, Result, format, locate_error, t};
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     native_counters::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio, NativeCounterSet},
 };
+use culprit_mssql_portable::reports::performance::{CounterRatioEntry, CounterRatioReport};
 
 pub const MAX_COUNTER_RATIO_ENTRIES: usize = 16;
 

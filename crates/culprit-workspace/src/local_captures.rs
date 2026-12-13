@@ -1,10 +1,9 @@
 //! An optional local-original reader is independent of native providers and warehouse adapters.
+use crate::reports::mssql::MemoryClerkReport;
 #[cfg(feature = "collector")]
 use culprit_core::LocalCaptureReadPlan;
 pub use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
-use culprit_core::{
-    MemoryClerkReport, page_server_read_report::PageServerReadReport, telemetry::CapturedOperationalRead,
-};
+use culprit_core::{page_server_read_report::PageServerReadReport, telemetry::CapturedOperationalRead};
 use culprit_model::{error::Result, limits::OperationHandle, workload::RuntimePopulationMembership};
 use std::{future::Future, pin::Pin, time::Duration};
 
@@ -361,7 +360,7 @@ impl LocalMemoryClerks {
 #[derive(Debug)]
 pub struct LocalHyperscaleLogComponents {
     original: LocalOperationalCapture,
-    report: Box<culprit_core::HyperscaleLogComponentReport>,
+    report: Box<crate::reports::mssql::HyperscaleLogComponentReport>,
 }
 impl LocalHyperscaleLogComponents {
     pub fn original(&self) -> &LocalOperationalCapture {
@@ -370,7 +369,7 @@ impl LocalHyperscaleLogComponents {
     pub fn into_read(self) -> Box<CapturedOperationalRead> {
         self.original.into_read()
     }
-    pub fn report(&self) -> &culprit_core::HyperscaleLogComponentReport {
+    pub fn report(&self) -> &crate::reports::mssql::HyperscaleLogComponentReport {
         &self.report
     }
 }

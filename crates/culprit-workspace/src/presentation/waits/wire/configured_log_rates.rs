@@ -20,7 +20,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
 #[cfg(test)]
 mod tests;
 
-pub fn value(rates: &culprit_core::ConfiguredLogRateReport) -> Value {
+pub fn value(rates: &crate::reports::mssql::ConfiguredLogRateReport) -> Value {
     json!({
         "title":rates.title,"summary":rates.summary,"source_state":rates.source_state,"source_reason":rates.source_reason,
         "read_complete":rates.read_complete,"native_rows":rates.native_rows,"observed_rows":rates.observed_rows,

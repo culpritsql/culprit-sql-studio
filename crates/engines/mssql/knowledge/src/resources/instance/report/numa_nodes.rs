@@ -1,4 +1,6 @@
 //! Current source positions, not physical-topology joins, CPU percentages or memory pressure causes.
+
+use crate::resources::numa_nodes::NumaNodeRead;
 use std::collections::BTreeSet;
 
 use culprit_model::{

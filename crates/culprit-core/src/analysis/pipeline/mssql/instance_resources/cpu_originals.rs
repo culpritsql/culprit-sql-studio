@@ -1,4 +1,5 @@
-use crate::{InstanceResourceReport, SnapshotDraft as Snapshot, telemetry::*};
+use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use culprit_mssql::resources::instance::report::InstanceResourceReport;
 use culprit_mssql::resources::instance::report::{
     process_cpu::interval::{CpuIntervalUnavailableReason, unavailable as unavailable_cpu_interval},
     unavailable_cpu_original, with_cpu_originals,

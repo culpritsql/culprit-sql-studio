@@ -1,8 +1,8 @@
 //! Controlled canonical shapes reuse native memory fixtures; these originals do not qualify production work.
 use super::{
-    CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
-    GrantStatementRelationship, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_activity,
+    CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, DiagnosticSignal, ExportedRecord, SnapshotDataset,
+    SourceObservation, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription,
+    TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{
     investigations::memory::request_memory_investigation_fixture, observations::request_memory_evidence,
@@ -15,6 +15,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputGrantCase {

@@ -5,13 +5,14 @@ use crate::capture_fixtures::performance_counters::PerformanceCounterCase;
 use crate::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase as Case;
 use crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
 use crate::capture_fixtures::performance_counters::performance_counter_evidence;
-use culprit_core::{PerformanceCounterPopulation as Population, PerformanceCounterReport, Report};
+use culprit_core::{PerformanceCounterReport, Report};
 use culprit_model::{
     coverage::SourceState,
     error_detail::{CollectionStop, DeliveryProblem},
     identity::{DatabaseIdentity, DatabaseLocation},
     plan::digest,
 };
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation as Population;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 

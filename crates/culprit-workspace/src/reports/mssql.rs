@@ -6,3 +6,50 @@ pub(crate) type DatabasePropertiesReport = culprit_mssql_portable::reports::cata
 >;
 pub(crate) type IndexedViewsReport =
     culprit_mssql_portable::reports::catalog::IndexedViewsReport<culprit_protocol::NativeReadContext>;
+
+pub(crate) type ConfiguredLogRateReport =
+    culprit_mssql_portable::reports::capacity::ConfiguredLogRateReport<culprit_protocol::NativeReadContext>;
+pub(crate) type HyperscaleLogComponentReport =
+    culprit_mssql_portable::reports::capacity::HyperscaleLogComponentReport<culprit_protocol::NativeReadContext>;
+pub(crate) type PoolSettingsReport = culprit_mssql_portable::reports::capacity::PoolSettingsReport<
+    culprit_protocol::CollectionTarget,
+    culprit_protocol::ObservationReadContext,
+>;
+
+pub(crate) type CdcReport =
+    culprit_mssql_portable::reports::change_capture::CdcReport<culprit_protocol::NativeReadContext>;
+pub(crate) type ChangeFeedReport =
+    culprit_mssql_portable::reports::change_capture::ChangeFeedReport<culprit_protocol::NativeReadContext>;
+
+pub(crate) type CompilationReport =
+    culprit_mssql_portable::reports::compilation::CompilationReport<culprit_protocol::DiagnosticEvidenceRef>;
+pub(crate) type CompilationExplanation =
+    culprit_mssql_portable::reports::compilation::CompilationExplanation<culprit_protocol::DiagnosticEvidenceRef>;
+pub(crate) type QueryStoreStatementExplanation =
+    culprit_mssql_portable::reports::compilation::QueryStoreStatementExplanation<
+        culprit_protocol::DiagnosticEvidenceRef,
+    >;
+
+pub(crate) type InstanceResourceReport = culprit_mssql_portable::reports::instance::InstanceResourceReport<
+    culprit_protocol::DiagnosticCaptureRef,
+    culprit_protocol::NativeReadContext,
+    culprit_protocol::ObservationReadContext,
+>;
+pub(crate) type ProcessCpuReport = culprit_mssql_portable::reports::instance::ProcessCpuReport<
+    culprit_protocol::DiagnosticCaptureRef,
+    culprit_protocol::ObservationReadContext,
+>;
+pub(crate) type SchedulerReport =
+    culprit_mssql_portable::reports::instance::SchedulerReport<culprit_protocol::ObservationReadContext>;
+pub(crate) type NumaNodeReport =
+    culprit_mssql_portable::reports::instance::NumaNodeReport<culprit_protocol::ObservationReadContext>;
+
+pub(crate) type MemoryClerkReport =
+    culprit_mssql_portable::reports::memory::MemoryClerkReport<culprit_protocol::ObservationReadContext>;
+pub(crate) type TempdbMetadataMemoryReport =
+    culprit_mssql_portable::reports::memory::TempdbMetadataMemoryReport<culprit_protocol::ObservationReadContext>;
+
+pub(crate) type StorageReport = culprit_mssql_portable::reports::storage::StorageReport<
+    culprit_protocol::CollectionTarget,
+    culprit_protocol::ObservationReadContext,
+>;

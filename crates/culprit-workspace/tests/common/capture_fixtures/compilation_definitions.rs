@@ -3,12 +3,12 @@ use super::{
     CollectionDescription, MssqlQueryCompilation, NativeQueryIdentityExt, QueryDefinition, SourceObservation,
     TelemetryRecord,
 };
-use culprit_core::query_store_statement_report::QueryStoreStatementBinding;
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::TelemetryInterval,
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 use culprit_protocol::{CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding};
 
 pub struct CompilationDefinitionCase {

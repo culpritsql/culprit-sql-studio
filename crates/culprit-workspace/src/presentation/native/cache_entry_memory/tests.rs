@@ -6,6 +6,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     t,
 };
+use culprit_mssql_portable::reports::cache_memory::CacheEntryMemoryReport;
 
 fn report(case: CacheEntryMemoryCase) -> CacheEntryMemoryReport {
     let (source, records) = cache_entry_memory_evidence(case);

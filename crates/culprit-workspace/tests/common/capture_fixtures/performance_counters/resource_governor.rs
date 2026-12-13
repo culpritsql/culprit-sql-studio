@@ -6,7 +6,7 @@ use super::{
 };
 use culprit_core::telemetry::{
     MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
-    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MssqlResourceGovernorCounterKind, PerformanceCounterFamily,
+    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PerformanceCounterFamily,
 };
 use culprit_model::native_counters::CounterNature;
 use culprit_model::{
@@ -16,6 +16,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub use crate::fixture_admission::cases::ResourceGovernorCounterCase;
@@ -93,7 +94,7 @@ fn sample(
         MssqlResourceGovernorCounterKind::WorkloadGroup => PerformanceCounterFamily::WorkloadGroup,
         MssqlResourceGovernorCounterKind::ResourcePool => PerformanceCounterFamily::ResourcePool,
     };
-    let object = format!("SQLServer:{}", kind.object_family());
+    let object = format!("SQLServer:{}", culprit_mssql::resources::performance::counter_object_family(kind));
     let counters = profile
         .investigation_fields
         .iter()

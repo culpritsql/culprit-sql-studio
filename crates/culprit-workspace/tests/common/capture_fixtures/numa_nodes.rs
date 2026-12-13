@@ -1,7 +1,8 @@
 //! Controlled original node populations for source-free conformance, never native/production-cost proof.
+
 use super::{
-    CollectionDescription, MSSQL_NUMA_NODES_SOURCE, MssqlNativeFieldKind, MssqlNumaNodeKind, MssqlNumaNodePoint,
-    SnapshotDataset, SourceObservation, TelemetryRecord, numa_node_header_is_valid,
+    CollectionDescription, MSSQL_NUMA_NODES_SOURCE, MssqlNativeFieldKind, MssqlNumaNodePoint, SnapshotDataset,
+    SourceObservation, TelemetryRecord, numa_node_header_is_valid,
 };
 use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
 pub use crate::fixture_admission::cases::NumaNodeCase;
@@ -12,6 +13,8 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::resources::numa_nodes::NumaNodeRead;
+use culprit_mssql_portable::reports::instance::MssqlNumaNodeKind;
 use std::collections::BTreeMap;
 
 pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

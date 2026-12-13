@@ -91,7 +91,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
 pub fn process_cpu_interval(
     first: &EvidenceCapture,
     second: &EvidenceCapture,
-) -> Result<crate::ProcessCpuIntervalReport> {
+) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
     let first = crate::retained_synthesis::collected_resources::references::operational_read(
         first,
         SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),

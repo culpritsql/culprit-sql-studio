@@ -1,7 +1,7 @@
 //! Configured rates retain separate native limits; no utilization, current limiter or query cause is inferred.
-use crate::ConfiguredLogRateReport;
 use culprit_model::time::{Comparison, ComparisonReason};
 use culprit_model::{Result, locate_error, t};
+use culprit_mssql::configured_log_rates::ConfiguredLogRateReport;
 pub use culprit_mssql::configured_log_rates::explain;
 
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<ConfiguredLogRateReport>> {

@@ -1,5 +1,7 @@
 //! Scripted native SQL Server rows shared across composed state-capture tests.
 
+use culprit_mssql::resources::numa_nodes::NumaNodeRead;
+
 use super::super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::{

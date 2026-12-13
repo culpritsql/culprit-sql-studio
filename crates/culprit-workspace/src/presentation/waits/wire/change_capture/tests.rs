@@ -1,10 +1,8 @@
 use super::*;
 use crate::capture_fixtures::cdc::{CdcCase, cdc_evidence};
 use crate::reports::fixtures::{ReportFixture, set_section};
-use culprit_core::{
-    Report,
-    reports::mssql::{CdcReport, ChangeFeedReport},
-};
+use crate::reports::mssql::{CdcReport, ChangeFeedReport};
+use culprit_core::Report;
 use culprit_model::coverage::SourceState;
 use culprit_model::sections::change_capture::{ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField};
 

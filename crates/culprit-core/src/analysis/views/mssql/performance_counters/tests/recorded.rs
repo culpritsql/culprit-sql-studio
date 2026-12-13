@@ -2,12 +2,12 @@ use super::{
     CollectionTarget, MeasurementScope, MeasurementValue, Snapshot, SnapshotDataset, SourceObservation,
     SourcePartition, SourceState, database_evidence, digest, outcome, sample, t,
 };
-use crate::PerformanceCounterPopulation;
 use crate::analysis::views::mssql::performance_counters::{explain_database_captured, explain_recorded};
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, RecordedPerformanceCounters, TelemetryRecord,
 };
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 use culprit_protocol::DiagnosticCaptureRef;
 
 fn original() -> CapturedOperationalRead {
