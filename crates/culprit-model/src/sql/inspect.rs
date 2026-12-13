@@ -81,55 +81,92 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
         return Vec::new();
     };
     let mut out = Vec::new();
-    visit_table_refs(&tokens, grammar, |relation, alias| {
-        let table = match relation.schema {
-            Some(schema) => format!("{schema}.{}", relation.name),
-            None => relation.name.to_owned(),
+    visit_table_refs(&tokens, grammar, |name, alias| {
+        // Display labels keep two parts, but all components have to be decodable.
+        let Some(parts) =
+            name.iter().step_by(2).map(|token| identifier_without_escapes(token, grammar)).collect::<Option<Vec<_>>>()
+        else {
+            return;
         };
-        out.push((table.to_ascii_lowercase(), alias.map(str::to_ascii_lowercase)));
+        let table = parts[parts.len().saturating_sub(2)..].join(".").to_ascii_lowercase();
+        out.push((table, alias.map(str::to_ascii_lowercase)));
     });
     out
 }
 
-/// Require relation evidence in every valid reading. Keep the final two components
-/// separate so a single quoted identifier containing a dot remains a single name.
+/// Require relation evidence in every valid reading. A database qualifier must
+/// identify this database. More distant locations cannot be resolved locally.
 pub fn references_table_for_grammar(
     text: &str,
     grammar: &GrammarProfile,
-    matches: impl Fn(Option<&str>, &str) -> bool,
+    database: &str,
+    schema: &str,
+    table: &str,
+    unambiguous: bool,
 ) -> bool {
     let Ok(readings) = readings_for_grammar(text, grammar) else { return false };
+    let names = |token: &Token<'_>, name: &str| catalog_spelling_matches(token, name, grammar);
     readings.iter().all(|tokens| {
-        let mut found = false;
-        visit_table_refs(tokens, grammar, |relation, _| {
-            found |= matches(relation.schema, relation.name);
-        });
-        found
+        tokens.split(|token| matches!(token, Token::Semicolon(_))).any(|statement| {
+            let bare = unambiguous && !shadows_table(statement, table, grammar);
+            let mut found = false;
+            visit_table_refs(statement, grammar, |name, _| {
+                found |= match name {
+                    [t] => bare && names(t, table),
+                    [s, _, t] => names(s, schema) && names(t, table),
+                    [db, _, s, _, t] => names(db, database) && names(s, schema) && names(t, table),
+                    _ => false,
+                };
+            });
+            found
+        })
     })
 }
 
-struct RelationName<'a> {
-    schema: Option<&'a str>,
-    name: &'a str,
+fn catalog_spelling_matches(token: &Token<'_>, target: &str, grammar: &GrammarProfile) -> bool {
+    let Some(name) = identifier_without_escapes(token, grammar) else { return false };
+    if grammar.lowercase_bare_catalog_identifiers && matches!(token, Token::Word(_)) {
+        return name.to_ascii_lowercase() == target;
+    }
+    name == target || (grammar.catalog_identifier_case_may_be_ambiguous && name.eq_ignore_ascii_case(target))
 }
 
-impl<'a> RelationName<'a> {
-    fn from_tokens(tokens: &[Token<'a>], grammar: &GrammarProfile) -> Option<Self> {
-        let mut components = tokens.iter().step_by(2).map(|token| identifier_without_escapes(token, grammar));
-        let mut name = components.next()??;
-        let mut schema = None;
-        for component in components {
-            schema = Some(name);
-            name = component?;
+/// A bare reference may resolve to a named common table expression in this statement.
+/// Explicitly schema-qualified names, including those in its body, remain observable.
+fn shadows_table(tokens: &[Token<'_>], table: &str, grammar: &GrammarProfile) -> bool {
+    let word =
+        |i: usize, expected: &str| matches!(tokens.get(i), Some(Token::Word(w)) if w.eq_ignore_ascii_case(expected));
+    let Some(first) = (0..tokens.len()).find(|&i| word(i, "with")) else { return false };
+    (first..tokens.len()).any(|i| {
+        let start = if word(i, "with") {
+            i + 1 + usize::from(word(i + 1, "recursive"))
+        } else if tokens[i] == Token::Punct(',') {
+            i + 1
+        } else {
+            return false;
+        };
+        if !tokens.get(start).is_some_and(|t| catalog_spelling_matches(t, table, grammar)) {
+            return false;
         }
-        Some(Self { schema, name })
-    }
+        let mut at = crate::dialect::maintenance::group_end(tokens, start + 1).unwrap_or(start + 1);
+        if !word(at, "as") {
+            return false;
+        }
+        at += 1;
+        if word(at, "not") {
+            at += 1;
+        }
+        if word(at, "materialized") {
+            at += 1;
+        }
+        tokens.get(at) == Some(&Token::Punct('('))
+    })
 }
 
 fn visit_table_refs<'a>(
     tokens: &[Token<'a>],
     grammar: &GrammarProfile,
-    mut visit: impl FnMut(RelationName<'a>, Option<&'a str>),
+    mut visit: impl FnMut(&[Token<'a>], Option<&'a str>),
 ) {
     let word = |i: usize| match tokens.get(i) {
         Some(Token::Word(w)) => Some((*w, false)),
@@ -153,7 +190,7 @@ fn visit_table_refs<'a>(
                 break;
             }
         }
-        Some((RelationName::from_tokens(&tokens[start..i], grammar), i))
+        Some((&tokens[start..i], i))
     };
     let mut i = 0;
     while i < tokens.len() {
@@ -189,9 +226,7 @@ fn visit_table_refs<'a>(
             } else {
                 None
             };
-            if let Some(name) = name {
-                visit(name, alias);
-            }
+            visit(name, alias);
             if tokens.get(i) == Some(&Token::Punct(',')) {
                 i += 1;
                 continue;

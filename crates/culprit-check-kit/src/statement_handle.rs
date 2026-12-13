@@ -95,14 +95,15 @@ pub fn mentions_word(text: &str, word: &str) -> bool {
 /// Bind the target once for all statements in a snapshot. A bare table name in
 /// SQL text is evidence only when the catalog identifies a single target.
 pub struct TableTarget {
+    database: String,
     schema: String,
     table: String,
     unambiguous: bool,
 }
 
 impl TableTarget {
-    pub fn new(schema: &str, table: &str, unambiguous: bool) -> Self {
-        Self { schema: schema.to_owned(), table: table.to_ascii_lowercase(), unambiguous }
+    pub fn new(database: &str, schema: &str, table: &str, unambiguous: bool) -> Self {
+        Self { database: database.to_owned(), schema: schema.to_owned(), table: table.to_owned(), unambiguous }
     }
 
     pub fn touched_by<P, C, V, W, T, F: NativePlanFacts>(
@@ -116,11 +117,15 @@ impl TableTarget {
                 node.object.as_deref().is_some_and(|object| names_table(object, &self.schema, &self.table))
             });
         }
-        mentions_word(&query.text, &self.table)
-            && references_table_for_grammar(&query.text, grammar, |schema, table| {
-                self.table.eq_ignore_ascii_case(table)
-                    && schema.map_or(self.unambiguous, |schema| self.schema.eq_ignore_ascii_case(schema))
-            })
+        mentions_word(&query.text, &self.table.to_ascii_lowercase())
+            && references_table_for_grammar(
+                &query.text,
+                grammar,
+                &self.database,
+                &self.schema,
+                &self.table,
+                self.unambiguous,
+            )
     }
 }
 

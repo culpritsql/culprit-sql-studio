@@ -2736,6 +2736,7 @@ fn plan_free_workload_requires_an_identifiable_relation() {
 
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot = lint_target_snapshot("sample", "records");
+    snapshot.server.database = "db".into();
     let references = |snapshot: &mut Snapshot, engine, sql: &str| {
         snapshot.server.engine = engine;
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
@@ -2771,6 +2772,11 @@ fn plan_free_workload_requires_an_identifiable_relation() {
         "SELECT 'records' FROM another",
         "SELECT * FROM another /* FROM sample.records */",
         "SELECT * FROM other.records",
+        "SELECT * FROM foreign_db.sample.records",
+        "SELECT * FROM elsewhere.db.sample.records",
+        r#"SELECT * FROM sample."Records""#,
+        "WITH records AS (SELECT * FROM other) SELECT * FROM records",
+        r#"WITH first AS (SELECT 1), "records"(id) AS MATERIALIZED (SELECT 2) SELECT * FROM records"#,
         "SELECT * FROM sample.records_archive",
         r#"SELECT * FROM "sample.records""#,
         "SELECT * FROM records()",
@@ -2779,6 +2785,8 @@ fn plan_free_workload_requires_an_identifiable_relation() {
     }
     for (engine, sql) in [
         (engine_ids::POSTGRES, "SELECT id FROM records"),
+        (engine_ids::POSTGRES, "WITH records AS (SELECT * FROM sample.records) SELECT * FROM records"),
+        (engine_ids::POSTGRES, "WITH records AS (SELECT 1) SELECT * FROM records; SELECT * FROM records"),
         (engine_ids::POSTGRES, r#"SELECT * FROM (SELECT * FROM "sample"."records") t"#),
         (engine_ids::YUGABYTE, "WITH r AS (SELECT * FROM ONLY sample.records) SELECT * FROM r"),
         (engine_ids::MYSQL, "SELECT * FROM other JOIN `sample` . `records` r ON r.id=other.id"),

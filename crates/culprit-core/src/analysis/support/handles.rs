@@ -9,7 +9,7 @@ pub(crate) fn table_target(snapshot: &Snapshot, schema: &str, table: &str) -> Ta
     let mut candidates = snapshot.tables.iter().filter(|row| row.name.eq_ignore_ascii_case(table));
     let unambiguous =
         candidates.next().is_some_and(|row| row.schema.eq_ignore_ascii_case(schema)) && candidates.next().is_none();
-    TableTarget::new(schema, table, unambiguous)
+    TableTarget::new(&snapshot.server.database, schema, table, unambiguous)
 }
 
 /// Like the saved table relation lookup, with excluded plans following its text branch.
