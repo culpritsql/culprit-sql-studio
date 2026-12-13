@@ -260,8 +260,8 @@ fn snapshot(
         });
         record(culprit_model::coverage::sources::QUERY_WAITS, !complete)?;
     }
-    if have_plans {
-        record(culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE, true)?;
+    if have_plans && let Some(source) = crate::native_spec(engine.owner()).archive_retained_plan_source() {
+        record(source.name, true)?;
     }
     let roster = engine.roster();
     let capabilities = policy.pipeline.required_capabilities(roster);
