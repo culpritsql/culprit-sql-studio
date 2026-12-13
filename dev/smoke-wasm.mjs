@@ -272,7 +272,7 @@ try {
     return { parsedFormats: plans.length, engines: [...new Set(plans.map((plan) => plan.engine))], sameShape: diff.same_shape, deadlocks: observed.length, xelRecords: xelBatch.records.length, exportFormats: [markdown.format, html.format, native.format], refused, safety: { xmlDepth: maxXmlDepth, planDepth: maxPlanDepth, dtdRefused: true, malformedJsonRefused: true, nativePrivacy: true, initialMemoryBytes } };
   }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes });
   assert.equal(actual.parsedFormats, cases.length);
-  assert.equal(actual.refused, 24);
+  assert.equal(actual.refused, 26);
 
   // Use a fresh instance, before any lookup initializes its catalog. Rename
   // one JSON property in memory while leaving the compiled key intact.
