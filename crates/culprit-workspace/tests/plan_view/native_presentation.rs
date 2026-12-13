@@ -2,10 +2,7 @@
 mod indexed_views;
 
 use crate::plan_view::inputs::cheap_plan_runs;
-use culprit_core::analysis::{
-    plan_catalog::{mark_report_plan_in, mark_snapshot_in, mark_snapshot_index_kinds, mark_snapshot_keys_in},
-    plan_runs::runs_cheaply_in,
-};
+use culprit_core::analysis::{plan_catalog::mark_report_plan_in, plan_runs::runs_cheaply_in};
 use culprit_core::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::{
     EngineId, PlanRelationKind, PlanRelationName, Properties, SqlIdent,
@@ -205,9 +202,7 @@ fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
         w.queries[0].last_seen = None;
         w.queries[0].plan = Some(standalone.clone());
         mark_selected_plan(&mut standalone, &snapshot);
-        mark_fixture_plans(&mut snapshot, mark_snapshot_in);
-        mark_fixture_plans(&mut snapshot, mark_snapshot_keys_in);
-        mark_snapshot_index_kinds(&mut snapshot);
+        mark_fixture_plans(&mut snapshot);
         let captured = snapshot.queries()[0].plan.as_ref().unwrap();
         assert_eq!(standalone.root.facts(), captured.root.facts());
         assert_eq!(standalone.facts(), captured.facts());
@@ -224,7 +219,7 @@ fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
 fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
     let mut snapshot: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
-    mark_fixture_plans(&mut snapshot, mark_snapshot_in);
+    mark_fixture_plans(&mut snapshot);
     let query = snapshot.queries().iter().find(|query| query.text.contains("WHERE customer_id")).unwrap();
     let plan = query.plan.as_ref().unwrap();
     let scan = plan.nodes().into_iter().find(|node| node.kind == NodeKind::Scan).unwrap();
@@ -400,7 +395,7 @@ fn index_methods_require_one_catalog_identity_and_stale_marks_are_withdrawn() {
     child.id = root.id + 1;
     root.children = vec![child];
     s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().replace_tree(root, &Default::default()).unwrap();
-    culprit_core::analysis::plan_catalog::mark_snapshot_index_kinds(&mut s);
+    mark_fixture_plans(&mut s);
     assert!(s.queries()[0].plan.as_ref().unwrap().root.children[0].reads_brin());
     s.workload.as_mut().unwrap().queries[0]
         .plan
@@ -412,12 +407,12 @@ fn index_methods_require_one_catalog_identity_and_stale_marks_are_withdrawn() {
             Ok(())
         })
         .unwrap();
-    culprit_core::analysis::plan_catalog::mark_snapshot_index_kinds(&mut s);
+    mark_fixture_plans(&mut s);
     let child = &s.queries()[0].plan.as_ref().unwrap().root.children[0];
     assert_eq!(child.facts().index_method, None);
     assert!(!child.props.contains_key(culprit_model::plan::INDEX_KIND));
     s.indexes.clear();
-    culprit_core::analysis::plan_catalog::mark_snapshot_index_kinds(&mut s);
+    mark_fixture_plans(&mut s);
     assert_eq!(s.queries()[0].plan.as_ref().unwrap().root.children[0].facts().index_method, None);
 }
 
@@ -452,7 +447,11 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
         &s.server.database,
         [&index, &other].into_iter().map(|row| culprit_checks::plan_catalog::CatalogIndex::from(&row.base)),
     );
-    catalog.apply_possible_keys(&mut p, policy, policies);
+    p.edit_portable(|plan| {
+        catalog.apply_possible_keys(plan, policy, policies);
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(p.root.facts().possible_index_columns.as_ref().unwrap()[0].columns, vec!["wanted"]);
     p.edit_portable(|p| {
         p.root.object = Some("orders".into());
@@ -461,11 +460,19 @@ fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence()
         Ok(())
     })
     .unwrap();
-    catalog.apply_possible_keys(&mut p, policy, policies);
+    p.edit_portable(|plan| {
+        catalog.apply_possible_keys(plan, policy, policies);
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(p.root.facts().possible_index_columns, None);
     assert!(!p.root.props.contains_key("possible_keys_columns"));
-    culprit_checks::plan_catalog::CatalogIndexes::new(&s.server.database, [])
-        .apply_possible_keys(&mut p, policy, policies);
+    p.edit_portable(|plan| {
+        culprit_checks::plan_catalog::CatalogIndexes::new(&s.server.database, [])
+            .apply_possible_keys(plan, policy, policies);
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(p.root.facts().possible_index_columns, None);
 }
 

@@ -214,6 +214,43 @@ impl NativePlanFacts for Claims {
 }
 
 #[test]
+fn projecting_catalog_facts_keeps_the_native_pair_and_never_partially_edits_the_original() {
+    let source = PlanWire::from_parts(fixture(1), Some(Claims)).unwrap();
+    let original = source.encode_wire().unwrap();
+    let projection = source
+        .project_portable(|plan| {
+            plan.total_cost = 4.5;
+            plan.facts.statistics_maintenance = Some("ANALYZE".into());
+            Ok(())
+        })
+        .unwrap();
+    assert!(projection.native().is_some());
+    assert_eq!(projection.total_cost, 4.5);
+    assert_eq!(projection.facts().statistics_maintenance.as_deref(), Some("ANALYZE"));
+    for edit in [
+        (|plan: &mut PortablePlan| {
+            plan.total_cost = -1.0;
+            Ok(())
+        }) as fn(&mut PortablePlan) -> Result<()>,
+        |plan| {
+            plan.root.id += 1;
+            Ok(())
+        },
+        |plan| {
+            plan.engine = OTHER.clone();
+            Ok(())
+        },
+        |plan| {
+            plan.total_cost = 4.5;
+            Err(invalid_plan())
+        },
+    ] {
+        assert!(source.project_portable(edit).is_err());
+    }
+    assert_eq!(source.encode_wire().unwrap(), original);
+}
+
+#[test]
 fn validation_and_owner_hooks_run_with_no_companion() {
     let mut invalid = fixture(1);
     invalid.total_cost = -1.0;

@@ -116,26 +116,11 @@ impl Prepare for Step {
     }
 }
 
-struct PlanCatalogStep {
-    name: &'static str,
-    project: fn(
-        crate::ResolvedSnapshot<'_>,
-    ) -> culprit_model::ResolveResult<Vec<Option<culprit_portable_roster::BuiltinPlan>>>,
-}
-
-impl PlanCatalogStep {
-    fn apply(snapshot: &mut Snapshot, plans: Vec<Option<culprit_portable_roster::BuiltinPlan>>) {
-        if let Some(workload) = &mut snapshot.workload {
-            for (query, plan) in workload.queries.iter_mut().zip(plans) {
-                query.plan = plan;
-            }
-        }
-    }
-}
+struct PlanCatalogStep;
 
 impl Prepare for PlanCatalogStep {
     fn name(&self) -> &str {
-        self.name
+        "plans checked against captured column types and indexes"
     }
 
     fn prepare_in_roster(
@@ -143,8 +128,12 @@ impl Prepare for PlanCatalogStep {
         snapshot: &mut Snapshot,
         context: PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
-        let plans = (self.project)(context.resolve(snapshot)?)?;
-        Self::apply(snapshot, plans);
+        let plans = crate::analysis::plan_catalog::mark_snapshot_in(context.resolve(snapshot)?)?;
+        if let Some(workload) = &mut snapshot.workload {
+            for (query, plan) in workload.queries.iter_mut().zip(plans) {
+                query.plan = plan;
+            }
+        }
         Ok(())
     }
 }
@@ -174,17 +163,7 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
                 culprit_model::sql::resolve_write_targets_for_grammar(&mut workload.queries, context.engine.grammar());
             }
         }),
-        Arc::new(PlanCatalogStep {
-            name: "plans captured before a column changed type",
-            project: crate::analysis::plan_catalog::mark_snapshot_in,
-        }),
-        Arc::new(PlanCatalogStep {
-            name: "possible indexes matched to their columns",
-            project: crate::analysis::plan_catalog::mark_snapshot_keys_in,
-        }),
-        step("plan operators marked with their index's kind", |snapshot, _| {
-            crate::analysis::plan_catalog::mark_snapshot_index_kinds(snapshot)
-        }),
+        Arc::new(PlanCatalogStep),
         step("health counters graded only on the evidence", |snapshot, context| {
             crate::analysis::pressure::grade_on_evidence_in(snapshot, context.engine)
         }),

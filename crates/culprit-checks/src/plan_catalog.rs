@@ -10,8 +10,7 @@ use std::collections::HashMap;
 use culprit_model::catalog::{ColumnInfo, Setting};
 use culprit_model::plan::facts::{count, nonnegative};
 use culprit_model::plan::{
-    INDEX_KIND, NativePlanFacts, NodeKind, PlanChangedColumn, PlanIndexColumns, PlanNode, PlanRelationName, PlanWire,
-    SqlIdent,
+    INDEX_KIND, NodeKind, PlanChangedColumn, PlanIndexColumns, PlanNode, PlanRelationName, PortablePlan, SqlIdent,
 };
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{EngineId, ParallelCatalogSettings};
@@ -37,54 +36,60 @@ pub fn statistics_maintenance_note(
         .map(|_| culprit_model::t!("insight.note.statistics_maintenance"))
 }
 
-/// Mark or clear the engine-declared statistics-maintenance operation and display property on a plan.
-pub fn mark_statistics_maintenance<F: NativePlanFacts>(plan: &mut PlanWire<F>, operation: Option<&str>) {
-    plan.facts_mut().statistics_maintenance = None;
+/// Mark the statement under the admitted owner and the caller’s analysis policy registry.
+pub fn mark_query_with<F: culprit_model::plan::NativePlanFacts>(
+    plan: &mut culprit_model::plan::PlanWire<F>,
+    statement: &str,
+    policy: culprit_model::PlanPolicy,
+    policies: &AnalysisPolicies,
+) -> culprit_model::error::Result<()> {
+    let _ = culprit_model::engine_access::PlanView::open(plan, policy)?;
     plan.edit_portable(|plan| {
-        plan.props.remove(STATISTICS_MAINTENANCE);
+        mark_statistics_maintenance(plan, statement, policy, policies);
         Ok(())
     })
-    .expect("updating display properties preserves the paired plan");
+}
+
+/// Mark or clear the engine-declared statistics-maintenance operation and display property on a plan.
+pub fn mark_statistics_maintenance(
+    plan: &mut PortablePlan,
+    statement: &str,
+    policy: PlanPolicy,
+    policies: &AnalysisPolicies,
+) {
+    if &plan.engine != policy.id {
+        return;
+    }
+    let operation = policies.plan_for_policy(policy).statistics_maintenance_operation(statement);
+    plan.facts.statistics_maintenance = operation.map(str::to_owned);
+    plan.props.remove(STATISTICS_MAINTENANCE);
     if let Some(operation) = operation {
-        plan.facts_mut().statistics_maintenance = Some(operation.into());
-        plan.edit_portable(|plan| {
-            plan.props.insert(STATISTICS_MAINTENANCE.into(), operation.into());
-            Ok(())
-        })
-        .expect("updating display properties preserves the paired plan");
+        plan.props.insert(STATISTICS_MAINTENANCE.into(), operation.into());
     }
 }
 
 /// Stamps the server's parallelism settings ([`COST_THRESHOLD`], [`SERVER_MAXDOP`], [`DATABASE_MAXDOP`]) on a plan.
-pub fn mark_parallel_settings<F: NativePlanFacts>(
-    plan: &mut PlanWire<F>,
-    settings_owner: &EngineId,
-    settings: &[(&'static str, String)],
-) {
+fn mark_parallel_settings(plan: &mut PortablePlan, settings_owner: &EngineId, settings: &[(&'static str, String)]) {
     if &plan.engine != settings_owner {
         return;
     }
-    plan.edit_portable(|plan| {
-        let facts = &mut plan.facts;
-        facts.cost_threshold_for_parallelism = None;
-        facts.server_maxdop = None;
-        facts.database_maxdop = None;
-        for key in [COST_THRESHOLD, SERVER_MAXDOP, DATABASE_MAXDOP] {
-            plan.props.remove(key);
+    let facts = &mut plan.facts;
+    facts.cost_threshold_for_parallelism = None;
+    facts.server_maxdop = None;
+    facts.database_maxdop = None;
+    for key in [COST_THRESHOLD, SERVER_MAXDOP, DATABASE_MAXDOP] {
+        plan.props.remove(key);
+    }
+    for (key, value) in settings {
+        let number = value.trim().parse::<f64>().ok().and_then(nonnegative);
+        match *key {
+            COST_THRESHOLD => plan.facts.cost_threshold_for_parallelism = number,
+            SERVER_MAXDOP => plan.facts.server_maxdop = number.and_then(count),
+            DATABASE_MAXDOP => plan.facts.database_maxdop = number.and_then(count),
+            _ => {}
         }
-        for (key, value) in settings {
-            let number = value.trim().parse::<f64>().ok().and_then(nonnegative);
-            match *key {
-                COST_THRESHOLD => plan.facts.cost_threshold_for_parallelism = number,
-                SERVER_MAXDOP => plan.facts.server_maxdop = number.and_then(count),
-                DATABASE_MAXDOP => plan.facts.database_maxdop = number.and_then(count),
-                _ => {}
-            }
-            plan.props.insert((*key).to_string(), value.clone());
-        }
-        Ok(())
-    })
-    .expect("marking settings preserves the paired plan");
+        plan.props.insert((*key).to_string(), value.clone());
+    }
 }
 
 /// Facts of a catalog column used to check a captured conversion.
@@ -129,8 +134,8 @@ pub struct CatalogTable {
 }
 
 /// Recompute catalog-backed conversion context. A qualified operand never inherits another schema's column type.
-pub fn apply_changed_columns<F: NativePlanFacts>(
-    plan: &mut PlanWire<F>,
+pub fn apply_changed_columns(
+    plan: &mut PortablePlan,
     columns: &[CatalogColumn<'_>],
     database: &str,
     policy: PlanPolicy,
@@ -148,7 +153,7 @@ pub fn apply_changed_columns<F: NativePlanFacts>(
         for (target, operand) in
             convert_calls(text).into_iter().filter(|(_, o)| is_column_operand_in(dialect, grammar, o))
         {
-            let Some(reference) = column_reference_in(plan.portable(), dialect, grammar, operand) else { continue };
+            let Some(reference) = column_reference_in(plan, dialect, grammar, operand) else { continue };
             let Some(relation) = reference.catalog_relation().filter(|name| in_database(name, database)) else {
                 continue;
             };
@@ -177,22 +182,18 @@ pub fn apply_changed_columns<F: NativePlanFacts>(
             }
         }
     }
-    plan.edit_portable(|plan| {
-        plan.props.remove(CHANGED_SINCE_CAPTURE);
-        if !changed.is_empty() {
-            plan.props.insert(
-                CHANGED_SINCE_CAPTURE.into(),
-                changed
-                    .iter()
-                    .map(|c| format!("{}.{} {}", c.table.as_str(), c.column.as_str(), c.data_type))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-        }
-        plan.facts.changed_columns = changed;
-        Ok(())
-    })
-    .expect("recording catalog columns preserves the paired plan");
+    plan.props.remove(CHANGED_SINCE_CAPTURE);
+    if !changed.is_empty() {
+        plan.props.insert(
+            CHANGED_SINCE_CAPTURE.into(),
+            changed
+                .iter()
+                .map(|c| format!("{}.{} {}", c.table.as_str(), c.column.as_str(), c.data_type))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    plan.facts.changed_columns = changed;
 }
 
 fn in_database(name: &PlanRelationName, database: &str) -> bool {
@@ -231,20 +232,11 @@ impl<'a> CatalogIndexes<'a> {
 
     /// The catalog must identify every possible key unambiguously before a
     /// filter on a leading column can be distinguished from an unrelated join.
-    pub fn apply_possible_keys<F: NativePlanFacts>(
-        &self,
-        plan: &mut PlanWire<F>,
-        policy: PlanPolicy,
-        policies: &AnalysisPolicies,
-    ) {
+    pub fn apply_possible_keys(&self, plan: &mut PortablePlan, policy: PlanPolicy, policies: &AnalysisPolicies) {
         if &plan.engine != policy.id || !policies.plan_for_policy(policy).expands_possible_keys {
             return;
         }
-        plan.edit_portable(|plan| {
-            self.mark_keys(&mut plan.root);
-            Ok(())
-        })
-        .expect("marking index keys preserves the paired plan");
+        self.mark_keys(&mut plan.root);
     }
 
     fn mark_keys(&self, n: &mut PlanNode) {
@@ -316,7 +308,7 @@ pub fn stopped_for_catalog<P, C, V, W>(
         .is_some_and(|(seconds, _)| seconds >= CATALOG_SILENCE_SECONDS)
 }
 
-pub fn catalog_columns(columns: &[ColumnInfo]) -> Vec<CatalogColumn<'_>> {
+fn catalog_columns(columns: &[ColumnInfo]) -> Vec<CatalogColumn<'_>> {
     columns
         .iter()
         .map(|column| CatalogColumn {
@@ -328,7 +320,7 @@ pub fn catalog_columns(columns: &[ColumnInfo]) -> Vec<CatalogColumn<'_>> {
         .collect()
 }
 
-pub fn parallel_settings(settings: &[Setting], names: ParallelCatalogSettings) -> Vec<(&'static str, String)> {
+fn parallel_settings(settings: &[Setting], names: ParallelCatalogSettings) -> Vec<(&'static str, String)> {
     let setting = |name: &str, scope: &str| {
         settings
             .iter()

@@ -223,18 +223,24 @@ fn scoped_catalog_marks_preserve_workload_slots_and_plan_owners() {
     for snapshot in demos() {
         let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let workload = insights::mark_snapshot_in(admitted).unwrap();
-        let keys = insights::mark_snapshot_keys_in(admitted).unwrap();
         assert_eq!(workload.len(), snapshot.queries().len());
-        assert_eq!(keys.len(), snapshot.queries().len());
         for (index, query) in snapshot.queries().iter().enumerate() {
             assert_eq!(workload[index].is_some(), query.plan.is_some());
-            assert_eq!(keys[index].is_some(), query.plan.is_some());
             let Some(plan) = &query.plan else { continue };
             let view = PlanView::resolve(plan, &roster).unwrap();
             let detached = insights::mark_plan_in(view, admitted).unwrap();
             let mut query_mark = plan.clone();
-            insights::mark_query_with(&mut query_mark, &query.text, view.policy(), admitted.policies()).unwrap();
-            for plan in [&detached, &query_mark, workload[index].as_ref().unwrap(), keys[index].as_ref().unwrap()] {
+            culprit_checks::plan_catalog::mark_query_with(
+                &mut query_mark,
+                &query.text,
+                view.policy(),
+                admitted.policies(),
+            )
+            .unwrap();
+            let projected = workload[index].as_ref().unwrap();
+            assert_eq!(projected.root.facts().possible_index_columns, detached.root.facts().possible_index_columns);
+            assert_eq!(projected.root.facts().index_method, detached.root.facts().index_method);
+            for plan in [&detached, &query_mark, projected] {
                 assert_eq!(plan.engine, view.id());
                 assert_eq!(plan.root.id, view.wire().root.id);
             }
@@ -270,7 +276,15 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
 
     let foreign_policy = admitted.engine().plan_policy();
     let before = serde_json::to_vec(&plan).unwrap();
-    assert!(insights::mark_query_with(&mut plan, "SELECT * FROM orders", foreign_policy, admitted.policies()).is_err());
+    assert!(
+        culprit_checks::plan_catalog::mark_query_with(
+            &mut plan,
+            "SELECT * FROM orders",
+            foreign_policy,
+            admitted.policies()
+        )
+        .is_err()
+    );
     assert_eq!(serde_json::to_vec(&plan).unwrap(), before);
 }
 
@@ -379,17 +393,13 @@ fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
         assert!(!indexes.is_empty());
         assert!(indexes.iter().all(|index| index.hash_columns.is_none()));
     }
-    let marked = insights::mark_snapshot_keys_in(admitted).unwrap();
-    assert_eq!(marked.len(), 3);
-    assert!(marked[0].is_some());
-    assert!(marked[1].is_none());
     let columns =
-        marked[2].as_ref().and_then(|plan| plan.root.facts().possible_index_columns.as_deref()).unwrap_or_default();
+        workload[2].as_ref().and_then(|plan| plan.root.facts().possible_index_columns.as_deref()).unwrap_or_default();
     assert!(columns.is_empty(), "the PostgreSQL catalog cannot explain the MySQL plan's possible keys");
 }
 
 #[test]
-fn malformed_workload_plans_refuse_the_batch_instead_of_looking_absent() {
+fn a_deep_captured_plan_keeps_its_slot_and_every_operator_past_the_import_limit() {
     let roster = builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
     let ordinary = scan_plan(ids::POSTGRES, "public.orders", 1.0);
@@ -405,13 +415,10 @@ fn malformed_workload_plans_refuse_the_batch_instead_of_looking_absent() {
     let mut absent = good.clone();
     absent.plan = None;
     snapshot.workload.as_mut().unwrap().queries = vec![absent, good.clone()];
-    let batch = [insights::mark_snapshot_in, insights::mark_snapshot_keys_in];
-    for mark in batch {
-        let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let marked = mark(checked).unwrap();
-        assert!(marked[0].is_none());
-        assert_eq!(marked[1].as_ref().unwrap().depth(), culprit_model::plan::MAX_PLAN_DEPTH + 1);
-    }
+    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let marked = insights::mark_snapshot_in(checked).unwrap();
+    assert!(marked[0].is_none());
+    assert_eq!(marked[1].as_ref().unwrap().depth(), culprit_model::plan::MAX_PLAN_DEPTH + 1);
 }
 
 #[test]
@@ -447,6 +454,9 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
     assert!(system.root.facts().table_missing.is_none(), "the SQL Server plan exempts master");
 
     let detached = PlanView::resolve(snapshot.queries()[1].plan.as_ref().unwrap(), &roster).unwrap();
+    let fetched = insights::mark_report_plan_in(detached, admitted, &snapshot.queries()[1]).unwrap();
+    assert_eq!(fetched.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
+    assert!(fetched.root.facts().table_missing.is_none(), "the fetch has no workload clock");
     let detached = insights::mark_plan_in(detached, admitted).unwrap();
     assert!(detached.facts().statistics_maintenance.is_none(), "a detached plan reads its own SELECT");
     assert!(detached.root.facts().table_missing.is_none(), "a detached plan has no stop time");
@@ -852,7 +862,7 @@ fn same_engine_index_columns_and_methods_require_the_captured_database() {
         .collect();
     snapshot.workload.as_mut().unwrap().queries = rows;
     let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let batch = insights::mark_snapshot_keys_in(admitted).unwrap();
+    let batch = insights::mark_snapshot_in(admitted).unwrap();
     for (position, row) in snapshot.queries().iter().enumerate() {
         let view = PlanView::resolve(row.plan.as_ref().unwrap(), &roster).unwrap();
         let marked = insights::mark_plan_in(view, admitted).unwrap();
@@ -950,7 +960,7 @@ fn matching_names_do_not_qualify_foreign_column_types_or_possible_keys() {
         let mut attached = (*snapshot).clone();
         attached.workload.as_mut().unwrap().queries[0].plan = Some(key_plan.clone());
         let admitted = ResolvedSnapshot::resolve(&attached, &roster).unwrap();
-        let plans = insights::mark_snapshot_keys_in(admitted).unwrap();
+        let plans = insights::mark_snapshot_in(admitted).unwrap();
         assert_eq!(plans[0].as_ref().unwrap().root.facts().possible_index_columns.is_some(), should_mark);
     }
 }
