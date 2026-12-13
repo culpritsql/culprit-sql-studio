@@ -957,6 +957,99 @@ async fn borrowed_catalogs_require_the_issued_scope_and_payload_in_both_roles() 
     assert!(accepted.is_empty(), "accepted invalid catalog receipts: {accepted:?}");
 }
 
+async fn settings_interval(target: CollectionTarget, hour: u8) -> EvidenceCapture {
+    let (mut source, rows) = captures::settings();
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
+    source.target = target.clone();
+    execution.target = target;
+    let from = format!("2020-01-01T{hour:02}:00:00Z");
+    snapshot.observed_from = from.clone();
+    snapshot.observed_until = format!("2020-01-01T{hour:02}:00:01Z");
+    execution.observed_from.clone_from(&snapshot.observed_from);
+    execution.observed_until.clone_from(&snapshot.observed_until);
+    ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        460 + u64::from(hour),
+        &from,
+        &[EvidenceFamily::SettingObservations],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_comparison_endpoints() {
+    use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+    use culprit_evidence::original_projection::SelectedOriginals;
+    use culprit_protocol::{SynthesisProjection, derived_diagnosis::DerivedChangeEvaluation};
+
+    let (source, rows) = captures::orders_history();
+    let before = settings_interval(source.target.clone(), 10).await;
+    let after = settings_interval(source.target.clone(), 11).await;
+    let query =
+        ReadOnlyFixture::capture_selected(source, rows, 472, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let before = before.verified_original().unwrap();
+    let after = after.verified_original().unwrap();
+    let query = query.verified_original().unwrap();
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
+    let analyzer = ChecksSynthesizer::new(pipeline.clone(), BUILTIN_RULES_VERSION).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let analyze = |input: &BorrowedProjection<'_>, baseline: bool| {
+        // The head is already checked by the catalog projection. The older member and
+        // a primary settings capture are selected independently by change evaluation.
+        let pair: [&dyn OriginalProjection<NativeProjection>; 2] = [input, &before];
+        let trio: [&dyn OriginalProjection<NativeProjection>; 3] = [&query, &after, input];
+        let inputs = if baseline { trio.as_slice() } else { pair.as_slice() };
+        let changes = SelectedOriginals::check(inputs)
+            .and_then(|selection| analyzer.prepare(selection, &roster))
+            .and_then(|plan| plan.change_evaluations());
+        let direct = settings::analyze_settings_original_in(input, pipeline.as_ref(), &roster);
+        (direct, changes)
+    };
+    let mut accepted = Vec::new();
+    for (proof, baseline, positions) in [(&before, true, (2, 1)), (&after, false, (1, 0))] {
+        let mut input = BorrowedProjection::from_proof(proof);
+        let (direct, changes) = analyze(&input, baseline);
+        direct.unwrap();
+        let changes = changes.unwrap();
+        let [DerivedChangeEvaluation::Settings { previous_input, current_input, .. }] = changes.as_slice() else {
+            panic!("expected a settings comparison")
+        };
+        assert_eq!((*previous_input, *current_input), positions);
+        let mut reject = |cause, input: &BorrowedProjection<'_>| {
+            let (direct, changes) = analyze(input, baseline);
+            for (role, error) in [("direct", direct.err()), ("comparison", changes.err())] {
+                match error {
+                    None => accepted.push((cause, role, positions)),
+                    Some(error) => assert_eq!(
+                        error.detail,
+                        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+                    ),
+                }
+            }
+        };
+        input.receipt.source_scope_id = digest(b"a different settings scope");
+        reject("foreign scope", &input);
+        input.receipt = proof.original().clone();
+        let row = &proof.records()[0];
+        input.rows.as_mut().unwrap()[0] = crate::evidence::OriginalProjectionRecord::new(
+            row.row(),
+            row.row_ordinal(),
+            digest(b"a different configuration"),
+        );
+        reject("wrong payload", &input);
+    }
+    assert!(accepted.is_empty(), "accepted invalid settings receipts: {accepted:?}");
+}
+
 #[tokio::test]
 async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_before_admission() {
     let (activity, rows) = captures::activity();
