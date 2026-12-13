@@ -278,6 +278,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     WaitCounterSnapshot
     DerivedCaller DerivedQueryIdentity DerivedIncidentQuery
     DerivedIncident
+    SourceReadExecutionScope
     HeadKind
 """.split())
 
@@ -301,7 +302,7 @@ CONCRETE_SHADOWS = {
         "Request": (
             "CollectionRequest<CollectionSelection<NativeDataset, "
             "ActivityPoint<ActivitySessionContext<SessionNativeContext> | null, NativeLockEvidence>, "
-            "EngineFact, SourceReadFocus, SourceReadExecutionScope>>"
+            "EngineFact, SourceReadFocus, SourceReadExecutionScope<SharedResourceReadScope>>>"
         ),
         "Investigation": "DiagnosticInvestigationLineage",
         "Description": "CollectionDescription", "ReadMetrics": "ReadWorkMetrics<NativeSessionReadWork>",
