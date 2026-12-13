@@ -433,7 +433,12 @@ fn omitted_or_substituted_writer_roles_cannot_commit_or_lose_original_contexts()
             unreachable!()
         };
         match field {
-            "page" => page.payload_sha256 = digest(b"a different mapped native page"),
+            "page" => {
+                let input = revision.inputs.iter_mut().find(|input| **input == **page).unwrap();
+                page.payload_sha256 = digest(b"a different mapped native page");
+                // Keep one consistent substituted receipt so that only the authenticated original exposes the change.
+                *input = page.as_ref().clone();
+            }
             "candidate" => {
                 candidates.pop();
             }
@@ -441,11 +446,6 @@ fn omitted_or_substituted_writer_roles_cannot_commit_or_lose_original_contexts()
                 blocking_contexts.pop();
             }
             _ => unreachable!(),
-        }
-        for reference in revision.episode.report.as_ref().unwrap().references() {
-            if !revision.inputs.contains(reference) {
-                revision.inputs.push(reference.clone());
-            }
         }
         revision.id = revision.expected_id().unwrap();
         assert!(revision.is_valid(), "the native proof/roster guard must reject {field}");

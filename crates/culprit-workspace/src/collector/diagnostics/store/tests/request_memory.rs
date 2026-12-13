@@ -176,14 +176,12 @@ fn an_omitted_or_substituted_peer_cannot_be_committed_as_a_complete_analysis() {
         let revision = &mut update.revisions[0];
         let DiagnosticReport::RequestMemory { peers, .. } = revision.episode.report.as_mut().unwrap() else { panic!() };
         if substitution {
+            let input = revision.inputs.iter_mut().find(|input| **input == peers[0]).unwrap();
             peers[0].payload_sha256 = digest(b"substituted peer native payload");
+            // Keep the entire proposal consistent, including its compact input roster.
+            *input = peers[0].clone();
         } else {
             peers.pop();
-        }
-        for reference in revision.episode.report.as_ref().unwrap().references() {
-            if !revision.inputs.contains(reference) {
-                revision.inputs.push(reference.clone());
-            }
         }
         revision.id = revision.expected_id().unwrap();
         assert!(revision.is_valid(), "the forged proposal reaches the local authenticated-input guard");
