@@ -1,5 +1,7 @@
 //! Nearby native point context is selected by original identity and UTC, never by display name or current lookup.
 
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use culprit_model::locate_error;

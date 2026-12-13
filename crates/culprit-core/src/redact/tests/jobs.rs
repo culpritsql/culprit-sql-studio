@@ -1,5 +1,13 @@
 //! Sharing validates the original typed roster before any masking or replacement key can make it look admissible.
 
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin,
+    TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow, TimescaleJobState, TimescaleJobStatistics,
+    TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
+    TimescaleJobsMetadata, TimescaleRelationLabel, TimescaleReportedJobProcedure, TimescaleReportedJobState,
+};
+
 use crate::SnapshotDraft;
 use culprit_model::{
     coverage::StateSourceCoverage,

@@ -1,14 +1,19 @@
 use std::collections::BTreeSet;
 
 use super::{
-    ClickhouseFact, EngineFact, IndexUsageScope, LoggedFailure, MssqlFact, MysqlFact, Observation, ObservationBody,
-    OperationalCounter, PostgresFact, SequenceCapacity, SpaceUsage, SqliteFact, YugabyteFact,
+    EngineFact, IndexUsageScope, LoggedFailure, MssqlFact, MysqlFact, Observation, ObservationBody, OperationalCounter,
+    PostgresFact, SequenceCapacity, SpaceUsage,
 };
+use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
+use culprit_sqlite_knowledge::evidence::SqliteFact;
+use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
-use crate::operations::{ClusterHealth, FreezeAge, SqliteFileHealth};
 use crate::telemetry::RecordedOperationalRead;
 use culprit_model::resources::OperationalCounterKind;
 use culprit_model::{FileKind, resources::FileScope};
+use culprit_mysql_knowledge::galera::ClusterHealth;
+use culprit_postgres_knowledge::maintenance::FreezeAge;
+use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
@@ -104,28 +109,32 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
         Observation::server(
             "clickhouse",
             ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(
-                crate::telemetry::ClickHouseObservation::NodePressure(crate::telemetry::ClickHouseNodePressure {
-                    node: "ch-1".into(),
-                    database: "analytics".into(),
-                    metric: crate::telemetry::ClickHousePressureMetric::QuotaCpu,
-                    first_minute: 1_764_460_800,
-                    values: [0.1, 0.2, 0.3, 0.4, 0.5],
-                }),
+                culprit_clickhouse_knowledge::evidence::ClickHouseObservation::NodePressure(
+                    culprit_clickhouse_knowledge::evidence::ClickHouseNodePressure {
+                        node: "ch-1".into(),
+                        database: "analytics".into(),
+                        metric: culprit_clickhouse_knowledge::evidence::ClickHousePressureMetric::QuotaCpu,
+                        first_minute: 1_764_460_800,
+                        values: [0.1, 0.2, 0.3, 0.4, 0.5],
+                    },
+                ),
             )))),
         ),
         Observation::engine_sample(
             "ysql-terminated-queries",
             "yb-term-1",
-            EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(crate::telemetry::YsqlTerminationObservation {
-                node: "yb-1".into(),
-                database_oid: 16384,
-                emitter_node: None,
-                query_id: None,
-                started_at: None,
-                ended_at: "2026-11-30T00:00:00Z".into(),
-                reason: culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
-                history_complete: true,
-            }))),
+            EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(
+                culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation {
+                    node: "yb-1".into(),
+                    database_oid: 16384,
+                    emitter_node: None,
+                    query_id: None,
+                    started_at: None,
+                    ended_at: "2026-11-30T00:00:00Z".into(),
+                    reason: culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
+                    history_complete: true,
+                },
+            ))),
         ),
     ];
 

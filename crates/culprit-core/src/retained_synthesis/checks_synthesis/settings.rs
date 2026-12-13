@@ -1,11 +1,12 @@
 //! Ordinary configuration findings use native settings, the installed Pipeline and the common Gold rows.
 use super::{
-    DerivedFinding, Finding, FindingContext, MeasurementScope, NativeSettingsFormat, PostgresSettingsAdviceLimit,
-    Result, RetainedAccess, SettingObservation, SnapshotDataset, SubjectKind, TelemetryRecord, finding_rows,
+    DerivedFinding, Finding, FindingContext, MeasurementScope, NativeSettingsFormat, Result, RetainedAccess,
+    SettingObservation, SnapshotDataset, SubjectKind, TelemetryRecord, finding_rows,
 };
 use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::derived_diagnosis::DerivedContextIssue;
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingsAdviceLimit;
 use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector, derived_diagnosis::DerivedFindingScope};
 
 pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {

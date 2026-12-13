@@ -3,6 +3,10 @@ use crate::telemetry::*;
 use culprit_check_kit::replication::{ReplicationCondition, ReplicationEntry};
 use culprit_model::{MeasurementScope, t};
 use culprit_mssql::replication::samples::Sample;
+use culprit_mssql::replication::samples::{
+    AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
+    MssqlReplicaDatabaseProgress,
+};
 use std::collections::BTreeMap;
 
 const GROUP: &str = "11111111-2222-3333-4444-555555555555";

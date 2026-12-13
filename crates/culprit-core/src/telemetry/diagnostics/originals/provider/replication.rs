@@ -5,11 +5,6 @@ use super::{
 #[cfg(test)]
 use super::{ProviderIncident, TelemetryRecord};
 use crate::telemetry::valid_key;
-#[cfg(test)]
-use crate::telemetry::{
-    AvailabilityReplicaSample, DiagnosticOriginalCondition, MSSQL_REPLICATION_STATE_SOURCE,
-    MssqlReplicaDatabaseProgress, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-};
 use crate::telemetry::{ReplicationFact, ReplicationObservation};
 #[cfg(test)]
 use culprit_model::{
@@ -20,8 +15,15 @@ use culprit_mssql::replication::samples::{AVAILABILITY_STATE_SOURCE, Availabilit
 #[cfg(test)]
 use culprit_protocol::SourcePartition;
 use culprit_protocol::TelemetryStream;
+#[cfg(test)]
+use {
+    crate::telemetry::{DiagnosticOriginalCondition, SnapshotDataset, SourceObservation, StateSnapshotDescription},
+    culprit_mssql::replication::{
+        MSSQL_REPLICATION_STATE_SOURCE,
+        samples::{AvailabilityReplicaSample, MssqlReplicaDatabaseProgress},
+    },
+};
 mod gtids;
-pub use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 pub use gtids::mysql_purged_gtids_from_observation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

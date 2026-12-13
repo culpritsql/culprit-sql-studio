@@ -12,7 +12,7 @@ pub(super) fn explain(
     });
     admit_explanation(
         snapshot,
-        crate::telemetry::CONFIGURED_LOG_RATES_SOURCE.into(),
+        culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE.into(),
         culprit_model::message!("view.configured_log_rates.invalid"),
         result,
     )

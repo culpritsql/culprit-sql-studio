@@ -3,14 +3,12 @@ use super::{
     TelemetryRecord,
 };
 use crate::telemetry::{
-    ActivityRequestFocus, CachedStatementContext, CollectionDescription, CurrentRequestWorkProfile,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow, DiagnosticEpisode,
-    DiagnosticFocusPlan, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord,
-    FocusedRequestResult, FocusedSnapshotHeader, MssqlCachedPayload, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-    MssqlCurrentRequestWorkObservation, MssqlRetainedPlanDefinition, ObjectDefinitionFact, ObjectDefinitionRecord,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StateSnapshotDescription,
-    analyze_diagnostic_current_request_work, mssql_request_statement_identity,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION,
+    DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticReport,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, ExportedRecord, FocusedRequestResult, FocusedSnapshotHeader,
+    ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStageState, StateSnapshotDescription, analyze_diagnostic_current_request_work,
 };
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
@@ -21,6 +19,16 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
+};
+use culprit_mssql::{
+    plan_cache::{
+        definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition},
+        runtime::CachedStatementContext,
+    },
+    request_work::{
+        mssql_request_statement_identity,
+        original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork, MssqlCurrentRequestWorkObservation},
+    },
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
@@ -239,7 +247,7 @@ fn result(
                 observed_until: context.observed_until.clone(),
                 records: u32::from(generation.is_some()),
                 sources: vec![StateSourceCoverage::observed(
-                    crate::source_id::RETAINED_PLANS.into(),
+                    culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
                     u32::from(generation.is_some()),
                     false,
                 )],
@@ -273,7 +281,7 @@ fn result(
             };
             let record = TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(
-                    crate::source_id::RETAINED_PLANS.into(),
+                    culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
                     ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
                     )),

@@ -7,6 +7,11 @@
 //! 6. Shared tempdb PFS/GAM/SGAM vs application index leaf keeping the waiter in its application database.
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation},
+};
+
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 
 use super::*;

@@ -1089,7 +1089,7 @@ mod tests {
         invalid.size_bytes = Some(8.0 * 1024.0 * 1024.0);
         r.snapshot.indexes.push(invalid);
         for idx in &mut r.snapshot.indexes {
-            idx.docdb = Some(crate::signals::DocdbIndex::default());
+            idx.docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default());
             idx.counters_since = Some("2026-10-01T12:00:00Z".into());
         }
         let advice = {

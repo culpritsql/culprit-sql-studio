@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::telemetry::MysqlQuestion;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 
 #[tokio::test]
 async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_without_copying_original_context() {

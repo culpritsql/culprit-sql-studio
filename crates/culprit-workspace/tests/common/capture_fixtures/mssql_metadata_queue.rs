@@ -1,5 +1,10 @@
 //! Controlled SQL Server native originals for transport/pure/Gold conformance. No runtime or cost qualification.
 
+use culprit_mssql::activity::locks::{
+    MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
+    MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
+};
+
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
     CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord,

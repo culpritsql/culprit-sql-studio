@@ -2,13 +2,12 @@
 use super::reference;
 use culprit_core::{
     Report,
-    page_server_read_report::{
-        CollectedPageServerReadsAnalysis, PageServerReadEntry, PageServerReadExplanation, PageServerReadReport,
-    },
+    page_server_read_report::{CollectedPageServerReadsAnalysis, PageServerReadEntry, PageServerReadReport},
     telemetry::CapturedReadRef,
 };
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{coverage::SourceState, error::Result, error_detail::DeliveryProblem, i18n::Message};
+use culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation;
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;

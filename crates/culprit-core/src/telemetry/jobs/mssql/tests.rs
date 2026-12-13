@@ -1,11 +1,7 @@
-use super::{
-    MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentHistory, MssqlAgentJob,
-    MssqlAgentJobsMetadata, MssqlAgentJobsSnapshot, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
-};
+use super::MssqlAgentJobsSnapshot;
 use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, MSSQL_AGENT_CONTEXT_SOURCE,
-    MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE, MSSQL_AGENT_STEPS_SOURCE, SnapshotDataset, SourceObservation,
+    CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::plan::digest;
@@ -14,6 +10,14 @@ use culprit_model::{
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::agent_jobs::incidents::failed_agent_run_steps;
+use culprit_mssql::agent_jobs::{
+    CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE,
+    STEPS as MSSQL_AGENT_STEPS_SOURCE,
+};
+use culprit_mssql::agent_jobs::{
+    MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentCapability, MssqlAgentHistory, MssqlAgentJob,
+    MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
+};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 fn read() -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {

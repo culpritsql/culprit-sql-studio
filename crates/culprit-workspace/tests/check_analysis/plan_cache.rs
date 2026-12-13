@@ -1,7 +1,8 @@
 //! The single-use plan finding's fix is something the reader can run where the server lives.
 
-use culprit_core::{PlanCacheUse, SnapshotDraft as Snapshot};
+use culprit_core::SnapshotDraft as Snapshot;
 use culprit_model::platform::Platform;
+use culprit_mssql::plan_cache::PlanCacheUse;
 
 fn snapshot(platform: Option<Platform>) -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))

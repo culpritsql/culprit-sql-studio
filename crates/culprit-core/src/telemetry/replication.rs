@@ -3,9 +3,6 @@ use super::{CollectionDescription, Deserialize, Result, Serialize, TS};
 use crate::telemetry::valid_key;
 use culprit_model::native_counters::NativeCounterSet;
 
-pub use culprit_mssql::replication::samples::{
-    AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
-};
 use culprit_mssql::replication::samples::{Sample, is_topology_source};
 
 use culprit_model::replication::NativeReplicationSample;

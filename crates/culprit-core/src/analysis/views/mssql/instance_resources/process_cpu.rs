@@ -1,5 +1,7 @@
 //! Bind process-CPU observation rows to the owner's pure CPU interpreters.
 
+use culprit_mssql::resources::processor::MSSQL_PROCESS_CPU_KIND;
+
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Result, locate_error};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};

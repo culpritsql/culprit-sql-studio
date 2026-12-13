@@ -1,10 +1,8 @@
 //! Source-owned selected writer facts built from canonical original Activity and mapped-page receipts.
 use super::{
     ActivityObservation, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, ExportedRecord,
-    MssqlPageWriteAccess, MssqlPageWritePlanProof, PageIndexOperationRelation, PageIndexOperations,
-    PageWaitObservation, PageWaitRequestState, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    PageWaitObservation, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
+    PageWaitWriterRequest, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     Recovery,
@@ -21,6 +19,12 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
+use culprit_mssql::request_work::page_waits::{
+    PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState,
+    writers::{
+        MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
+    },
+};
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
 use culprit_mssql_portable::capture::MssqlDataset;

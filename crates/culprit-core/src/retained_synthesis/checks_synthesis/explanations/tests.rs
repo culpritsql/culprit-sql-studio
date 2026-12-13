@@ -1,10 +1,11 @@
 use super::{
     DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, OriginalProjection, TelemetryRecord,
 };
-use crate::telemetry::{DiagnosticScope, MysqlSessionContext, SessionNativeContext, SourceObservation};
+use crate::telemetry::{DiagnosticScope, SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};
 use culprit_model::NativeActivityIdentity;
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
 
 #[tokio::test]

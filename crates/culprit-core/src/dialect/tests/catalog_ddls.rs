@@ -1,6 +1,7 @@
 use super::{ColumnInfo, IndexStat, TableStat, table_ddl_refs};
-use crate::signals::{DocdbIndex, DocdbTable, TableStorage};
+use crate::signals::TableStorage;
 use culprit_model::engine_access::EngineAccess;
+use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 
 #[path = "native_definition_pins.rs"]
 mod native_definition_pins;

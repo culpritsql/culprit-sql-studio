@@ -1,9 +1,10 @@
 //! Closed source-owned request details keep native identity and counter meanings independent.
 use super::{ActivityKey, Deserialize, EngineId, NativeIdentity, Serialize, TS};
-use super::{MssqlCurrentRequestWorkObservation, MysqlCurrentRequestWorkObservation};
 use crate::telemetry::ActivityRequestFocus;
 use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
 use culprit_model::ActivityScopeBasis;
+use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
+use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_protocol::request_work::RequestWorkEvidence;
 

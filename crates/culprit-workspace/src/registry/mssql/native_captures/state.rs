@@ -1,5 +1,7 @@
 //! Archive assertions for installed SQL Server state readers.
 
+use culprit_mssql::resources::performance::validate_database_performance_identity;
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::OwnedCaptures;

@@ -3,7 +3,8 @@ use super::{
     CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, NativeActivityIdentity,
     PostgresCleanupRoster, ProviderIncidentSource, Result, TelemetryRecord,
 };
-use crate::telemetry::{ActivityEvidence, ClickHouseInsertFailures, DiagnosticOriginalRow};
+use crate::telemetry::{ActivityEvidence, DiagnosticOriginalRow};
+use culprit_clickhouse_knowledge::evidence::ClickHouseInsertFailures;
 use std::collections::BTreeSet;
 
 pub(in crate::telemetry) struct OriginalCaptureClassifier<'a> {

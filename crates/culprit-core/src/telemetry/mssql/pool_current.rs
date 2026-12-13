@@ -11,12 +11,7 @@ mod native;
 pub use native::MssqlPoolOperationalRead;
 pub(crate) use native::pool_accepts_operational;
 
-pub use culprit_mssql::resources::pool::{
-    MAX_MSSQL_POOL_MEMBERS, MAX_MSSQL_POOL_SCOPE_BYTES, MSSQL_POOL_CURRENT_SOURCE, MSSQL_POOL_OPERATIONAL_SOURCE,
-    MSSQL_POOL_OPERATIONAL_SOURCES, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolNativeAuthority,
-    MssqlPoolNativeLimitation, MssqlPoolNativeMember, MssqlPoolNativeScope, MssqlPoolScopeQualification,
-    operational_qualification,
-};
+use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
 pub(crate) fn pool_authority_matches_snapshot(
     authority: &MssqlPoolCurrentAuthority,
     snapshot: &StateSnapshotDescription,

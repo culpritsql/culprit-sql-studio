@@ -130,7 +130,7 @@ mod tests {
         host.check_description(&clickhouse).unwrap();
         host.check_record(&clickhouse, &row).unwrap();
         let mut wrong_family = clickhouse.clone();
-        wrong_family.source = culprit_core::telemetry::CLICKHOUSE_NODE_SOURCE.into();
+        wrong_family.source = culprit_clickhouse_knowledge::evidence::CLICKHOUSE_NODE_SOURCE.into();
         assert!(host.check_description(&wrong_family).is_err());
         assert!(host.check_record(&wrong_family, &row).is_err());
         let mut foreign_owner = clickhouse.clone();

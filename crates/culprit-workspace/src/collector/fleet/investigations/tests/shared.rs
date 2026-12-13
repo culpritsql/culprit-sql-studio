@@ -1,5 +1,7 @@
 //! Shared execution is separately qualified; its result still belongs to the original database incident.
 
+use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{

@@ -1,6 +1,7 @@
 //! Native commit-stage points and independent original context; none is a current cause or a workload rate.
 
-use crate::telemetry::*;
+use culprit_mssql::resources::{log_rates::ConfiguredLogRateLimits, space::OperationalSpace};
+
 use culprit_check_kit::replication::ReplicationEntry;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;

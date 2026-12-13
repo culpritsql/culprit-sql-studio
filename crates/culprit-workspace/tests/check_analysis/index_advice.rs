@@ -1,14 +1,15 @@
 //! The index advisor and the checks behind it, on the three demo snapshots with planted conditions.
 
-use culprit_core::{
-    AutomaticTuningOption, CleanupKind, Finding, ForcedPlan, PlanCacheUse, RecommendedIndex, SnapshotDraft as Snapshot,
-    TableAdviceKind, TuningAdvice, TuningRecommendation,
-};
+use culprit_core::{CleanupKind, Finding, SnapshotDraft as Snapshot, TableAdviceKind};
 use culprit_model::{
     Severity,
     catalog::{MissingIndex, Setting},
     plan::PlanNode,
     workload::QueryFamily,
+};
+use culprit_mssql::{
+    plan_cache::PlanCacheUse,
+    workload_advice::{AutomaticTuningOption, ForcedPlan, RecommendedIndex, TuningAdvice, TuningRecommendation},
 };
 
 fn snapshot(name: &str) -> Snapshot {

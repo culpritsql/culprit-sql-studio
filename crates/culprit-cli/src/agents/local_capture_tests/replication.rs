@@ -54,7 +54,7 @@ async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_w
             assert_eq!(entry["groups"], json!(expected.groups));
         }
         for source in &native.sources {
-            let key = if source.source == MSSQL_AZURE_REPLICA_STATE_SOURCE {
+            let key = if source.source == "azure-local-database-replica-state" {
                 "view.replication.mssql.azure_local.limit"
             } else {
                 "view.replication.mssql.hyperscale.limit"

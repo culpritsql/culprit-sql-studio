@@ -1,9 +1,10 @@
 //! A completed replication read preserves native facts, source visibility and the authority of its clocks.
 use super::{
-    CollectionDescription, Deserialize, Error, MssqlReplicationScope, ReplicationObservation, Result, Serialize,
-    SnapshotDataset, SourceObservation, TS,
+    CollectionDescription, Deserialize, Error, ReplicationObservation, Result, Serialize, SnapshotDataset,
+    SourceObservation, TS,
 };
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_mssql::replication::hyperscale::MssqlReplicationScope;
 use culprit_protocol::{NativeReadContext, ObservationReadContext};
 
 /// A held SQL Server topology reader binds its database and replica to the native acquisition clock.

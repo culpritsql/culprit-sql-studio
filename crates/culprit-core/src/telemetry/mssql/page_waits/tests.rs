@@ -1,12 +1,13 @@
-use super::{
-    ObservedWaitResource, PageWaitAddress, PageWaitObservation, PageWaitRecheck, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PageWaitSnapshot, WaitResourceKind, classify_sql_server_page_header,
-};
+use super::{ObservedWaitResource, PageWaitObservation, PageWaitSnapshot, WaitResourceKind};
 use crate::telemetry::{ActivityWait, TelemetryRecord};
 use culprit_model::plan::{ActivityClient, DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{ActivityScopeBasis, NativeIdentity};
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+    classify_sql_server_page_header,
+};
 use culprit_mssql_portable::reports::page_waits::{
     PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
 };

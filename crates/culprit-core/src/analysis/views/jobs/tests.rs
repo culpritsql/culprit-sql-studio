@@ -1,13 +1,14 @@
 use super::explain;
 use crate::JobsReport;
-use crate::telemetry::{
+use crate::telemetry::TimescaleJobsSnapshot;
+use culprit_model::{Result, SourceState, reports::jobs::MAX_JOB_EXECUTION_ENTRIES, t};
+use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest};
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure,
     TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobRunVisibility, TimescaleJobRunWindow,
     TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
-    TimescaleJobsSnapshot, TimescaleReportedJobProcedure,
+    TimescaleReportedJobProcedure,
 };
-use culprit_model::{Result, SourceState, reports::jobs::MAX_JOB_EXECUTION_ENTRIES, t};
-use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Result<JobsReport> {
     explain(

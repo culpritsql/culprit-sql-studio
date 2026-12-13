@@ -1,14 +1,14 @@
 //! Exact storage points keep allocation populations separate from a visible database-file census.
 use super::{
-    CollectionDescription, Deserialize, Error, OperationalSpace, PagedCaptureHeader, Result, Serialize,
-    SnapshotDataset, SourceObservation, TS,
+    CollectionDescription, Deserialize, Error, PagedCaptureHeader, Result, Serialize, SnapshotDataset,
+    SourceObservation, TS,
 };
 #[cfg(test)]
 use culprit_model::FileKind;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_mssql::resources::space::OperationalSpace;
 use culprit_protocol::{CollectionTarget, ObservationReadContext};
 
-pub use culprit_mssql::resources::space::StoragePopulation;
 use culprit_mssql::resources::space::read::{self as storage, StorageObservationRow, StorageRow};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

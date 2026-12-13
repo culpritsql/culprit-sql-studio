@@ -6,14 +6,15 @@ use super::{
     TelemetryStream, WaitResourceKind, digest,
 };
 use crate::telemetry::{
-    ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, MssqlPageTaskWait,
-    PageWaitResolution, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription,
 };
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{CollectionBudget, REPRESENTATION_VERSION, batch_id};

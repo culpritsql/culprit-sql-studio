@@ -11,6 +11,7 @@ use culprit_model::{
     CaptureIdentity,
     plan::{DefinitionPayload, REDACTION_VERSION, digest},
 };
+use culprit_mssql::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterRelation};
 use culprit_protocol::{SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 

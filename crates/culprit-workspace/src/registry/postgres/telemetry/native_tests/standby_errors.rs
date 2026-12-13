@@ -1,5 +1,9 @@
 //! The ordinary Operational capture and outbox controller must agree with a real standby cancellation.
 
+use culprit_postgres_knowledge::{
+    replication_errors::PostgresReplicationError, secondary_recovery::PostgresRecoveryConflictKind,
+};
+
 use super::owned_fixture::capture_reserved;
 use crate::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},

@@ -3,8 +3,9 @@
 //! locales/en.json.
 
 use crate::check_analysis::pins::{fixture, info, pin, pin_text, run, set};
-use culprit_core::{PlanCacheUse, SnapshotDraft as Snapshot};
+use culprit_core::SnapshotDraft as Snapshot;
 use culprit_model::{platform::Platform, workload::QueryFamily};
+use culprit_mssql::plan_cache::PlanCacheUse;
 
 fn family(sample: &str, variants: f64, ids: &[&str]) -> QueryFamily {
     QueryFamily {
@@ -294,10 +295,10 @@ verify: Re-scan after a day: ad hoc entries with one lookup take a smaller share
 
 // ── tuning-advice ────────────────────────────────────────────────────────────────────────────────────────────────
 
-use culprit_core::{
+use culprit_model::plan::PlanNode;
+use culprit_mssql::workload_advice::{
     AutomaticTuningOption, ForcedPlan, QueryHint, RecommendedIndex, TuningAdvice, TuningRecommendation,
 };
-use culprit_model::plan::PlanNode;
 
 fn correction(desired: &str, actual: &str, reason: Option<&str>) -> Vec<AutomaticTuningOption> {
     vec![AutomaticTuningOption {

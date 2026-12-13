@@ -1,6 +1,7 @@
 //! Individual row admission cannot prove that the original subject and the entire declared peer roster arrived.
-use crate::telemetry::{CollectionDescription, ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS};
+use crate::telemetry::{CollectionDescription, ExecutionGrantObservation};
 use culprit_model::NativeIdentity;
+use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
 use culprit_protocol::canonical_time;
 use std::collections::BTreeSet;
 

@@ -9,6 +9,9 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
 use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{

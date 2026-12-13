@@ -439,10 +439,9 @@ fn postgres_and_yugabyte_session_generation_requires_canonical_utc_z() {
 
 #[test]
 fn invalid_activity_key_refuses_session_generation_authority_even_with_native_context() {
-    use crate::telemetry::activity::session_context::{
-        MysqlSessionContext, PostgresSessionContext, SessionNativeContext,
-    };
+    use crate::telemetry::activity::session_context::{PostgresSessionContext, SessionNativeContext};
     use culprit_model::NativeActivityIdentity;
+    use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 
     let roster = culprit_portable_roster::builtin_roster();
     let mut mssql = request("42");

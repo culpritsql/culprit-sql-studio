@@ -3,14 +3,13 @@
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
-use crate::{
-    collected_resource_analysis::CollectedRetainedFailureAnalysis, operations::MemoryFailureSnapshot, telemetry::*,
-};
+use crate::{collected_resource_analysis::CollectedRetainedFailureAnalysis, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_model::{coverage::SourceOutcome, locate_error};
+use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 mod incident_history;
 mod mssql;

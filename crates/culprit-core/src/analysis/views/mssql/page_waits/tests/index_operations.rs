@@ -1,6 +1,7 @@
-use super::{
-    MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations, PageIndexOperationRelation, PageIndexOperations,
-    PageWaitObservation, PageWaitResolution, SourceState, WaitResourceKind, explain, observation, source, t,
+use super::{PageWaitObservation, SourceState, WaitResourceKind, explain, observation, source, t};
+use culprit_mssql::{
+    catalog::index_operations::{MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations},
+    request_work::page_waits::{PageIndexOperationRelation, PageIndexOperations, PageWaitResolution},
 };
 
 pub(super) fn with_point(kind: WaitResourceKind) -> PageWaitObservation {

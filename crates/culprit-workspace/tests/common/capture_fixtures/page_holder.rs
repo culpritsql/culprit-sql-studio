@@ -1,5 +1,7 @@
 //! Native compatibility requires actual task evidence; only a separately validated positive qualifies a holder.
 
+use culprit_mssql::request_work::page_waits::{capture::ActivityRequestSelector, holders::PageTaskHolderRelation};
+
 use culprit_core::telemetry::*;
 use culprit_model::{
     error::{Error, Result},

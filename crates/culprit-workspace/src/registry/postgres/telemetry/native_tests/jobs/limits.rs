@@ -3,6 +3,9 @@ use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::CollectionStop;
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    MAX_TIMESCALE_JOB_OBSERVATIONS, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+};
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 #[tokio::test]

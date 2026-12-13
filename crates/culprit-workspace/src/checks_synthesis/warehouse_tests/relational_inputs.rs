@@ -1,5 +1,7 @@
 //! Genuine canonical readers supply all four originals before the pure synthesizer runs.
 
+use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRelationalInputBinding};
+
 use super::*;
 use crate::capture_fixtures::{
     object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture,

@@ -5,15 +5,18 @@ use super::{
 use crate::telemetry::mssql::worker_starvation;
 use crate::telemetry::source_read::{basis_is_activity, basis_is_operational};
 use crate::telemetry::{
-    ActivityRequestFocus, CachedStatementContext, CollectionDescription, CompilationAdmissionReport, DiagnosticEpisode,
+    ActivityRequestFocus, CollectionDescription, CompilationAdmissionReport, DiagnosticEpisode,
     DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, query_store_query_identity_is_complete,
-    query_store_query_incarnation_key,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::error::Result;
 use culprit_model::i18n::Message;
 use culprit_model::workload::StatementOrigin;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
+use culprit_mssql::{
+    plan_cache::runtime::CachedStatementContext,
+    query_store::identity::{query_store_query_identity_is_complete, query_store_query_incarnation_key},
+};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, ActivityWaitClass};
 use culprit_protocol::{

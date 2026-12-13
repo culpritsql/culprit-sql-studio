@@ -47,6 +47,17 @@ fn connection() -> ConnectionSpec {
 
 fn expected_opt_in_sources(engine: &EngineId, opt_in: SnapshotOptIn) -> &'static [&'static str] {
     use culprit_core::{source_id::*, telemetry::*};
+    use culprit_mssql::{
+        agent_jobs::{
+            CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE,
+            JOBS as MSSQL_AGENT_JOBS_SOURCE, STEPS as MSSQL_AGENT_STEPS_SOURCE,
+        },
+        resources::instance::INSTANCE_RESOURCES_SOURCE,
+    };
+    use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+    use culprit_postgres_knowledge::timescale::jobs::evidence::{
+        TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    };
     match (engine.as_str(), opt_in) {
         ("mssql", SnapshotOptIn::SharedResources) => &[MEMORY_CLERKS, SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
         ("postgres", SnapshotOptIn::SharedResources) => &[SHARED_MEMORY_ALLOCATIONS],

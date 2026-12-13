@@ -11,6 +11,7 @@ use culprit_model::{
     error::ErrorDetail,
     plan::facts::{PlanParameterComparison as Comparison, PlanParameterIssue as Issue},
 };
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::replace;
 use culprit_protocol::{CollectionBudget, SourcePartition};

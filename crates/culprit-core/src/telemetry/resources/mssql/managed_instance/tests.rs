@@ -1,6 +1,6 @@
 use super::{
     CapturedManagedInstanceResourceRead, CollectionDescription, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    MssqlManagedInstanceResourceHistory, SourceObservation, SourcePartition, managed_instance_observation,
+    SourceObservation, SourcePartition, managed_instance_observation,
 };
 use crate::telemetry::{CapturedSnapshotPosition, ExportedRecord, ResourceSampleRecord, TelemetryRecord};
 use culprit_model::{
@@ -12,6 +12,7 @@ use culprit_model::{
     plan::digest,
     resources::{ResourceLimitBasis, ResourceStatistic},
 };
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;

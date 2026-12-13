@@ -11,6 +11,7 @@ use culprit_model::{
 };
 use culprit_pgwire_host::QueryRead;
 use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::{retention::RetentionCoverage, transaction_metadata::TransactionMetadataWait};
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::cache_rows::cache_row_at;

@@ -249,6 +249,9 @@ fn native_evidence() -> SourceOverheadEvidence {
         NativeActivityIdentity,
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     };
+    use culprit_mssql::resources::session_read::{
+        MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement,
+    };
     use culprit_protocol::{NativeReadContext, SourcePartition};
     let mut input = evidence();
     input.engine = None;
@@ -343,7 +346,7 @@ fn recorded_profile_explains_exact_session_values_without_cost_attribution_or_pr
 
 #[test]
 fn native_provisional_shutdown_and_poison_states_withhold_all_numeric_deltas() {
-    use crate::telemetry::*;
+    use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadSummary};
     for (settlement, issue) in [
         (NativeReadSettlement::Pending, None),
         (NativeReadSettlement::Unconfirmed, None),

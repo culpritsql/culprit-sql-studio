@@ -1,5 +1,9 @@
 //! Sealed synthetic evidence for planner and runtime admission tests; it is never a production cost qualification.
 
+use culprit_mssql::request_work::page_waits::{
+    PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
+};
+
 use super::super::{
     RouteBindings,
     planning::{PreparedInvestigation, prepare},
@@ -17,7 +21,6 @@ use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::ComponentVersion;
@@ -34,6 +37,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, OutboxLimits,
@@ -352,7 +356,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     partition: None,
                 } => {
                     let culprit_core::facts::EngineFact::Clickhouse(
-                        culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
+                        culprit_clickhouse_knowledge::evidence::ClickhouseFact::ClickHouseInvestigationScope { focus },
                     ) = target.as_ref()
                     else {
                         panic!("unexpected Operational target selection")

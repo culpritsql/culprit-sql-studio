@@ -1,10 +1,8 @@
 //! Retained points supply cluster-shared counters only. Actor and xmin context stays in the exact answer.
-use super::{
-    CollectionDescription, PostgresSlruChange, Result, SourceReadExecutionScope, TelemetryRecord,
-    TransactionMetadataAnswer, invalid,
-};
+use super::{CollectionDescription, Result, SourceReadExecutionScope, TelemetryRecord, invalid};
 use culprit_model::locate_error;
 use culprit_postgres_knowledge::transaction_metadata::SlruEndpoint;
+use culprit_postgres_knowledge::transaction_metadata::{PostgresSlruChange, TransactionMetadataAnswer};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES;
 use std::collections::BTreeSet;

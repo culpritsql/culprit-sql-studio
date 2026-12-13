@@ -8,10 +8,6 @@ use crate::telemetry::ReadableSecondaryRecoveryAnswer;
 use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
 
 use culprit_postgres_knowledge::secondary_recovery::{self as native, RecoveryFocus, RecoveryPointScope};
-pub use culprit_postgres_knowledge::secondary_recovery::{
-    MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresRecoveryConflictKind, PostgresRecoveryProcess,
-    PostgresRecoveryRelationEdge,
-};
 
 pub type PostgresRecoveryEndpoint = native::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
 pub type PostgresReadableSecondaryRecoveryPoint =

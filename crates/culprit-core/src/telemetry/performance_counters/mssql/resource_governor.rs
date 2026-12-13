@@ -1,9 +1,8 @@
 //! Native named counter instances are current Resource Governor context, never database/query ownership.
 
-use crate::telemetry::{
-    CollectionDescription, MssqlResourceGovernorCounterSet, SnapshotDataset, mssql_pool_current_authority,
-};
+use crate::telemetry::{CollectionDescription, SnapshotDataset, mssql_pool_current_authority};
 use culprit_model::native_counters::NativeCounterSet;
+use culprit_mssql::resources::performance::MssqlResourceGovernorCounterSet;
 pub fn resource_governor_fits_source(sample: &NativeCounterSet, source: &CollectionDescription) -> bool {
     if !source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational) {
         return false;

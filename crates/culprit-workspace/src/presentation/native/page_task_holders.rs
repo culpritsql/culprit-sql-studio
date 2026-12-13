@@ -2,8 +2,8 @@
 
 use super::{blocking::line, statement::sql, *};
 use crate::reports::mssql::PageTaskHolderTargetCheck;
-use culprit_core::page_wait_report::{PageTaskHolderExplanation, PageTaskHolderReport};
 use culprit_model::{format, t};
+use culprit_mssql::request_work::page_waits::report::holders::{PageTaskHolderExplanation, PageTaskHolderReport};
 
 const MAX_HOLDER_LIMITATIONS: usize = 8;
 

@@ -520,6 +520,7 @@ mod tests {
             time::ResetMarker,
             workload::StatementOrigin,
         };
+        use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let source = "embedded.compilation-observations";
@@ -940,6 +941,10 @@ mod tests {
             ActivityScopeBasis,
             coverage::{SourceOutcome, SourceState},
             wait_resources::WaitResourceKind,
+        };
+        use culprit_mssql::request_work::{
+            memory::{ExecutionGrantState, RequestGrantAssociation},
+            page_waits::PageWaitResolution,
         };
         use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
         use culprit_protocol::{NativeReadContext, SourcePartition};

@@ -1,7 +1,7 @@
 use super::{NativeReadContext, SourceOutcome, explain};
-use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
+use culprit_mssql::plan_cache::memory::{CacheEntryStatement, CacheKeyAttribute, MssqlCacheEntryMemory};
 use culprit_protocol::SourcePartition;
 
 mod comparison;

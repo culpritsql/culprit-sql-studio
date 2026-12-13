@@ -1,5 +1,18 @@
 //! Real shared-state capture uses the owned loopback fixture through the installed binding.
 
+use culprit_mssql::resources::{
+    instance::INSTANCE_RESOURCES_SOURCE,
+    memory_clerks::memory_clerk_candidate,
+    performance::{MssqlResourceGovernorCounterSet, resource_governor_counter_set},
+    processor::MssqlProcessCpuPoint,
+    schedulers::scheduler_candidate,
+    space::StoragePopulation,
+    tempdb_metadata_memory::{
+        MAX_MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND, TempdbMetadataConsumer,
+        TempdbMetadataFeature,
+    },
+};
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;

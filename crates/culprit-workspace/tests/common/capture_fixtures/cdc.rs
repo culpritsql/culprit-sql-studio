@@ -1,12 +1,15 @@
 //! Synthetic original CDC conformance points. Native acceptance is a separate owned experiment.
 use super::{
-    CollectionDescription, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData,
-    MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord, cdc_header_is_valid,
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    cdc_header_is_valid,
 };
 pub use crate::fixture_admission::cases::CdcCase;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql::operations::cdc::{
+    MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
+    MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

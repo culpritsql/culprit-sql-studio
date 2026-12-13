@@ -1,14 +1,12 @@
 //! Manufactured original catalog states, using the existing authenticated collection and physical codecs.
-use super::{
-    CollectionDescription, MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, SourceObservation,
-    TelemetryRecord,
-};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::{
     columnstore::columnstore_configuration_evidence_cases,
     table_full_text::{TableFullTextCase, table_full_text_evidence},
 };
 pub use crate::fixture_admission::cases::IndexConfigurationCase;
 use culprit_model::coverage::StateSourceCoverage;
+use culprit_mssql::catalog::indexes::{MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use serde_json::json;
 

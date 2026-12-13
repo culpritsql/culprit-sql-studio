@@ -1,11 +1,11 @@
-use crate::telemetry::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
-use crate::telemetry::{
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily, PerformanceCounterInstances,
-};
 use culprit_model::{
     native_counters::{CounterNature, CounterUnit, MAX_NATIVE_COUNTERS, NativeCounterSample, NativeCounterSet},
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+use culprit_mssql::resources::performance::{
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily, PerformanceCounterInstances,
 };
 
 fn sample() -> NativeCounterSet {

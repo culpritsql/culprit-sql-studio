@@ -3,12 +3,14 @@ use super::{
     ActivityFrameEvidence, BTreeMap, BTreeSet, MetadataLockContextDescription, MetadataLockContextReceipt,
     MetadataQueueCandidate, MetadataQueueEvidence, Result, invalid,
 };
-use crate::blocking::{MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockTicket};
 use culprit_model::{
     ActivityKey,
     blocking::{MetadataQueueCandidateActor, MetadataQueueIssue, MetadataQueueStatus},
     identity::BlockingRequestState,
     plan::digest,
+};
+use culprit_mysql_knowledge::metadata_locks::{
+    MysqlMetadataLockAvailability, MysqlMetadataLockPoint, MysqlMetadataLockTicket,
 };
 
 pub(super) fn explain(

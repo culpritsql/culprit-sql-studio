@@ -6,6 +6,7 @@ use culprit_model::{
     identity::SharedResourceKind,
     runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
 };
+use culprit_mssql::memory_failures::MemoryFailureJsonQualification;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_store_clickhouse::evidence::*;
 use serde_json::{Value, json};

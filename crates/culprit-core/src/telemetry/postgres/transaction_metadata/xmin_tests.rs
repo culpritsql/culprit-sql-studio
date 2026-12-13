@@ -1,8 +1,4 @@
 use super::PostgresTransactionMetadata;
-use crate::telemetry::RetentionObservation;
-use crate::telemetry::{
-    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionSnapshot, RetentionSourceCoverage,
-};
 use culprit_model::{
     MeasurementScope,
     coverage::SourceState,
@@ -10,6 +6,10 @@ use culprit_model::{
 };
 use culprit_model::{NativeActivityIdentity, NativeIdentity};
 use culprit_model::{identity::BlockingRequestState, plan::PayloadUnavailable};
+use culprit_postgres_knowledge::retention::RetentionObservation;
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionSnapshot, RetentionSourceCoverage,
+};
 
 fn holder() -> RetentionObservation {
     RetentionObservation {

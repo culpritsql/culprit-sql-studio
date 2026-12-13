@@ -3,11 +3,12 @@ use super::super::{
     Explanation, IncidentHistoryEvidence, OriginalProjection, Result, TelemetryRecord, append_paragraph, invalid,
 };
 use crate::evidence::NativeProjection;
-use crate::telemetry::{
-    SourceObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE, timescale_metadata_accepts,
-};
+use crate::telemetry::{SourceObservation, timescale_metadata_accepts};
 use culprit_model::locate_error;
 use culprit_postgres_knowledge::synthesis::timescale::TimescalePolicyCatalog;
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE,
+};
 
 pub struct PolicyCatalog<'a>(TimescalePolicyCatalog<'a>);
 

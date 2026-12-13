@@ -101,7 +101,7 @@ pub struct CollectedPageWaitWriterAnalysis {
 #[ts(export)]
 pub struct CollectedPageTaskHolderAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::PageTaskHolderReport,
+    pub report: culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

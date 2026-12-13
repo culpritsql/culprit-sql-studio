@@ -1,10 +1,8 @@
 //! Bind catalog and independently observed replica properties to the selected original database.
 use super::{CollectionDescription, Result, SnapshotDataset};
 use culprit_model::error::Error;
-pub use culprit_mssql::catalog::database_properties::{
-    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, DatabasePropertyCode,
-    DatabasePropertyCodeKind, DatabasePropertyState, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
-    MssqlDatabaseReplicaRoleUnavailable,
+use culprit_mssql::catalog::database_properties::{
+    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead,
 };
 use culprit_protocol::CollectionStop;
 use culprit_protocol::ObservationReadContext;

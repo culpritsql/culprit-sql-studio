@@ -70,7 +70,10 @@ mod tests {
         let mut a = snapshot.indexes[0].clone();
         a.kind = "lsm".into();
         a.columns = vec!["tenant_id".into()];
-        a.docdb = Some(crate::signals::DocdbIndex { hash_columns: vec!["tenant_id".into()], tablets: Some(3) });
+        a.docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+            hash_columns: vec!["tenant_id".into()],
+            tablets: Some(3),
+        });
         a.is_primary_key = false;
         a.is_unique = false;
         a.is_clustered = false;

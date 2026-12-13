@@ -7,9 +7,8 @@ use crate::telemetry::{
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{
-    CollectionDescription, MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageTaskWait, MssqlPageWriteAccess,
-    MssqlPageWritePlanProof, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SnapshotDataset,
+    CollectionDescription, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
+    PageWaitWriterRequest, SnapshotDataset,
 };
 use culprit_model::SharedResourceKind;
 use culprit_model::{
@@ -21,6 +20,13 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait,
+    writers::{
+        MAX_PAGE_WAIT_WRITE_ACCESSES, MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation,
+        PageWriterRelation, PageWriterTargetState,
+    },
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};

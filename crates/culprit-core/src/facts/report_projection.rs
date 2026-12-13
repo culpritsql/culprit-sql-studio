@@ -1,5 +1,9 @@
 //! Project report inputs out of the concrete saved evidence union.
 
+use culprit_mssql::operations::transactions::MssqlCleanupHorizon;
+use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
+use culprit_postgres_knowledge::retention::{RetentionCoverage, RetentionObservation};
+
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{Error, Result, locate_error, t};
 use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};

@@ -1,13 +1,13 @@
 //! One controlled wait corpus exercises original capture/projection and the same scan/archive explanation.
-use super::{
-    CollectionDescription, MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint,
-    MssqlPoolScopeQualification, SourceObservation, TelemetryRecord, mssql_pool_settings_membership,
-};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord, mssql_pool_settings_membership};
 use crate::capture_fixtures::{
     pool_settings::{PoolSettingsCase, pool_settings_evidence},
     resource_io::rbio_wait_evidence,
 };
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql::resources::pool::{
+    MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolScopeQualification,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition, wait_semantics::WaitCounterObservation};
 
 pub use crate::fixture_admission::cases::WaitCounterCase;

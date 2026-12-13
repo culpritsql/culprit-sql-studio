@@ -1,10 +1,10 @@
 use super::super::{
-    CapturedState, DATABASE_PROPERTIES_SOURCE, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset,
-    database_properties_read,
+    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, database_properties_read,
 };
 use crate::collected_resource_analysis::CollectedDatabasePropertiesAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
+use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 
 pub fn database_properties_in(
     capture: &EvidenceCapture,

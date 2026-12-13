@@ -1,13 +1,14 @@
 use super::{
-    CapturedReadFields, CollectionDescription, CollectionDescriptionFields, ObservationFrame, READ,
-    SUSPECT_PAGES_CAPTURE, SnapshotDataset, SourceState, SuspectPageSample, SuspectPagesRead, SuspectPagesScope,
-    retained_suspect_pages, suspect_page_observation, suspect_page_sample,
+    CapturedReadFields, CollectionDescription, CollectionDescriptionFields, ObservationFrame, READ, SnapshotDataset,
+    SourceState, SuspectPageSample, SuspectPagesRead, SuspectPagesScope, retained_suspect_pages,
+    suspect_page_observation, suspect_page_sample,
 };
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{Counter, UtcInstant};
+use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
 use culprit_mssql::suspect_pages::{SuspectPageRow, sample, valid_sample};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};

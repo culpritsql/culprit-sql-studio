@@ -1,12 +1,13 @@
 use super::{
-    CurrentExecutionProfileAnswer, MssqlPrerequisite, OutputGrantRetentionAnswer, QueryCompilationAnswer,
-    RelationalInputAnswer, TemporaryResourceAnswer, WorkerStarvationAnswer,
+    CurrentExecutionProfileAnswer, MssqlPrerequisite, OutputGrantRetentionAnswer, RelationalInputAnswer,
+    WorkerStarvationAnswer,
 };
 use crate::telemetry::source_read::answer::SourceReadOriginals;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{DiagnosticEpisode, SourceReadFocus, SourceReadPrerequisite};
 use culprit_model::error::Result;
 use culprit_model::i18n::Message;
+use culprit_mssql::source_read::{query_compilation::QueryCompilationAnswer, temporary::TemporaryResourceAnswer};
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 native_answers!(MssqlAnswer, MssqlQuestion,

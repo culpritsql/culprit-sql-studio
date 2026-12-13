@@ -1,5 +1,4 @@
 use super::{CollectionDescription, PlanParameterContext, SnapshotDataset, parameter_context_matches_source};
-use crate::telemetry::MssqlParameterContextProof;
 use crate::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, StateSnapshotDescription};
 use culprit_model::plan::digest;
 use culprit_model::plan::facts::PlanParameterIssue;
@@ -9,6 +8,7 @@ use culprit_model::plan::facts::{
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_mssql::plan_cache::definitions::MssqlParameterContextProof;
 use culprit_protocol::SourcePartition;
 
 fn source() -> CollectionDescription {

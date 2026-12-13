@@ -1,14 +1,17 @@
-use super::{
-    CollectionDescription, INSTANCE_RESOURCES_SOURCE, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS,
-    MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS, MSSQL_PROCESS_CPU_OBJECT,
-    MssqlInstanceResourceObservation, SourceObservation, TelemetryRecord,
-};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
 use culprit_model::{
     coverage::StateSourceCoverage,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::{
+    instance::{
+        INSTANCE_RESOURCES_SOURCE, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS, MAX_INSTANCE_RESOURCE_SCHEDULERS,
+        MAX_INSTANCE_RESOURCE_WAITING_TASKS, MssqlInstanceResourceObservation,
+    },
+    processor::MSSQL_PROCESS_CPU_OBJECT,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

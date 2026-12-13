@@ -1,8 +1,7 @@
 //! One completed cache population and an independent original definition; receipts are created by real capture helpers.
 use super::{
-    CollectionDescription, MssqlCachedDefinition, MssqlCachedPayload, MssqlRetainedPlanDefinition,
-    ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
+    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -11,6 +10,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlRetainedPlanDefinition};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::{CollectionTarget, SourcePartition};

@@ -1,7 +1,7 @@
 //! Controlled Query Store fragments exercise the production codecs; they are not native cost qualification.
 use super::{
-    CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, PageServerReadAvailability,
-    PageServerReadStatistics, PlanDefinition, QueryDefinition, RuntimeMeasurement, SourceObservation, TelemetryRecord,
+    CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, PlanDefinition, QueryDefinition,
+    RuntimeMeasurement, SourceObservation, TelemetryRecord,
 };
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::RuntimeMeasurementExt;
@@ -14,6 +14,7 @@ use culprit_model::{
     },
     workload::StatementOrigin,
 };
+use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
 use culprit_protocol::{
     CollectionTarget, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, TelemetryStream,
 };

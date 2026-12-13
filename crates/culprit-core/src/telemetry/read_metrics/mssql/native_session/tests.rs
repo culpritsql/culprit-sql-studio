@@ -1,13 +1,13 @@
-use super::{
-    MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadOwnerBinding,
-    NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState, NativeSessionIntervalSummary,
-    NativeSessionReadSummary, NativeSessionReadWork, SessionReadSource,
-};
+use super::{MssqlSessionReadWork, NativeSessionReadWork, SessionReadSource};
 use crate::telemetry::{
     CollectionDescription, ReadWorkMetrics, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::resources::session_read::{
+    MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue,
+    NativeReadWorkState, NativeSessionIntervalSummary, NativeSessionReadSummary,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::{CollectionTarget, SourcePartition};

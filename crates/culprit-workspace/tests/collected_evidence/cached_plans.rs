@@ -18,6 +18,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::plan_cache::definitions::MssqlCachedPayload;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;

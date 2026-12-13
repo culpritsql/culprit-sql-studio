@@ -53,7 +53,7 @@ mod tests {
             );
             f.facts.cleanup_holder = Some("consumer_a".into());
             let holder = &s.pressure.as_ref().unwrap().native.retention.as_ref().unwrap().holders[0];
-            f.facts.cleanup_horizon = Some(crate::telemetry::CleanupHorizon::Data);
+            f.facts.cleanup_horizon = Some(culprit_postgres_knowledge::retention::CleanupHorizon::Data);
             f.facts.cleanup_retention_key = Some(holder.key().unwrap());
             f
         };
@@ -101,9 +101,11 @@ mod tests {
     #[test]
     fn catalog_only_horizons_do_not_claim_to_hold_back_every_application_table() {
         let (mut s, mut findings) = slot();
-        s.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[0].horizons[0].protects =
-            vec![crate::telemetry::CleanupHorizon::Catalog, crate::telemetry::CleanupHorizon::SharedCatalog];
-        findings[0].facts.cleanup_horizon = Some(crate::telemetry::CleanupHorizon::Catalog);
+        s.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[0].horizons[0].protects = vec![
+            culprit_postgres_knowledge::retention::CleanupHorizon::Catalog,
+            culprit_postgres_knowledge::retention::CleanupHorizon::SharedCatalog,
+        ];
+        findings[0].facts.cleanup_horizon = Some(culprit_postgres_knowledge::retention::CleanupHorizon::Catalog);
         Rule(Policy::Slot).refine_fixture(&s, &mut findings);
         assert!(findings[0].summary.contains("system-catalog cleanup"));
         assert!(!findings[0].summary.contains("any table, in any database"));

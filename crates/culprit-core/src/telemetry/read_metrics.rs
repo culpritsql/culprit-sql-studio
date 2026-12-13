@@ -5,11 +5,8 @@ use culprit_protocol::ReadConnectionWork;
 use culprit_protocol::ReadQueryMetrics;
 mod mssql;
 mod pre_dispatch;
-pub use mssql::{
-    MssqlQualificationReadWork, MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork,
-    NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState,
-    NativeSessionIntervalSummary, NativeSessionReadSummary, NativeSessionReadWork, ReadPhaseAccounting,
-};
+use culprit_mssql::resources::session_read::NativeSessionReadSummary;
+pub use mssql::{MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]

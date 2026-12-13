@@ -1,9 +1,9 @@
 //! One shared controlled corpus exercises repeated originals and canonical readback, never native wait/cost acceptance.
 use super::{
     CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode, ExportedRecord, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, TransactionMetadataCase,
-    TransactionMetadataWait, actor, observe_diagnostic_activity, transaction_metadata_original,
-    transaction_metadata_original_at, transaction_metadata_result_at,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, TransactionMetadataCase, actor,
+    observe_diagnostic_activity, transaction_metadata_original, transaction_metadata_original_at,
+    transaction_metadata_result_at,
 };
 use culprit_core::telemetry::DiagnosticCheckpointPart;
 use culprit_core::telemetry::{
@@ -11,6 +11,7 @@ use culprit_core::telemetry::{
     DiagnosticRevision, DiagnosticSignal, PostgresAnswer, SourceReadAnswer, SourceReadStageState,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
 

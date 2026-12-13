@@ -1,9 +1,9 @@
-use super::{
-    CollectionDescription, DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertyCode,
-    MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord,
-};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql::catalog::database_properties::{
+    DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole,
+    MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable,
+};
 use culprit_protocol::SourcePartition;
 
 pub use crate::fixture_admission::cases::DatabasePropertiesCase;

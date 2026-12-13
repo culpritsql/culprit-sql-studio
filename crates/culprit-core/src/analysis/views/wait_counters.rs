@@ -72,11 +72,13 @@ pub fn explain(read: &WaitCounterSnapshot, engine: EngineId) -> Result<WaitCount
             .map(str::to_owned)
             .unwrap_or_else(|| t!("view.database_properties.unknown"));
         limitations.push(match authority.before.scope_qualification() {
-            crate::telemetry::MssqlPoolScopeQualification::Qualified => t!("view.pool_waits.scope", tier = tier),
-            crate::telemetry::MssqlPoolScopeQualification::UnqualifiedTier => {
+            culprit_mssql::resources::pool::MssqlPoolScopeQualification::Qualified => {
+                t!("view.pool_waits.scope", tier = tier)
+            }
+            culprit_mssql::resources::pool::MssqlPoolScopeQualification::UnqualifiedTier => {
                 t!("view.pool_waits.tier_unqualified", tier = tier)
             }
-            crate::telemetry::MssqlPoolScopeQualification::VisibilityUnavailable => {
+            culprit_mssql::resources::pool::MssqlPoolScopeQualification::VisibilityUnavailable => {
                 t!("view.pool_waits.visibility_unavailable")
             }
         });

@@ -1,14 +1,9 @@
 //! One exact original group/member corpus drives SDK, stores and local consumers without a provider.
 use super::{
-    CollectionDescription, ExportedRecord, MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
-    MysqlGroupStatistics, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-    group_replication_context,
+    CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord, group_replication_context,
 };
 pub use crate::fixture_admission::cases::GroupReplicationCase;
-use culprit_core::telemetry::MysqlDataset;
-use culprit_core::telemetry::{
-    MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE,
-};
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
@@ -17,6 +12,13 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{ErrorCode, SourceState};
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_knowledge::group_replication::{
+    MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE,
+};
+use culprit_mysql_knowledge::group_replication::{
+    MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

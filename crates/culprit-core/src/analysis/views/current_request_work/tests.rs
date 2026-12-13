@@ -1,7 +1,6 @@
 use super::{
     CurrentRequestWorkEntry, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult,
-    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
-    MysqlStageUnavailable, bind_mysql_request_work, explain, t,
+    bind_mysql_request_work, explain, t,
 };
 use culprit_model::format;
 use culprit_model::{
@@ -11,6 +10,10 @@ use culprit_model::{
         FocusedRequestBinding, FocusedRequestMembership, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     },
     plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_mysql_knowledge::request_work::{
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
+    MysqlStageUnavailable,
 };
 use culprit_protocol::{NativeReadContext, SourcePartition};
 mod mssql;

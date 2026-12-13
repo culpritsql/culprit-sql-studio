@@ -2,16 +2,16 @@ use super::{
     CollectionDescription, SourceObservation, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TimescaleJobViewState, source,
     timescale_jobs_from_source,
 };
-use crate::telemetry::TimescaleMaterializationObjective;
 use crate::telemetry::{
     DiagnosticOriginalCondition, ExportedRecord, ProviderIncident, ProviderIncidentSource, TelemetryRecord,
 };
-use crate::telemetry::{
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::{CaptureIdentity, StateSourceCoverage};
+use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleMaterializationObjective;
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
     MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, TimescaleContinuousAggregate, TimescaleMaterialization,
     TimescaleRelationLabel,
 };
-use culprit_model::identity::DatabaseIdentity;
-use culprit_model::{CaptureIdentity, StateSourceCoverage};
 fn point() -> TimescaleContinuousAggregate {
     let relation = |schema: &str, name: &str| TimescaleRelationLabel { schema: schema.into(), name: name.into() };
     TimescaleContinuousAggregate {

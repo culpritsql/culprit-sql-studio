@@ -4,13 +4,14 @@ use super::{MssqlAnswer, MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
-    DiagnosticOriginalCondition, ExportedRecord, MAX_QUERY_COMPILATION_OBSERVATIONS, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, compilation_counter_point,
+    DiagnosticOriginalCondition, ExportedRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    SourceReadStageState, compilation_counter_point,
 };
 use culprit_model::error::Result;
 use culprit_model::{NativePlanIdentity, ObservationBounds};
-pub use culprit_mssql::source_read::query_compilation::{
+use culprit_mssql::query_store::compilation::baseline::MAX_QUERY_COMPILATION_OBSERVATIONS;
+use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};

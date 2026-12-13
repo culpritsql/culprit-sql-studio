@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::telemetry::RuntimeMeasurementExt;
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 fn description(availability: i64) -> Replies {

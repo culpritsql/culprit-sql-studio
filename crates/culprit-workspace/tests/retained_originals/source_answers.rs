@@ -3,10 +3,11 @@ use culprit_core::retained_synthesis::checks_synthesis::explanations::IncidentEx
 use culprit_core::telemetry::{
     CollectionDescription, DiagnosticEpisode, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite,
     OutputGrantRetentionAnswer, PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord, TransactionMetadataWait,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
 };
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;

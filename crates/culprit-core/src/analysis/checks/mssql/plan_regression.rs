@@ -231,9 +231,9 @@ mod tests {
         use crate::analysis::portable::ScanInputs;
         use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
         use crate::synthesis_report::RetainedReportParts;
-        use crate::{TuningAdvice, TuningRecommendation};
         use culprit_check_kit::Contributions;
         use culprit_model::finding::{FindingRole, FixActionKind};
+        use culprit_mssql::workload_advice::{TuningAdvice, TuningRecommendation};
         use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
         let mut snapshot = replaced();
@@ -248,7 +248,7 @@ mod tests {
         };
         snapshot.tuning = Some(TuningAdvice {
             plan_scope: QueryStoreScope::Local,
-            automatic_tuning: vec![crate::AutomaticTuningOption {
+            automatic_tuning: vec![culprit_mssql::workload_advice::AutomaticTuningOption {
                 name: "FORCE_LAST_GOOD_PLAN".into(),
                 desired: "ON".into(),
                 actual: "ON".into(),

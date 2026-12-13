@@ -20,7 +20,7 @@ mod mssql;
 #[cfg(test)]
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql_portable::capture::MssqlDataset;
-pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_postgres_portable::capture::PostgresDataset;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,7 +469,6 @@ mod coverage_tests {
         );
     }
 }
-pub use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAllocationKind};
 impl SnapshotDataset {
     pub(in crate::telemetry) fn permits_plain_capture(self) -> bool {
         match self {

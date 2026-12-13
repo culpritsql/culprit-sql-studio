@@ -23,37 +23,37 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::OBJECTS,
     crate::source_id::TRIGGERS,
     crate::source_id::PARTITIONS,
-    crate::source_id::RETAINED_PLANS,
-    crate::telemetry::MSSQL_AGENT_JOBS_SOURCE,
-    crate::telemetry::MSSQL_AGENT_STEPS_SOURCE,
-    crate::telemetry::MSSQL_AGENT_HISTORY_SOURCE,
-    crate::telemetry::MSSQL_AGENT_CONTEXT_SOURCE,
-    crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE,
-    crate::telemetry::MSSQL_TABLE_MEMORY_SOURCE,
-    crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
-    crate::telemetry::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-    crate::telemetry::MSSQL_CHANGE_FEED_STATUS_SOURCE,
-    crate::telemetry::MSSQL_CHANGE_FEED_SCANS_SOURCE,
-    crate::telemetry::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
-    crate::telemetry::MSSQL_CDC_STATUS_SOURCE,
-    crate::telemetry::MSSQL_CDC_SCANS_SOURCE,
-    crate::telemetry::MSSQL_CDC_ERRORS_SOURCE,
+    culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE,
+    culprit_mssql::agent_jobs::JOBS,
+    culprit_mssql::agent_jobs::STEPS,
+    culprit_mssql::agent_jobs::HISTORY,
+    culprit_mssql::agent_jobs::CONTEXT,
+    culprit_mssql::backup_history::SOURCE,
+    culprit_mssql::operations::table_memory::MSSQL_TABLE_MEMORY_SOURCE,
+    culprit_mssql::columnstore_rowgroups::SOURCE,
+    culprit_mssql::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
+    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_STATUS_SOURCE,
+    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_SCANS_SOURCE,
+    culprit_mssql::operations::change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
+    culprit_mssql::operations::cdc::MSSQL_CDC_STATUS_SOURCE,
+    culprit_mssql::operations::cdc::MSSQL_CDC_SCANS_SOURCE,
+    culprit_mssql::operations::cdc::MSSQL_CDC_ERRORS_SOURCE,
     crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    crate::telemetry::MSSQL_CPU_NODES_SOURCE,
-    crate::telemetry::MSSQL_MEMORY_NODES_SOURCE,
-    crate::telemetry::MSSQL_POOL_SETTINGS_SOURCE,
-    crate::telemetry::INSTANCE_RESOURCES_SOURCE,
-    crate::telemetry::MSSQL_CPU_POOLS_SOURCE,
-    crate::telemetry::MSSQL_CPU_HISTORY_SOURCE,
+    culprit_mssql::resources::numa_nodes::MSSQL_CPU_NODES_SOURCE,
+    culprit_mssql::resources::numa_nodes::MSSQL_MEMORY_NODES_SOURCE,
+    culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE,
+    culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE,
+    culprit_mssql::resources::processor::MSSQL_CPU_HISTORY_SOURCE,
     culprit_model::coverage::sources::WORKLOAD,
     crate::source_id::QUERY_STORE,
     culprit_model::coverage::sources::QUERY_WAITS,
     crate::source_id::PLAN_CACHE,
     culprit_model::coverage::sources::QUERY_COSTS,
     crate::source_id::QUERY_COMPILATION,
-    crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
-    crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-    crate::telemetry::DATABASE_PROPERTIES_SOURCE,
+    culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
+    culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+    culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
     crate::source_id::QUERY_FAMILIES,
     crate::source_id::PLAN_CACHE_USE,
     crate::source_id::MISSING_INDEXES,
@@ -364,11 +364,14 @@ impl NativeEngineSpec for Mssql {
         ARCHIVE_PLACEHOLDERS
     }
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        use crate::telemetry::{
-            INSTANCE_RESOURCES_SOURCE, MSSQL_AGENT_CONTEXT_SOURCE, MSSQL_AGENT_HISTORY_SOURCE, MSSQL_AGENT_JOBS_SOURCE,
-            MSSQL_AGENT_STEPS_SOURCE,
-        };
         use crate::{SnapshotOptIn::*, source_id};
+        use culprit_mssql::{
+            agent_jobs::{
+                CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE,
+                JOBS as MSSQL_AGENT_JOBS_SOURCE, STEPS as MSSQL_AGENT_STEPS_SOURCE,
+            },
+            resources::instance::INSTANCE_RESOURCES_SOURCE,
+        };
 
         match opt_in {
             SharedResources => &[source_id::MEMORY_CLERKS, source_id::SCHEDULERS, INSTANCE_RESOURCES_SOURCE],
@@ -607,10 +610,10 @@ fn mssql_widening(change: &ExistingIndexChange<'_>) -> culprit_model::error::Res
 
 #[cfg(test)]
 mod posture_tests {
-    use crate::telemetry::{
+    use culprit_mssql::catalog::database_properties::integrity_check_age_days;
+    use culprit_mssql::catalog::database_properties::{
         DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
     };
-    use culprit_mssql::catalog::database_properties::integrity_check_age_days;
 
     fn sample_properties() -> DatabasePropertiesObservation {
         DatabasePropertiesObservation {

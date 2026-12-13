@@ -13,6 +13,13 @@ use culprit_model::{
     replication::NativeReplicationSample,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::replication::{
+    hyperscale::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope},
+    samples::{
+        AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
+        MSSQL_AZURE_REPLICA_STATE_SOURCE, MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
+    },
+};
 use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 use std::collections::BTreeMap;
 

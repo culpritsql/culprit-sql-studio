@@ -2,6 +2,17 @@
 //! Microsoft SQL tables (169 fields), Hub PostgreSQL native vs externally measured boundaries, and
 //! CollectorHealth readiness/freshness safety invariants. Runs in normal `cargo test` without I/O.
 
+use culprit_mssql::{
+    agent_jobs::{HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE},
+    backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE,
+    catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+    operations::{
+        cdc::{MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE},
+        change_feed::MSSQL_CHANGE_FEED_ERRORS_SOURCE,
+    },
+    resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+};
+
 use super::*;
 use crate::capture_fixtures::{
     Recovery,

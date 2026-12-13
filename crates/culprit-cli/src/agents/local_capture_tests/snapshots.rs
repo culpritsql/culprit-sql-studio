@@ -311,7 +311,7 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
             let CollectionTarget::Database(database) = &mut source.target else { panic!() };
             database.incarnation = None;
         }
-        let namespace = query_store_database_namespace(&source.target, &source.partition);
+        let namespace = source.query_store_namespace();
         let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
@@ -418,7 +418,7 @@ async fn mysql_event_originals_reach_mcp_with_native_source_gaps_and_no_executio
             else {
                 panic!()
             };
-            assert_eq!(row.source, MYSQL_SCHEDULED_EVENTS_SOURCE);
+            assert_eq!(row.source, "mysql-scheduled-events");
             event.last_started_without_offset.clone()
         });
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
@@ -630,7 +630,19 @@ async fn check_job_history(access: AgentAccess) {
             row.clone()
         })
         .collect::<Vec<_>>();
-    let history_key = rows.iter().find(|row| row.source == MSSQL_AGENT_HISTORY_SOURCE).unwrap().key.clone();
+    let history_key = rows
+        .iter()
+        .find(|row| {
+            matches!(
+                &row.body,
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlAgentHistory(_)
+                ))
+            )
+        })
+        .unwrap()
+        .key
+        .clone();
     let mut fixture = LocalCaptureFixture::snapshot(source.clone(), records).await;
     drop(fixture.outbox.take());
     let receipt = fixture.original_reference();

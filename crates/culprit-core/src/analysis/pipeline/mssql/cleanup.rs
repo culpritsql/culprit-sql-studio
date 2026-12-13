@@ -1,14 +1,12 @@
 //! Admit independent native cleanup reads without replacing the captured evidence or inventing coverage.
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::cleanup::{self, CleanupEvidence};
-use crate::{
-    SnapshotDraft as Snapshot,
-    telemetry::{RetentionCoverage, RetentionSnapshot},
-};
 use culprit_model::{
     CollectorNote,
     cleanup_report::CleanupReport,
     coverage::{SourceOutcome, SourceState},
 };
+use culprit_postgres_knowledge::retention::{RetentionCoverage, RetentionSnapshot};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<CleanupReport> {

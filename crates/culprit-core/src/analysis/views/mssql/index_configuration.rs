@@ -1,8 +1,10 @@
 //! Bind catalog configuration observations to the owner's pure configuration interpreter.
+
 use super::table_catalog::MssqlCatalogEvidence;
 use crate::{IndexConfigurationReport, SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::catalog::indexes::MssqlIndexConfiguration;
 use culprit_mssql::catalog::indexes::configuration_report::{
     self as owner, IndexConfigurationPresentation, invalid, unavailable_presentation,
 };

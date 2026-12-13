@@ -1,5 +1,7 @@
 //! One admission owner for original table and index catalog interpretations; it never reads a connection.
 
+use culprit_mssql::catalog::indexes::mssql_index_rows_are_consistent;
+
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 mod table_configuration;

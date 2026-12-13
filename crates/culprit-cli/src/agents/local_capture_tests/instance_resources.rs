@@ -110,7 +110,7 @@ async fn individual_scheduler_originals_reach_compact_mcp_with_native_null_units
         for entry in schedulers["entries"].as_array().unwrap() {
             assert_eq!(
                 entry["fields"].as_array().unwrap().len(),
-                culprit_core::telemetry::MSSQL_SCHEDULER_FIELDS.len() - 1
+                culprit_mssql_portable::reports::instance::SchedulerEntry::MAX_FIELDS
             );
             assert!(entry["fields"].as_array().unwrap().iter().any(|field| field["native_name"] == "work_queue_count"));
         }

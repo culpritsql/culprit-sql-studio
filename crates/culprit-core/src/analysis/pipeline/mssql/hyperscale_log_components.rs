@@ -7,7 +7,7 @@ pub(crate) fn explain(
         Ok(report) => report.map(Box::new),
         Err(error) => admit_explanation(
             snapshot,
-            crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
+            culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
             culprit_model::message!("view.hyperscale_log_components.invalid"),
             Err(error),
         ),

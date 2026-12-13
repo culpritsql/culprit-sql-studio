@@ -4,6 +4,7 @@ use culprit_model::{
     plan::digest,
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::{retained::RetainedPlanProvenance, runtime::CachedStatementContext};
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{NativeReadContext, RetainedActualPlanRequest, SourcePartition};
 #[path = "support/plan_view_cases.rs"]

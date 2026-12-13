@@ -1,7 +1,8 @@
 //! One selected original resource-history read; native history never becomes an Operational snapshot.
-use super::{CollectionDescription, MssqlManagedInstanceResourceHistory, SourceObservation};
+use super::{CollectionDescription, SourceObservation};
 use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, TelemetryRecord};
 use culprit_model::error::{Error, Result};
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 use culprit_protocol::SampleHistoryHeader;
 use culprit_protocol::{CollectionStop, DiagnosticCaptureRef};

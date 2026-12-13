@@ -22,13 +22,8 @@ mod comparison;
 pub use comparison::{
     compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
 };
-pub use culprit_mssql::query_store::compilation::{
-    MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation, compilation_namespace,
-};
+use culprit_mssql::query_store::compilation::compilation_namespace;
 
-pub use culprit_mssql::query_store::compilation::baseline::{
-    CompilationBaseline, CompilationCounterPoint, MAX_COMPILATION_BASELINE_BYTES, MAX_QUERY_COMPILATION_OBSERVATIONS,
-};
 use culprit_mssql::query_store::compilation::{baseline::native_context_fits_database, capture::valid_read_bounds};
 
 /// A read of retained query compilation entries. Acquisition bounds do not replace the entries' native lifetimes.
@@ -86,9 +81,11 @@ impl CompilationSnapshot {
 #[cfg(test)]
 mod tests {
     use super::{
-        CompilationSnapshot, CounterUnit, DefinitionPayload, MAX_QUERY_COMPILATION_OBSERVATIONS,
-        MssqlCompilationTimings, MssqlQueryCompilation, NativeCounterSample, NativeCounterSet, NativeIdentity,
+        CompilationSnapshot, CounterUnit, DefinitionPayload, NativeCounterSample, NativeCounterSet, NativeIdentity,
         NativeQueryIdentity, PayloadUnavailable, StatementOrigin, TelemetryRecord, digest,
+    };
+    use culprit_mssql::query_store::compilation::{
+        MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
     };
     pub(super) fn observation() -> MssqlQueryCompilation {
         MssqlQueryCompilation {

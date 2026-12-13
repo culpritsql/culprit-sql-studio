@@ -1,13 +1,15 @@
 use super::{
-    CollectionDescription, MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlCatalogEvidence, MssqlIndexConfiguration,
-    MssqlIndexSnapshot, SnapshotDataset, SourceObservation, SourceOutcome, StateSnapshotDescription, explain,
-    explain_snapshot,
+    CollectionDescription, MssqlCatalogEvidence, SnapshotDataset, SourceObservation, SourceOutcome,
+    StateSnapshotDescription, explain, explain_snapshot,
 };
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::catalog::indexes::configuration_report::{MAX_PARTITIONS, entry};
+use culprit_mssql::catalog::indexes::{
+    MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexSnapshot,
+};
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::json;
@@ -93,7 +95,10 @@ fn current() -> Snapshot {
     index.schema = "dbo".into();
     index.table = "Orders".into();
     index.name = "ix_orders".into();
-    index.mssql = Some(crate::MssqlIndexExt { configuration: Some(Box::new(configuration())), columnstore: None });
+    index.mssql = Some(culprit_mssql::catalog::projection::MssqlIndexExt {
+        configuration: Some(Box::new(configuration())),
+        columnstore: None,
+    });
     let mut heap = configuration();
     heap.index_id = 0;
     heap.type_code = 0;

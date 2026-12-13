@@ -1,7 +1,8 @@
 //! Compiler admission follow-ups name one affected native request, never a pool member or memory owner.
-use crate::telemetry::{ActivityRequestFocus, FocusSourceState, MAX_FOCUSED_COMPILER_GATEWAYS};
+use crate::telemetry::{ActivityRequestFocus, FocusSourceState};
 use culprit_model::ObservationBounds;
 use culprit_model::{ActivityScopeBasis, NativeIdentity};
+use culprit_mssql::request_work::compiler::MAX_FOCUSED_COMPILER_GATEWAYS;
 use culprit_protocol::ActivityWaitClass;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

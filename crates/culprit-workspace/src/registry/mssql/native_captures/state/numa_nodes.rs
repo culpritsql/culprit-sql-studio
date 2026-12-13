@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_mssql::resources::numa_nodes::MssqlNumaNodePoint;
 use culprit_mssql::resources::numa_nodes::NumaNodeRead;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::instance::MssqlNumaNodeKind;

@@ -1,7 +1,8 @@
-use super::{MssqlAgentJobsMetadata, agent_metadata_matches_source, invalid};
+use super::{agent_metadata_matches_source, invalid};
 use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_model::StateSourceCoverage;
 use culprit_model::error::Result;
+use culprit_mssql::agent_jobs::MssqlAgentJobsMetadata;
 use culprit_mssql::agent_jobs::{AgentRows, AgentSampleRef};
 use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};

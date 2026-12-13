@@ -1,20 +1,27 @@
 //! A single consistent Activity→Work→selected-profile corpus; only canonical readers produce authenticated handles.
 #[cfg(test)]
-use super::CurrentExecutionProfileEvidence;
-#[cfg(test)]
 use super::ExportedRecord;
 use super::{
-    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, MssqlCurrentRequestPlan,
-    MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
-    SourceReadExecutionScope, SourceReadFocus, TelemetryRecord, basis_with_exchange_wait,
-    current_execution_profile_result, fixture_from_basis,
-};
-use culprit_core::telemetry::{
-    MssqlCurrentPlanUnavailable, MssqlExecutionRelationalInputs, MssqlModuleParameters, MssqlRelationalInputBinding,
-    mssql_request_statement_identity,
+    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope, SourceReadFocus,
+    TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
 };
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::plan::{DefinitionPayload, NodeKind, PayloadUnavailable, digest};
+#[cfg(test)]
+use culprit_mssql::request_work::execution_profile::CurrentExecutionProfileEvidence;
+use culprit_mssql::request_work::{
+    execution_profile::{
+        MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
+    },
+    original::MssqlCurrentRequestPlan,
+};
+use culprit_mssql::{
+    plan_cache::definitions::{MssqlModuleParameters, MssqlRelationalInputBinding},
+    request_work::{
+        MssqlCurrentPlanUnavailable, execution_profile::MssqlExecutionRelationalInputs,
+        mssql_request_statement_identity,
+    },
+};
 const SQL: &str = "SELECT r.id FROM @Rows r";
 const HEADER: &str = "CREATE PROC dbo.consume @Rows dbo.RowsType READONLY AS ";
 const DECLARE: &str = "DECLARE @Rows TABLE(id int); ";
@@ -257,10 +264,10 @@ pub fn current_execution_profile_relational_result(
 #[cfg(test)]
 mod tests {
     use super::{
-        CurrentExecutionProfileEvidence, ExecutionRelationalCase, ExportedRecord, TelemetryRecord,
-        current_execution_profile_relational_fixture,
+        ExecutionRelationalCase, ExportedRecord, TelemetryRecord, current_execution_profile_relational_fixture,
     };
     use culprit_model::plan::facts::RelationalInputKind;
+    use culprit_mssql::request_work::execution_profile::CurrentExecutionProfileEvidence;
 
     #[test]
     fn consistent_originals_preserve_serial_kind_runtime_counts_and_every_explicit_missing_boundary() {

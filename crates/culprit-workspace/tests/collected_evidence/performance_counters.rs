@@ -4,6 +4,7 @@ use culprit_model::{
     native_counters::{CounterNature, CounterRatioIssue, CounterRatioKind, CounterUnit},
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_ROWS_PROPERTY;
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 use culprit_protocol::TelemetryStream;
 
@@ -55,7 +56,7 @@ async fn original_governor_counters_keep_native_group_pool_ids_without_database_
                     assert!(metadata.native_group_id.is_none());
                 }
                 if case == Case::UnknownNativeType {
-                    assert_eq!(entry.availability, culprit_core::PerformanceCounterAvailability::UnknownNativeType);
+                    assert_eq!(entry.availability, culprit_mssql::resources::performance::report::PerformanceCounterAvailability::UnknownNativeType);
                 }
             }
             assert_eq!(report.native_counter_rows, Some(18));
@@ -326,7 +327,7 @@ async fn selected_database_counter_captures_preserve_original_identity_partial_s
             Case::UnknownNativeType => {
                 assert_eq!(
                     analysis.report.entries[0].availability,
-                    culprit_core::PerformanceCounterAvailability::UnknownNativeType
+                    culprit_mssql::resources::performance::report::PerformanceCounterAvailability::UnknownNativeType
                 );
                 assert_eq!(analysis.report.entries[0].unit, CounterUnit::Unknown);
             }
@@ -382,7 +383,9 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
         let detailed = report
             .entries
             .iter()
-            .filter(|entry| entry.family == culprit_core::telemetry::PerformanceCounterFamily::AccessMethods)
+            .filter(|entry| {
+                entry.family == culprit_mssql::resources::performance::PerformanceCounterFamily::AccessMethods
+            })
             .collect::<Vec<_>>();
         assert_eq!(detailed.len(), if matches!(case, Case::Denied | Case::MissingCommon) { 0 } else { 6 });
         for entry in detailed {
@@ -401,7 +404,8 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
                 }
             );
             assert_eq!(
-                entry.availability == culprit_core::PerformanceCounterAvailability::UnknownNativeType,
+                entry.availability
+                    == culprit_mssql::resources::performance::report::PerformanceCounterAvailability::UnknownNativeType,
                 unknown_type
             );
         }
@@ -475,7 +479,7 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
                 assert_eq!(free.explanation, culprit_model::t!("view.performance_counters.explain.common_tempdb"));
                 let page = report.entries.iter().find(|entry| entry.field == "common_page_reads").unwrap();
                 assert_eq!(
-                    page.availability == culprit_core::PerformanceCounterAvailability::UnknownNativeType,
+                    page.availability == culprit_mssql::resources::performance::report::PerformanceCounterAvailability::UnknownNativeType,
                     case == Case::UnknownNativeType
                 );
                 if case != Case::UnknownNativeType {

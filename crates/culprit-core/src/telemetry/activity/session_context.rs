@@ -2,11 +2,9 @@
 use super::{Deserialize, Serialize, TS};
 use culprit_model::ActivityKey;
 
-pub use culprit_mssql::activity::session_context::{
-    MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
-};
+use culprit_mssql::activity::session_context::MssqlSessionContext;
 mod postgres;
-pub use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 pub use postgres::PostgresSessionContext;
 
 pub type ActivitySessionContext = culprit_protocol::activity::ActivitySessionContext<SessionNativeContext>;

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::{Report, telemetry::*};
+use culprit_mssql::catalog::tables::{MssqlFullTextIndex, MssqlTableFullText};
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, TableFullTextReport};
 fn report(state: MssqlTableFullText) -> TableFullTextReport {
     let mut scan: Report = serde_json::from_str(include_str!(concat!(

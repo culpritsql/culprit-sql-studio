@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE;
 use culprit_protocol::{CollectionStatus, CollectionTarget, SourceShutdown};
 
 #[tokio::test]

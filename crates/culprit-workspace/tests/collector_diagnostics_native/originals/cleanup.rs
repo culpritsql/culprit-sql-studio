@@ -6,6 +6,9 @@ use culprit_model::{
     NativeActivityIdentity, coverage::StateSourceCoverage, identity::NativeIdentity, plan::PayloadUnavailable,
     resources::CLEANUP_ATTENTION_AGE_SECONDS, time::SourceContinuity,
 };
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionTransactionContext,
+};
 use culprit_protocol::{CollectionTarget, DiagnosticLifecycle, SourcePartition};
 
 const OBSERVED: &str = "2020-01-01T12:00:00.5Z";

@@ -1,6 +1,7 @@
 use super::support::*;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
+use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleJobRunVisibility, TimescaleJobViewState};
 
 #[tokio::test]
 #[ignore = "requires a separately nonce-marked owned PostgreSQL fixture WITHOUT Timescale; see dev/timescale/jobs.md"]

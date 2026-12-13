@@ -1,5 +1,9 @@
 //! The actual streamed owner consumes controlled protocol rows; no durable parent/native cost is qualified.
 
+use culprit_mssql::source_read::query_compilation::{
+    QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
+};
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;

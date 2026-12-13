@@ -6,9 +6,8 @@ use crate::telemetry::{
 };
 use culprit_model::error::Result;
 use culprit_mssql::resources::pool::settings::valid_pool_setting_value;
-pub use culprit_mssql::resources::pool::settings::{
-    MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
-    MssqlPoolSettingsPoint, mssql_pool_setting_unit,
+use culprit_mssql::resources::pool::settings::{
+    MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership, mssql_pool_setting_unit,
 };
 use culprit_protocol::{CollectionStop, SourcePartition};
 

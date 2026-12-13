@@ -670,8 +670,8 @@ mod tests {
 
     #[test]
     fn job_native_failure_assessments_do_not_invent_a_log_gap_or_hide_an_explicit_log_source_failure() {
-        use culprit_core::telemetry::{TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE};
         use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_postgres_knowledge::timescale::jobs::evidence::{TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE};
         let options = SnapshotOptions { collect_native_failures: true, ..Default::default() };
         for state in
             [SourceState::Collected, SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable]
@@ -713,11 +713,11 @@ mod tests {
         use culprit_core::{
             SnapshotOptIn,
             source_id::{MEMORY_CLERKS, SCHEDULERS, SHARED_MEMORY_ALLOCATIONS},
-            telemetry::{
-                INSTANCE_RESOURCES_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-            },
         };
         use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
+        use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
+        use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE;
         let cases = [
             (engine_ids::POSTGRES, SnapshotOptIn::SharedResources, SHARED_MEMORY_ALLOCATIONS),
             (engine_ids::MSSQL, SnapshotOptIn::SharedResources, MEMORY_CLERKS),
@@ -752,8 +752,8 @@ mod tests {
 
     #[test]
     fn optional_diagnostic_qualification_preserves_provider_outcomes_and_custom_native_sources() {
-        use culprit_core::telemetry::MysqlErrorLogSnapshot;
         use culprit_model::coverage::{SourceOutcome, SourceState};
+        use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
         let options = SnapshotOptions { collect_native_failures: true, ..Default::default() };
         for state in [SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable, SourceState::Empty] {
             let mut snapshot = recorded(engine_ids::POSTGRES);

@@ -1,5 +1,9 @@
 //! A historical maintenance phase and a later blocking closure keep distinct receipts and owner authority.
 
+use culprit_postgres_knowledge::maintenance_progress::{
+    PostgresIndexWaitPhase, PostgresMaintenanceProgressObservation,
+};
+
 use super::*;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;

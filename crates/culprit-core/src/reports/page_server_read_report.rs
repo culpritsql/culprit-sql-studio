@@ -1,21 +1,21 @@
 //! Explanations retain the original runtime/plan identity. Remote read statistics establish no current owner.
 use crate::{
     collected_analysis::CollectedEvidenceContext,
-    telemetry::{CapturedReadRef, CapturedRecordReference, PageServerReadAvailability},
+    telemetry::{CapturedReadRef, CapturedRecordReference},
 };
 use culprit_model::{
     coverage::SourceState,
     identity::{NativeIdentity, NativePlanIdentity},
     runtime_measurement::NativeMeasurementKey,
 };
+use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
 use culprit_mssql::query_store::statement_report::QueryStoreStatementExplanation;
 use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionRead;
 use culprit_protocol::ReferenceCoverage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation;
+use culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]

@@ -4,8 +4,7 @@
 use std::sync::Arc;
 
 use culprit_core::{
-    Check, Finding, PlanCacheUse, Pressure, Report, SnapshotDraft as Snapshot, StatementTemporaryWork, TableStorage,
-    WaitStat,
+    Check, Finding, Pressure, Report, SnapshotDraft as Snapshot, StatementTemporaryWork, TableStorage, WaitStat,
 };
 use culprit_model::{
     Severity, Unit,
@@ -14,6 +13,7 @@ use culprit_model::{
     resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit},
     waits::SignalScope,
 };
+use culprit_mssql::plan_cache::PlanCacheUse;
 
 fn snapshot(name: &str) -> Snapshot {
     let text =

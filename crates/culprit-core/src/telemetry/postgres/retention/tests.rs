@@ -1,7 +1,3 @@
-use super::{
-    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionQueryContext,
-    RetentionQueryRelationship, RetentionSnapshot, RetentionSourceCoverage,
-};
 use culprit_model::plan::{ActivityClient, PayloadUnavailable};
 use culprit_model::{
     MeasurementScope,
@@ -9,6 +5,10 @@ use culprit_model::{
     resources::{CleanupHolder, TransactionActivity},
 };
 use culprit_model::{NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionQueryContext,
+    RetentionQueryRelationship, RetentionSnapshot, RetentionSourceCoverage,
+};
 
 fn slot(name: &str, data: Option<u64>, catalog: Option<u64>) -> RetentionObservation {
     RetentionObservation {

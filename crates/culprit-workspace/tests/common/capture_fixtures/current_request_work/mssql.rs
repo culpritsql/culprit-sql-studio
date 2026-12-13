@@ -5,11 +5,6 @@ use super::{
     UNTIL,
 };
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
-use culprit_core::telemetry::MssqlCurrentRequestWorkObservation;
-use culprit_core::telemetry::{
-    CachedStatementContext, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-    mssql_request_statement_identity,
-};
 use culprit_model::CaptureIdentity;
 use culprit_model::workload::StatementOrigin;
 use culprit_model::{
@@ -18,6 +13,14 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
+};
+use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
+use culprit_mssql::{
+    plan_cache::runtime::CachedStatementContext,
+    request_work::{
+        MssqlCurrentPlanUnavailable, mssql_request_statement_identity,
+        original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
+    },
 };
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef};

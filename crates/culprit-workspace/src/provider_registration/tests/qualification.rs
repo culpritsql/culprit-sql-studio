@@ -7,6 +7,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_protocol::DiagnosticEvidenceRef;
 
 fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {
@@ -234,9 +235,8 @@ fn valid_client_accounting_and_a_matching_reference_cannot_replace_native_cost_m
 
 #[test]
 fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurements() {
-    use culprit_core::telemetry::{
-        MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
-    };
+    use culprit_core::telemetry::{MssqlSessionReadWork, NativeSessionReadWork};
+    use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 
     let build_empty_counter_fixture = |work: NativeSessionReadWork| {
         let mut fixture = investigation_fixture();
@@ -331,9 +331,9 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
 #[test]
 fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     use culprit_core::telemetry::{
-        MssqlQualificationReadWork, NativeReadSettlement, NativeReadWorkIssue, NativeSessionReadWork,
-        ReadPhaseAccounting, ReadWorkMetrics,
+        MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics,
     };
+    use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
     use culprit_read::{ReadProgress, ReadTaskOutcome};
     use std::time::Duration;
 

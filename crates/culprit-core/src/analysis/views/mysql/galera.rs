@@ -5,8 +5,8 @@ use crate::telemetry::{
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
+use culprit_mysql_knowledge::replication_reports::galera::unavailable;
 use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, galera as owner};
-pub use owner::unavailable;
 
 pub struct GaleraEvidence<'a> {
     pub source: &'a CollectionDescription,

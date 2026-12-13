@@ -13,9 +13,7 @@ use ts_rs::TS;
 
 #[cfg(test)]
 use culprit_mssql::request_work::compiler::GATEWAY_OBJECT;
-pub use culprit_mssql::request_work::compiler::{
-    CompilerGatewayFacts, MAX_COMPILER_GATEWAYS, MAX_FOCUSED_COMPILER_GATEWAYS,
-};
+use culprit_mssql::request_work::compiler::{CompilerGatewayFacts, MAX_COMPILER_GATEWAYS};
 
 pub type CompilerWaiterObservation =
     culprit_mssql::request_work::compiler::CompilerWaiterObservation<ActivityObservation>;

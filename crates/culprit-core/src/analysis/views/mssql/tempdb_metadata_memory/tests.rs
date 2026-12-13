@@ -1,5 +1,4 @@
 use super::{TempdbMetadataMemoryEvidence, TempdbMetadataMemoryReport, explain};
-use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{ErrorCode, MeasurementScope, t};
 use culprit_model::{
@@ -7,6 +6,9 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+};
+use culprit_mssql::resources::tempdb_metadata_memory::{
+    MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;

@@ -1,5 +1,7 @@
 //! Read-only witnesses for a planner refusal, never a second planner or native owner lookup.
 
+use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageWaitRecheck, PageWaitResolution};
+
 use culprit_core::telemetry::*;
 use culprit_model::{
     ActivityScopeBasis,

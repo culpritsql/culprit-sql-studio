@@ -16,16 +16,5 @@ pub enum RecordedPerformanceCounters {
     Unavailable { reason: culprit_model::i18n::Message },
 }
 
-pub use culprit_mssql::resources::performance::{
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, DATABASE_PERFORMANCE_NAME_UNITS,
-    MSSQL_COMMON_COUNTER_PROFILE, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
-    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MssqlResourceGovernorCounterContext, MssqlResourceGovernorCounterSet,
-    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PERFORMANCE_COUNTER_WITHHELD_PROPERTY, PerformanceCounterFamily,
-    PerformanceCounterInstances, PerformanceCounterProfile, PerformanceCounterSpec, database_performance_candidate,
-    database_performance_name_is_admissible, resource_governor_candidate, resource_governor_counter_set,
-    resource_governor_requested_rows, validate_database_performance_identity,
-};
-
 #[cfg(test)]
 mod tests;

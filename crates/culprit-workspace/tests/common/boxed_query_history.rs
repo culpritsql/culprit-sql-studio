@@ -1,14 +1,15 @@
 //! Controlled boxed native history is sealed through the real Outbox/warehouse corpus helpers.
 //! No copied database GUID, fake replica role, or production cost qualification is supplied here.
 use culprit_core::telemetry::{
-    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, PageServerReadAvailability,
-    PageServerReadStatistics, SourceCompletion, SourceObservation, TelemetryRecord,
+    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, SourceCompletion,
+    SourceObservation, TelemetryRecord,
 };
 use culprit_model::{
     CaptureIdentity,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
 };
+use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
 use culprit_protocol::{
     NativeReadContext, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SourcePartition,
 };
