@@ -28,9 +28,9 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> PlanInsightsDiagnosis {
-    let positions = crate::analysis::portable::application_query_positions(source);
-    bind_for(source, base, positions, Some(EngineAccess::admitted(source.engine())))
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> PlanInsightsDiagnosis {
+    let positions = scan.application_queries().map(|(position, _)| position);
+    bind_for(source, scan.base(), positions, Some(source.access()))
 }
 
 fn bind_for(
@@ -40,7 +40,7 @@ fn bind_for(
     context: Option<EngineAccess>,
 ) -> PlanInsightsDiagnosis {
     let snapshot = source.wire();
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
+    let plans = source.plans();
     let mut readings = Vec::new();
     let workload = snapshot.workload.as_ref();
     for position in positions {
@@ -73,7 +73,7 @@ fn bind_for(
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan))
 }
 
 /// Rebuild a group from selected statements while retaining the whole workload denominator.

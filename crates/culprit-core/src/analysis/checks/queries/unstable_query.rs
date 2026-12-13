@@ -28,16 +28,16 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Variance)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> UnstableDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> UnstableDiagnosis {
     let snapshot = source.wire();
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let plan_owners = crate::analysis::portable::application_query_positions(source)
-        .into_iter()
-        .map(|position| (position, admitted_plan_owner(&snapshot.queries()[position], plans)))
+    let plans = source.plans();
+    let plan_owners = scan
+        .application_queries()
+        .filter_map(|(position, _)| Some((position, admitted_plan_owner(snapshot.queries().get(position)?, plans)?)))
         .collect();
     UnstableDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), plan_owners),
+        Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), plan_owners),
         query_handle_of,
         log_lock_waits,
         super::recorded_waits::wait_source_label,
@@ -47,7 +47,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::Sn
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan))
 }
 
 #[cfg(test)]
@@ -180,7 +180,7 @@ mod tests {
             let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();
             let contributions = culprit_check_kit::Contributions::default();
             let scan = inputs.scan(&contributions).unwrap();
-            let diagnosis = bind(admitted, scan.base());
+            let diagnosis = bind(admitted, &scan);
             let finding = culprit_model::i18n::scope("en", || {
                 crate::analysis::checks::findings_from_diagnosis(admitted, &scan, &diagnosis)
             })
