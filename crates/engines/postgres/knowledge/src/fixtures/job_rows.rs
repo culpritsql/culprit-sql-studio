@@ -1,5 +1,5 @@
 use super::scripted::{self as progress, Reader, row};
-use crate::reads::read::Row;
+use culprit_protocol::text_query::Row;
 pub const AT: &str = progress::AT;
 pub fn catalog() -> Vec<Row> {
     let columns: &[(&str, &[(&str, u32)])] = &[

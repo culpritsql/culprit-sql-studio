@@ -146,7 +146,7 @@ mod tests {
             indexes: Vec<culprit_model::catalog::IndexStat>,
         }
         let CatalogFixture { tables, indexes } =
-            serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
         ScanCatalog { tables, indexes, ..Default::default() }
     }
     fn metadata(snapshot: &ScanCatalog, bytes: Option<u64>) -> Hypertable {
