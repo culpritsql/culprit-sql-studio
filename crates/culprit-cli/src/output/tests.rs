@@ -84,7 +84,7 @@ fn saved_workspace(home: &Path) -> culprit_workspace::Workspace {
         ws.connections()
             .add(NewConnection {
                 name: name.into(),
-                input: format!("mssql://reader@{name}.invalid/culprit_demo"),
+                input: format!("mssql://reader@{name}.invalid/culprit_demo").into(),
                 auth: Some(AuthKind::PASSWORD),
                 ..Default::default()
             })
