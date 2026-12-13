@@ -31,23 +31,25 @@ impl WaitCounterObservation {
     /// Resource waiting is the checked difference of this original row's millisecond totals. A contradictory
     /// native point remains inspectable; neither input is clamped or replaced with a synthetic zero.
     pub fn resource_wait_time_ms(&self) -> Option<String> {
-        if !self.is_valid() {
-            return None;
-        }
-        self.wait_time_ms
-            .parse::<u64>()
-            .ok()?
-            .checked_sub(self.signal_wait_time_ms.parse::<u64>().ok()?)
-            .map(|value| value.to_string())
+        let values = self.checked_counts()?;
+        values.wait_ms.checked_sub(values.signal_wait_ms).map(|value| value.to_string())
     }
 
     pub fn is_valid(&self) -> bool {
-        valid_key(&self.source)
-            && valid_key(&self.wait_type)
-            && [&self.waiting_tasks_count, &self.wait_time_ms, &self.signal_wait_time_ms, &self.max_wait_time_ms]
-                .into_iter()
-                .all(|value| culprit_model::Counter::from_native_decimal(value).is_some())
-            && culprit_model::time::valid_reset(&self.reset)
+        self.checked_counts().is_some()
+    }
+
+    pub fn checked_counts(&self) -> Option<counters::WaitCounterValues> {
+        if !valid_key(&self.source) || !valid_key(&self.wait_type) || !culprit_model::time::valid_reset(&self.reset) {
+            return None;
+        }
+        let count = |value: &str| culprit_model::Counter::from_native_decimal(value).map(culprit_model::Counter::get);
+        Some(counters::WaitCounterValues {
+            waiting_tasks: count(&self.waiting_tasks_count)?,
+            wait_ms: count(&self.wait_time_ms)?,
+            signal_wait_ms: count(&self.signal_wait_time_ms)?,
+            max_wait_ms: count(&self.max_wait_time_ms)?,
+        })
     }
 }
 

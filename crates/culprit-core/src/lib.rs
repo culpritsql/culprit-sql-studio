@@ -197,8 +197,7 @@ pub use crate::warehouse_window::{
     WarehouseWindowReport, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint, WindowMemoryGrantKind,
     WindowMemoryGrantPoint, WindowOriginal, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding,
     WindowReplicationPoint, WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint, WindowStoragePoint,
-    WindowTelemetry, WindowWaitDelta, WindowWaitInterval, WindowWorkload, prepare_window_report_for_reader,
-    window_native_clock,
+    WindowTelemetry, WindowWorkload, prepare_window_report_for_reader, window_native_clock,
 };
 
 #[cfg(test)]
