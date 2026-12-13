@@ -3,6 +3,9 @@ use culprit_core::{analysis::mssql_plan_capture::parse_retained_definition, tele
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{plan::facts::RelationalInputKind, t};
 use culprit_mssql::plan_cache::definitions::MAX_MSSQL_RELATIONAL_INPUT_BINDINGS;
+use culprit_mssql::plan_cache::definitions::scope::{
+    retained_relational_inputs_match, source_supports_parameter_context,
+};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{cache as native, replace};
 use culprit_protocol::CollectionBudget;
@@ -110,7 +113,7 @@ async fn oversized_optional_native_binding_rosters_keep_retained_sql_plan_and_st
             let proof = definition.relational_input_proof.as_ref().expect("the largest supported native roster");
             assert_eq!(proof.bindings.len(), count);
             assert_eq!(serde_json::to_vec(proof).unwrap().len(), 6_962);
-            assert!(culprit_core::telemetry::retained_relational_inputs_match(proof, &source, &definition));
+            assert!(retained_relational_inputs_match(proof, &source, &definition));
         } else {
             assert!(definition.relational_input_proof.is_none(), "unavailable proof must not discard native bodies");
         }
@@ -182,7 +185,7 @@ async fn oversized_statement_retention_parses_retained_plan_with_unknown_relatio
 #[tokio::test]
 async fn a_plan_prefix_shorter_than_the_original_source_withholds_optional_proof_without_invalidating_the_row() {
     let (source, definition) = bind_retained_row(prefix_row(), CollectionBudget::default()).await.unwrap();
-    assert!(culprit_core::telemetry::source_supports_parameter_context(&source));
+    assert!(source_supports_parameter_context(&source));
     assert!(definition.is_valid());
     assert!(definition.statement.payload.is_available());
     assert!(definition.batch_plan.payload.is_available());

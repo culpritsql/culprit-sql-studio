@@ -30,7 +30,7 @@ pub fn only_unique_lookups(catalog: &impl ScanCatalog, plan: &PortablePlan, targ
                 return false;
             }
             let Some(name) = &node.names.index else { return false };
-            let Some((_, definition)) = catalog.named_index(schema, table, name.as_str()) else { return false };
+            let Some(definition) = catalog.named_index(schema, table, name.as_str()) else { return false };
             let index = definition.index;
             if !index.is_unique || index.is_disabled || index.columns.is_empty() {
                 return false;

@@ -27,7 +27,6 @@ mod instance_resources;
 mod memory_failures;
 mod page_waits;
 mod pool_current;
-mod relational_input_proof;
 pub(in crate::telemetry) mod request_resources;
 mod storage;
 mod suspect_pages;
@@ -36,9 +35,6 @@ pub(in crate::telemetry) mod worker_starvation;
 
 pub use backup_history::backup_history_context;
 pub(crate) use backup_history::{backup_history_point_fits_source, qualified_backup_original};
-pub use cached_definitions::{
-    bind_retained_parameter_context, parameter_context_matches_source, source_supports_parameter_context,
-};
 pub use cached_runtime_read::CachedRuntimeRead;
 pub use cdc::cdc_header_is_valid;
 pub use cdc::cdc_point_fits_source;
@@ -73,11 +69,6 @@ pub use page_waits::{
 };
 pub(crate) use pool_current::pool_accepts_operational;
 pub use pool_current::{MssqlPoolOperationalRead, mssql_pool_current_authority};
-pub use relational_input_proof::{
-    bind_cached_relational_inputs, bind_retained_relational_inputs, cached_plan_proofs_match,
-    cached_relational_inputs_match, retained_plan_proofs_match, retained_relational_inputs_match,
-    source_supports_relational_inputs,
-};
 pub(crate) use request_resources::request_grant_fits_source;
 pub use request_resources::{ExecutionGrantObservation, RequestMemorySnapshot, request_memory_acquisition_context};
 pub(crate) use storage::database_file_fits_source;

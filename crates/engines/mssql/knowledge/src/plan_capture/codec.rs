@@ -1,4 +1,5 @@
 //! Complete acquired Showplan statements with the SQL Server codec, rules and presentation hooks.
+use crate::plan_cache::definitions::scope::{self as definitions, OriginalDefinitions};
 use culprit_model::{
     Result,
     plan::{ParsedPlan, PlanRegistration, PlanWire},
@@ -61,7 +62,12 @@ pub fn clear_unrecorded_times<F: culprit_model::plan::NativePlanFacts>(wire: &mu
 
 pub fn parse_cached_definition_plan(
     definition: &crate::plan_cache::definitions::MssqlCachedDefinition,
+    source: &impl OriginalDefinitions,
 ) -> Result<MssqlPlan> {
+    if !definitions::cached_plan_proofs_match(definition, source) {
+        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    }
+    definitions::require_source(source, definitions::CACHED)?;
     if !definition.is_valid() {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }
@@ -78,7 +84,12 @@ pub fn parse_cached_definition_plan(
 
 pub fn parse_retained_definition_plan(
     definition: &crate::plan_cache::definitions::MssqlRetainedPlanDefinition,
+    source: &impl OriginalDefinitions,
 ) -> Result<MssqlPlan> {
+    if !definitions::retained_plan_proofs_match(definition, source) {
+        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    }
+    definitions::require_source(source, definitions::RETAINED)?;
     if !definition.is_valid() {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     }

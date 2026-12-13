@@ -1,12 +1,10 @@
 use crate::telemetry::NativeDataset;
 use crate::{
-    analysis::mssql_plan_capture::{
-        CachedInputContext, PlanInputOrigin, parse_cached_definition, parse_cached_statement,
-    },
+    analysis::mssql_plan_capture::parse_cached_definition,
     facts::{EngineFact, MssqlFact},
     telemetry::{
         CollectionDescription, ExportedRecord, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset,
-        SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_cached_relational_inputs, plan_in,
+        SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_in,
     },
 };
 use culprit_model::{
@@ -18,10 +16,12 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::plan_cache::definitions::scope::bind_cached_relational_inputs;
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters, MssqlRelationalInputBinding},
     runtime::CachedStatementContext,
 };
+use culprit_mssql::plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;

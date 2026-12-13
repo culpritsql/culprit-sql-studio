@@ -6,6 +6,7 @@ use super::{
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
+use culprit_mssql::plan_cache::definitions::scope::{bind_cached_relational_inputs, bind_retained_relational_inputs};
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
@@ -73,15 +74,14 @@ fn bound_join(sql: &str, raw_xml: &str, retained: bool) -> (CollectionDescriptio
             database_last_query_plan_stats: Some(true),
             batch_plan: definition.estimated_plan,
         };
-        retained.relational_input_proof =
-            Some(culprit_core::telemetry::bind_retained_relational_inputs(&source, &retained, bindings).unwrap());
+        retained.relational_input_proof = Some(bind_retained_relational_inputs(&source, &retained, bindings).unwrap());
         retained.current_type_schema = Some(current_schema);
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlRetainedPlan(Box::new(retained)),
         ))
     } else {
         definition.relational_input_proof =
-            Some(culprit_core::telemetry::bind_cached_relational_inputs(&source, &definition, bindings).unwrap());
+            Some(bind_cached_relational_inputs(&source, &definition, bindings).unwrap());
         definition.current_type_schema = Some(current_schema);
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition)),

@@ -14,6 +14,7 @@ use culprit_model::{
 };
 use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload};
 use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
+use culprit_mssql::plan_cache::definitions::scope::{bind_cached_relational_inputs, source_supports_relational_inputs};
 use culprit_mssql::row::Val;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::scripted::cache as native;
@@ -160,7 +161,7 @@ async fn present_binding_for_a_different_source_or_native_node_is_an_integrity_f
             if scope == &source {
                 value.relational_input_proof = None;
                 value.relational_input_proof = Some(
-                    culprit_core::telemetry::bind_cached_relational_inputs(
+                    bind_cached_relational_inputs(
                         scope,
                         &value,
                         vec![MssqlRelationalInputBinding {
@@ -212,7 +213,7 @@ async fn unsupported_namespace_scope_keeps_payloads_and_does_not_mint_a_retained
             } else {
                 *epoch = None;
             }
-            assert!(culprit_core::facts::mssql::cache_input_origin(&source).is_none(), "{scenario}");
+            assert!(!source_supports_relational_inputs(&source), "{scenario}");
         }
     }
 }

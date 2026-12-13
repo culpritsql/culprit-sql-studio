@@ -1,10 +1,87 @@
 //! Decide whether a catalog already serves a key shape, can be widened, or needs a new index.
 //! The caller supplies qualified filter observations and owns the SQL it may safely write.
 use crate::index_findings::lower_set;
-use culprit_model::{Fix, format, t};
+use culprit_model::catalog::IndexStat;
+use culprit_model::{Fix, ResolvedServer, ServerInfo, format, t};
 
 mod selection;
 pub use selection::{CatalogIndex, choose_fix, serving_index};
+
+pub enum ExistingIndexAdvice {
+    /// Advice for the existing index, with a runnable statement when the engine permits one.
+    Applicable(Fix),
+    /// No statement can do it in place without changing what the index is; the sentence says why, so the caller can
+    /// suggest a separate index instead.
+    Refused(String),
+}
+
+impl ExistingIndexAdvice {
+    pub fn into_fix(self) -> Fix {
+        match self {
+            Self::Applicable(fix) => fix,
+            Self::Refused(summary) => Fix { summary, sql: None, cost: None },
+        }
+    }
+}
+
+/// The original definition and the subset of requested columns it still lacks.
+pub struct ExistingIndexChange<'a> {
+    server: ResolvedServer<'a>,
+    pub index: &'a IndexStat,
+    pub requested: &'a [String],
+    missing: Vec<String>,
+}
+
+impl<'a> ExistingIndexChange<'a> {
+    pub(crate) fn new(server: ResolvedServer<'a>, index: &'a IndexStat, requested: &'a [String]) -> Self {
+        Self { server, index, requested, missing: index.missing_includes(requested) }
+    }
+
+    pub fn server(&self) -> &'a ServerInfo {
+        self.server.wire()
+    }
+
+    pub fn admitted_server(&self) -> ResolvedServer<'a> {
+        self.server
+    }
+
+    fn definition_refusal(&self) -> Option<String> {
+        if self.missing.is_empty() {
+            return Some(t!(
+                "common.widen_index.held",
+                index = &self.index.name,
+                columns = format::list(self.requested)
+            ));
+        }
+        if self.index.is_clustered {
+            return Some(t!("common.widen_index.clustered", index = &self.index.name));
+        }
+        if self.index.is_primary_key {
+            return Some(t!("common.widen_index.primary_key", index = &self.index.name));
+        }
+        None
+    }
+
+    pub(crate) fn unsupported(&self) -> ExistingIndexAdvice {
+        self.separate_index(|| t!("common.widen_index.no_include", engine = self.server().engine.as_str()))
+    }
+
+    pub fn restore(&self, sql: Option<culprit_model::SuggestedSql>, mut summary: String) -> ExistingIndexAdvice {
+        if !self.missing.is_empty() {
+            summary.push(' ');
+            summary.push_str(&t!(
+                "common.bring_back.wanted",
+                n = self.missing.len(),
+                columns = format::list(&self.missing)
+            ));
+        }
+        ExistingIndexAdvice::Applicable(Fix { summary, sql, cost: None })
+    }
+
+    pub fn separate_index(&self, reason: impl FnOnce() -> String) -> ExistingIndexAdvice {
+        ExistingIndexAdvice::Refused(self.definition_refusal().unwrap_or_else(reason))
+    }
+}
 
 /// More payload than this needs a review before recommending included columns.
 pub const MAX_INCLUDE: usize = 6;
@@ -90,72 +167,53 @@ pub struct IndexFix {
 
 impl IndexFix {
     fn widen(existing: &CatalogIndex<'_>, fix: Fix) -> Self {
-        Self { rebuilt_row: fix.sql.as_ref().map(|_| existing.row), widens: Some(existing.name.to_owned()), fix }
-    }
-}
-
-enum ExactMatch<I> {
-    AlreadyServes(I),
-    CanWiden(I),
-    CannotWiden(I),
-}
-
-fn select_remedy<I>(
-    exact: Option<ExactMatch<I>>,
-    widen_overlap: impl FnOnce() -> Option<Remedy<I>>,
-    create_note: impl FnOnce() -> Option<CreateNote<I>>,
-) -> Remedy<I> {
-    match exact {
-        Some(ExactMatch::AlreadyServes(index)) => Remedy::Starts(index),
-        Some(ExactMatch::CanWiden(index)) => Remedy::Widen(index),
-        Some(ExactMatch::CannotWiden(index)) => Remedy::Create { refused: Some(index), note: create_note() },
-        None => widen_overlap().unwrap_or_else(|| Remedy::Create { refused: None, note: create_note() }),
+        Self {
+            rebuilt_row: fix.sql.as_ref().map(|_| existing.row),
+            widens: Some(existing.definition.name.clone()),
+            fix,
+        }
     }
 }
 
 fn word_remedy(
     shape: IndexShape<'_>,
     linked_count: usize,
-    remedy: &Remedy<&CatalogIndex<'_>>,
-    widen: impl Fn(usize, &[String]) -> Fix,
-    create: impl Fn(&[String], &[String], String) -> Fix,
+    remedy: Remedy<&CatalogIndex<'_>>,
+    create: impl FnOnce(&[String], &[String], String) -> Fix,
 ) -> IndexFix {
     match remedy {
-        Remedy::Widen(existing) => IndexFix::widen(existing, widen(existing.row, shape.include)),
-        Remedy::WidenOverlap { index, seeks, missing, add } => {
+        Remedy::Widen(existing, fix) => IndexFix::widen(existing, fix),
+        Remedy::WidenOverlap { index, seeks, missing, add, fix } => {
             let (filtered, filter) = index.filter.wording();
             let summary = if missing.is_empty() {
                 t!(
                     "check.missing_index.fix.widen_covers",
-                    index = index.name,
-                    seeks = format::list(seeks),
+                    index = &index.definition.name,
+                    seeks = format::list(&seeks),
                     filtered = filtered,
                     filter = filter,
-                    add = format::list(add),
+                    add = format::list(&add),
                     n = linked_count
                 )
             } else {
                 t!(
                     "check.missing_index.fix.widen_checks",
-                    index = index.name,
-                    seeks = format::list(seeks),
+                    index = &index.definition.name,
+                    seeks = format::list(&seeks),
                     filtered = filtered,
                     filter = filter,
-                    missing = format::list(missing),
-                    add = format::list(add)
+                    missing = format::list(&missing),
+                    add = format::list(&add)
                 )
             };
             IndexFix::widen(
                 index,
-                Fix {
-                    summary: [summary, t!("check.missing_index.fix.keeps_definition")].join(" "),
-                    ..widen(index.row, add)
-                },
+                Fix { summary: [summary, t!("check.missing_index.fix.keeps_definition")].join(" "), ..fix },
             )
         }
         Remedy::Create { refused, note } => {
             let keys = shape.keys();
-            let mut summary: Vec<String> = refused.iter().map(|i| widen(i.row, shape.include).summary).collect();
+            let mut summary: Vec<String> = refused.into_iter().collect();
             summary.push(t!(
                 "check.missing_index.fix.create",
                 keys = format::list(&keys),
@@ -169,11 +227,11 @@ fn word_remedy(
             match note {
                 Some(CreateNote::Bystander(i, has)) => summary.push(t!(
                     "check.missing_index.fix.bystander",
-                    index = i.name,
+                    index = &i.definition.name,
                     has = if matches!(has, Has::Keys) { "keys" } else { "leads" },
                     seeks = match has {
                         Has::Keys => String::new(),
-                        Has::Leads(seeks) => format::list(seeks),
+                        Has::Leads(seeks) => format::list(&seeks),
                     },
                     filter = i.filter.wording().1,
                     asking = match linked_count {
@@ -186,11 +244,11 @@ fn word_remedy(
                     let (filtered, filter) = index.filter.wording();
                     summary.push(t!(
                         "check.missing_index.fix.lacks_range",
-                        index = index.name,
-                        seeks = format::list(seeks),
+                        index = &index.definition.name,
+                        seeks = format::list(&seeks),
                         filtered = filtered,
                         filter = filter,
-                        missing = format::list(missing)
+                        missing = format::list(&missing)
                     ));
                 }
                 None => {}
@@ -198,22 +256,26 @@ fn word_remedy(
             IndexFix { fix: create(&keys, shape.include, summary.join(" ")), widens: None, rebuilt_row: None }
         }
         Remedy::Starts(existing) => IndexFix {
-            fix: Fix { summary: t!("check.missing_index.fix.starts", index = existing.name), sql: None, cost: None },
-            widens: Some(existing.name.to_owned()),
+            fix: Fix {
+                summary: t!("check.missing_index.fix.starts", index = &existing.definition.name),
+                sql: None,
+                cost: None,
+            },
+            widens: Some(existing.definition.name.clone()),
             rebuilt_row: None,
         },
     }
 }
 
-/// What an index recommendation calls for (its include list already trimmed), decided before a word of it is written.
+/// Keep the engine's exact change with the selected definition and its supporting evidence.
 enum Remedy<I> {
     /// Widen the index that has its keys, or bring a disabled one back: `widen_index`'s statement.
-    Widen(I),
+    Widen(I, Fix),
     /// Widen an index that already finds the rows by all of the request's columns but those it then checks
     /// (`missing`), including `add`.
-    WidenOverlap { index: I, seeks: Vec<String>, missing: Vec<String>, add: Vec<String> },
-    /// Create a new index. `refused`: the index with its keys, which can't be widened (`widen_index` says why).
-    Create { refused: Option<I>, note: Option<CreateNote<I>> },
+    WidenOverlap { index: I, seeks: Vec<String>, missing: Vec<String>, add: Vec<String>, fix: Fix },
+    /// The new index explanation retains the refusal on an exact match, when present.
+    Create { refused: Option<String>, note: Option<CreateNote<I>> },
     /// An index already starts with its columns.
     Starts(I),
 }
@@ -232,6 +294,16 @@ enum Has {
     Keys,
     /// Its leading keys are these of the request's columns.
     Leads(Vec<String>),
+}
+
+#[cfg(test)]
+fn test_index(name: &str, columns: &[&str], filter: Option<&str>) -> IndexStat {
+    serde_json::from_value(serde_json::json!({
+        "schema": "dbo", "table": "invoice", "name": name, "kind": "ordered",
+        "columns": columns, "include": [], "filter": filter, "is_unique": false,
+        "is_primary_key": false, "is_clustered": false, "is_disabled": false
+    }))
+    .unwrap()
 }
 
 #[cfg(test)]
@@ -259,17 +331,80 @@ mod tests {
 
     #[test]
     fn a_matching_index_blocks_unneeded_work_and_a_refused_widen_uses_only_the_create_path() {
-        let on_overlap = || panic!("exact match must precede overlap");
-        assert!(matches!(
-            select_remedy(Some(ExactMatch::AlreadyServes("existing")), on_overlap, || panic!("unneeded create")),
-            Remedy::Starts("existing"),
-        ));
-        assert!(matches!(
-            select_remedy(Some(ExactMatch::CannotWiden("existing")), on_overlap, || Some(CreateNote::Bystander(
-                "filtered",
-                Has::Keys
-            )),),
-            Remedy::Create { refused: Some("existing"), note: Some(CreateNote::Bystander("filtered", Has::Keys)) },
-        ));
+        let grammar = crate::tests::profile::engine().grammar();
+        let columns = ["tenant", "owner", "status"];
+        let existing = test_index("existing", &columns, None);
+        let filtered = test_index("filtered", &columns, Some("archived = 0"));
+        let overlap = test_index("overlap", &columns[..2], None);
+        let indexes = [
+            CatalogIndex::from_observation(7, &overlap, true, grammar, &[]),
+            CatalogIndex::from_observation(8, &filtered, true, grammar, &[]),
+            CatalogIndex::from_observation(9, &existing, true, grammar, &[]),
+        ];
+        let shape = IndexShape {
+            schema: "dbo",
+            table: "invoice",
+            equality: &columns.map(str::to_owned),
+            inequality: &[],
+            include: &[],
+        };
+        let served =
+            choose_fix(&indexes, shape, 1, |_, _| panic!("already covered"), |_, _, _| panic!("unneeded create"));
+        assert_eq!(served.widens.as_deref(), Some("existing"));
+        assert!(served.fix.sql.is_none());
+
+        let shape = IndexShape { include: &["amount".into()], ..shape };
+        let refusal = String::from("cannot rebuild this definition");
+        let refused = choose_fix(
+            &indexes,
+            shape,
+            1,
+            |index, include| {
+                assert!(std::ptr::eq(index, &existing));
+                assert_eq!(include, &["amount"]);
+                ExistingIndexAdvice::Refused(refusal)
+            },
+            |_, _, summary| Fix { summary, sql: None, cost: None },
+        );
+        assert!(refused.widens.is_none());
+        assert!(refused.fix.summary.starts_with("cannot rebuild this definition"));
+        assert!(refused.fix.summary.contains("filtered"));
+    }
+
+    #[test]
+    fn exact_and_overlapping_index_changes_consume_one_assessment_and_retain_its_cost() {
+        let grammar = crate::tests::profile::engine().grammar();
+        let index = test_index("ix_invoice", &["tenant", "owner"], None);
+        let indexes = [CatalogIndex::from_observation(8, &index, true, grammar, &[])];
+        for (columns, requested) in
+            [(vec!["tenant", "owner"], vec!["amount"]), (vec!["tenant", "owner", "status"], vec!["status", "amount"])]
+        {
+            let shape = IndexShape {
+                schema: "dbo",
+                table: "invoice",
+                equality: &columns.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                inequality: &[],
+                include: &["amount".into()],
+            };
+            let assessed = ExistingIndexAdvice::Applicable(Fix {
+                summary: "an admitted change".into(),
+                sql: None,
+                cost: Some("one rebuild".into()),
+            });
+            let selected = choose_fix(
+                &indexes,
+                shape,
+                1,
+                |definition, include| {
+                    assert!(std::ptr::eq(definition, &index));
+                    assert_eq!(include, requested.as_slice());
+                    assessed
+                },
+                |_, _, _| panic!("an approved index change must be retained"),
+            );
+            assert_eq!(selected.widens.as_deref(), Some("ix_invoice"));
+            assert_eq!(selected.fix.cost.as_deref(), Some("one rebuild"));
+            assert!(selected.rebuilt_row.is_none());
+        }
     }
 }

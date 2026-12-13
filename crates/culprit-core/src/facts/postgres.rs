@@ -14,7 +14,6 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     native_counters::NativeCounterSet,
-    plan::{ActivityClient, DefinitionPayload},
     replication::NativeReplicationSample,
     time::ObservationBounds,
 };
@@ -61,7 +60,6 @@ pub(super) trait PostgresRecords {
         &self,
         row: &mut crate::telemetry::publication::PreparedNative,
     ) -> culprit_model::error::Result<()>;
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
 
     fn accepts_scoped_operational_row(
         &self,
@@ -131,13 +129,6 @@ impl PostgresRecords for PostgresFact {
         row: &mut crate::telemetry::publication::PreparedNative,
     ) -> culprit_model::error::Result<()> {
         crate::telemetry::publication::prepare_postgres_publication(self, row)
-    }
-
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
-        match self {
-            PostgresFact::PostgresLog(row) => Some((row.position, row.statement.clone(), None)),
-            _ => None,
-        }
     }
 
     fn accepts_scoped_operational_row(

@@ -15,6 +15,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::plan_cache::definitions::scope::bind_retained_relational_inputs;
 use culprit_mssql::request_work::{mssql_request_statement_identity, original::MssqlCurrentRequestPlan};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
@@ -213,7 +214,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     };
     if let Some(proof) = retained.relational_input_proof.take() {
         retained.relational_input_proof =
-            Some(culprit_core::telemetry::bind_retained_relational_inputs(&source, &retained, proof.bindings).unwrap());
+            Some(bind_retained_relational_inputs(&source, &retained, proof.bindings).unwrap());
     }
     let records = vec![TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(

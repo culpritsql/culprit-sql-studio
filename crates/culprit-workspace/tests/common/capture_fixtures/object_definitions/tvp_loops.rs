@@ -7,6 +7,7 @@ use culprit_model::plan::DefinitionPayload;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+use culprit_mssql::plan_cache::definitions::scope::bind_retained_relational_inputs;
 
 const QUERY_HASH: &str = "0x0123456789ABCDEF";
 const SELECT: &str = "SELECT r.value, i.id FROM @Rows AS r JOIN dbo.Items AS i ON r.value = i.id WHERE r.value > 9264 AND i.is_active = 1";
@@ -109,8 +110,7 @@ pub fn tvp_loop_evidence(case: TvpLoopCase) -> (CollectionDescription, Vec<Telem
                 provenance: RelationalInputProvenance::NativeParameterMetadata,
             },
         }];
-        native.relational_input_proof =
-            Some(culprit_core::telemetry::bind_retained_relational_inputs(&source, &native, bindings).unwrap());
+        native.relational_input_proof = Some(bind_retained_relational_inputs(&source, &native, bindings).unwrap());
     }
     let record = ObjectDefinitionRecord::new(
         "native-object-definitions".into(),

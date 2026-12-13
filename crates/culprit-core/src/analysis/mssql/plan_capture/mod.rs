@@ -1,15 +1,13 @@
 //! Bind capture receipts before using SQL Server's pure Showplan decoder.
 
 mod cached_definitions;
-mod capture_input;
 
+use culprit_model::Result;
 use culprit_model::plan::ParsedPlan;
-use culprit_model::{Result, t};
 use culprit_mssql_portable::plan::{self, MssqlPlanFacts, XmlFailure};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub use cached_definitions::{parse_cached_definition, parse_retained_definition};
-pub use capture_input::{CachedInputContext, PlanInputOrigin, original_statement_evidence, parse_cached_statement};
 
 pub fn parse(xml: &str) -> Result<Plan> {
     lift(plan::parse(xml)?)
@@ -34,10 +32,6 @@ pub fn parse_statement_observed(
 
 fn lift(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<Plan> {
     crate::facts::mssql::bind_plan(culprit_mssql::plan_capture::finish(parsed)?)
-}
-
-fn invalid_data() -> culprit_model::error::Error {
-    culprit_model::error::Error::invalid(t!("collection.invalid_source"))
 }
 
 /// Rebind raw runtime inputs through the owner's parser before comparison.

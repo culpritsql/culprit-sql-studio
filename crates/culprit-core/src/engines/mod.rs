@@ -1,11 +1,9 @@
-//! Portable policy facade and source-owned native evidence.
+//! Host registrations for admitted analysis policies and native evidence.
 
-use culprit_model::{key, t};
+use culprit_model::key;
 
 pub(crate) mod clickhouse;
 pub(crate) use clickhouse::{CLICKHOUSE_OPERATIONAL_READ, COLUMNAR_HEALTH_CHECK};
-mod existing_index;
-pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod inputs;
 #[cfg(test)]
 mod lookup_observer;
