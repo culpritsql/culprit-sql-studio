@@ -1,4 +1,5 @@
 //! Execute the exact selected catalog contracts in the provider's admitted read session.
+pub mod capture;
 use crate::columnstore_rowgroups::{
     ColumnstoreRowgroup, ColumnstoreSelection, ColumnstoreTargetProbe, MAX_ROWS, MssqlColumnstoreTarget, ROWGROUPS,
     TARGET,

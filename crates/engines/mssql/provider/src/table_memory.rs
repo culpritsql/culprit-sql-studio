@@ -1,3 +1,4 @@
+#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::catalog::reads::table_memory::*;
 
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
