@@ -9,7 +9,7 @@ use culprit_checks::views::dashboard::signal_tiles::{
 use culprit_model::reports::dashboard::{Tile, TileStatus};
 use culprit_model::{Capability, Profile};
 
-use super::{DashboardFindings, Report, Snapshot, app_queries_with_profile, check_query_plan};
+use super::{DashboardFindings, DashboardQueries, Report, Snapshot};
 use culprit_checks::views::dashboard::family_in;
 #[cfg(test)]
 use culprit_checks::views::dashboard::severity_status;
@@ -92,7 +92,12 @@ pub(super) fn replication(
     })
 }
 
-pub(super) fn failures(s: &Snapshot, findings: &DashboardFindings<'_>, profile: &Profile) -> Tile {
+pub(super) fn failures<P, V, W>(
+    s: &Snapshot,
+    findings: &DashboardFindings<'_>,
+    queries: &DashboardQueries<'_, P, crate::QueryCosts, V, W>,
+    profile: &Profile,
+) -> Tile {
     if let Some(tile) = culprit_yugabyte_knowledge::dashboard::terminations(s.termination_history(), &s.sources) {
         return tile;
     }
@@ -100,13 +105,11 @@ pub(super) fn failures(s: &Snapshot, findings: &DashboardFindings<'_>, profile: 
     if failures.peek().is_some() {
         return portable::logged_errors_tile(failures.map(|f| f.count).sum(), findings);
     }
-    let counted_queries =
-        app_queries_with_profile(s, profile).filter_map(|q| q.costs.as_ref()?.unfinished().map(|u| (q, u))).collect();
     portable::failures(FailuresTileInput {
-        workload: s.workload.as_ref(),
+        queries,
         server: &s.server,
         profile,
-        counted_queries,
+        unfinished: crate::QueryCosts::unfinished,
         findings,
     })
 }
@@ -115,15 +118,10 @@ pub(super) fn statistics(
     report: &Report,
     findings: &DashboardFindings<'_>,
     owner: culprit_model::ResolvedEngine,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
+    planned_count: usize,
 ) -> Tile {
     let s = &report.snapshot;
     let profile = owner.spec();
-    let planned_count = if s.workload.is_some() {
-        app_queries_with_profile(s, profile).filter(|q| check_query_plan(q, plans).is_some()).count()
-    } else {
-        0
-    };
     let locked: Vec<LockedCheckSummary<'_>> =
         report.locked.iter().map(|l| LockedCheckSummary { title: &l.check.title, missing: &l.missing }).collect();
     portable::statistics(StatisticsTileInput {
