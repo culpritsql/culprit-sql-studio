@@ -1,10 +1,6 @@
 //! Merge captured index requests and qualify their query links.
 use culprit_check_kit::index_remedy::IndexShape;
-use culprit_model::{
-    Severity, SqlIdent,
-    catalog::MissingIndex,
-    plan::{PlanIndexHint, SCAN_ROWS},
-};
+use culprit_model::{SqlIdent, catalog::MissingIndex, plan::PlanIndexHint};
 use std::collections::BTreeSet;
 
 const MIN_LOOKUPS: f64 = 10.0;
@@ -57,6 +53,14 @@ impl Candidate {
 
     pub fn lookups(&self) -> f64 {
         self.seeks + self.scans
+    }
+
+    pub fn improvement(&self) -> f64 {
+        self.impact_pct / 100.0
+    }
+
+    pub fn subject_key(&self) -> String {
+        culprit_check_kit::index_columns_subject_key(&format!("{}.{}", self.schema, self.table), &self.keys())
     }
 
     pub fn shape(&self) -> IndexShape<'_> {
@@ -160,14 +164,6 @@ impl Candidate {
     }
 }
 
-pub fn too_small_to_index(
-    rows: Option<f64>,
-    severity: impl FnOnce() -> Severity,
-    recommended_create: impl FnOnce() -> bool,
-) -> bool {
-    rows.is_some_and(|rows| rows < SCAN_ROWS) && severity() == Severity::Low && !recommended_create()
-}
-
 pub fn permits_table_advice(
     table_source_unreadable: bool,
     indexed_view_or_unreadable: impl FnOnce() -> bool,
@@ -182,7 +178,7 @@ pub fn read_committed_snapshot_off(value: Option<&str>) -> bool {
 }
 
 impl Candidate {
-    pub fn parameterized_keys(
+    pub(super) fn parameterized_keys(
         &self,
         conditions: &[(String, String)],
         index_keys: impl FnOnce() -> Vec<String>,

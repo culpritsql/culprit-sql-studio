@@ -403,6 +403,7 @@ pub fn counter_days_for_rate(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days_for_rate(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours))
 }
 
+#[cfg(test)]
 pub fn counter_rate_per_day(snapshot: &Snapshot, total: f64) -> Option<f64> {
     culprit_check_kit::settings::counter_rate_per_day(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours), total)
 }

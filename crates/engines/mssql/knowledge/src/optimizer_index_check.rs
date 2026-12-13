@@ -1,10 +1,13 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
 use crate::included_columns::LargeIncludes;
 use crate::optimizer_requests::lower_set;
-use crate::optimizer_requests::{Candidate, merge_candidates, too_small_to_index};
+use crate::optimizer_requests::{Candidate, merge_candidates};
+use crate::workload_advice::TuningAdvice;
+use assessment::{Assessment, Omissions, trim_includes};
 use culprit_check_kit::evidence::{Requirement, silent_long_enough};
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
-use culprit_check_kit::index_remedy::{IndexFix, MAX_INCLUDE};
+use culprit_check_kit::index_remedy::IndexFix;
+use culprit_check_kit::workload_finding::QueryImpact;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words};
 use culprit_model::catalog::{IndexStat, MissingIndex};
 use culprit_model::finding::{
@@ -34,10 +37,8 @@ pub fn declaration(id: CheckId) -> CheckDecl {
     decl
 }
 
-pub struct Impact {
-    pub share: f64,
-    pub per_day_ms: Option<f64>,
-}
+pub mod advisor;
+pub mod assessment;
 
 /// Native evidence and fix operations whose storage representation belongs to the scan host.
 pub trait Measurements<'a>: Send + Sync {
@@ -45,13 +46,9 @@ pub trait Measurements<'a>: Send + Sync {
     fn linked(&self, candidate: &Candidate) -> Vec<&'a QueryStat>;
     fn parameterized(&self, candidate: &Candidate, linked: &[&QueryStat]) -> Option<FilteredIndex<'a>>;
     fn all_stopped(&self, linked: &[&QueryStat]) -> bool;
-    fn impact(&self, linked: &[&QueryStat]) -> Option<Impact>;
-    fn severity_for_share(&self, linked: &[&QueryStat], share: f64) -> Severity;
-    fn lookups_per_day(&self, lookups: f64) -> Option<f64>;
-    fn recommendation(&self, candidate: &Candidate) -> Option<Option<f64>>;
+    fn tuning(&self) -> Option<&TuningAdvice>;
     fn writes(&self, candidate: &Candidate) -> Option<(f64, f64)>;
     fn serving(&self, candidate: &Candidate) -> Option<(&'a IndexStat, Vec<String>)>;
-    fn large_includes(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<LargeIncludes>;
     fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> IndexFix;
     fn remainder_sql(&self, index: &FilteredIndex<'_>, remainder: &Remainder) -> Option<culprit_model::SuggestedSql>;
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String>;
@@ -107,7 +104,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
                 literal_words(literal, &context, sql, cost)
             }
             IndexRequest::Request(request) => {
-                let fix = matches!(request.shape, Shape::Advice { .. })
+                let fix = matches!(request.shape, Shape::Advice(_))
                     .then(|| self.measurements.candidate_fix(&request.c, &request.linked));
                 request_words(request, &context, fix)
             }
@@ -124,8 +121,26 @@ impl<'a, M: Measurements<'a>> culprit_check_kit::Check for OptimizerIndexes<'a, 
     }
 }
 
+/// One catalog row selected for a filtered or widened index. Its position also
+/// identifies the original native definition for the admitted SQL writer.
+pub struct SelectedIndex<'a> {
+    pub row: usize,
+    pub name: &'a str,
+    pub keys: Vec<&'a str>,
+    pub include: &'a [String],
+    pub filter: Option<&'a str>,
+    pub is_unique: bool,
+    pub is_primary_key: bool,
+}
+
+impl SelectedIndex<'_> {
+    fn key_names(&self) -> Vec<String> {
+        self.keys.iter().map(|key| (*key).to_owned()).collect()
+    }
+}
+
 pub struct FilteredIndex<'a> {
-    pub index: &'a IndexStat,
+    pub index: SelectedIndex<'a>,
     pub conditions: Vec<(String, String)>,
     pub keys: Vec<String>,
     pub missing_range: Vec<String>,
@@ -139,18 +154,43 @@ pub enum Remainder {
     Index { keys: Vec<String>, include: Vec<String> },
 }
 
-pub fn condition_literals(conditions: &[(String, String)]) -> String {
+fn condition_literals(conditions: &[(String, String)]) -> String {
     format::list(&conditions.iter().map(|(column, value)| format!("{column} = {value}")).collect::<Vec<_>>())
 }
 
-impl FilteredIndex<'_> {
-    pub fn columns(&self) -> Vec<String> {
+impl<'a> FilteredIndex<'a> {
+    /// SQL Server needs the literal in a filtered index's predicate. A parameter
+    /// that might hold any value cannot establish the same condition.
+    pub fn for_request<P, C, V, W>(
+        candidate: &Candidate,
+        index: SelectedIndex<'a>,
+        facts: Option<&culprit_model::catalog::IndexFilterFacts>,
+        linked: &[&QueryStat<P, C, V, W>],
+    ) -> Option<Self> {
+        let conditions = culprit_check_kit::index_filter::captured_equalities(facts, index.filter)?;
+        let (keys, missing_range) = candidate.parameterized_keys(
+            &conditions,
+            || index.key_names(),
+            |column| {
+                linked
+                    .iter()
+                    .any(|query| crate::index_filter::compares_to_parameter(&query.text, &candidate.table, column))
+            },
+        )?;
+        Some(Self { index, conditions, keys, missing_range })
+    }
+
+    fn columns(&self) -> Vec<String> {
         self.conditions.iter().map(|(column, _)| column.clone()).collect()
     }
 
     /// The filter as people write it: "is_deleted = 0".
-    pub fn literals(&self) -> String {
+    fn literals(&self) -> String {
         condition_literals(&self.conditions)
+    }
+
+    fn equality(&self) -> &[String] {
+        &self.keys[..self.keys.len() - self.missing_range.len()]
     }
 
     /// What's left of the request once the queries use the literal, given the columns it should include (`include`,
@@ -160,14 +200,14 @@ impl FilteredIndex<'_> {
             &self.conditions,
             &self.keys,
             &self.missing_range,
-            self.index.key_names().as_slice(),
-            &self.index.include,
+            &self.index.keys,
+            self.index.include,
             include,
         )
     }
 }
 
-pub fn remaining_columns(
+fn remaining_columns(
     conditions: &[(String, String)],
     keys: &[String],
     missing_range: &[String],
@@ -210,7 +250,7 @@ pub struct Request<'s> {
     /// The statements behind it stopped (or the requests did): told in the past.
     history: bool,
     /// The linked queries' share of database time.
-    impact: Option<Impact>,
+    impact: Option<QueryImpact>,
     /// Azure SQL's automatic tuning recommends the same index, with its score.
     azure: Option<Option<f64>>,
     severity: Severity,
@@ -234,33 +274,45 @@ enum Shape<'s> {
     Stopped { writes: Option<(f64, f64)> },
     /// An index to create, widen or check: the included columns left out for their size, and how many more the
     /// optimizer suggested than an index should carry.
-    Advice { large: Option<LargeIncludes>, wide: Option<usize> },
+    Advice(Omissions),
 }
 
 fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate) -> IndexRequest<'s> {
     let linked = m.linked(&c);
+    let table = base.table(&c.schema, &c.table);
+    let trim = |candidate: &mut Candidate| {
+        trim_includes(
+            candidate,
+            &base.fields().columns,
+            table.and_then(|t| t.lob_bytes),
+            table.and_then(|t| t.overflow_bytes),
+        )
+    };
     if let Some(miss) = m.parameterized(&c, &linked) {
-        return IndexRequest::Literal(literal_filter(m, c, linked, miss));
+        let omissions = trim(&mut c);
+        return IndexRequest::Literal(literal_filter(c, linked, miss, omissions.large));
     }
-    let rows = base.table(&c.schema, &c.table).and_then(|t| t.rows);
+    let rows = table.and_then(|t| t.rows);
     let lookups = c.lookups();
     // Asked for only before the window: history once that is a day back, otherwise said and kept active.
     let asked = wanted_before_window(base, m.requests(), &c);
     // Asked for by statements that all stopped running: told in the past, as refine then marks it.
     let all_stopped = m.all_stopped(&linked);
     let history = all_stopped || asked.as_ref().is_some_and(LastAsked::stopped);
-    let impact = m.impact(&linked);
-    let mut severity = request_severity(
+    let assessment = Assessment::measure(
         &c,
-        impact.as_ref().map(|impact| impact.share),
-        |share| m.severity_for_share(&linked, share),
-        |lookups| m.lookups_per_day(lookups),
+        base.fields().workload.as_ref(),
+        &linked,
+        base.fields().pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+        m.tuning(),
     );
+    let small = assessment.too_small(rows);
+    let Assessment { impact, mut severity, azure } = assessment;
     let (mut score, mut confidence) = match &impact {
         Some(impact) => {
             // What the index saves is the queries' time times the optimizer's estimate of the gain: 11% of a query at
             // 0.01% of database time is nothing to rank or raise above Low.
-            let gain = (c.impact_pct / 100.0).clamp(0.0, 1.0);
+            let gain = c.improvement();
             // How sure, not how much (the severity says that): the optimizer's estimate is a share of what its
             // queries read. Where their runs measured real reading ([`MEASURED_READS`] pages a run) of a table of
             // SCAN_ROWS rows or more, a large gain is certain; on a small table, or runs that read a few pages, a
@@ -279,11 +331,9 @@ fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate
         ),
     };
     // Azure SQL weighs the same index over a longer history than the optimizer's counters, which reset on restart.
-    let azure = m.recommendation(&c);
     if azure.is_some() {
         confidence = Confidence::High;
     }
-    let small = too_small_to_index(rows, || severity, || azure.is_some());
     let mut actionability = None;
     let (mut inactive, mut last_seen) = (false, None);
     if let Some(a) = asked.as_ref().filter(|a| a.stopped()) {
@@ -316,12 +366,7 @@ fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate
         Shape::Stopped { writes: m.writes(&c) }
     } else {
         // Columns to include matter only for an index worth creating.
-        let large = m.large_includes(&c.schema, &c.table, &mut c.include);
-        let wide = (c.include.len() > MAX_INCLUDE).then_some(c.include.len());
-        if wide.is_some() {
-            c.include.clear();
-        }
-        Shape::Advice { large, wide }
+        Shape::Advice(trim(&mut c))
     };
     IndexRequest::Request(Request {
         c,
@@ -352,10 +397,7 @@ fn decision(case: IndexRequest<'_>) -> Decision<IndexCase<IndexRequest<'_>>> {
     };
     let table = format!("{}.{}", candidate.schema, candidate.table);
     let keys = candidate.keys();
-    let mut out = IndexDecision::new(
-        culprit_check_kit::index_columns_subject_key(&table, &keys),
-        Subject { kind: SubjectKind::Table, name: table },
-    );
+    let mut out = IndexDecision::new(candidate.subject_key(), Subject { kind: SubjectKind::Table, name: table });
     out.severity = severity;
     out.confidence = confidence;
     out.evidence.impact.score = ScoreBasis::Explicit(score);
@@ -381,7 +423,7 @@ fn decision(case: IndexRequest<'_>) -> Decision<IndexCase<IndexRequest<'_>>> {
     }
     out.metrics.extend([
         IndexMetric::said(key!("check.missing_index.metric.lookups"), candidate.lookups(), Unit::Count),
-        IndexMetric::said(key!("check.missing_index.metric.improvement"), candidate.impact_pct / 100.0, Unit::Ratio),
+        IndexMetric::said(key!("check.missing_index.metric.improvement"), candidate.improvement(), Unit::Ratio),
     ]);
     if let IndexRequest::Request(request) = &case
         && let Some(rows) = request.rows
@@ -461,20 +503,6 @@ fn reads_per_run(linked: &[&QueryStat]) -> Option<f64> {
     let runs: f64 = linked.iter().map(|q| q.executions).sum();
     let reads: f64 = linked.iter().map(|q| q.logical_reads).sum::<Option<f64>>()?;
     (runs > 0.0).then(|| reads / runs)
-}
-
-pub fn request_severity(
-    c: &Candidate,
-    share: Option<f64>,
-    severity_for_share: impl FnOnce(f64) -> Severity,
-    lookups_per_day: impl FnOnce(f64) -> Option<f64>,
-) -> Severity {
-    if let Some(share) = share {
-        let gain = (c.impact_pct / 100.0).clamp(0.0, 1.0);
-        return severity_for_share(share * gain);
-    }
-    let often = lookups_per_day(c.lookups()).is_some_and(|daily| daily >= 1000.0);
-    if c.impact_pct >= 70.0 && often { Severity::Medium } else { Severity::Low }
 }
 
 struct TooSmall<'a> {
@@ -667,14 +695,14 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Op
             });
             f.verify = vec![t!("check.missing_index.verify.stopped")];
         }
-        Shape::Advice { large, wide, .. } => {
+        Shape::Advice(Omissions { large, wide }) => {
             if let Some(large) = large {
                 f.caveats.push(large.note(&c.schema, &c.table));
             }
             if let Some(more) = wide {
                 f.caveats.push(t!("check.missing_index.caveat.wide_include", count = more.to_string()));
             }
-            let IndexFix { fix, widens } = native_fix.expect("the qualified host supplies index advice");
+            let IndexFix { fix, widens, .. } = native_fix.expect("the qualified host supplies index advice");
             // A widen rebuilds an existing index under its own name: the queries seek that one, not a new one.
             f.verify = vec![match (&widens, fix.sql.is_some()) {
                 (Some(name), true) => t!("check.missing_index.verify.rebuilt", index = name),
@@ -706,17 +734,12 @@ pub struct LiteralFilter<'s> {
 }
 
 fn literal_filter<'s>(
-    m: &dyn Measurements<'s>,
     c: Candidate,
     linked: Vec<&'s QueryStat>,
     miss: FilteredIndex<'s>,
+    large: Option<LargeIncludes>,
 ) -> LiteralFilter<'s> {
-    let mut include = c.include.clone();
-    let large = m.large_includes(&c.schema, &c.table, &mut include);
-    if include.len() > MAX_INCLUDE {
-        include.clear();
-    }
-    let remainder = miss.remainder(&include);
+    let remainder = miss.remainder(&c.include);
     LiteralFilter {
         // Whether the rest is worth an index of its own is only known once the queries use the one there is.
         confidence: if matches!(remainder, Remainder::Index { .. }) { Confidence::Low } else { Confidence::Medium },
@@ -738,20 +761,19 @@ fn literal_words(
 ) -> Words {
     let (c, linked, miss) = (&l.c, &l.linked, &l.miss);
     let mut f = Words::default();
-    let index = miss.index;
+    let index = &miss.index;
     let columns = format::list(&miss.columns());
     let literals = miss.literals();
     let lookups = c.lookups();
     let n = linked.len().to_string();
-    let index_keys: Vec<String> = index.key_names().iter().map(|k| k.to_string()).collect();
-    let equality = &miss.keys[..miss.keys.len() - miss.missing_range.len()];
+    let index_keys = index.key_names();
+    let equality = miss.equality();
     let partial = !matches!(l.remainder, Remainder::Nothing);
     if let Some(large) = &l.large {
         f.caveats.push(large.note(&c.schema, &c.table));
     }
 
-    f.title =
-        t!("check.missing_index.title.literal", n = &n, table = &c.table, columns = &columns, index = &index.name);
+    f.title = t!("check.missing_index.title.literal", n = &n, table = &c.table, columns = &columns, index = index.name);
     let table = format!("{}.{}", c.schema, c.table);
     let asked = if miss.missing_range.is_empty() {
         t!(
@@ -760,7 +782,7 @@ fn literal_words(
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
             since = context.measurements.since(),
-            index = &index.name,
+            index = index.name,
             index_keys = format::list(&index_keys),
             literals = &literals
         )
@@ -771,7 +793,7 @@ fn literal_words(
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
             since = context.measurements.since(),
-            index = &index.name,
+            index = index.name,
             index_keys = format::list(&index_keys),
             literals = &literals,
             equality = format::list(equality),
@@ -790,13 +812,13 @@ fn literal_words(
                 "check.missing_index.fix.literal_index",
                 literals = &literals,
                 n = &n,
-                index = &index.name,
+                index = index.name,
                 equality = format::list(equality),
                 range = format::list(&miss.missing_range),
                 columns = &columns
             )];
             if replaces {
-                summary.push(t!("check.missing_index.fix.literal_replaces", index = &index.name));
+                summary.push(t!("check.missing_index.fix.literal_replaces", index = index.name));
             }
             (summary.join(" "), Some(sql))
         }
@@ -805,21 +827,21 @@ fn literal_words(
                 "check.missing_index.fix.literal_include",
                 literals = &literals,
                 n = &n,
-                index = &index.name,
+                index = index.name,
                 missing = format::list(missing),
                 missing_n = missing.len()
             ),
             Some(sql),
         ),
-        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = &index.name), None),
+        _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = index.name), None),
     };
     // The write cost of "this index" only beside the SQL that creates it.
     f.fix = Some(Fix { summary, sql, cost });
     f.verify = vec![if partial {
-        t!("check.missing_index.verify.literal_partial", index = &index.name)
+        t!("check.missing_index.verify.literal_partial", index = index.name)
     } else {
-        t!("check.missing_index.verify.literal", index = &index.name)
+        t!("check.missing_index.verify.literal", index = index.name)
     }];
-    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = &n, columns = &columns, index = &index.name));
+    f.caveats.push(t!("check.missing_index.caveat.literal_values", n = &n, columns = &columns, index = index.name));
     f
 }
