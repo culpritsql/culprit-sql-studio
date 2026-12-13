@@ -1,19 +1,79 @@
-//! Evaluate and word a fix against the optimizer's verified existing-index candidates.
+//! Decide whether a catalog already serves a key shape, can be widened, or needs a new index.
+//! The caller supplies qualified filter observations and owns the SQL it may safely write.
+use crate::index_findings::lower_set;
 use culprit_model::{Fix, format, t};
 
-use crate::optimizer_index_check::CandidateFix;
-use crate::optimizer_requests::Candidate;
-
 mod selection;
-pub use selection::{CatalogIndex, choose_candidate_fix, serving_index};
+pub use selection::{CatalogIndex, choose_fix, serving_index};
 
-pub enum ExactMatch<I> {
+/// More payload than this needs a review before recommending included columns.
+pub const MAX_INCLUDE: usize = 6;
+
+/// A plan can supply the same access shape as a measured request without inventing workload evidence.
+#[derive(Clone, Copy)]
+pub struct IndexShape<'a> {
+    pub schema: &'a str,
+    pub table: &'a str,
+    pub equality: &'a [String],
+    pub inequality: &'a [String],
+    pub include: &'a [String],
+}
+
+impl IndexShape<'_> {
+    pub fn targets(self, schema: &str, table: &str) -> bool {
+        self.schema.eq_ignore_ascii_case(schema) && self.table.eq_ignore_ascii_case(table)
+    }
+
+    pub fn keys(self) -> Vec<String> {
+        self.equality.iter().chain(self.inequality).cloned().collect()
+    }
+
+    /// The equality keys may be permuted. Range keys must follow in the requested order.
+    pub fn matches_prefix(self, keys: &[impl AsRef<str>]) -> bool {
+        let Some((prefix, suffix)) = keys.split_at_checked(self.equality.len()) else { return false };
+        suffix.len() >= self.inequality.len()
+            && lower_set(prefix) == lower_set(self.equality)
+            && self.inequality.iter().zip(suffix).all(|(a, b)| a.eq_ignore_ascii_case(b.as_ref()))
+    }
+}
+
+/// A predicate can be present without evidence that every linked statement satisfies it.
+pub struct FilterPredicate {
+    pub applies: bool,
+    pub description: String,
+}
+
+#[derive(Default)]
+pub struct FilterEvidence {
+    pub predicate: Option<FilterPredicate>,
+    pub fixed_columns: Vec<String>,
+}
+
+impl FilterEvidence {
+    pub fn applies(&self) -> bool {
+        self.predicate.as_ref().is_none_or(|predicate| predicate.applies)
+    }
+
+    fn wording(&self) -> (&'static str, &str) {
+        match &self.predicate {
+            Some(predicate) => ("yes", &predicate.description),
+            None => ("no", ""),
+        }
+    }
+}
+
+pub struct IndexFix {
+    pub fix: Fix,
+    pub widens: Option<String>,
+}
+
+enum ExactMatch<I> {
     AlreadyServes(I),
     CanWiden(I),
     CannotWiden(I),
 }
 
-pub fn select_remedy<I>(
+fn select_remedy<I>(
     exact: Option<ExactMatch<I>>,
     widen_overlap: impl FnOnce() -> Option<Remedy<I>>,
     create_note: impl FnOnce() -> Option<CreateNote<I>>,
@@ -26,89 +86,71 @@ pub fn select_remedy<I>(
     }
 }
 
-pub struct FixWriter<'a, I, Widen, Create, ReadFilter> {
-    pub index_name: fn(I) -> &'a str,
-    pub index_filter: fn(I) -> Option<&'a str>,
-    pub widen: Widen,
-    pub create: Create,
-    pub read_filter: ReadFilter,
-}
-
-pub fn word_remedy<'a, I: Copy>(
-    c: &Candidate,
+fn word_remedy(
+    shape: IndexShape<'_>,
     linked_count: usize,
-    remedy: &Remedy<I>,
-    writer: FixWriter<
-        'a,
-        I,
-        impl Fn(I, &[String]) -> Fix,
-        impl Fn(&[String], &[String], String) -> Fix,
-        impl Fn(&str) -> String,
-    >,
-) -> CandidateFix {
-    let FixWriter { index_name, index_filter, widen, create, read_filter: readable_filter } = writer;
-    let filtered = |index| match index_filter(index) {
-        Some(filter) => ("yes", readable_filter(filter)),
-        None => ("no", String::new()),
-    };
-    let keys = c.keys();
+    remedy: &Remedy<&CatalogIndex<'_>>,
+    widen: impl Fn(usize, &[String]) -> Fix,
+    create: impl Fn(&[String], &[String], String) -> Fix,
+) -> IndexFix {
     match remedy {
         Remedy::Widen(existing) => {
-            CandidateFix { fix: widen(*existing, &c.include), widens: Some(index_name(*existing).to_owned()) }
+            IndexFix { fix: widen(existing.row, shape.include), widens: Some(existing.name.to_owned()) }
         }
         Remedy::WidenOverlap { index, seeks, missing, add } => {
-            let (filtered, filter) = filtered(*index);
+            let (filtered, filter) = index.filter.wording();
             let summary = if missing.is_empty() {
                 t!(
                     "check.missing_index.fix.widen_covers",
-                    index = index_name(*index),
+                    index = index.name,
                     seeks = format::list(seeks),
                     filtered = filtered,
-                    filter = &filter,
+                    filter = filter,
                     add = format::list(add),
                     n = linked_count
                 )
             } else {
                 t!(
                     "check.missing_index.fix.widen_checks",
-                    index = index_name(*index),
+                    index = index.name,
                     seeks = format::list(seeks),
                     filtered = filtered,
-                    filter = &filter,
+                    filter = filter,
                     missing = format::list(missing),
                     add = format::list(add)
                 )
             };
-            CandidateFix {
+            IndexFix {
                 fix: Fix {
                     summary: [summary, t!("check.missing_index.fix.keeps_definition")].join(" "),
-                    ..widen(*index, add)
+                    ..widen(index.row, add)
                 },
-                widens: Some(index_name(*index).to_owned()),
+                widens: Some(index.name.to_owned()),
             }
         }
         Remedy::Create { refused, note } => {
-            let mut summary: Vec<String> = refused.iter().map(|i| widen(*i, &c.include).summary).collect();
+            let keys = shape.keys();
+            let mut summary: Vec<String> = refused.iter().map(|i| widen(i.row, shape.include).summary).collect();
             summary.push(t!(
                 "check.missing_index.fix.create",
                 keys = format::list(&keys),
-                included = if c.include.is_empty() { "no" } else { "yes" },
-                include = format::list(&c.include)
+                included = if shape.include.is_empty() { "no" } else { "yes" },
+                include = format::list(shape.include)
             ));
             // Key order is a choice only among two or more columns compared with a value.
-            if c.equality.len() >= 2 {
+            if shape.equality.len() >= 2 {
                 summary.push(t!("check.missing_index.fix.key_order"));
             }
             match note {
                 Some(CreateNote::Bystander(i, has)) => summary.push(t!(
                     "check.missing_index.fix.bystander",
-                    index = index_name(*i),
+                    index = i.name,
                     has = if matches!(has, Has::Keys) { "keys" } else { "leads" },
                     seeks = match has {
                         Has::Keys => String::new(),
                         Has::Leads(seeks) => format::list(seeks),
                     },
-                    filter = readable_filter(index_filter(*i).unwrap_or_default()),
+                    filter = i.filter.wording().1,
                     asking = match linked_count {
                         0 => "none",
                         1 => "one",
@@ -116,33 +158,29 @@ pub fn word_remedy<'a, I: Copy>(
                     }
                 )),
                 Some(CreateNote::LacksRange { index, seeks, missing }) => {
-                    let (filtered, filter) = filtered(*index);
+                    let (filtered, filter) = index.filter.wording();
                     summary.push(t!(
                         "check.missing_index.fix.lacks_range",
-                        index = index_name(*index),
+                        index = index.name,
                         seeks = format::list(seeks),
                         filtered = filtered,
-                        filter = &filter,
+                        filter = filter,
                         missing = format::list(missing)
                     ));
                 }
                 None => {}
             }
-            CandidateFix { fix: create(&keys, &c.include, summary.join(" ")), widens: None }
+            IndexFix { fix: create(&keys, shape.include, summary.join(" ")), widens: None }
         }
-        Remedy::Starts(existing) => CandidateFix {
-            fix: Fix {
-                summary: t!("check.missing_index.fix.starts", index = index_name(*existing)),
-                sql: None,
-                cost: None,
-            },
-            widens: Some(index_name(*existing).to_owned()),
+        Remedy::Starts(existing) => IndexFix {
+            fix: Fix { summary: t!("check.missing_index.fix.starts", index = existing.name), sql: None, cost: None },
+            widens: Some(existing.name.to_owned()),
         },
     }
 }
 
-/// What an optimizer request's fix is (its include list already trimmed), decided before a word of it is written.
-pub enum Remedy<I> {
+/// What an index recommendation calls for (its include list already trimmed), decided before a word of it is written.
+enum Remedy<I> {
     /// Widen the index that has its keys, or bring a disabled one back: `widen_index`'s statement.
     Widen(I),
     /// Widen an index that already finds the rows by all of the request's columns but those it then checks
@@ -155,7 +193,7 @@ pub enum Remedy<I> {
 }
 
 /// What a new index's fix says of an index already on the table.
-pub enum CreateNote<I> {
+enum CreateNote<I> {
     /// A filtered index that has (or leads with) the request's columns, which its queries don't fit.
     Bystander(I, Has),
     /// An index that finds the rows by the request's equality columns but has no key for its range.
@@ -163,7 +201,7 @@ pub enum CreateNote<I> {
 }
 
 /// What a filtered index has of a request it can't serve.
-pub enum Has {
+enum Has {
     /// The request's keys.
     Keys,
     /// Its leading keys are these of the request's columns.
@@ -173,6 +211,25 @@ pub enum Has {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coverage_permits_permuted_equality_keys_only_before_the_ordered_range() {
+        let shape = IndexShape {
+            schema: "billing",
+            table: "invoice",
+            equality: &["tenant".into(), "status".into()],
+            inequality: &["due".into(), "id".into()],
+            include: &["amount".into()],
+        };
+        assert!(shape.targets("BILLING", "Invoice"));
+        assert!(!shape.targets("archive", "invoice"));
+        assert!(shape.matches_prefix(&["STATUS", "tenant", "due", "id", "amount"]));
+        assert!(!shape.matches_prefix(&["tenant"]));
+        assert!(!shape.matches_prefix(&["status", "tenant", "id", "due"]));
+        assert!(!shape.matches_prefix(&["status", "tenant", "due"]));
+        assert!(!shape.matches_prefix(&["tenant", "tenant", "due", "id"]));
+        assert!(!shape.matches_prefix(&["tenant", "due", "status", "id"]));
+    }
 
     #[test]
     fn a_matching_index_blocks_unneeded_work_and_a_refused_widen_uses_only_the_create_path() {

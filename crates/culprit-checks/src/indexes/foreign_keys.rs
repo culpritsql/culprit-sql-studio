@@ -1077,9 +1077,8 @@ pub fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool {
 pub fn leads_with_keys(existing_keys: &[&str], can_seek: bool, columns: &[String]) -> bool {
     existing_keys.len() >= columns.len()
         && can_seek
-        && culprit_check_kit::index_findings::lower_set(
-            &existing_keys[..columns.len()].iter().map(|s| (*s).to_string()).collect::<Vec<_>>(),
-        ) == culprit_check_kit::index_findings::lower_set(columns)
+        && culprit_check_kit::index_findings::lower_set(&existing_keys[..columns.len()])
+            == culprit_check_kit::index_findings::lower_set(columns)
 }
 
 pub fn fk_is_enforced(constraints: &[culprit_model::catalog::ConstraintIssue], fk: &ForeignKey) -> bool {

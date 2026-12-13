@@ -19,7 +19,7 @@ use culprit_model::{FindingId, engine_access::EngineAccess};
 use crate::analysis::checks::identities::MISSING_INDEX_DECLARATION;
 use crate::analysis::index_health::overlapping_index_finding_id;
 use crate::analysis::indexes::{
-    IndexCatalogRows, MAX_INCLUDE, backs_foreign_key, duplicate_index_finding_id, filtered_scan_finding_id,
+    IndexCatalogRows, backs_foreign_key, duplicate_index_finding_id, filtered_scan_finding_id,
     invalid_index_finding_id, is_unused_in, same_keys, unindexed_fk_finding_id, unused_index_finding_id,
     writes_per_day,
 };
@@ -247,7 +247,7 @@ fn collect_optimizer_candidates(
         {
             notes.push(note);
         }
-        if c.include.len() > MAX_INCLUDE {
+        if c.include.len() > culprit_check_kit::index_remedy::MAX_INCLUDE {
             notes.push(t!("view.advisor.optimizer.too_many_includes", count = c.include.len().to_string()));
             c.include.clear();
         }
@@ -299,7 +299,7 @@ fn collect_optimizer_candidates(
                 }
             }
             None => {
-                let fix = crate::analysis::indexes::optimizer_catalog::fix(s, &c, &asking, scope.engine);
+                let fix = crate::analysis::indexes::catalog::fix(s, c.shape(), &asking, scope.engine);
                 let rebuilt = fix.fix.sql.as_ref().and(fix.widens.as_ref()).and_then(|name| {
                     s.indexes.iter().find(|i| i.schema == c.schema && i.table == c.table && &i.name == name)
                 });

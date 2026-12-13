@@ -1,8 +1,7 @@
 //! A plan's structural observations, checked against the scan's catalog and measured workload. The shape remains
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
-use culprit_mssql::optimizer_requests::Candidate;
-
+use culprit_check_kit::index_remedy::{IndexShape, MAX_INCLUDE};
 use culprit_check_kit::predicate_columns::predicate_columns;
 
 use crate::analysis::plan_presentation::PlanInput;
@@ -250,21 +249,9 @@ fn qualify_catalog_insight(
     if wide {
         include.clear();
     }
-    // Only the definition is used here. Request counters belong to the server's missing-index view, not XML.
-    let candidate = Candidate {
-        schema: schema.clone(),
-        table: table.clone(),
-        equality,
-        inequality,
-        include,
-        seeks: 0.0,
-        scans: 0.0,
-        weight: 0.0,
-        impact_pct: 0.0,
-        query_hashes: vec![],
-        requests: vec![],
-    };
-    if candidate.keys().is_empty() {
+    let shape =
+        IndexShape { schema: &schema, table: &table, equality: &equality, inequality: &inequality, include: &include };
+    if shape.equality.is_empty() && shape.inequality.is_empty() {
         i.fix_sql = None;
         i.fix = message!("view.plan_advice.index.no_keys").into();
         return;
@@ -276,7 +263,7 @@ fn qualify_catalog_insight(
         return;
     }
     let Some(access) = engine else { return };
-    let fixed = optimizer_catalog::fix(snapshot, &candidate, &[query], access);
+    let fixed = catalog::fix(snapshot, shape, &[query], access);
     if fixed.fix.sql.is_none() && fixed.widens.is_some() {
         i.severity = Severity::Low;
         let object = format!("{schema}.{table}");
@@ -971,6 +958,28 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
 --
 note: Estimated plan: misestimates, spills, unused memory grants and uneven threads need an actual plan. A filtered scan of a small table can be appropriate today. Track rows read and execution time as the table grows; low current cost does not establish that the access path will scale."#,
         );
+    }
+
+    #[test]
+    fn portable_scans_use_existing_catalog_keys_without_optimizer_requests() {
+        let existing = indexed_with_payload().indexes.pop().unwrap();
+        for engine in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MYSQL] {
+            let mut snapshot = workload(engine.clone(), 24.0, 500.0);
+            let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
+            crate::analysis::plan_fixture::edit(plan, |plan| plan.index_hints.clear());
+            snapshot.indexes.push(existing.clone());
+            assert!(snapshot.missing_indexes.is_empty());
+
+            let reading = read(&snapshot);
+            let scan = reading
+                .items
+                .iter()
+                .find(|item| item.rule == culprit_model::PortablePlanRule::ScanFilter.id())
+                .unwrap_or_else(|| panic!("expected a scan insight for {engine:?}"));
+            assert_eq!(scan.title, culprit_model::t!("view.plan_advice.index.matched_scan", table = "shop.orders"));
+            assert_eq!(scan.severity, Severity::Low);
+            assert!(scan.fix_sql.is_none());
+        }
     }
 
     // What index advice from a plan says where the catalog can't back keys, word for word.
