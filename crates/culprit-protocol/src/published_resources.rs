@@ -18,10 +18,14 @@ pub struct PublishedResourceWindow {
 }
 impl PublishedResourceWindow {
     pub fn is_valid(&self) -> bool {
-        match (utc(&self.from), utc(&self.until)) {
-            (Some(from), Some(until)) => from < until,
-            _ => false,
-        }
+        self.bounds().is_some()
+    }
+
+    /// The published query window is half-open and must have explicit UTC bounds.
+    pub fn bounds(&self) -> Option<std::ops::Range<chrono::DateTime<chrono::FixedOffset>>> {
+        let from = utc(&self.from)?;
+        let until = utc(&self.until)?;
+        (from < until).then_some(from..until)
     }
 }
 

@@ -12,9 +12,6 @@ use culprit_protocol::{
 use serde::Serialize;
 use ts_rs::TS;
 
-pub const MAX_COLLECTED_WINDOW_ROWS: usize = 100_000;
-pub const MAX_COLLECTED_WINDOW_INPUT_BYTES: usize = 64 * 1024 * 1024;
-
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 pub struct CollectedWindowSection {
     pub analysis_id: String,
