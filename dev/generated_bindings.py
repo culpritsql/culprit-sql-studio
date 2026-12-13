@@ -410,7 +410,7 @@ def binding_owners():
             MysqlDigestReading MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
-            MetadataLockContextDescription MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
+            MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
             MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
             MysqlFact MysqlEventsMetadata MysqlEventsSnapshot

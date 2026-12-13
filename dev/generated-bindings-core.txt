@@ -98,7 +98,7 @@ JobExecutionProjection.ts JobExecutionReference.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LogRateGovernanceReason.ts MaintenanceBlockingReport.ts
 MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
-MetadataQueueCandidate.ts MetadataQueueCascade.ts
+MetadataQueueCascade.ts
 MetadataQueueEvidence.ts
 MetadataQueueReport.ts MetadataQueueResource.ts
 MssqlAgentJobsSnapshot.ts
