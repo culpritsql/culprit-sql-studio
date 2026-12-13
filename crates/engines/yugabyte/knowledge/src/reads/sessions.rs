@@ -1,0 +1,261 @@
+//! Live YSQL backends, qualified session actions, and bounded DocDB lock evidence.
+use super::{
+    global, native,
+    probe::{self, node_id},
+};
+use crate::{activity::LiveRow, interactive::YsqlSessions};
+use culprit_model::{Environment, ResolvedEngine, Result, t};
+use culprit_protocol::{
+    NativeReadContext, Session,
+    activity::LockWait,
+    text_query::{ArrayParameter, NoticeRead, Row, query},
+};
+use std::collections::HashMap;
+pub mod actions;
+
+const MAX_LOCK_ROWS: usize = 2000;
+const LOCK_READ_LIMIT: usize = MAX_LOCK_ROWS + 1;
+
+pub async fn read_live(
+    observed: &mut impl NoticeRead,
+    host: &str,
+    port: u16,
+    owner: ResolvedEngine,
+    environment: Environment,
+) -> Result<YsqlSessions> {
+    let p = probe::read_from(observed).await?;
+    let source = if environment.is_production() {
+        None
+    } else {
+        optional_context(native::metadata::from_probe(observed, host, port, p.clone()).await)?
+    };
+    if p.global {
+        global::nodes_from(observed).await?;
+    }
+    let count = observed.notices();
+    let session = &mut *observed;
+    let layout =
+        crate::activity::live_layout(p.global, |sql, cap| async move { session.query(&sql, cap).await }).await?;
+    let session = &mut *observed;
+    let activity = crate::activity::acquire_live(p.oid, layout, p.node.as_deref(), |sql, cap| async move {
+        session.query(&sql, cap).await
+    })
+    .await?;
+    let action_context = match source {
+        Some(before) => optional_context(native::metadata::read(observed, host, port).await)?
+            .and_then(|after| before.completed_action_context(&after)),
+        None => None,
+    };
+
+    let partial = observed.notices() != count;
+    let (mut live, mut notes) =
+        SessionIndex::from_activity(&p, owner, activity.rows, activity.limited, partial, action_context.as_ref());
+    let waits = live.read_locks(observed, p.oid, &mut notes).await?;
+    let sessions = live.sessions;
+    notes.sort();
+    notes.dedup();
+    let session_actions = actions::offered(&sessions, environment, owner.spec());
+    Ok(YsqlSessions {
+        taken_at: activity.at,
+        sessions,
+        locks: waits,
+        notes,
+        session_actions,
+        session_actions_note: if environment.is_production() {
+            Some(t!("provider.yugabyte.sessions.actions_production"))
+        } else {
+            Some(t!("provider.yugabyte.sessions.actions_rules"))
+        },
+    })
+}
+
+fn optional_context<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(context) => Ok(Some(context)),
+        Err(error)
+            if (error.detail.is_none()
+                && matches!(
+                    error.code,
+                    culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
+                ))
+                || matches!(
+                    error.detail,
+                    Some(culprit_model::ErrorDetail::CollectionStopped(
+                        culprit_protocol::CollectionStop::SourceUnavailable
+                            | culprit_protocol::CollectionStop::InvalidPage
+                    ))
+                ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[derive(Default)]
+struct SessionIndex {
+    sessions: Vec<Session>,
+    transactions: HashMap<String, String>,
+    backends: HashMap<(String, String), String>,
+}
+
+impl SessionIndex {
+    fn from_activity(
+        p: &probe::Probe,
+        owner: ResolvedEngine,
+        rows: Vec<LiveRow>,
+        limited: bool,
+        partial: bool,
+        context: Option<&NativeReadContext>,
+    ) -> (Self, Vec<String>) {
+        let mut notes = vec![];
+        if !p.global {
+            notes.push(match p.node.as_deref() {
+                Some(node) => t!("provider.yugabyte.sessions.node_scope", node = node),
+                None => t!("provider.yugabyte.sessions.unknown_node_scope"),
+            });
+        }
+        if partial {
+            notes.push(t!("provider.yugabyte.sessions.node_skipped"));
+        }
+        if limited {
+            notes.push(t!("provider.yugabyte.sessions.truncated"));
+        }
+
+        let mut index = Self::default();
+        for row in rows {
+            if row.pid.is_empty() || row.pid == "0" {
+                notes.push(t!("provider.yugabyte.sessions.no_backend"));
+                continue;
+            }
+            index.include(owner, row, context, &mut notes);
+        }
+        (index, notes)
+    }
+
+    fn include(
+        &mut self,
+        owner: ResolvedEngine,
+        row: LiveRow,
+        context: Option<&NativeReadContext>,
+        notes: &mut Vec<String>,
+    ) {
+        let node = row.node;
+        if node.is_none() {
+            notes.push(t!("provider.yugabyte.sessions.unknown_node"));
+        }
+        let original = row.actor.and_then(|actor| actions::original(actor, node.as_deref()?));
+        let id = original
+            .as_ref()
+            .map(|row| {
+                let session = &row.key.session;
+                owner.spec().live_session_id(&session.id, &session.generation)
+            })
+            .unwrap_or_else(|| {
+                format!(
+                    "{}/{}/{}",
+                    node.as_deref().unwrap_or("unknown"),
+                    row.pid,
+                    row.started.as_deref().unwrap_or_default()
+                )
+            });
+        if let Some(node) = &node {
+            self.backends.insert((node.clone(), row.pid), id.clone());
+        }
+        if let Some(tx) = row.transaction_id {
+            self.transactions.insert(tx, id.clone());
+        }
+        if row.statement.is_none() && row.state.as_deref().is_none_or(|s| s == "active") {
+            notes.push(t!("provider.yugabyte.sessions.hidden"));
+        }
+        let active = row.state.as_deref() == Some("active");
+        let maintenance = active
+            .then(|| {
+                row.statement.as_deref().and_then(|raw| {
+                    culprit_model::StatementMaintenance::classify_for_grammar(raw, owner.grammar()).maintenance_kind()
+                })
+            })
+            .flatten();
+        self.sessions.push(Session {
+            resource_usage: None,
+            progress_eligible: None,
+            sql_context: None,
+            activity_key: None,
+            action_target: original.as_ref().and_then(|original| actions::target(original, context, node.as_deref()?)),
+            id,
+            user: row.client.user,
+            application: row.client.application,
+            host: row.client.host,
+            database: row.database,
+            state: row.state.unwrap_or_else(|| "unknown".into()),
+            command: None,
+            waiting_on_lock: Some(row.waiting_on_lock),
+            wait: row.wait,
+            wait_resources: None,
+            wait_ms: None,
+            blocked_by: None,
+            elapsed_ms: row.elapsed_ms,
+            transaction_ms: row.transaction_ms,
+            cpu_ms: None,
+            reads: None,
+            maintenance,
+            sql: row.statement,
+        });
+    }
+
+    async fn read_locks(
+        &mut self,
+        observed: &mut impl NoticeRead,
+        database: u32,
+        notes: &mut Vec<String>,
+    ) -> Result<Vec<LockWait>> {
+        // This session's metadata filter may include young waiters without changing application or cluster settings.
+        // Native lock collection still has transaction/per-tablet caps; an empty result cannot establish absence.
+        if let Err(error) = query(observed, "SET yb_locks_min_txn_age=0").await {
+            if error.detail.is_some() {
+                return Err(error);
+            }
+            notes.push(t!("provider.yugabyte.sessions.young_locks"));
+        }
+        notes.push(t!("provider.yugabyte.sessions.lock_limits"));
+        let count = observed.notices();
+        let (locks_sql, locks_params) = crate::activity::lock_query(database, None, LOCK_READ_LIMIT)?;
+        let locks = observed.query_array_rows(&locks_sql, ArrayParameter::Text(locks_params), LOCK_READ_LIMIT).await;
+        let mut waits = Vec::new();
+        match locks {
+            Ok(rows) => {
+                if rows.len() > MAX_LOCK_ROWS || observed.notices() != count {
+                    notes.push(t!("provider.yugabyte.sessions.locks_partial"));
+                }
+
+                waits.extend(rows.into_iter().take(MAX_LOCK_ROWS).filter_map(|row| self.lock(row)));
+            }
+            Err(error) if error.detail.is_none() => notes.push(t!("provider.yugabyte.sessions.locks_unavailable")),
+            Err(error) => return Err(error),
+        }
+        Ok(waits)
+    }
+
+    fn lock(&mut self, row: Row) -> Option<LockWait> {
+        let waiter = node_id(&row.string("node"))
+            .and_then(|node| self.backends.get(&(node, row.string("pid"))).cloned())
+            .or_else(|| row.text("transaction").and_then(|id| self.transactions.get(&id.replace('-', "")).cloned()));
+        let waiter = waiter?;
+        let blockers = row.string("blocked_by");
+        let blocker = blockers.trim_matches(['{', '}']).split(',').find_map(|tx| {
+            let tx = tx.trim().trim_matches('"').replace('-', "");
+            (!tx.is_empty()).then(|| self.transactions.get(&tx).cloned().unwrap_or_else(|| format!("transaction/{tx}")))
+        });
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == waiter) {
+            s.blocked_by = s.blocked_by.take().or(blocker);
+        }
+        Some(LockWait {
+            session: waiter,
+            resource: row.text("locktype"),
+            object: row.text("object"),
+            index: None,
+            native: None,
+            mode: row.text("mode"),
+        })
+    }
+}

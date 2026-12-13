@@ -173,7 +173,8 @@ where
                 },
                 state: state.map(str::to_owned),
                 wait,
-                waiting_on_lock: wait_category(kind.unwrap_or(""), event.unwrap_or("")) == "Lock",
+                waiting_on_lock: wait_class(kind.unwrap_or(""), event.unwrap_or(""))
+                    == culprit_model::waits::WaitClass::Lock,
                 elapsed_ms: (state == Some("active")).then(|| milliseconds("elapsed_ms")).flatten(),
                 transaction_ms: milliseconds("transaction_ms"),
                 statement: field("live_query").filter(|sql| *sql != "<insufficient privilege>").map(str::to_owned),
@@ -205,9 +206,6 @@ pub fn wait_class(kind: &str, event: &str) -> culprit_model::waits::WaitClass {
         "client" => WaitClass::Network,
         _ => WaitClass::Other,
     }
-}
-pub fn wait_category(kind: &str, event: &str) -> &'static str {
-    wait_class(kind, event).category()
 }
 
 /// Native DocDB lock projection. No key bytes or SQL bodies. Binds `[transaction_uuid_or_empty]` via `$1::text[]`.
