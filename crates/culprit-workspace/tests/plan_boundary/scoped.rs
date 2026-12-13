@@ -470,8 +470,10 @@ fn catalog_rows_and_kinds_require_a_typed_relation_in_the_captured_database() {
     });
     let mut label_only = scan_plan(ids::YUGABYTE, "public.orders", 1.0);
     super::edit(&mut label_only, |plan| plan.root.names.relation = None);
-    let mut recorded = scan_plan(ids::YUGABYTE, "public.orders", 1.0);
-    super::edit(&mut recorded, |plan| plan.root.object = Some("different.display".into()));
+    let mut recorded = scan_plan(ids::YUGABYTE, "different.display", 1.0);
+    super::edit(&mut recorded, |plan| {
+        plan.root.names.relation = super::fixture::relation("public.orders");
+    });
     let rows = [elsewhere, label_only, recorded]
         .into_iter()
         .map(|plan| workload_row(&snapshot, plan, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z"))
