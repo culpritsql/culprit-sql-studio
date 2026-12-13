@@ -1,5 +1,6 @@
 //! An exclusively-created temporary workspace with an isolated keychain policy.
-use super::{Fixture, isolation::workspace_environment};
+use super::{Fixture, isolation::workspace_environment, test_process_command};
+use crate::Command;
 use std::{
     ffi::OsStr,
     fs::{self, DirBuilder},
@@ -17,9 +18,16 @@ impl Home {
     }
 
     pub fn command(&self, program: impl AsRef<OsStr>) -> Fixture {
-        let mut fixture = Fixture::program(program);
-        fixture.0.envs(workspace_environment(self.path()));
-        fixture
+        Fixture(self.isolate(super::program(program)))
+    }
+
+    pub fn test_process_command(&self, test: &str) -> Command {
+        self.isolate(test_process_command(test))
+    }
+
+    fn isolate(&self, mut command: Command) -> Command {
+        command.envs(workspace_environment(self.path()));
+        command
     }
 }
 

@@ -4,6 +4,9 @@ mod home;
 mod interaction;
 mod isolation;
 
+#[cfg(test)]
+mod tests;
+
 pub use captured::CapturedChild;
 pub use home::{Home, home};
 pub use interaction::Interaction;

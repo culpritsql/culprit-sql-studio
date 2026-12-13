@@ -17,7 +17,6 @@ const DEVELOPMENT_ENV: &[&str] = &[
     "RUSTUP_HOME",
     "RUSTUP_TOOLCHAIN",
     "RUSTFLAGS",
-    "LLVM_PROFILE_FILE",
     "SDKROOT",
     "MACOSX_DEPLOYMENT_TARGET",
 ];
