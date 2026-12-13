@@ -8,6 +8,9 @@ use ts_rs::TS;
 mod report;
 pub use report::{TableMemoryOrigin, TableMemoryRead, TableMemoryReport, unavailable};
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.table_memory.title");
+
 pub const MSSQL_TABLE_MEMORY_SOURCE: &str = crate::read_sources::resources::TABLE_MEMORY.id;
 
 /// SQL Server `database_id` and `object_id` catalog keys are signed 32-bit `INT` values.

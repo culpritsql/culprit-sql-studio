@@ -9,6 +9,8 @@ use culprit_model::{
     format, locate_error, t,
 };
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> = culprit_model::catalog_key!("view.cleanup.title");
+
 pub const MAX_CLEANUP_SOURCE_OUTCOMES: usize = 128;
 
 pub struct CleanupReportInput {
@@ -102,7 +104,7 @@ pub fn build_report(mut input: CleanupReportInput) -> CleanupReport {
     };
     CleanupReport {
         sources: input.sources,
-        title: t!("view.cleanup.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary,
         limitations,
         boundaries: input.boundaries,

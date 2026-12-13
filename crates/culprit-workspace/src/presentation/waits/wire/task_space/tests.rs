@@ -133,7 +133,7 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
     report.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Partial),
         source_reason: None,
-        title: ReportText::display_only("Native tasks"),
+        title: culprit_model::message!("view.task_space.title").into(),
         summary: ReportText::display_only("Bounded observations"),
         limitations: vec![],
         entries: (0..super::super::PARTICIPANT_ENTRIES + 1)

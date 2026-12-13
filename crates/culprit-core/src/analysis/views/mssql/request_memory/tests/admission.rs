@@ -54,7 +54,7 @@ fn explain_resource_read(
 fn entry<'a>(
     report: &'a MemoryParticipantsReport,
     row: &ExecutionGrantObservation,
-) -> &'a crate::MemoryParticipantExplanation {
+) -> &'a culprit_model::reports::memory_participants::MemoryParticipantExplanation {
     report.entries.iter().find(|entry| entry.observation_identity == row.identity).unwrap()
 }
 
@@ -256,7 +256,7 @@ fn independent_resource_samples_and_existing_output_reservations_keep_their_own_
         let waiting = entry(&report, &row);
         let granted = entry(&report, &holder);
         assert!(waiting.explanation.contains(&t!("view.request_memory.resource.limit")));
-        assert_eq!(granted.mechanism, Some(crate::MemoryParticipantMechanism::ReservationDuringClientOutputWait));
+        assert_eq!(granted.mechanism, Some(culprit_model::reports::memory_participants::MemoryParticipantMechanism::ReservationDuringClientOutputWait));
         assert_eq!(granted.investigation, t!("view.request_memory.output_wait.investigation"));
         assert!(!granted.explanation.contains(&t!("view.request_memory.resource.limit")));
         assert_eq!(report.admission_resources.len(), 1);

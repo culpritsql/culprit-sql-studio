@@ -33,7 +33,7 @@ fn report() -> InstanceResourceReport {
         read_complete: None,
         observed_at: None,
         native_populations_complete: None,
-        title: "resource title".into(),
+        title: culprit_model::i18n::ReportText::display_only("resource title"),
         summary: "resource summary".into(),
         limitations: vec![],
         groups: vec![],

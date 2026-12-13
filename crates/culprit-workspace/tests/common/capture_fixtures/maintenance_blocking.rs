@@ -8,7 +8,6 @@ use crate::capture_fixtures::{
     blocking::{BlockingCase, blocking_evidence},
     fixture,
 };
-use culprit_core::MaintenanceDirection;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{FocusedRequestMembership, NativeIdentity},
@@ -21,6 +20,7 @@ use culprit_postgres_knowledge::{
         PostgresIndexBuildProgress, PostgresMaintenanceProgressObservation, PostgresMaintenanceWork,
     },
 };
+use culprit_protocol::maintenance::MaintenanceDirection;
 use culprit_protocol::{ActivityWaitOwner, SourcePartition};
 
 pub use crate::fixture_admission::cases::MaintenanceBlockingCase;

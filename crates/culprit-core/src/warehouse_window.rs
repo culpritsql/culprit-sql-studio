@@ -3,6 +3,7 @@ use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
     WarehouseAnalysisLimitations, telemetry::TelemetryCollection,
 };
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_protocol::DiagnosticCaptureRef;
 use serde::Serialize;
 use ts_rs::TS;
@@ -191,7 +192,7 @@ pub struct WindowMemoryGrantPoint {
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
     pub kind: WindowMemoryGrantKind,
-    pub report: crate::MemoryParticipantsReport,
+    pub report: MemoryParticipantsReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

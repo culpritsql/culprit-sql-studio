@@ -20,6 +20,9 @@ use super::{
     resource_governor_candidate, resource_governor_counter_set, resource_governor_requested_rows,
 };
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.performance_counters.title");
+
 pub const MAX_PERFORMANCE_COUNTER_ENTRIES: usize = 256;
 
 pub use culprit_mssql_portable::reports::performance::{
@@ -88,7 +91,7 @@ pub struct PerformanceCounterPresentation {
     pub entries_limited: bool,
     pub fields_withheld: bool,
     pub missing_fields: Vec<Metric>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<PerformanceCounterEntry>,
@@ -125,7 +128,7 @@ pub fn unavailable_presentation(
         entries_limited: false,
         fields_withheld: false,
         missing_fields: Vec::new(),
-        title: t!("view.performance_counters.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: reason.render(),
         limitations: match population {
             PerformanceCounterPopulation::SelectedDatabase => vec![
@@ -248,7 +251,7 @@ pub fn render_samples(
         entries_limited: limited,
         fields_withheld: withheld,
         missing_fields,
-        title: t!("view.performance_counters.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: if unavailable {
             t!("view.performance_counters.summary.unavailable")
         } else if withheld {

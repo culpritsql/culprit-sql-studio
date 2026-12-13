@@ -52,7 +52,7 @@ fn append_observations(report: &CurrentExecutionProfileReport) -> (BTreeSet<Exec
             {
                 messages.push(culprit_model::message!(
                     "view.execution_profile.operator",
-                    node = digits(observation.node_id),
+                    operator_id = digits(observation.node_id),
                     operator = format::escaped_preview(&observation.operator.native_operator, 256).text,
                     object = format::escaped_preview(object, 512).text
                 ));
@@ -84,7 +84,7 @@ fn append_point(observation: &ParallelOperatorObservation, key: &'static str, me
     use culprit_model::i18n::MessageValue;
     messages.push(culprit_model::message!(
         "view.execution_profile.operator_context.point",
-        node = digits(observation.node_id),
+        operator_id = digits(observation.node_id),
         thread = digits(observation.thread_id),
         kind = MessageValue::keyword(key),
         profile_from = MessageValue::Timestamp(observation.profile_observed_from.as_str().to_string()),
@@ -94,7 +94,7 @@ fn append_point(observation: &ParallelOperatorObservation, key: &'static str, me
     if let Some(reads) = &observation.physical_reads {
         messages.push(culprit_model::message!(
             "view.execution_profile.operator_context.reads",
-            node = digits(observation.node_id),
+            operator_id = digits(observation.node_id),
             thread = digits(observation.thread_id),
             reads = digits(reads)
         ));
@@ -102,7 +102,7 @@ fn append_point(observation: &ParallelOperatorObservation, key: &'static str, me
     if observation.read_more_than_returned() {
         messages.push(culprit_model::message!(
             "view.execution_profile.operator_context.read_output",
-            node = digits(observation.node_id),
+            operator_id = digits(observation.node_id),
             thread = digits(observation.thread_id),
             read = digits(observation.rows_read.clone().unwrap()),
             returned = digits(observation.rows_returned.clone().unwrap())
@@ -115,7 +115,7 @@ fn append_predicate(observation: &ParallelOperatorObservation, messages: &mut Ve
         if let DefinitionPayload::Available { text, .. } = payload {
             messages.push(culprit_model::message!(
                 "view.execution_profile.operator_context.predicate",
-                node = digits(observation.node_id),
+                operator_id = digits(observation.node_id),
                 predicate = format::escaped_preview(text, 256).text
             ));
         }

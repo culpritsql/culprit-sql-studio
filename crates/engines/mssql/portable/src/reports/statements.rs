@@ -64,7 +64,7 @@ pub struct CompletedSpillReport<EvidenceRef, NativeContext> {
     pub definition_context: Option<NativeContext>,
     pub definition_sources: Vec<SourceOutcome>,
     pub definition_read_complete: Option<bool>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<CompletedSpillEntry<EvidenceRef>>,

@@ -4,7 +4,7 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use clap::Args;
-use culprit_core::VerifyStatus;
+use culprit_model::reports::verification::{Verification, VerifyStatus};
 use culprit_model::{
     error::{Error, Result},
     t,
@@ -79,11 +79,7 @@ impl VerifyArgs {
     }
 }
 
-pub(crate) async fn verification_for_output(
-    ws: &Workspace,
-    args: &VerifyArgs,
-    format: Format,
-) -> Result<culprit_core::Verification> {
+pub(crate) async fn verification_for_output(ws: &Workspace, args: &VerifyArgs, format: Format) -> Result<Verification> {
     let options = culprit_workspace::VerifyOptions { finding_ids: &args.ids, ..Default::default() };
     if args.redact(format) {
         ws.verify_redacted(&args.connection, options).await
@@ -138,7 +134,7 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
     Ok(verification_exit(&v, &args.ids))
 }
 
-fn verification_exit(verification: &culprit_core::Verification, requested: &[String]) -> u8 {
+fn verification_exit(verification: &Verification, requested: &[String]) -> u8 {
     // Comparison already resolved each selector and reports only those targets in findings.
     // The projected identifier can differ from the selector in either direction.
     if !requested.is_empty() && verification.findings.iter().any(|finding| finding.status == VerifyStatus::StillPresent)
@@ -161,18 +157,18 @@ fn targeted_verify_uses_the_same_findings_exit_as_scan_and_lint() {
 }
 
 #[cfg(test)]
-fn verification_fixture() -> culprit_core::Verification {
-    culprit_core::Verification {
+fn verification_fixture() -> Verification {
+    Verification {
         connection: "shop".into(),
         before_report_id: Some("canary-before-report-id".into()),
         after_report_id: Some("canary-after-report-id".into()),
         before_taken_at: "CANARY_BAD_BEFORE_TIME".into(),
         after_taken_at: "2026-10-11T14:00:00Z".into(),
         summary: "POISONED_VERIFY_SUMMARY_CANARY".into(),
-        findings: vec![culprit_core::VerifiedFinding {
+        findings: vec![culprit_model::reports::verification::VerifiedFinding {
             id: "missing-index:canary_db.shop.orders(secret_col)".into(),
             title: "CANARY_FIXED_TITLE".into(),
-            status: culprit_core::VerifyStatus::Fixed,
+            status: VerifyStatus::Fixed,
             before: Some("CANARY_BEFORE_IMPACT".into()),
             after: None,
             note: None,

@@ -38,6 +38,12 @@ impl LocalizedText {
     pub fn source(&self) -> Option<&Message> {
         self.source.as_ref()
     }
+    /// Native text is opaque. A recorded recipe must account for the entire stored
+    /// wording, including every argument, in one supported language.
+    pub fn source_matches_text(&self) -> bool {
+        self.source().is_none_or(|recipe| recipe.matches_rendering(self.text()))
+    }
+
     pub fn message(&self) -> Message {
         self.source.clone().unwrap_or_else(|| Message::from(self.text.clone()))
     }

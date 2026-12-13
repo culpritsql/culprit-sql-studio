@@ -4,6 +4,7 @@
 //! `PROPTEST_CASES=20000 cargo test --locked -p culprit-workspace --test all fuzz::`.
 //! A failing case is shrunk to a minimal input and saved under proptest-regressions/ to be replayed first.
 
+use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 use culprit_model::sql::{fingerprint::fingerprint_for_grammar, redact_sql_for_grammar};
 use culprit_portable_roster::engine_ids;
 use std::path::Path;
@@ -779,17 +780,17 @@ mod leak {
         });
         disclosure_outputs(hits, engine, sql, roster);
 
-        let verification = culprit_core::Verification {
+        let verification = Verification {
             connection: "shop".into(),
             before_report_id: None,
             after_report_id: None,
             before_taken_at: "2026-01-01T00:00:00Z".into(),
             after_taken_at: "2026-01-02T00:00:00Z".into(),
             summary: format!("checked {VALUE}"),
-            findings: vec![culprit_core::VerifiedFinding {
+            findings: vec![VerifiedFinding {
                 id: format!("check:{TABLE}"),
                 title: format!("{TABLE} holds {VALUE}"),
-                status: culprit_core::VerifyStatus::StillPresent,
+                status: VerifyStatus::StillPresent,
                 before: Some(VALUE.into()),
                 after: None,
                 note: Some(markup_probe()),

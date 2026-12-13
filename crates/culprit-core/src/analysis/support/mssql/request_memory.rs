@@ -1,9 +1,7 @@
 //! Thin Core wrapper binding SQL Server execution-grant participants to `MemoryParticipantMechanism`.
-use crate::{
-    MemoryParticipantMechanism,
-    telemetry::{ActivityObservation, ExecutionGrantObservation},
-};
+use crate::telemetry::{ActivityObservation, ExecutionGrantObservation};
 use culprit_model::Result;
+use culprit_model::reports::memory_participants::MemoryParticipantMechanism;
 use culprit_model::{ActivityKey, coverage::SourceOutcome, identity::NativeIdentity, plan::DefinitionPayload};
 use culprit_mssql::request_work::memory::participants::ReservationMechanism;
 use culprit_protocol::NativeReadContext;

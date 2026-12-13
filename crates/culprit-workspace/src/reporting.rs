@@ -3,8 +3,9 @@
 
 use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
 use culprit_core::analysis::DigestView;
-use culprit_core::{Check, CheckEngines, Drift, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
+use culprit_core::{Check, CheckEngines, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::IndexAdvice;
+use culprit_model::reports::drift::Drift;
 use culprit_model::{
     EngineRefusal, Roster,
     engine_access::{CheckPlans, EngineAccess},

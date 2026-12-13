@@ -13,6 +13,9 @@ use culprit_model::{i18n::ReportText, message};
 use culprit_protocol::CollectionStop;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.group_replication.title");
+
 pub const MAX_GROUP_REPLICATION_ENTRIES: usize = 32;
 
 use serde::{Deserialize, Serialize};
@@ -27,7 +30,7 @@ pub struct GroupReplicationReport {
     pub observed_rows: u32,
     pub presented_rows: u32,
     pub entries_limited: bool,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<ReplicationEntry>,
@@ -113,7 +116,7 @@ pub fn explain(
         observed_rows: evidence.observations.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited,
-        title: t!("view.group_replication.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!(
             "view.group_replication.summary",
             n = entries.len(),
@@ -302,7 +305,7 @@ pub fn unavailable(reason: &culprit_model::i18n::Message) -> GroupReplicationRep
         observed_rows: 0,
         presented_rows: 0,
         entries_limited: false,
-        title: t!("view.group_replication.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: reason.render(),
         limitations: limitations(),
         entries: Vec::new(),

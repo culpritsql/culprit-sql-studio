@@ -16,7 +16,7 @@
       "insight.misestimate.detail.relational_input": "c2a1b919c5a496c2c21be501048d3909aabe6a248a7bfdca690ac890c859d2e4",
       "insight.misestimate.fix.tvp": "0ba8c042bf9286e2c48523474aa0d3f9c8c94e821f575d7035d406c6110de043",
       "insight.parameter_context.access_fix": "d441852029dc8993ae130d08c00b9e648a7b27c4735584c3c66f4e093c4d9f6d",
-      "insight.parameter_lookup.detail": "33d833a37362847f96f92947bdebcedf07a1c57f2d86faa46568da1a8261386f",
+      "insight.parameter_lookup.detail": "55bc17399781ebbb90de692919983361db6ef23d31804e32afb85181d4f908bf",
       "insight.parameter_lookup.fix": "142416d01b25e0de43e7e92265ab868977a1a666dabae8b98c26e5f223ebb73d",
       "insight.parameter_lookup.verify": "ef5cb53f72803bcbf412d0c39030d256957d30a62beed8df27ea4375316bdd3c"
     }
@@ -197,7 +197,7 @@
   "insight.parameter_context.access_fix": "Compare this recorded parameterized access with statistics and other already recorded input populations before choosing a fix. These observations establish neither harmful reuse nor a benefit from recompilation or refreshed statistics.",
   "insight.parameter_context.fix": "Check this plan’s actual operator rows, estimates, access paths and waits against its recorded compilation context. A representation difference alone does not justify plan forcing or recompilation and does not establish input skew or harmful reuse.",
   "insight.parameter_context.named_type": "{parameter}: {data_type}",
-  "insight.parameter_lookup.detail": "This execution used a cached plan with a different integer value for {parameter}. Seek rows: estimated {estimated}; actual {actual}. Lookup step {node}: executions {executions}; logical reads {reads}.",
+  "insight.parameter_lookup.detail": "This execution used a cached plan with a different integer value for {parameter}. Seek rows: estimated {estimated}; actual {actual}. Lookup step {operator_id}: executions {executions}; logical reads {reads}.",
   "insight.parameter_lookup.fix": "Compare a plan compiled for representative values with the covering-access option: {covering} Keep the statement and input fixed, and measure reads, CPU and compilation cost before changing plan policy.",
   "insight.parameter_lookup.verify": "Use retained native executions or an owned test with the same input to compare lookup executions, logical reads, CPU, elapsed time and compilation overhead. Check other input classes and preserve the original evidence after the incident ends.",
   "insight.relational_input.completed_input_counts": "A single serial table-scan execution reached the end of the TVP input. Rows consumed before filtering: estimated {estimated}; measured {actual}. These counts describe this recorded input; they do not identify the input used to compile the plan.",

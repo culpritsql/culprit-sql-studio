@@ -1,7 +1,8 @@
 use super::LocalCaptureReadPlan as Plan;
-use super::{IndexConfigurationReport, MemoryParticipantsReport, PerformanceCounterReport};
+use super::{IndexConfigurationReport, PerformanceCounterReport};
 use crate::telemetry::SnapshotDataset as Dataset;
 use culprit_model::GenericSection;
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_mssql::backup_history::BackupHistoryReport;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesReport;
 use culprit_mssql::catalog::indexes::indexed_views_report::IndexedViewsReport;

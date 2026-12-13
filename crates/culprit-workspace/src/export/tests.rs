@@ -772,7 +772,7 @@ fn redacted_disclosure_uses_expression_entry_for_predicates_defaults_and_index_f
 
 #[test]
 fn verification_markdown_withholds_unredacted_fields_by_default_and_rebuilds_summary() {
-    use culprit_core::{Verification, VerifiedFinding, VerifyStatus};
+    use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 
     culprit_model::i18n::scope("en", || {
         let v = Verification {

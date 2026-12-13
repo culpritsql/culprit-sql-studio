@@ -94,6 +94,10 @@ NATIVE_PLAN = {
     """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
+    Verification VerifiedFinding VerifyStatus
+    MemoryGrantAdmission MemoryParticipantExplanation MemoryParticipantMechanism MemoryParticipantReference
+    MemoryParticipantsReport
+    Drift DriftItem DriftKind DriftPresence DriftSide
     Dashboard ItemKind Tile TileItem TileKey TileMetric TileStatus
     Digest DigestChanges DigestCounts DigestDay DigestDeadlockPattern DigestDeadlocks DigestDetail
     DigestFinding DigestIndexAdvice DigestIndexCreate DigestIndexDrop DigestMetric DigestQuery DigestTopQuery
@@ -158,6 +162,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    MaintenanceClassification MaintenanceClassificationIssue MaintenanceDirection MaintenanceParticipation
+    MaintenanceReference MaintenanceRelationIssue MaintenanceReport
     ActivityCaptureHeader DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
     DiagnosticLifecycle FocusedSnapshotHeader PagedCaptureHeader PagedSnapshotDescription
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry

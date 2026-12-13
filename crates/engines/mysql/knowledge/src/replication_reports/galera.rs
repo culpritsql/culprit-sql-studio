@@ -9,6 +9,9 @@ use culprit_protocol::CollectionStop;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> = culprit_model::catalog_key!("view.galera.title");
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct GaleraReport {
@@ -19,7 +22,7 @@ pub struct GaleraReport {
     pub observed_rows: u32,
     pub presented_rows: u32,
     pub entries_limited: bool,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub entries: Vec<ReplicationEntry>,
@@ -85,7 +88,7 @@ pub fn explain(evidence: MemberRead<'_, MariadbGaleraMetadata, MariadbGaleraPoin
         observed_rows: evidence.observations.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited: false,
-        title: t!("view.galera.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: if evidence.metadata.enabled == Some(false) {
             t!("view.galera.disabled")
         } else if entries.is_empty() {
@@ -229,7 +232,7 @@ pub fn unavailable(reason: &culprit_model::i18n::Message) -> GaleraReport {
         observed_rows: 0,
         presented_rows: 0,
         entries_limited: false,
-        title: t!("view.galera.title"),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: t!("view.galera.no_status"),
         limitations,
         entries: Vec::new(),

@@ -3,11 +3,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_model::{EngineId, Environment};
+use crate::{EngineId, Environment};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct Drift {
     pub a: DriftSide,
     pub b: DriftSide,
@@ -17,9 +16,8 @@ pub struct Drift {
 }
 
 /// One of the compared databases, as of its scan.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DriftSide {
     pub connection: String,
     pub environment: Environment,
@@ -37,6 +35,7 @@ impl DriftSide {
     }
 }
 
+/// Combine product and version, omitting a version already included in the product name.
 pub fn server_label(product: &str, version: &str) -> String {
     let (first, rest) = version.split_once(' ').unwrap_or((version, ""));
     // "MariaDB 10.11.19" with VERSION() "10.11.19-MariaDB-ubu2204": the product already says the version.
@@ -52,8 +51,8 @@ pub fn server_label(product: &str, version: &str) -> String {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum DriftKind {
     Index,
     Table,
@@ -64,8 +63,8 @@ pub enum DriftKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum DriftPresence {
     OnlyA,
     OnlyB,
@@ -74,9 +73,8 @@ pub enum DriftPresence {
     Renamed,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub struct DriftItem {
     pub kind: DriftKind,
     pub presence: DriftPresence,
@@ -89,13 +87,32 @@ pub struct DriftItem {
     pub b: Option<String>,
     /// SQL that makes the side missing something match the other, and which connection it is for.
     #[ts(as = "Option<String>")]
-    pub sql: Option<culprit_model::SuggestedSql>,
+    pub sql: Option<crate::SuggestedSql>,
     pub sql_for: Option<String>,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::server_label;
+    use super::{DriftItem, DriftKind, DriftPresence, server_label};
+
+    #[test]
+    fn drift_items_round_trip_the_machine_contract_without_inventing_advice() {
+        let wire = serde_json::json!({
+            "kind": "column",
+            "presence": "only-a",
+            "subject": "orders.received_at",
+            "title": "Missing column",
+            "a": "timestamp",
+            "b": null,
+            "sql": null,
+            "sql_for": null
+        });
+        let item: DriftItem = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(item.kind, DriftKind::Column);
+        assert_eq!(item.presence, DriftPresence::OnlyA);
+        assert!(item.sql.is_none() && item.sql_for.is_none());
+        assert_eq!(serde_json::to_value(item).unwrap(), wire);
+    }
 
     #[test]
     fn server_labels_never_repeat_the_version() {

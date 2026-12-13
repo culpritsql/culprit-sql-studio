@@ -8,6 +8,9 @@ use ts_rs::TS;
 mod report;
 pub use report::{ChangeFeedReport, explain, unavailable};
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.change_feed.title");
+
 pub const MSSQL_CHANGE_FEED_STATUS_SOURCE: &str = "change feed availability";
 pub const MSSQL_CHANGE_FEED_SCANS_SOURCE: &str = crate::read_sources::resources::CHANGE_FEED_SCANS.id;
 pub const MSSQL_CHANGE_FEED_ERRORS_SOURCE: &str = crate::read_sources::resources::CHANGE_FEED_ERRORS.id;

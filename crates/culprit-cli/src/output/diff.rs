@@ -1,5 +1,6 @@
-use culprit_core::{Changes, Drift, DriftKind, DriftPresence};
+use culprit_core::Changes;
 use culprit_model::changes::{Period, short_time};
+use culprit_model::reports::drift::{Drift, DriftKind, DriftPresence, DriftSide};
 use culprit_model::{changes::ChangeStatus, format, t};
 use culprit_plans::{ChangeKind, PlanDiff};
 use culprit_workspace::presentation::mask::IdentityMasker;
@@ -71,9 +72,7 @@ impl Out {
             self.json(&super::sarif::drift_sarif(drift, policy)?);
             return Ok(());
         }
-        let side = |s: &culprit_core::DriftSide| {
-            format!("{} ({}, {})", s.connection, environment_word(s.environment), s.server())
-        };
+        let side = |s: &DriftSide| format!("{} ({}, {})", s.connection, environment_word(s.environment), s.server());
         println!("{}  vs  {}", self.paint(BOLD, &side(&drift.a)), self.paint(BOLD, &side(&drift.b)));
         println!("{}\n", drift.summary);
         for (kind, heading) in [

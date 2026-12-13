@@ -59,6 +59,7 @@ pub struct JobsDecl {
     owner: EngineId,
     sources: &'static [&'static str],
     title: CatalogKey<'static>,
+    observed_title: Option<(&'static str, CatalogKey<'static>)>,
     public_fields: &'static [&'static str],
     source_fields: SourceFields<'static>,
 }
@@ -77,7 +78,38 @@ impl JobsDecl {
         title: CatalogKey<'static>,
         public_fields: &'static [&'static str],
     ) -> Self {
-        Self { owner, sources, title, public_fields, source_fields: &[] }
+        Self { owner, sources, title, observed_title: None, public_fields, source_fields: &[] }
+    }
+
+    pub const fn title(&self) -> CatalogKey<'static> {
+        self.title
+    }
+
+    pub const fn with_observed_title(mut self, source: &'static str, title: CatalogKey<'static>) -> Self {
+        self.observed_title = Some((source, title));
+        self
+    }
+
+    /// The title reflects the observed population before presentation limits. A
+    /// truncated partial read may omit every displayed row of its special source.
+    pub fn checked_title<'a, 'r>(
+        &self,
+        title: &'a ReportText,
+        saved: Option<&'a LocalizedText>,
+        source_state: impl FnOnce(&str) -> Option<SourceState>,
+        mut rows: impl Iterator<Item = &'r SourceId>,
+        limited: bool,
+    ) -> Option<&'a LocalizedText> {
+        if let Some((source, alternate)) = self.observed_title {
+            let state = source_state(source);
+            if rows.any(|row| row.as_str() == source) || (limited && state == Some(SourceState::Collected)) {
+                return title.checked_title(alternate, saved);
+            }
+            if limited && state == Some(SourceState::Partial) {
+                return title.checked_title(alternate, saved).or_else(|| title.checked_title(self.title, saved));
+            }
+        }
+        title.checked_title(self.title, saved)
     }
 
     pub const fn with_source_fields(mut self, fields: SourceFields<'static>) -> Self {

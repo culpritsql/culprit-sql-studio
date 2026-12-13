@@ -47,5 +47,5 @@ pub use mssql::{
     pool_settings, query_runtime_fragments, query_store_definitions, query_wait_fragments, request_memory, storage,
     suspect_pages, table_catalog, task_space, tempdb_metadata_memory, tuning, worker_starvation,
 };
-pub use mysql::{galera, group_replication, session_memory};
+pub use mysql::{galera, group_replication};
 pub use postgres::transaction_metadata;

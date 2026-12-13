@@ -55,7 +55,7 @@ fn report(incident: Option<PageWaitRecordedIncident>) -> Report {
     report.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Current page visibility is partial.")),
-        title: culprit_model::t!("view.page_waits.title"),
+        title: culprit_model::message!("view.page_waits.title").into(),
         summary: culprit_model::t!("view.page_waits.summary.empty"),
         recorded_incident: incident,
         limitations: vec![culprit_model::message!("view.page_waits.limit.ownership").into()],

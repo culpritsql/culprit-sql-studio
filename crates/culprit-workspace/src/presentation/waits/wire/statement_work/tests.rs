@@ -115,7 +115,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
         context: native.context.clone(),
         source_state: Some(native.coverage.state),
         source_reason: None,
-        title: culprit_model::t!("view.statement_work.title"),
+        title: culprit_model::message!("view.statement_work.title").into(),
         summary: "Recorded counter points.".into(),
         limitations: vec![culprit_model::t!("view.statement_work.limit.reset")],
         entries,

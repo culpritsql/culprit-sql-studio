@@ -1,5 +1,6 @@
-use culprit_core::{ChangeEvent, DriftItem, DriftKind, DriftPresence, IndexStat, SnapshotDraft as Snapshot};
+use culprit_core::{ChangeEvent, IndexStat, SnapshotDraft as Snapshot};
 use culprit_model::events::{EventAction, EventKind};
+use culprit_model::reports::drift::{DriftItem, DriftKind, DriftPresence};
 
 use super::{names, snapshot};
 

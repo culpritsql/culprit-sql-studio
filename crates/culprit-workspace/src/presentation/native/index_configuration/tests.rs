@@ -31,7 +31,7 @@ fn human_configuration_uses_original_canonical_states_and_separate_partition_val
     for case in IndexConfigurationCase::ALL {
         let report = report(case);
         let text = index_configuration(&report);
-        assert!(text.contains(&report.title));
+        assert!(text.contains(report.title.as_str()));
         assert!(text.contains(&report.summary));
         assert!(text.contains(&report.qualification));
         for entry in report.entries.iter().take(ENTRY_LIMIT) {

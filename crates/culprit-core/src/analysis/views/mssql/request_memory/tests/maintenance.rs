@@ -1,7 +1,10 @@
 use super::{associated, context, observation};
 use crate::analysis::views::request_memory::{RequestMemoryEvidence, explain_in};
-use crate::{MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::reports::memory_participants::{
+    MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantsReport,
+};
 use culprit_model::t;
 use culprit_model::{
     identity::{NativeIdentity, SessionLifecycle, SharedResourceKind},

@@ -13,7 +13,7 @@ use ts_rs::TS;
 pub struct CompilerAdmissionReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<ReportText>,
-    pub title: String,
+    pub title: ReportText,
     pub summary: String,
     pub limitations: Vec<ReportText>,
     pub waiters: Vec<CompilerWaiterExplanation>,

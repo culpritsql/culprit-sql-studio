@@ -39,7 +39,7 @@ use crate::private_fs;
 /// Settled verification output plus typed masked finding IDs computed from each matched
 /// finding's `Subject` and facts (never a check-name heuristic).
 pub struct AgentVerification {
-    pub verification: culprit_core::Verification,
+    pub verification: culprit_model::reports::verification::Verification,
     pub identities: crate::presentation::disclosure::VerificationIdentities,
 }
 
