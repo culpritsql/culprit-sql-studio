@@ -1,8 +1,8 @@
 //! Generation-bound grant follow-ups retain a later native point without rewriting the original symptom.
 use super::{
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
-    DiagnosticRevision, ReferencedObservation, Result, TelemetryRecord, invalid,
+    CollectionDescription, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
+    DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
+    ReferencedObservation, Result, TelemetryRecord, focused_checkpoint, invalid,
 };
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityRequestMemoryFocusResult, ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS};
@@ -53,26 +53,15 @@ pub fn analyze_diagnostic_memory(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    if !input.is_valid()
-        || !previous.is_valid()
-        || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
-        || source.target.telemetry_id()? != previous.target.telemetry_id()?
-        || input.source_scope_id != source.captured_range()?.scope_id
-        || rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
-        || rows.iter().any(|row| !row.reference.belongs_to(input))
-        || intent.is_some_and(|intent| !intent.matches_result_source(source))
-    {
+    let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
+    if rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS || rows.iter().any(|row| !row.reference.belongs_to(input)) {
         return Err(culprit_model::locate_error!(invalid()));
     }
     let (result, receipts) = source.request_memory_input(rows.iter().map(|row| (row.reference, row.observation)))?;
-    let mut revisions = Vec::new();
-    let mut episodes = Vec::new();
-    for before in &previous.episodes {
-        let mut next = before.clone();
-        if before.analysis.needs_work()
-            && before.matches_request_memory_focus(&result.focus)
-            && intent.is_none_or(|intent| intent.matches_episode(before))
-        {
+    checkpoint.apply(
+        [&result.focus.parent],
+        |before| before.analysis.needs_work() && before.matches_request_memory_focus(&result.focus),
+        |next| {
             if let Some(receipts) = &receipts {
                 let mut inputs = std::collections::BTreeSet::new();
                 for reference in receipts.references().chain([&result.focus.parent, &next.latest]) {
@@ -101,30 +90,7 @@ pub fn analyze_diagnostic_memory(
                 });
             }
             // No grant row establishes neither request disappearance nor recovery from the original wait.
-            if let Some(mut revision) = DiagnosticRevision::between(Some(before), next.clone(), analyzed_at)? {
-                if !revision.inputs.contains(&result.focus.parent) {
-                    revision.inputs.push(result.focus.parent.clone());
-                }
-                revision.id = revision.expected_id()?;
-                if !revision.is_valid() {
-                    return Err(culprit_model::locate_error!(invalid()));
-                }
-                next = revision.episode.clone();
-                revisions.push(revision);
-            }
-        }
-        if next.retained_in_checkpoint() {
-            episodes.push(next);
-        }
-    }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: previous.target.clone(),
-        input: input.clone(),
-        episodes,
-    };
-    if !checkpoint.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(DiagnosticFocusUpdate { revisions, checkpoint })
+            Ok(())
+        },
+    )
 }

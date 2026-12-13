@@ -5,6 +5,8 @@ use culprit_model::{Result, error_detail::DeliveryProblem, parse_utc_instant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod focus;
+pub use focus::{DiagnosticFocusUpdate, FocusIntent, FocusedCheckpoint};
 mod receipts;
 pub use receipts::RevisionEvidence;
 
@@ -101,10 +103,19 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
 
     /// A native state transition cannot replace the compact owner-event reference.
     pub fn between(before: Option<&Episode>, next: Episode, at: &str) -> Result<Option<Self>> {
+        Self::with_inputs(before, next, at, &[])
+    }
+
+    fn with_inputs(
+        before: Option<&Episode>,
+        next: Episode,
+        at: &str,
+        focused_inputs: &[&DiagnosticEvidenceRef],
+    ) -> Result<Option<Self>> {
         if before.and_then(Episode::event_key) != next.event_key() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Self::transition(before, next, None, at)
+        Self::transition(before, next, None, at, focused_inputs)
     }
 
     /// A different attempt remains history even if the native symptom and analysis status did not change.
@@ -115,7 +126,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         let key = event.key()?;
         let changed = before.event_key() != Some(&key);
         next.install_event(key);
-        Self::transition(Some(before), next, changed.then(|| Box::new(event)), at)
+        Self::transition(Some(before), next, changed.then(|| Box::new(event)), at, &[])
     }
 
     fn transition(
@@ -123,6 +134,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         mut next: Episode,
         investigation: Option<Box<Event>>,
         at: &str,
+        focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
         if let Some(before) = before {
             if !before.is_valid() || !before.accepts_successor(&next) {
@@ -139,6 +151,12 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         let mut walk = RevisionEvidence::default();
         next.visit_originals(investigation.as_deref(), &mut walk)
             .map_err(|_| culprit_model::locate_error!(invalid_page()))?;
+        // Supplemental parent and shared-owner receipts follow the episode inputs in the
+        // existing digest order. Admit them before signing, under the same uniqueness and count limits.
+        for reference in focused_inputs {
+            walk.input(crate::DiagnosticAncestryRole::Investigation, reference)
+                .map_err(|_| culprit_model::locate_error!(invalid_page()))?;
+        }
         let inputs = walk.into_inputs(Episode::MAX_INPUTS)?;
         let mut revision = Self {
             id: String::new(),

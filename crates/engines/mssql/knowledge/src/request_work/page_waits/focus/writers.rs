@@ -131,6 +131,14 @@ pub struct PageWaitWriterFocus<Row> {
     pub candidates: Vec<PageWaitWriterRequest>,
 }
 
+impl<Row> PageWaitWriterFocus<Row> {
+    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        [&self.waiter.participant.parent, &self.page]
+            .into_iter()
+            .chain(self.candidates.iter().map(|candidate| &candidate.parent))
+    }
+}
+
 impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>> {
     /// This SQL Server question needs a known original database role and one qualified native local owner.
     /// Read-only is a known role; neither role permits mutation or establishes that a plan executed a write.
