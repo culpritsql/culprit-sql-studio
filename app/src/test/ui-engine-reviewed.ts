@@ -9,5 +9,4 @@ export const reviewed: Record<string, Counts> = {
   "packages/culprit-plan-viewer/src/PlanTypeSchema.tsx": { d: 1, e: 4 },
   "packages/culprit-plan-viewer/src/index.ts": { d: 2, e: 1 },
   "packages/culprit-plan-viewer/src/types.ts": { d: 10, e: 4 },
-  "packages/culprit-wasm/src/index.ts": { d: 10 },
 };
