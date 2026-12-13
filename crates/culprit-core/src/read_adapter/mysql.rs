@@ -316,8 +316,7 @@ where
         if !header.accepts(&row.source, &row.record) {
             return Err(culprit_read::invalid_source());
         }
-        let record = bind_mysql_snapshot_row(row.record, &row.source, description)?;
-        Ok(super::SnapshotRecord { source: row.source, record, complete_scope: row.complete_scope })
+        row.bind(|source, record| bind_mysql_snapshot_row(record, source, description))
     }
 }
 
