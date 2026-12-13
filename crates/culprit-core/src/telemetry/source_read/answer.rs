@@ -6,7 +6,6 @@ use super::{
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
 use culprit_model::i18n::Message;
-use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::source_read::ReadQuestion;
 
@@ -48,9 +47,9 @@ macro_rules! native_answers {
             }
             pub(in crate::telemetry::source_read) fn original(
                 &self,
-            ) -> (&culprit_protocol::DiagnosticEvidenceRef, &culprit_protocol::CollectionTarget) {
+            ) -> (&culprit_protocol::DiagnosticEvidenceRef, &culprit_protocol::NativeReadContext) {
                 match self {
-                    $( Self::$variant(value) => (&value.basis, &value.basis_context.target), )+
+                    $( Self::$variant(value) => (&value.basis, &value.basis_context), )+
                 }
             }
             pub(in crate::telemetry::source_read) fn result(&self) -> &culprit_protocol::DiagnosticCaptureRef {
@@ -97,14 +96,14 @@ impl SourceReadAnswer {
             Self::Mysql(answer) => SourceReadQuestion::Mysql(answer.question()),
         }
     }
-    fn original(&self) -> (&DiagnosticEvidenceRef, &culprit_protocol::CollectionTarget) {
+    fn original(&self) -> (&DiagnosticEvidenceRef, &culprit_protocol::NativeReadContext) {
         match self {
-            Self::ReadableSecondaryRecovery(value) => (&value.basis, &value.basis_context.target),
+            Self::ReadableSecondaryRecovery(value) => (&value.basis, &value.basis_context),
             Self::Mssql(answer) => answer.original(),
             Self::Postgres(answer) => answer.original(),
             Self::Mysql(answer) => {
                 let value = answer.metadata_lock();
-                (&value.basis, &value.basis_context.target)
+                (&value.basis, &value.basis_context)
             }
         }
     }
@@ -130,29 +129,34 @@ impl SourceReadAnswer {
         }
     }
     pub fn matches_focus(&self, focus: &SourceReadFocus) -> bool {
-        let (basis, target) = self.original();
+        let (basis, context) = self.original();
         self.question() == focus.question
             && basis == focus.basis.as_ref()
             && focus.is_valid()
             && self.is_valid()
-            && target.same_resource(&focus.target)
+            && context.target.same_resource(&focus.target)
+            && focus
+                .prerequisite
+                .stored_request()
+                .is_none_or(|request| request.matches_original_capture(basis, context))
             && match self {
-                Self::ReadableSecondaryRecovery(_) => true,
+                Self::ReadableSecondaryRecovery(_) | Self::Mysql(_) => true,
                 Self::Mssql(answer) => answer.matches_participant(focus),
                 Self::Postgres(answer) => answer.matches_participant(focus),
-                Self::Mysql(answer) => {
-                    let SourceReadPrerequisite::Mysql(proof) = &focus.prerequisite else { return false };
-                    let request = proof.request();
-                    request.is_metadata_lock_focus()
-                        && answer.metadata_lock().matches_basis(
-                            &request.parent,
-                            &request.target,
-                            &request.partition,
-                            request.database_writable,
-                            &request.original_observed_at,
-                        )
-                }
             }
+    }
+}
+
+impl SourceReadPrerequisite {
+    /// Some native questions originate in a signal alone. A question that retains
+    /// the request cannot substitute a different acquisition for that exact point.
+    fn stored_request(&self) -> Option<&super::ActivityRequestFocus> {
+        match self {
+            Self::ObservedReadableSecondaryReader { request } => Some(request),
+            Self::Mysql(proof) => Some(proof.request()),
+            Self::Postgres(proof) => proof.continuation().map(|next| next.request.as_ref()),
+            Self::Mssql(proof) => proof.recorded_execution_request().or_else(|| proof.output_wait_request()),
+        }
     }
 }
 

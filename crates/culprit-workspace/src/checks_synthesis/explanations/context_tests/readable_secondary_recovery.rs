@@ -184,6 +184,42 @@ async fn public_projection_withholds_native_authority_and_only_paid_exact_eof_re
 }
 
 #[tokio::test]
+async fn restored_secondary_answers_cannot_replace_the_readers_process_or_original_clock() {
+    use culprit_core::telemetry::SourceReadStages;
+
+    for (index, case) in [Case::PostgresRelation, Case::MssqlRedo].into_iter().enumerate() {
+        let (_, _, episode) = scenario(case, 963_000 + index as u64 * 10).await;
+        let original = episode.source_reads.get(SourceReadQuestion::ReadableSecondaryRecovery).unwrap();
+        assert!(original.is_valid());
+        for change in ["process", "clock"] {
+            let mut stored = original.clone();
+            let SourceReadStageState::Answered { answer } = &mut stored.state else { panic!("expected an answer") };
+            let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer.as_mut() else {
+                panic!("expected secondary evidence")
+            };
+            match change {
+                "process" => {
+                    // Both endpoints still agree with each other, but no longer with the authenticated request.
+                    for context in [&mut recovery.basis_context, &mut recovery.result_context] {
+                        let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
+                        *epoch = Some("different-generation".into());
+                    }
+                }
+                "clock" => {
+                    recovery.basis_context.observed_from = "1999-01-01T10:00:00Z".into();
+                    recovery.basis_context.observed_until = "1999-01-01T10:00:01Z".into();
+                }
+                _ => unreachable!(),
+            }
+            assert!(recovery.is_valid(), "the two endpoints alone agree");
+            assert!(!stored.is_valid(), "{case:?} {change}");
+            let serialized = serde_json::to_vec(&[stored]).unwrap();
+            assert!(serde_json::from_slice::<SourceReadStages>(&serialized).is_err());
+        }
+    }
+}
+
+#[tokio::test]
 async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_role_join_and_preserve_resolved_history()
 {
     for (idx, case) in [Case::PostgresRelation, Case::MssqlRedo].into_iter().enumerate() {

@@ -99,6 +99,16 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         self.is_valid() && self.request_origin().matches_scope(context)
     }
 
+    /// Unlike a later execution, a saved basis must identify the exact original
+    /// acquisition, including the native member, role and the time of this request.
+    pub fn matches_original_capture(&self, parent: &DiagnosticEvidenceRef, context: &NativeReadContext) -> bool {
+        self.parent == *parent
+            && self.target == context.target
+            && self.matches_original_scope(context)
+            && culprit_model::ObservationBounds::new(&context.observed_from, &context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.original_observed_at))
+    }
+
     /// A shared follow-up needs the original native member; a database route cannot confer shared authority.
     pub fn is_valid_for(&self, subject: &CollectionSubject) -> bool {
         self.is_valid()

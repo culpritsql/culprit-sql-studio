@@ -4,8 +4,8 @@ use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState,
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
 use culprit_protocol::{
-    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
-    NativeRecordIdentity, SourcePartition, TelemetryStream,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -94,22 +94,6 @@ impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, Metadat
 }
 
 impl<Evidence> MetadataLockContextAnswer<Evidence> {
-    pub fn matches_basis(
-        &self,
-        parent: &DiagnosticEvidenceRef,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        database_writable: Option<bool>,
-        observed_at: &str,
-    ) -> bool {
-        *parent == self.basis
-            && *target == self.basis_context.target
-            && *partition == self.basis_context.partition
-            && database_writable == self.basis_context.database_writable
-            && ObservationBounds::new(&self.basis_context.observed_from, &self.basis_context.observed_until)
-                .is_some_and(|bounds| bounds.contains(observed_at))
-    }
-
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(&self.observations)
     }
