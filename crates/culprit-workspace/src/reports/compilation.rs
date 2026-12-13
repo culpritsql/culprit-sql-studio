@@ -7,7 +7,7 @@ fn apply(
     immediate: Option<&culprit_core::SnapshotDraft>,
     roster: &Roster,
 ) {
-    culprit_core::analysis::history::apply_compilations(&SavedHistory::new(dir, roster), snapshot, immediate);
+    culprit_core::analysis::history::apply_native_baselines(&SavedHistory::new(dir, roster), snapshot, immediate);
 }
 
 mod tests;

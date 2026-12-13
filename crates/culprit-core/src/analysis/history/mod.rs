@@ -13,7 +13,7 @@ use crate::{
     BaselineReference, ChangeEvent, EngineAccess, ResolvedEngine, Result, ScanReference, SnapshotDraft as Snapshot,
 };
 
-pub use baselines::{apply_compilations, apply_operations, growth_baseline};
+pub use baselines::{apply_native_baselines, apply_operations, growth_baseline};
 pub use indexes::{MAX_BACKFILL, date_new_indexes, set_aside_replica_usage};
 
 /// The file clock narrows I/O. Eligibility always uses the timestamp in the admitted observation.
@@ -83,7 +83,7 @@ impl Preparation<'_> {
             Self::Replay => PreparedHistory::default(),
         };
         apply_operations(history, snapshot, previous, engine);
-        apply_compilations(history, snapshot, previous);
+        apply_native_baselines(history, snapshot, previous);
         Ok(prepared)
     }
 
