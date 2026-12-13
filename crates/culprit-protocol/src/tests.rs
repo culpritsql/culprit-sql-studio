@@ -493,6 +493,8 @@ fn export_protocol_declarations() {
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
+    WindowWaitDelta::export(&config).unwrap();
+    WindowWaitInterval::export(&config).unwrap();
     DiagnosticAncestryRole::export(&config).unwrap();
     WindowOriginalTime::export(&config).unwrap();
     WindowRowTime::export(&config).unwrap();

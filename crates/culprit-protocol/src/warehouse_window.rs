@@ -110,6 +110,29 @@ pub struct WarehouseWindowReport<Collection, Analysis, Incident, Limitation, Pub
     pub telemetry: Option<Telemetry>,
 }
 
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowWaitDelta {
+    pub category: String,
+    pub wait_type: Option<String>,
+    pub wait_ms: f64,
+    pub signal_wait_ms: f64,
+    pub waiting_tasks: f64,
+    pub max_wait_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowWaitInterval {
+    pub baseline: DiagnosticCaptureRef,
+    pub current: DiagnosticCaptureRef,
+    pub from: String,
+    pub until: String,
+    pub scope: culprit_model::MeasurementScope,
+    pub read_complete: bool,
+    pub waits: Vec<WindowWaitDelta>,
+}
+
 impl WindowNativeClock {
     /// Normalize bounds supplied by the existing authenticated source, preserving their clock basis.
     pub fn from_bounds(from: &str, until: &str, interval: bool) -> Self {
