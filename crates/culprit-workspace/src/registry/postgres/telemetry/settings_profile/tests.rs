@@ -38,6 +38,7 @@ struct Read {
     batches: VecDeque<Result<ReadBatch<Row>>>,
     page_rows: usize,
     late_failure: bool,
+    hold_batch: bool,
 }
 #[async_trait::async_trait]
 impl QueryRead for Read {
@@ -126,6 +127,9 @@ impl SnapshotIo for Read {
         Ok(())
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
+        if self.hold_batch {
+            std::future::pending::<()>().await;
+        }
         self.batches.pop_front().expect("every bounded native batch is declared")
     }
 }
@@ -203,6 +207,7 @@ fn reader_for(
                 batches: VecDeque::new(),
                 page_rows: request.budget.page_rows as usize,
                 late_failure: false,
+                hold_batch: false,
             },
             Recipe::Settings,
             request.subject.clone(),
@@ -521,5 +526,6 @@ async fn a_tighter_row_cap_cannot_turn_a_native_prefix_into_a_completed_settings
 }
 
 mod statement_counters;
+mod stream;
 
 use culprit_core::Provider as _;
