@@ -10,19 +10,12 @@ use crate::telemetry::{
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
-use culprit_model::{
-    identity::{FocusedRequestBinding, FocusedRequestMembership},
-    workload::StatementOrigin,
-};
-use culprit_mssql::request_work::execution_profile::{
-    CurrentExecutionProfileEvidence, ExecutionProfileAvailability, MAX_EXECUTION_PROFILE_ROWS,
-    MAX_PRESENTED_EXECUTION_NODES, MssqlParallelExchangeWait,
-};
+use culprit_model::workload::StatementOrigin;
+use culprit_mssql::request_work::execution_profile::{CurrentExecutionProfileEvidence, MssqlParallelExchangeWait};
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, SourceReadHeader};
-use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
-};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -59,38 +52,18 @@ impl CurrentExecutionPrerequisite {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CurrentExecutionProfileAnswer {
-    pub basis: DiagnosticEvidenceRef,
-    pub basis_context: NativeReadContext,
-    pub current_work: DiagnosticEvidenceRef,
-    pub prerequisite_observed_until: String,
-    pub result: DiagnosticCaptureRef,
-    pub result_context: NativeReadContext,
-    pub observation: DiagnosticEvidenceRef,
-    pub observed_at: String,
-    pub checked_until: String,
-    pub binding: FocusedRequestBinding,
-    pub membership: FocusedRequestMembership,
-    pub source_state: culprit_model::coverage::SourceState,
-    pub evidence: CurrentExecutionProfileEvidence,
-    pub profiles: ExecutionProfileAvailability,
-}
-impl CurrentExecutionProfileAnswer {
-    pub fn from_originals(
-        focus: &SourceReadFocus,
+impl SourceReadFocus {
+    pub fn current_execution_profile_answer(
+        &self,
         original_source: &CollectionDescription,
         original: &ExportedRecord,
         source: &CollectionDescription,
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
+    ) -> Result<CurrentExecutionProfileAnswer> {
         let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
             CurrentExecutionPrerequisite { observation: work, request, observed_until, .. },
-        )) = &focus.prerequisite
+        )) = &self.prerequisite
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
@@ -107,7 +80,7 @@ impl CurrentExecutionProfileAnswer {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
+        let authority = SourceReadExecutionScope::from_context(self.question, execution)?;
         let [(reference, row)] = rows else { return Err(culprit_model::locate_error!(invalid())) };
         let TelemetryRecord::Operational(crate::Observation {
             body:
@@ -119,16 +92,16 @@ impl CurrentExecutionProfileAnswer {
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
-            || !focus.matches_basis(original_source, original, &authority)
+        if self.question != SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
+            || !self.matches_basis(original_source, original, &authority)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || focus.key()? != *focus_key
+            || self.key()? != *focus_key
             || !execution_profile_fits_source(point, source)
             || point.focus.as_ref() != request.as_ref()
             || snapshot.records != 1
             || !capture.is_valid()
-            || capture.capture == focus.basis.capture
+            || capture.capture == self.basis.capture
             || capture.capture == work.capture
             || source.captured_range()?.scope_id != capture.source_scope_id
             || reference.row_ordinal != 0
@@ -139,9 +112,9 @@ impl CurrentExecutionProfileAnswer {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let answer = Self {
-            basis: focus.basis.as_ref().clone(),
-            basis_context: focus.original_context(original_source)?,
+        let answer = CurrentExecutionProfileAnswer {
+            basis: self.basis.as_ref().clone(),
+            basis_context: self.original_context(original_source)?,
             current_work: work.as_ref().clone(),
             prerequisite_observed_until: observed_until.clone(),
             result: capture.clone(),
@@ -160,56 +133,13 @@ impl CurrentExecutionProfileAnswer {
         }
         Ok(answer)
     }
-    pub fn is_valid(&self) -> bool {
-        self.basis.is_valid()
-            && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.current_work.is_valid()
-            && self.current_work.capture != self.basis.capture
-            && matches!(&self.current_work.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::source_id::MSSQL_CURRENT_REQUEST_WORK)
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.capture != self.current_work.capture
-            && self.observation.is_valid()
-            && self.observation.capture_ref() == self.result
-            && matches!(&self.observation.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::source_id::CURRENT_EXECUTION_PROFILE)
-            && SourceReadExecutionScope::from_context(
-                SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
-                &self.result_context,
-            )
-            .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == culprit_portable_roster::engine_ids::MSSQL
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.prerequisite_observed_until).is_some()
-            && ObservationBounds::new(&self.prerequisite_observed_until, &self.result_context.observed_from).is_some()
-            && ObservationBounds::new(&self.observed_at, &self.checked_until).is_some()
-            && ObservationBounds::new(&self.result_context.observed_from, &self.result_context.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.observed_at) && bounds.contains(&self.checked_until))
-            && matches!(
-                self.source_state,
-                culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
-            )
-            && self.observation.row_ordinal == 0
-            && self.evidence.is_valid()
-            && self.evidence.profile_rows as usize <= MAX_EXECUTION_PROFILE_ROWS
-            && self.evidence.nodes.len() <= MAX_PRESENTED_EXECUTION_NODES
-            && self.evidence.profile_nodes <= self.evidence.profile_rows
-            && match self.profiles {
-                ExecutionProfileAvailability::Observed => self.evidence.profile_rows > 0,
-                _ => self.evidence.profile_rows == 0,
-            }
-            && self.evidence.nodes.len() <= self.evidence.profile_nodes as usize
-            && (self.evidence.profile_rows == 0
-                || self.membership == FocusedRequestMembership::Observed
-                    && self.binding == FocusedRequestBinding::Matched)
-    }
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        [&self.basis, &self.current_work, &self.observation].into_iter()
-    }
-    pub(in crate::telemetry::source_read) fn matches_prerequisite(
+
+    pub(in crate::telemetry::source_read) fn matches_current_execution_profile_answer(
         &self,
-        prerequisite: &SourceReadPrerequisite,
+        answer: &CurrentExecutionProfileAnswer,
     ) -> bool {
-        matches!(prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite {observation,request,observed_until,..}))
-            if observation.as_ref()==&self.current_work && request.parent==self.basis && observed_until==&self.prerequisite_observed_until)
+        matches!(&self.prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite {observation,request,observed_until,..}))
+            if observation.as_ref()==&answer.current_work && request.parent==answer.basis && observed_until==&answer.prerequisite_observed_until)
     }
 }
 impl SourceReadFocus {
@@ -338,8 +268,7 @@ impl DiagnosticEpisode {
         let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        let answer =
-            CurrentExecutionProfileAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
+        let answer = focus.current_execution_profile_answer(original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,
             SourceReadStageState::Answered {

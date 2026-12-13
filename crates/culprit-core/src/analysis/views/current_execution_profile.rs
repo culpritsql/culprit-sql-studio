@@ -1,14 +1,11 @@
 //! Bind the saved answer to its original execution point, then publish the same analysis to both consumers.
 
-use crate::telemetry::{
-    CurrentExecutionProfileAnswer, CurrentExecutionProfileReport, MssqlCurrentExecutionProfilePoint,
-};
+use crate::telemetry::{CurrentExecutionProfileReport, MssqlCurrentExecutionProfilePoint};
 use culprit_model::{
     Result,
-    error_detail::CollectionStop,
     i18n::{Message, ReportText},
-    locate_error,
 };
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
 pub fn explain(
     answer: &CurrentExecutionProfileAnswer,
@@ -22,17 +19,7 @@ pub fn explain_recorded(
     answer: &CurrentExecutionProfileAnswer,
     point: &MssqlCurrentExecutionProfilePoint,
 ) -> Result<(CurrentExecutionProfileReport, Message)> {
-    if !answer.is_valid()
-        || point.context != answer.result_context
-        || point.observed_at != answer.observed_at
-        || point.checked_until != answer.checked_until
-        || point.binding != answer.binding
-        || point.membership != answer.membership
-        || answer.profiles != point.profiles.availability()
-    {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    let explanation = answer.evidence.explain(point, answer.source_state)?;
+    let explanation = answer.explain(point)?;
     let report = CurrentExecutionProfileReport {
         context: point.context.clone(),
         source_state: answer.source_state,

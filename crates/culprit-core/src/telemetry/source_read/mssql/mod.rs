@@ -9,10 +9,8 @@ mod relational_input;
 mod temporary;
 mod workers;
 
-pub use execution_profile::{CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer};
-pub use output_grant::{OutputGrantRetentionAnswer, OutputGrantRetentionReport, OutputGrantRetentionStatus};
-pub use relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
-pub use workers::WorkerStarvationAnswer;
+pub use execution_profile::CurrentExecutionPrerequisite;
+pub use output_grant::{OutputGrantRetentionReport, OutputGrantRetentionStatus};
 
 /// Validate both the canonical native record and the envelope actually supplied for this receipt.
 fn original_point<'a>(

@@ -4,6 +4,7 @@ use crate::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::workers::report::{self as owner, WorkerStarvationReport};
+use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 
 pub fn explain(answer: &WorkerStarvationAnswer, point: &MssqlWorkerStarvationPoint) -> Result<WorkerStarvationReport> {
     if !answer.is_valid()

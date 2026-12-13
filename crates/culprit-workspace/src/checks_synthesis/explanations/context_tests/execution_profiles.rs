@@ -104,15 +104,15 @@ async fn captures_from_fixture(
     let captured = retained(source, rows, sequence + 2).await;
     let output = captured.verified_original().unwrap();
     let selected = output.reference(0).unwrap();
-    let answer = CurrentExecutionProfileAnswer::from_originals(
-        &focus,
-        original.source(),
-        original.records()[0].row(),
-        output.source(),
-        output.original(),
-        &[(&selected, output.records()[0].row())],
-    )
-    .unwrap();
+    let answer = focus
+        .current_execution_profile_answer(
+            original.source(),
+            original.records()[0].row(),
+            output.source(),
+            output.original(),
+            &[(&selected, output.records()[0].row())],
+        )
+        .unwrap();
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()

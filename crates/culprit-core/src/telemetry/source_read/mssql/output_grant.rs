@@ -3,44 +3,21 @@ use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
-    DiagnosticSignal, ExecutionGrantObservation, ExportedRecord, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState,
+    DiagnosticSignal, ExportedRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
 use culprit_model::i18n::ReportText;
-use culprit_model::waits::WaitMechanism;
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
 use culprit_mssql::request_work::memory::focus::GrantPoint;
+use culprit_mssql::source_read::output_grant::{OutputGrantRetentionAnswer, output_wait_ms};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::LocalResourceReadScope;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct OutputGrantRetentionAnswer {
-    pub basis: DiagnosticEvidenceRef,
-    pub basis_context: NativeReadContext,
-    pub result: DiagnosticCaptureRef,
-    pub result_context: NativeReadContext,
-    pub source_state: culprit_model::coverage::SourceState,
-    /// Exact matched native reservation, not a claim that an output wait was still present or caused a peer's wait.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub subject: Option<DiagnosticEvidenceRef>,
-    pub peers: Vec<DiagnosticEvidenceRef>,
-    /// Native current-wait duration at the original and later point. No start time or continuity is inferred.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub original_wait_ms: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub observed_output_wait_ms: Option<String>,
-}
 impl SourceReadFocus {
     pub fn output_request(&self) -> Option<&ActivityRequestFocus> {
         if self.question != SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention) || !self.is_valid() {
@@ -93,16 +70,16 @@ impl SourceReadFocus {
         Ok(Some(focus))
     }
 }
-impl OutputGrantRetentionAnswer {
-    pub fn from_originals(
-        focus: &SourceReadFocus,
+impl SourceReadFocus {
+    pub fn output_grant_answer(
+        &self,
         original_source: &CollectionDescription,
         original: &ExportedRecord,
         source: &CollectionDescription,
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let request = focus.output_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    ) -> Result<OutputGrantRetentionAnswer> {
+        let request = self.output_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
@@ -111,15 +88,15 @@ impl OutputGrantRetentionAnswer {
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        let scope = SourceReadExecutionScope::from_context(focus.question, &header.execution)?;
-        if !focus.matches_basis(original_source, original, &scope)
+        let scope = SourceReadExecutionScope::from_context(self.question, &header.execution)?;
+        if !self.matches_basis(original_source, original, &scope)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || source.observation.source_read_question() != Some(focus.question)
-            || header.focus_key != focus.key()?
+            || source.observation.source_read_question() != Some(self.question)
+            || header.focus_key != self.key()?
             || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)
             || !capture.is_valid()
-            || capture.capture == focus.basis.capture
+            || capture.capture == self.basis.capture
             || source.captured_range()?.scope_id != capture.source_scope_id
             || rows.len() != snapshot.records as usize
             || rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
@@ -157,9 +134,9 @@ impl OutputGrantRetentionAnswer {
             .filter(|(index, _)| Some(*index) != subject)
             .map(|(_, (receipt, _))| (*receipt).clone())
             .collect();
-        let answer = Self {
-            basis: focus.basis.as_ref().clone(),
-            basis_context: focus.original_context(original_source)?,
+        let answer = OutputGrantRetentionAnswer {
+            basis: self.basis.as_ref().clone(),
+            basis_context: self.original_context(original_source)?,
             result: capture.clone(),
             result_context: header.execution.as_ref().clone(),
             source_state: snapshot.coverage_state()?,
@@ -167,7 +144,9 @@ impl OutputGrantRetentionAnswer {
             peers,
             original_wait_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),
             observed_output_wait_ms: subject
-                .and_then(|index| output_wait_ms(grants[index], source.target.engine()))
+                .and_then(|index| {
+                    output_wait_ms(grants[index].request.as_ref().and_then(|request| request.wait.as_ref()))
+                })
                 .map(str::to_owned),
         };
         if !answer.is_valid() {
@@ -175,71 +154,17 @@ impl OutputGrantRetentionAnswer {
         }
         Ok(answer)
     }
-    pub fn is_valid(&self) -> bool {
-        let Ok(scope) = LocalResourceReadScope::from_context(&self.result_context) else { return false };
-        let records = self.peers.len() + usize::from(self.subject.is_some());
-        let mut ordinals = BTreeSet::new();
-        let mut record_ids = BTreeSet::new();
-        self.basis.is_valid()
-            && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && scope.matches_original_context(&self.basis_context)
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
-            && self.peers.len() < MAX_REQUEST_MEMORY_OBSERVATIONS
-            && (self.subject.is_some() || self.peers.is_empty() && self.observed_output_wait_ms.is_none())
-            && self.subject.iter().chain(&self.peers).all(|reference| {
-                reference.is_valid()
-                    && reference.stream == TelemetryStream::OperationalSamples
-                    && reference.capture_ref() == self.result
-                    && (reference.row_ordinal as usize) < records
-                    && ordinals.insert(reference.row_ordinal)
-                    && record_ids.insert(&reference.record_id)
-            })
-            && [&self.original_wait_ms, &self.observed_output_wait_ms]
-                .into_iter()
-                .flatten()
-                .all(|value| value.parse::<u64>().is_ok_and(|count| count.to_string() == *value))
-            && match self.source_state {
-                culprit_model::coverage::SourceState::Collected => self.subject.is_some(),
-                culprit_model::coverage::SourceState::Partial => true,
-                culprit_model::coverage::SourceState::Empty
-                | culprit_model::coverage::SourceState::Unavailable
-                | culprit_model::coverage::SourceState::NotApplicable => self.subject.is_none(),
-            }
-    }
-    pub fn matches_subject_wait(&self, grant: &ExecutionGrantObservation, engine: culprit_model::EngineId) -> bool {
-        self.observed_output_wait_ms.as_deref() == output_wait_ms(grant, engine.clone())
-    }
-    pub fn matches_prerequisite(&self, prerequisite: &SourceReadPrerequisite) -> bool {
-        matches!(prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {request})
-            if request.output_memory_wait().is_some() && request.parent==self.basis
-                && request.target == self.basis_context.target
-                && request.partition == self.basis_context.partition
-                && request.database_writable == self.basis_context.database_writable
-                && ObservationBounds::new(&self.basis_context.observed_from, &self.basis_context.observed_until)
+
+    pub fn matches_output_grant_answer(&self, answer: &OutputGrantRetentionAnswer) -> bool {
+        matches!(&self.prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {request})
+            if request.output_memory_wait().is_some() && request.parent==answer.basis
+                && request.target == answer.basis_context.target
+                && request.partition == answer.basis_context.partition
+                && request.database_writable == answer.basis_context.database_writable
+                && ObservationBounds::new(&answer.basis_context.observed_from, &answer.basis_context.observed_until)
                     .is_some_and(|bounds| bounds.contains(&request.original_observed_at))
-                && request.original.wait.as_ref().and_then(|wait|wait.elapsed_ms.as_ref())==self.original_wait_ms.as_ref())
+                && request.original.wait.as_ref().and_then(|wait|wait.elapsed_ms.as_ref())==answer.original_wait_ms.as_ref())
     }
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        std::iter::once(&self.basis).chain(self.subject.iter()).chain(&self.peers)
-    }
-}
-fn output_wait_ms(grant: &ExecutionGrantObservation, engine: culprit_model::EngineId) -> Option<&str> {
-    grant
-        .request
-        .as_ref()?
-        .wait
-        .as_ref()
-        .filter(|wait| {
-            wait.native_type.as_deref().is_some_and(|native| {
-                crate::engines::native_spec_for_id(&engine).native_wait_mechanism(native)
-                    == Some(WaitMechanism::ClientResultOutput)
-            })
-        })?
-        .elapsed_ms
-        .as_deref()
 }
 impl DiagnosticEpisode {
     pub fn complete_output_grant_read(
@@ -261,8 +186,7 @@ impl DiagnosticEpisode {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let answer =
-            OutputGrantRetentionAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
+        let answer = focus.output_grant_answer(original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,
             SourceReadStageState::Answered {

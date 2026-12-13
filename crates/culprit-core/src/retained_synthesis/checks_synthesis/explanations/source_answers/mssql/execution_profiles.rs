@@ -2,7 +2,8 @@
 use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::CurrentExecutionProfileAnswer;
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
+
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;

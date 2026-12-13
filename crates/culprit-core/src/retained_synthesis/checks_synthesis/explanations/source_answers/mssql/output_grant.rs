@@ -3,7 +3,8 @@ use super::super::{Explanation, OriginalProjection, Result, Roster, TelemetryRec
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::source;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::OutputGrantRetentionAnswer;
+use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
+
 use crate::telemetry::OutputGrantRetentionStatus;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;

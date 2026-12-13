@@ -402,15 +402,16 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
     .await;
     let original = profile.verified_original().unwrap();
     let reference = original.reference(0).unwrap();
-    let answer = CurrentExecutionProfileAnswer::from_originals(
-        &fixture.focus,
-        &fixture.basis_source,
-        &fixture.basis,
-        original.source(),
-        original.original(),
-        &[(&reference, original.records()[0].row())],
-    )
-    .unwrap();
+    let answer = fixture
+        .focus
+        .current_execution_profile_answer(
+            &fixture.basis_source,
+            &fixture.basis,
+            original.source(),
+            original.original(),
+            &[(&reference, original.records()[0].row())],
+        )
+        .unwrap();
     let focus = fixture.focus;
     let mut episode = fixture
         .episode

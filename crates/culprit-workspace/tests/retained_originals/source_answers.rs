@@ -2,11 +2,12 @@ use culprit_core::evidence::NativeProjection;
 use culprit_core::retained_synthesis::checks_synthesis::explanations::IncidentExplanations;
 use culprit_core::telemetry::{
     CollectionDescription, DiagnosticEpisode, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite,
-    OutputGrantRetentionAnswer, PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
+    PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
 };
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 
 use culprit_core::evidence::EvidenceCapture;
@@ -108,15 +109,15 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
         assert!(answer.is_valid());
         assert!(focus.matches_original_structure(original.source(), original_row));
         if is_output {
-            let native = OutputGrantRetentionAnswer::from_originals(
-                &focus,
-                original.source(),
-                original_row,
-                later.source(),
-                later.original(),
-                &[(&later_ref, later.records()[0].row())],
-            )
-            .unwrap();
+            let native = focus
+                .output_grant_answer(
+                    original.source(),
+                    original_row,
+                    later.source(),
+                    later.original(),
+                    &[(&later_ref, later.records()[0].row())],
+                )
+                .unwrap();
             assert_eq!(native, answer);
         }
         let episode = answered(
