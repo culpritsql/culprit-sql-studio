@@ -113,6 +113,28 @@ mod tests {
     }
 
     #[test]
+    fn only_the_oldest_slot_can_absorb_the_cleanup_it_holds_back() {
+        let (mut snapshot, mut findings) = slot();
+        let older = crate::analysis::retention_fixture::observation(
+            &snapshot,
+            &culprit_model::resources::OpenTransaction {
+                holder: CleanupHolder::ReplicationSlot,
+                session: "older_slot".into(),
+                xid_age: Some(3_000_000.0),
+                ..Default::default()
+            },
+        );
+        let retention = snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap();
+        retention.holders.push(older);
+        assert!(retention.is_horizon_complete(culprit_model::resources::CleanupHorizon::Data));
+        assert_eq!(retention.oldest_observed(culprit_model::resources::CleanupHorizon::Data)[0].name, "older_slot");
+        assert!(retention_proofs(&snapshot, &findings).is_empty());
+        let trace = Rule(Policy::Slot).refine_fixture_traced(&snapshot, &mut findings);
+        assert!(trace.is_empty());
+        assert_eq!(findings.len(), 2);
+    }
+
+    #[test]
     fn partial_retention_or_tied_observations_cannot_be_folded_into_an_exclusive_cause() {
         let (mut snapshot, findings) = slot();
         snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().sources[0].state =
