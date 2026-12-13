@@ -1,18 +1,19 @@
 import { expect, test } from "bun:test";
-import pgDemo from "../../../../fixtures/demo/pg-demo.report.json";
-import type { Engine } from "../../gen/Engine";
-import type { Report } from "../../gen/Report";
-import type { TablePreviewOptions } from "../../gen/TablePreviewOptions";
-import { EditorExecution, type ExecutionApi, type Output } from "../editor-execution";
-import { fromRust } from "../rust-json";
-import { demoEditor } from "./editor";
+import pgDemo from "../../fixtures/demo/pg-demo.report.json";
+import type { Engine } from "../src/gen/Engine";
+import type { Report } from "../src/gen/Report";
+import type { TablePreviewOptions } from "../src/gen/TablePreviewOptions";
+import { EditorExecution, type ExecutionApi, type Output } from "../src/lib/editor-execution";
+import { fromRust } from "../src/lib/rust-json";
+import { demoEditor } from "../src/lib/demo/editor";
 
 const report = fromRust<Report>(pgDemo);
 const engine = report.snapshot.server.engine;
 const connection = report.snapshot.connection;
 const unsupported = async () => { throw new Error("Unsupported demo statement"); };
 const unsupportedFilter = async () => { throw new Error("Unsupported demo filter"); };
-const client = demoEditor((name) => name === connection ? report : null, unsupported, unsupportedFilter);
+const client = demoEditor((name) => name === connection ? report : null, unsupported, unsupportedFilter,
+  () => import("../../packages/culprit-wasm/pkg/index.js"));
 
 test("the demo editor runs both fixture reads and explains only the last statement", async () => {
   const first = "SELECT * FROM public.orders";
@@ -96,4 +97,28 @@ test("demo preview quotes identifier parts and keeps sort direction and limits b
   expect(await client.previewSql("clickhouse", { ...options, table: "a\\`b", order: null, limit: 3 })).toBe(
     "SELECT * FROM `app.name`.`a\\\\\\`b` LIMIT 3",
   );
+});
+
+test("captured values are substituted only for admitted native tokens", async () => {
+  const parameters = "@par0 nvarchar(4000), @par1 int";
+  const compiled = "@par0 = N'tenant-1', @par1 = (42)";
+  const text = "SELECT [id] FROM [dbo].[orders] WHERE [customer_id] = @par0 AND [status] = @par1";
+  expect(await client.prepareCapturedQuery("mssql", text, parameters, compiled)).toEqual({
+    body: "SELECT [id] FROM [dbo].[orders] WHERE [customer_id] = N'tenant-1' AND [status] = 42",
+    parameters, substituted: true, placeholders: 0, can_open: true,
+  });
+  const binds: [Engine, string][] = [["mssql", "@P1"], ["postgres", "$1"], ["mysql", "?"]];
+  for (const [owner, bind] of binds) {
+    const sql = "SELECT " + bind + ", '?', '$2', '@P2' -- ?";
+    const prepared = await client.prepareCapturedQuery(owner, sql, null, null);
+    expect(prepared.placeholders).toBe(1);
+    expect(prepared.body).toBe(sql);
+  }
+  expect((await client.prepareCapturedQuery("mssql", "UPDATE t SET a=@par1", parameters, compiled)).can_open).toBe(false);
+  await expect(client.prepareCapturedQuery("unknown" as Engine, text, parameters, compiled)).rejects.toThrow();
+});
+
+test("a missing browser package cannot fall back to another SQL scanner", async () => {
+  const unavailable = demoEditor(() => report, unsupported, unsupportedFilter, () => null);
+  await expect(unavailable.prepareEditorSql(engine, "SELECT 1")).rejects.toThrow("Unsupported demo statement");
 });

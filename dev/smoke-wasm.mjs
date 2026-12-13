@@ -76,7 +76,7 @@ try {
   await page.goto(origin);
   const actual = await page.evaluate(async ({ fixtures, deadlock, sampleXelBytes, stackBytes }) => {
     const parser = await import("/pkg/index.js");
-    const expectedExports = ["ParserError", "diffPlans", "exportPlan", "init", "parseDeadlock", "parseExtendedEventsXml", "parsePlan", "parseXel"];
+    const expectedExports = ["ParserError", "diffPlans", "editorPreview", "exportPlan", "init", "parseDeadlock", "parseExtendedEventsXml", "parsePlan", "parseXel", "prepareCapturedQuery", "prepareEditorSql"];
     if (JSON.stringify(Object.keys(parser).sort()) !== JSON.stringify(expectedExports)) {
       throw new Error("Standalone package exposed an unexpected runtime capability");
     }
@@ -97,6 +97,15 @@ try {
       }
       throw new Error(`${reason}: invalid input unexpectedly succeeded`);
     };
+    for (const engine of new Set(fixtures.map((fixture) => fixture.engine))) {
+      const prepared = parser.prepareEditorSql(engine, "SELECT 'a;b'; SELECT 2;");
+      ensure(prepared.can_open && prepared.statements.join("|") === "SELECT 'a;b'|SELECT 2", "editor statement boundaries");
+      const preview = parser.editorPreview(engine, { schema: "app", table: "orders", filter: null, order: null, limit: 20000 });
+      ensure(preview?.limit === 10000 && preview.sql.includes("10000"), "editor row bound");
+    }
+    const captured = parser.prepareCapturedQuery("mssql", "(@P1 int) SELECT @p1, '@p1'", null, "@P1=(42)");
+    ensure(captured.substituted && captured.body === "SELECT 42, '@p1'", "native editor bindings");
+    invalid(() => parser.prepareEditorSql("unknown-engine", "SELECT 1"), "editor engine");
     const plans = fixtures.map((fixture) => {
       const plan = parser.parsePlan(fixture.text, fixture.engine);
       ensure(plan.engine === fixture.engine, `wrong engine: ${fixture.name}`);
@@ -259,7 +268,7 @@ try {
     return { parsedFormats: plans.length, engines: [...new Set(plans.map((plan) => plan.engine))], sameShape: diff.same_shape, deadlocks: observed.length, xelRecords: xelBatch.records.length, exportFormats: [markdown.format, html.format, native.format], refused, safety: { xmlDepth: maxXmlDepth, planDepth: maxPlanDepth, dtdRefused: true, malformedJsonRefused: true, nativePrivacy: true, initialMemoryBytes } };
   }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes });
   assert.equal(actual.parsedFormats, cases.length);
-  assert.equal(actual.refused, 23);
+  assert.equal(actual.refused, 24);
 
   // Use a fresh instance, before any lookup initializes its catalog. Rename
   // one JSON property in memory while leaving the compiled key intact.

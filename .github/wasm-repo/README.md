@@ -84,6 +84,9 @@ const exported = exportPlan(after, "checkout-query", "markdown", {
 | `parseXel` | `parseXel(input: Uint8Array, limits?: Partial<NativeLogLimits>): ExtendedEventsBatch` | Decodes binary SQL Server `.xel` captures (with SQL literal redaction and embedded deadlock graph extraction) |
 | `parseExtendedEventsXml` | `parseExtendedEventsXml(input: string \| Uint8Array, limits?: Partial<NativeLogLimits>): ExtendedEventsBatch` | Decodes exported `<events>`, `<RingBufferTarget>`, or `<event>` XML records |
 | `exportPlan` | `exportPlan(plan: Plan, title: string, format: ExportFormat, options: ExportOptions): ExportFile` | Exports `"markdown"`, `"html"`, or `"native"` with optional SQL literal redaction |
+| `prepareEditorSql` | `prepareEditorSql(engine: Engine, text: string, showWrites?: boolean): PreparedEditorSql` | Splits editor batches with the registered grammar. The open hint never authorizes execution. |
+| `prepareCapturedQuery` | `prepareCapturedQuery(engine: Engine, text: string, parameters?: string, compiled?: string): CapturedEditorQuery` | Prepares recorded workload text for review and counts remaining placeholders. |
+| `editorPreview` | `editorPreview(engine: Engine, options: TablePreviewOptions): EditorPreview \| null` | Quotes identifiers and bounds the row limit. Filters require a native workspace. |
 | `ParserError` | `class ParserError extends Error` | Structured refusal error (`error.error` carries `{ code, message, hint, detail }`) instead of Wasm traps |
 
 ### Redacted Exports

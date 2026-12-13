@@ -1,5 +1,5 @@
 import { changesSourceNote, namesPlans } from "../lib/timeline-source";
-import { ArrowRight, ChevronDown, ChevronRight, GitCompareArrows, SquarePen, X } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, GitCompareArrows, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Changes } from "../gen/Changes";
@@ -8,7 +8,7 @@ import type { PeriodStats } from "../gen/PeriodStats";
 import type { QueryChange } from "../gen/QueryChange";
 import type { Report } from "../gen/Report";
 import { api, errorMessage, type ApiError } from "../lib/api";
-import { canOpenQueryInEditor, prepareQueryForEditor, prepareRawQueryTextForEditor } from "../lib/editor-sql";
+import { OpenQueryInEditor } from "./OpenQueryInEditor";
 import { count, duration, percent } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
@@ -419,7 +419,6 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
 function Detail({ q, changes, report, inReport }: { q: QueryChange; changes: Changes; report: Report; inReport: boolean }) {
   const stat = report.snapshot.workload?.queries.find((x) => x.id === q.query_id);
   const engine = report.snapshot.server.engine;
-  const editorSql = stat ? prepareQueryForEditor(stat, engine) : prepareRawQueryTextForEditor(q.text, engine);
   const row = (label: string, pick: (s: PeriodStats) => string) => (
     <tr>
       <th>{label}</th>
@@ -484,11 +483,7 @@ function Detail({ q, changes, report, inReport }: { q: QueryChange; changes: Cha
             {t("ui.common.open_in_queries")}
           </button>
         )}
-        {canOpenQueryInEditor(q.text, editorSql) && (
-          <button type="button" className="btn small" onClick={() => setState({ view: "editor", editorSql })}>
-            <SquarePen size={12} /> {t("ui.common.open_in_editor")}
-          </button>
-        )}
+        <OpenQueryInEditor engine={engine} query={stat ?? q.text} small />
       </div>
     </div>
   );

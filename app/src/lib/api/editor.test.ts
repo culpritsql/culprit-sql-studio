@@ -16,6 +16,18 @@ test("the editor uses the admitted Rust split and keeps its reply verbatim", asy
   expect(calls).toEqual([{ command: "prepare_editor_sql", args: { engine: "mssql", sql } }]);
 });
 
+test("captured parameters travel with the original statement to the admitted Rust owner", async () => {
+  const calls: unknown[] = [];
+  const prepared = { body: "SELECT 2", parameters: "@P1 int", substituted: true, placeholders: 0, can_open: true };
+  const editor = desktopEditor((async (command, args) => {
+    calls.push({ command, args });
+    return prepared;
+  }) as Invoke);
+  const input = { engine: "mssql", text: "SELECT @P1", parameters: "@P1 int", compiled: "@P1 = (2)" } as const;
+  expect(await editor.prepareCapturedQuery(input.engine, input.text, input.parameters, input.compiled)).toEqual(prepared);
+  expect(calls).toEqual([{ command: "prepare_captured_query", args: input }]);
+});
+
 test("preview text preserves the exact options and uses the reply without re-quoting", async () => {
   const calls: unknown[] = [];
   const options: TablePreviewOptions = {
@@ -39,5 +51,6 @@ test("the desktop adapters propagate roster refusals without a local SQL fallbac
   const editor = desktopEditor(async () => { throw refused; });
   const engine = "eighth" as Engine;
   await expect(editor.prepareEditorSql(engine, "SELECT 1")).rejects.toEqual(refused);
+  await expect(editor.prepareCapturedQuery(engine, "SELECT 1", null, null)).rejects.toEqual(refused);
   await expect(editor.previewSql(engine, { schema: "app", table: "orders", limit: 3, filter: null, order: null })).rejects.toEqual(refused);
 });

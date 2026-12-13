@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, GitCompareArrows, Search, SquareArrowOutUpRight, SquarePen } from "lucide-react";
+import { ChevronLeft, ChevronRight, GitCompareArrows, Search, SquareArrowOutUpRight } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { LookToggle, planKindLabel, type PlanLook, rememberedLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
@@ -14,7 +14,7 @@ import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntrie
 import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";
-import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
+import { OpenQueryInEditor } from "../components/OpenQueryInEditor";
 import { regressedQueryIds } from "../lib/findings";
 import { count, duration, oneLine, percent, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
@@ -316,16 +316,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
           {query.object_name && <span className="tag mono">{query.object_name}</span>}
           {query.plans.length > 1 && <span className="tag medium">{t("ui.queries.plan_count", { n: query.plans.length, count: String(query.plans.length) })}</span>}
           <span style={{ flex: 1 }} />
-          {(() => {
-            const editorSql = prepareQueryForEditor(query, report.snapshot.server.engine);
-            return (
-              canOpenQueryInEditor(query.text, editorSql) && (
-                <button type="button" className="btn" onClick={() => setState({ view: "editor", editorSql })}>
-                  <SquarePen size={13} /> {t("ui.common.open_in_editor")}
-                </button>
-              )
-            );
-          })()}
+          <OpenQueryInEditor engine={report.snapshot.server.engine} query={query} />
         </div>
         <div className="qd-tabs" role="tablist" aria-label={t("ui.queries.detail")} onKeyDown={tabListKeys}>
           {tabs.map((item) => (
