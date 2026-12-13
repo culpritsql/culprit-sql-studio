@@ -1,4 +1,5 @@
 use super::*;
+use crate::value::Rec;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,

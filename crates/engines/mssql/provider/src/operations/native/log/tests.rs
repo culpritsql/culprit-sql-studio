@@ -5,6 +5,7 @@ use crate::{
     value::Val,
 };
 use culprit_model::{FileKind, resources::FileScope};
+use culprit_mssql_knowledge::resources::space::StoragePopulation;
 
 #[tokio::test]
 async fn shared_log_uses_the_original_bounded_projection_with_native_database_two_and_exact_quantities() {

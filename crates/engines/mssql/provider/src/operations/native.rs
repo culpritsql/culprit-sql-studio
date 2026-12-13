@@ -1,4 +1,6 @@
 pub(crate) use culprit_mssql_knowledge::operations::reads::*;
+#[cfg(test)]
+use culprit_protocol::CollectionStop;
 
 #[cfg(test)]
 use crate::read::{ReadError, invalid_data};

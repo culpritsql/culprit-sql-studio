@@ -6,4 +6,5 @@ pub(crate) mod fixture;
 pub(crate) mod native_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
 pub(crate) mod type_schema;

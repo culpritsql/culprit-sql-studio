@@ -25,7 +25,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R) -> TuningRead {
 }
 
 /// "[a],[b] ASC" → ["a", "b"]: a column list as SQL Server writes it, brackets and sort order dropped.
-fn column_list(text: &str) -> Vec<String> {
+pub fn column_list(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let (mut current, mut quoted) = (String::new(), false);
     for c in text.chars().chain([',']) {

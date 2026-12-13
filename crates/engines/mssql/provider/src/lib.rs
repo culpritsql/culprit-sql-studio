@@ -14,6 +14,7 @@ mod backup_history;
 mod cache_entry_memory;
 mod cache_summary;
 mod cached_definitions;
+#[cfg(test)]
 mod cached_payload;
 mod cached_runtime;
 mod cached_statements;
