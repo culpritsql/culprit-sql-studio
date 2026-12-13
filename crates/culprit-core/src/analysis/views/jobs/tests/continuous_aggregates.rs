@@ -31,6 +31,39 @@ fn configured() -> TimescaleJobsSnapshot {
     read
 }
 #[test]
+fn scheduler_title_replay_uses_the_captured_population_even_when_configuration_rows_are_omitted() {
+    use crate::{
+        ReportSection, SectionSet, SharedDetail,
+        analysis::jobs,
+        facts::{EngineFact, PostgresFact},
+    };
+    use culprit_model::{engine_access::EngineAccess, message};
+
+    let read = configured();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&read.context.target.engine()).unwrap();
+    let fact = EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot: Box::new(read), read_complete: true });
+    let report = jobs::explain_bounded(&fact, 1, EngineAccess::admitted(owner), &roster).unwrap();
+    assert!(report.entries_limited);
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].kind, JobEntryKind::RetainedRun);
+    let mut section = jobs::retained_section(owner, &report).unwrap();
+    let origin = section.header.provenance.clone();
+    assert_eq!(section.header.title.source(), Some(&message!("view.jobs.continuous_aggregates.report_title")));
+    let mut restored = SectionSet::default();
+    let history = SharedDetail::JobHistory(Box::new(report.clone())).bind(origin.clone()).unwrap();
+    for original in [ReportSection::Jobs(Box::new(section.clone())), history] {
+        let wire = serde_json::to_value(original).unwrap();
+        restored.insert(serde_json::from_value(wire).unwrap()).unwrap();
+    }
+    section.header.title = message!("view.jobs.title").into();
+    assert!(SectionSet::default().insert(ReportSection::Jobs(Box::new(section))).is_err());
+    let mut forged = report;
+    forged.title = message!("view.mysql_events.title").into();
+    assert!(SharedDetail::JobHistory(Box::new(forged)).bind(origin).is_err());
+}
+
+#[test]
 fn current_configuration_has_no_job_binding_and_does_not_attach_to_the_retained_failure() {
     let read = configured();
     let original = read.clone();
