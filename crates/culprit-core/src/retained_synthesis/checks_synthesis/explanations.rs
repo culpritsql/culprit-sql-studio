@@ -5,7 +5,7 @@ use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
 };
-use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
+use culprit_protocol::synthesis_output_budget::incident_queries::{attribution, deduplicate};
 
 pub mod mssql;
 pub(crate) use mssql::MssqlRetainedExplanation;
@@ -57,13 +57,7 @@ impl Explanation {
     }
 
     pub fn attribution_status(&self) -> DerivedAttributionStatus {
-        if !self.culprits.is_empty() {
-            DerivedAttributionStatus::Established
-        } else if !self.candidates.is_empty() {
-            DerivedAttributionStatus::CandidatesOnly
-        } else {
-            DerivedAttributionStatus::Unestablished
-        }
+        attribution(&self.culprits, &self.candidates)
     }
     fn words(explanation: &ReportText, action: &ReportText, verify: &ReportText) -> Self {
         Self::from_messages(explanation.message(), action.message(), verify.message())

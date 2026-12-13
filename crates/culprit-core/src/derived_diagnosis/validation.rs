@@ -3,15 +3,13 @@ use super::{
     DerivedIncidentQuery, DerivedQueryIdentity, Result, Serialize, invalid, label, utc,
 };
 use culprit_model::{
-    derived_diagnosis::{
-        DerivedAttributionStatus, DerivedCausalRoleKind, DerivedDiagnosisCounts, DerivedDisplayContext,
-    },
+    derived_diagnosis::{DerivedCausalRoleKind, DerivedDiagnosisCounts, DerivedDisplayContext},
     identity::{NativeIdentity, SharedResourceKind},
     plan::{ActivityClient, DefinitionPayload},
     time::ObservationBounds,
     valid_digest,
 };
-use culprit_protocol::synthesis_output_budget::incident_queries::valid_saved_details;
+use culprit_protocol::synthesis_output_budget::incident_queries::{attribution, valid_saved_details};
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream,
     derived_diagnosis::{
@@ -178,13 +176,7 @@ impl DerivedIncident {
             && self.mechanism.as_deref().is_none_or(prose)
             && self.has_recorded_wording()
             && valid_saved_details(&self.affected_queries, &self.culprit_queries, &self.candidate_queries)
-            && match self.attribution_status {
-                DerivedAttributionStatus::Unestablished => self.culprit_queries.is_empty(),
-                DerivedAttributionStatus::CandidatesOnly => {
-                    self.culprit_queries.is_empty() && !self.candidate_queries.is_empty()
-                }
-                DerivedAttributionStatus::Established => !self.culprit_queries.is_empty(),
-            }
+            && self.attribution_status == attribution(&self.culprit_queries, &self.candidate_queries)
             && self.caller.as_ref().is_none_or(DerivedCaller::is_valid)
             && self.original_interval.as_ref().is_none_or(|interval| {
                 label(&interval.native_id)
