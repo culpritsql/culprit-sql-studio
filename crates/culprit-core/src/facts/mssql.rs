@@ -36,7 +36,7 @@ mod compiler_capture;
 mod current_work_capture;
 mod execution_capture;
 mod recovery_capture;
-pub use compiler_capture::{bind_compiler_capture, compiler_lookup, compiler_request};
+pub use compiler_capture::{bind_compiler_capture, compiler_request};
 pub use current_work_capture::{bind_current_work, bind_current_work_capture, current_work_request};
 pub use execution_capture::{bind_execution_capture, execution_profile_request};
 pub use recovery_capture::{bind_recovery_capture, bind_recovery_point, recovery_origin, recovery_request};
@@ -50,7 +50,7 @@ pub use writer_capture::{
     bind_writer_capture, bind_writer_observation, writer_lookup, writer_request, writer_wire_size,
 };
 mod worker_capture;
-pub use grant_capture::{bind_grant_capture, bind_grant_participants, grant_lookup, grant_request};
+pub use grant_capture::{bind_grant_capture, grant_request};
 pub use worker_capture::{bind_worker_capture, worker_request};
 mod query_store_history;
 mod query_store_source;

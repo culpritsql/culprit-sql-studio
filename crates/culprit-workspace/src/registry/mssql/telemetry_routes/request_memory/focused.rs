@@ -87,6 +87,29 @@ async fn focused_memory_exports_exact_native_participation_once_with_the_origina
 }
 
 #[tokio::test]
+async fn empty_grant_membership_still_requires_the_original_member_and_role() {
+    use culprit_model::error_detail::CollectionStop;
+    use culprit_mssql::request_work::memory::capture::GrantParticipants;
+    use culprit_protocol::{NativeReadContext, SourcePartition};
+
+    let (focus, _) = focused_request().await;
+    let context = NativeReadContext {
+        target: focus.target.clone(),
+        partition: focus.partition.clone(),
+        database_writable: focus.database_writable,
+        observed_from: focus.original_observed_at.clone(),
+        observed_until: focus.original_observed_at.clone(),
+    };
+    let bind = |context: &NativeReadContext| GrantParticipants::NotObserved.bind(&focus, context, &[]);
+    assert_eq!(bind(&context).unwrap().membership, RequestMemoryMembership::NotObserved);
+    let no_member = NativeReadContext { partition: SourcePartition::Target, ..context.clone() };
+    let changed_role = NativeReadContext { database_writable: Some(!context.database_writable.unwrap()), ..context };
+    for changed in [no_member, changed_role] {
+        assert_eq!(CollectionStop::from_error(&bind(&changed).unwrap_err()), CollectionStop::SourceChanged);
+    }
+}
+
+#[tokio::test]
 async fn a_final_owner_change_cannot_complete_the_focused_source() {
     let (_, request) = focused_request().await;
     let mut source = focused_source(&request, true);
