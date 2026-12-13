@@ -5,12 +5,10 @@ pub type ActivityApproval =
 pub(crate) mod blocking;
 pub(crate) mod capture;
 pub(crate) mod census;
-pub(crate) mod census_scope;
 pub(crate) mod compiler_admission;
 pub(crate) mod current_execution_profile;
 pub(crate) mod current_request_work;
 pub(crate) mod database_context;
-mod idle_connections;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod mars_census_fixture;
 pub(crate) mod memory;
@@ -19,8 +17,6 @@ pub(crate) mod participants;
 pub(crate) mod readable_secondary_recovery;
 mod resources;
 mod rows;
-mod session_context;
-mod visibility;
 pub(crate) mod worker_starvation;
 pub(crate) use session_context::{ESTABLISHED_SESSION_SQL, established_login};
 mod statement_identity;
@@ -32,7 +28,7 @@ use crate::{
     value::Rec,
 };
 use culprit_model::{
-    ActivityKey, DatabaseIdentity, Error, ErrorCode, Result, StateSourceCoverage,
+    ActivityKey, Error, ErrorCode, Result, StateSourceCoverage,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::canonical_time,
 };
@@ -46,8 +42,10 @@ use std::{
 };
 
 const DETAIL_METADATA_ALLOWANCE: u32 = 4096;
-const CURRENT_DATABASE_SCOPE: i64 = 1;
 pub(crate) use culprit_mssql_knowledge::activity::reads::{ActivityContext, IdentityDetail, page_server_reads, sql};
+pub(crate) use culprit_mssql_knowledge::activity::reads::{
+    CURRENT_DATABASE_SCOPE, census_scope, session_context, visibility,
+};
 pub(crate) struct ReadOptions {
     pub budget: CollectionBudget,
     pub identity: IdentityDetail,
@@ -304,7 +302,7 @@ impl<R: NativeRead> ActivityReader<R> {
                 records.push(record);
             }
         }
-        self.census_scope.validate_rows(&records)?;
+        self.census_scope.validate_rows(records.iter().map(|record| &record.facts.scope))?;
         let frame = ActivityFrame { context, records };
         frame.validate()?;
         let limited = native_rows > limit;

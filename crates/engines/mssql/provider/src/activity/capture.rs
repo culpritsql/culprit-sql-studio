@@ -141,7 +141,7 @@ impl PendingActivityFrame {
                 reader.observe_blocking_baseline(focus).await?
             }
         };
-        census_scope.validate_initial_frame(before.context.as_ref(), &baseline.frame)?;
+        census_scope.validate_initial_frame(before.context.as_ref(), &baseline.frame.context)?;
         Ok(Self { baseline, before, authority, census_scope, profile })
     }
     /// The original paid bound remains owned by this pending frame through its existing final recheck.

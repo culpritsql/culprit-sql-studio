@@ -2,6 +2,7 @@
 //! joined context, not a task incarnation or proof that the displayed statement allocated these pages.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-task-space-usage-transact-sql
 mod sql;
+#[cfg(test)]
 pub(crate) use sql::TASK_SPACE_PERMISSION;
 
 use super::{

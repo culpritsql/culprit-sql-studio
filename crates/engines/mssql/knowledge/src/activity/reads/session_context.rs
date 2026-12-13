@@ -1,27 +1,25 @@
 //! Only the ordinary census requests these native session facts. Focused request projections stay unchanged.
-use super::rows::{age, value};
-use crate::{
-    read::{integer, invalid_data, optional_counter, optional_signed_integer, optional_text, text},
-    sql_time::native_time,
-    value::Rec,
-};
-use culprit_model::{ActivityKey, Result, identity::SessionLifecycle};
-use culprit_mssql_knowledge::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
+use super::fields::{age, value};
+use crate::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
+use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_signed_integer, optional_text, text};
+use crate::sql_time::native_time;
+use culprit_model::identity::SessionLifecycle;
+use culprit_model::{ActivityKey, Result};
 use culprit_protocol::activity::ActivitySessionContext;
 
 /// Fixed native establishment policy for held request inspection and administrative preflight/final guards.
 /// Each query uses the native sessions alias `s`; NULL cannot become a positive establishment verdict.
-pub(crate) const ESTABLISHED_SESSION_SQL: &str = "s.login_time IS NOT NULL \
+pub const ESTABLISHED_SESSION_SQL: &str = "s.login_time IS NOT NULL \
  AND CONVERT(date,s.login_time)<>CONVERT(date,'19000101',112) \
  AND LOWER(s.status) NOT IN(N'dormant',N'preconnect')";
 
-pub(super) const COLUMNS: &str = "1 AS session_context_collected,s.database_id AS session_database_id,\
+pub const COLUMNS: &str = "1 AS session_context_collected,s.database_id AS session_database_id,\
  CASE WHEN s.database_id>0 THEN DB_NAME(s.database_id) END AS session_database_name,s.status AS native_session_state,\
  s.client_interface_name,s.host_process_id,s.client_version,s.total_elapsed_time AS session_elapsed_ms,\
  CONVERT(varchar(36),r.connection_id) AS request_connection_id";
 
-pub(super) fn decode(
-    row: &Rec,
+pub fn decode(
+    row: &NativeRow,
     key: &ActivityKey,
     idle: bool,
     no_current_request: bool,
@@ -69,6 +67,6 @@ pub(super) fn decode(
     Ok(Some(context))
 }
 
-pub(crate) fn established_login(native: &str) -> bool {
+pub fn established_login(native: &str) -> bool {
     MssqlSessionContext::login_is_established(native, SessionLifecycle::Unknown)
 }

@@ -3,6 +3,7 @@ use super::super::{
     sql::{QueryPolicy, request_columns, request_frame_query},
 };
 
+#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::activity::TASK_SPACE_PERMISSION;
 
 pub(super) fn observation(
