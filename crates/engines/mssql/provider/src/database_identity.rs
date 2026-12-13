@@ -1,4 +1,4 @@
-pub(crate) use culprit_mssql_knowledge::database_identity::{GovernanceRead, catalog, read_azure, read_azure_detail};
+pub(crate) use culprit_mssql_knowledge::database_identity::{GovernanceRead, read_azure, read_azure_detail};
 
 #[cfg(test)]
 use crate::read::ReadError;

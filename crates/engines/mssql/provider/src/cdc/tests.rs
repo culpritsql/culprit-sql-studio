@@ -150,7 +150,7 @@ async fn wrong_database_negative_counter_and_malformed_native_time_withdraw_the_
 #[test]
 fn status_binds_both_native_namespaces_into_the_same_optional_column_batch() {
     let native = sql::status();
-    assert!(native.starts_with(crate::database_identity::catalog::BINDING));
+    assert!(native.starts_with(culprit_mssql_knowledge::database_identity::catalog::BINDING));
     assert_eq!(native.matches("WHERE d.name=@culprit_catalog_current_name").count(), 2);
     assert!(!native.contains("WHERE d.database_id=DB_ID()"));
     assert!(native.contains("@culprit_catalog_current_id AS database_id"));

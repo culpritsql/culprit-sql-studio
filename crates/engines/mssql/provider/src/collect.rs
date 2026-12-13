@@ -868,7 +868,7 @@ mod tests {
             Some("2020-01-01T06:00:00Z")
         );
         assert_eq!(native.calls.len(), 1);
-        assert!(native.calls[0].sql.starts_with(crate::database_identity::catalog::BINDING));
+        assert!(native.calls[0].sql.starts_with(culprit_mssql_knowledge::database_identity::catalog::BINDING));
         assert!(native.calls[0].sql.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name"));
         assert!(!native.calls[0].sql.contains("database_id = DB_ID()"));
         use crate::resources::test_support::replace;

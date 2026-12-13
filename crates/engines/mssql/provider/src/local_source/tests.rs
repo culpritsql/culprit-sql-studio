@@ -141,7 +141,7 @@ impl NativeRead for GenerationalRead {}
 fn authority_templates_do_not_acquire_activity_column_metadata() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
         let authority = query(identity, Detail::Authority);
-        assert_eq!(authority.matches(crate::database_identity::catalog::BINDING).count(), 1);
+        assert_eq!(authority.matches(culprit_mssql_knowledge::database_identity::catalog::BINDING).count(), 1);
         assert!(authority.contains("@culprit_catalog_current_id AS selected_database_id"));
         assert!(authority.contains("sd.database_id AS catalog_database_id,sd.name AS catalog_database_name"));
         assert!(authority.contains("WHERE sd.name=@culprit_catalog_current_name"));
