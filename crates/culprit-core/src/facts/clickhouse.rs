@@ -114,7 +114,7 @@ impl CaptureEnvelope for ClickhouseFact {
     fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool {
         dataset == SnapshotDataset::Operational
             && self.investigation().is_some_and(|focus| focus.matches_target(&scope.target))
-            && scope.recorded_execution_selector()
+            && RecordedExecutionFocus::selector_for_scope(scope)
                 == Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
     }
 

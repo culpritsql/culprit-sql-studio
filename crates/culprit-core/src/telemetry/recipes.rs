@@ -3,7 +3,7 @@
 export_bindings!(FocusedRecipeKind, RecipeSelector,);
 
 use super::{CollectionRequest, Deserialize, Serialize, SourceReadQuestion, TS, TelemetryCollection};
-use super::{CollectionSelection, SnapshotInput};
+use super::{CollectionSelection, RecordedExecutionFocus, SnapshotInput};
 use super::{ReadWorkMetrics, RecipeCostScope};
 use crate::telemetry::valid_key;
 
@@ -145,7 +145,7 @@ impl RecipeSelection for RecipeSelector {
         scope.is_valid()
             && match scope {
                 RecipeCostScope::RecordedExecution(original) => {
-                    original.recorded_execution_selector().as_ref() == Some(self)
+                    RecordedExecutionFocus::selector_for_scope(original).as_ref() == Some(self)
                 }
                 _ if scope.native_epoch().is_none() || !scope.partition().is_qualified() => false,
                 RecipeCostScope::Activity(_) => !matches!(self, Self::Collection(_)),
