@@ -1,9 +1,8 @@
-use super::{
-    CollectionDescription, MssqlCatalogEvidence, SnapshotDataset, SourceObservation, SourceOutcome,
-    StateSnapshotDescription, explain, explain_snapshot,
-};
+use super::{MssqlCatalogEvidence, explain, explain_snapshot};
 use crate::SnapshotDraft as Snapshot;
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::DatabaseIdentity;
+use culprit_model::SourceOutcome;
 use culprit_model::{coverage::SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::catalog::indexes::configuration_report::{MAX_PARTITIONS, entry};

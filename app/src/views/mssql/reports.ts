@@ -9,6 +9,7 @@ export type CdcReport = NativeBody<"cdc">[number];
 export type ChangeFeedReport = NativeBody<"change_feed">[number];
 export type DatabasePropertiesReport = NativeBody<"database_properties">;
 export type FullTextPopulationReport = NativeBody<"full_text_populations">[number];
+export type IndexConfigurationReport = NativeBody<"index_configuration">[number];
 export type IndexedViewsReport = NativeBody<"indexed_views">[number];
 export type StorageReport = NativeBody<"storage">;
 export type TableMemoryReport = NativeBody<"table_memory">[number];

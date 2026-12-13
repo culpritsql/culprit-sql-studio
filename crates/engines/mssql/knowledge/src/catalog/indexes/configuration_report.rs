@@ -17,24 +17,16 @@ pub use culprit_mssql_portable::reports::catalog::{
     IndexConfigurationEntry, IndexConfigurationField, PartitionConfigurationEntry,
 };
 
-/// Pure rendered presentation before attaching the Core snapshot-dataset carrier.
-#[derive(Clone, Debug)]
-pub struct IndexConfigurationPresentation {
-    pub title: culprit_model::i18n::ReportText,
-    pub summary: String,
-    pub qualification: String,
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub read_complete: Option<bool>,
-    pub observed_rows: u32,
-    pub presented_rows: u32,
-    pub entries_limited: bool,
-    pub entries: Vec<IndexConfigurationEntry>,
-    pub limitations: Vec<String>,
-}
+pub type IndexConfigurationReport<D> = culprit_mssql_portable::reports::catalog::IndexConfigurationReport<
+    culprit_protocol::DatasetFields<D>,
+    culprit_protocol::NativeReadContext,
+>;
 
-pub fn unavailable_presentation(reason: &i18n::Message) -> IndexConfigurationPresentation {
-    IndexConfigurationPresentation {
+pub fn unavailable<D>(reason: &i18n::Message) -> IndexConfigurationReport<D> {
+    IndexConfigurationReport {
+        dataset: None,
+        context: None,
+        native_rows: None,
         title: REPORT_TITLE.display(),
         summary: reason.render(),
         qualification: t!("view.index_configuration.qualification"),
@@ -49,11 +41,12 @@ pub fn unavailable_presentation(reason: &i18n::Message) -> IndexConfigurationPre
     }
 }
 
-pub fn render(
+pub(in crate::catalog) fn render<D>(
+    dataset: culprit_protocol::DatasetFields<D>,
     configurations: &[(&MssqlIndexConfiguration, Option<&str>)],
     source: Option<&SourceOutcome>,
     read_complete: Option<bool>,
-) -> Result<IndexConfigurationPresentation> {
+) -> Result<IndexConfigurationReport<D>> {
     let mut entries = Vec::new();
     for (configuration, reference) in configurations.iter().take(MAX_ENTRIES) {
         entries.push(entry(configuration, *reference)?);
@@ -79,7 +72,10 @@ pub fn render(
     if read_complete.is_none() {
         limitations.push(t!("view.index_configuration.limit.original"));
     }
-    Ok(IndexConfigurationPresentation {
+    Ok(IndexConfigurationReport {
+        dataset: Some(dataset),
+        context: None,
+        native_rows: None,
         title: REPORT_TITLE.display(),
         summary: if source
             .is_some_and(|source| matches!(source.state, SourceState::Unavailable | SourceState::NotApplicable))
@@ -239,8 +235,11 @@ fn field(key: &str, availability: MssqlCatalogAvailability, value: Option<String
     IndexConfigurationField { key: key.into(), label: i18n::t(key, &[]), text, availability }
 }
 
-pub fn apply_missing_configurations(source: &SourceOutcome, configurations: usize, missing: usize) -> SourceOutcome {
-    let mut source = source.clone();
+pub(in crate::catalog) fn apply_missing_configurations(
+    mut source: SourceOutcome,
+    configurations: usize,
+    missing: usize,
+) -> SourceOutcome {
     if missing > 0 {
         source.state = if configurations == 0 { SourceState::Unavailable } else { SourceState::Partial };
         source.reason = Some(message!("view.index_configuration.not_retained").into());
@@ -248,11 +247,14 @@ pub fn apply_missing_configurations(source: &SourceOutcome, configurations: usiz
     source
 }
 
-pub fn partial_message() -> i18n::Message {
+pub const CAPTURE: crate::catalog::interpretation::CatalogSource<'static> =
+    crate::catalog::interpretation::CatalogSource::Capture { partial: partial_message, error: source_error_message };
+
+fn partial_message() -> i18n::Message {
     message!("view.index_configuration.partial")
 }
 
-pub fn source_error_message(code: ErrorCode) -> i18n::Message {
+fn source_error_message(code: ErrorCode) -> i18n::Message {
     message!(
         "view.index_configuration.source_error",
         reason = i18n::MessageValue::keyword(match code {
@@ -279,12 +281,12 @@ mod tests {
             state: SourceState::Collected,
             reason: None,
         };
-        assert_eq!(apply_missing_configurations(&base, 2, 0).state, SourceState::Collected);
-        let partial = apply_missing_configurations(&base, 2, 1);
+        assert_eq!(apply_missing_configurations(base.clone(), 2, 0).state, SourceState::Collected);
+        let partial = apply_missing_configurations(base.clone(), 2, 1);
         assert_eq!(partial.state, SourceState::Partial);
         assert_eq!(partial.reason.as_ref().unwrap().source(), Some(&message!("view.index_configuration.not_retained")));
         assert_eq!(partial.reason_text(), Some(t!("view.index_configuration.not_retained").as_str()));
-        let unavailable = apply_missing_configurations(&base, 0, 1);
+        let unavailable = apply_missing_configurations(base, 0, 1);
         assert_eq!(unavailable.state, SourceState::Unavailable);
         assert_eq!(unavailable.reason_text(), Some(t!("view.index_configuration.not_retained").as_str()));
 

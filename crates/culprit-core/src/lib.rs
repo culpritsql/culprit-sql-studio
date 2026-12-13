@@ -146,7 +146,8 @@ pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis,
 };
-pub use crate::reports::index_configuration_report::IndexConfigurationReport;
+pub type IndexConfigurationReport =
+    culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport<crate::telemetry::NativeDataset>;
 pub use crate::reports::jobs_report::{
     JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionEvent, JobExecutionIdentity,
     JobExecutionProjection, JobExecutionReference, JobExecutionTime, JobsReport,
