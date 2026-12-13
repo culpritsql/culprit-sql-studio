@@ -67,7 +67,7 @@ impl Fixture {
 
     /// One bounded batch repeats its gated one-row INSERT at the same native statement locator. Each native
     /// request/token check still applies; this neither forces a holder nor changes the independent A/B workload.
-    #[cfg(any(test, feature = "native-test-support"))]
+    #[cfg(feature = "native-test-support")]
     pub async fn start_holder_workload(&mut self) -> Result<Instant> {
         if !self.holder_gate_active() {
             return Err(invalid("owned repeated-INSERT actors require their retained seed gate"));
