@@ -1,13 +1,17 @@
 //! Observer handles record existing owner transitions; they dispatch and authorize no native work.
-use super::{
-    EngineId, MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt,
-    ProviderCall, ProviderFactorySpan, ProviderReadFailure, ProviderReadKind, ProviderReaderDisposition,
-    ProviderReaderSummary, Result, invalid, settled_work, valid_id,
-};
+use super::{ProviderAttempt, ProviderCall, invalid};
 use culprit_model::error_detail::CollectionStop;
+use culprit_model::{EngineId, Result};
 use culprit_protocol::SourceAdmissionRoute;
 use culprit_protocol::provider_observation::{
     ProviderReadCoverage, ProviderReadDisposition, ProviderReadGap, ProviderSetupAccounting,
+};
+use culprit_protocol::{
+    provider_observation::{
+        MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderFactorySpan,
+        ProviderReadFailure, ProviderReadKind, ProviderReaderDisposition, ProviderReaderSummary, valid_observation_id,
+    },
+    read_metrics::NativeWork,
 };
 use std::{
     collections::BTreeMap,
@@ -20,20 +24,29 @@ mod reader;
 pub use operation::{ProviderFactoryObservation, ProviderOperationObservation};
 pub use reader::{ProviderReaderObservation, ProviderReaderObserver};
 
-pub struct ProviderReadObservation {
-    context: ProviderReadContext,
+pub struct ProviderReadObservation<Native: NativeWork> {
+    context: ProviderReadContext<Native>,
 }
-#[derive(Clone, Default)]
-pub struct ProviderReadContext {
-    state: Option<Arc<Mutex<State>>>,
+pub struct ProviderReadContext<Native: NativeWork> {
+    state: Option<Arc<Mutex<State<Native::Summary>>>>,
     engine: Option<culprit_model::ResolvedEngine>,
 }
-struct State {
+impl<Native: NativeWork> Clone for ProviderReadContext<Native> {
+    fn clone(&self) -> Self {
+        Self { state: self.state.clone(), engine: self.engine }
+    }
+}
+impl<Native: NativeWork> Default for ProviderReadContext<Native> {
+    fn default() -> Self {
+        Self { state: None, engine: None }
+    }
+}
+struct State<Summary> {
     id: String,
     kind: ProviderReadKind,
     started_at: String,
     started: Instant,
-    frozen: Option<ProviderAcquisitionSummary>,
+    frozen: Option<ProviderAcquisitionSummary<Summary>>,
     route: Option<SourceAdmissionRoute>,
     engine: Option<EngineId>,
     admitted: bool,
@@ -43,22 +56,22 @@ struct State {
     operation_claimed: bool,
     gaps: Vec<ProviderReadGap>,
     factory: Option<ProviderFactorySpan>,
-    readers: BTreeMap<u32, ProviderReaderSummary>,
+    readers: BTreeMap<u32, ProviderReaderSummary<Summary>>,
     next_reader: u32,
     omitted_readers: u32,
     closed: bool,
 }
-impl State {
+impl<Summary> State<Summary> {
     fn gap(&mut self, gap: ProviderReadGap) {
         if !self.gaps.contains(&gap) {
             self.gaps.push(gap);
         }
     }
 }
-impl ProviderReadObservation {
+impl<Native: NativeWork<Summary: Clone + PartialEq + serde::Serialize>> ProviderReadObservation<Native> {
     /// The service allocates this exact invocation ID before authentication; it is not a capture revision.
     pub fn begin(id: String, kind: ProviderReadKind) -> Result<Self> {
-        if !valid_id(&id) {
+        if !valid_observation_id(&id) {
             return Err(invalid());
         }
         Ok(Self {
@@ -87,7 +100,7 @@ impl ProviderReadObservation {
             },
         })
     }
-    pub fn operation(&self) -> Result<ProviderOperationObservation> {
+    pub fn operation(&self) -> Result<ProviderOperationObservation<Native>> {
         let state = self.context.state.as_ref().expect("an observation owns its context");
         let mut state = locked(state);
         if state.operation_claimed || state.closed {
@@ -96,13 +109,13 @@ impl ProviderReadObservation {
         state.operation_claimed = true;
         Ok(ProviderOperationObservation { context: self.context.clone() })
     }
-    pub fn context(&self) -> ProviderReadContext {
+    pub fn context(&self) -> ProviderReadContext<Native> {
         self.context.clone()
     }
-    pub fn finish<T>(self, original: Result<T>) -> ProviderAttempt<T> {
+    pub fn finish<T>(self, original: Result<T>) -> ProviderAttempt<T, Native::Summary> {
         self.finish_original(Some(original))
     }
-    fn finish_original<T>(self, original: Option<Result<T>>) -> ProviderAttempt<T> {
+    fn finish_original<T>(self, original: Option<Result<T>>) -> ProviderAttempt<T, Native::Summary> {
         let failure =
             original.as_ref().and_then(|original| original.as_ref().err()).map(ProviderReadFailure::from_error);
         let state = self.context.state.as_ref().expect("an observation owns its context");
@@ -117,7 +130,10 @@ impl ProviderReadObservation {
         });
         ProviderAttempt { original, finalization, publication_error: None, acquisition }
     }
-    pub fn finish_call<T>(self, result: Result<ProviderCall<T>>) -> ProviderAttempt<T> {
+    pub fn finish_call<T>(
+        self,
+        result: Result<ProviderCall<T, Native::Summary>>,
+    ) -> ProviderAttempt<T, Native::Summary> {
         match result {
             Err(error) => self.finish(Err(error)),
             Ok(mut call) => {
@@ -157,7 +173,10 @@ impl ProviderReadObservation {
         }
     }
 }
-fn freeze(state: &mut State, failure: Option<ProviderReadFailure>) -> ProviderAcquisitionSummary {
+fn freeze<Summary: Clone + serde::Serialize>(
+    state: &mut State<Summary>,
+    failure: Option<ProviderReadFailure>,
+) -> ProviderAcquisitionSummary<Summary> {
     if let Some(frozen) = &state.frozen {
         return frozen.clone();
     }
@@ -170,26 +189,8 @@ fn freeze(state: &mut State, failure: Option<ProviderReadFailure>) -> ProviderAc
         }
     });
     let mut gaps = state.gaps.clone();
-    for reader in state.readers.values() {
-        if reader.queries.is_none() || reader.work.is_none() {
-            push_gap(&mut gaps, ProviderReadGap::MissingReaderSnapshot);
-        }
-        if !reader.complete_setup() {
-            push_gap(&mut gaps, ProviderReadGap::MissingSetupSnapshot);
-        }
-        if reader.disposition != ProviderReaderDisposition::Quiescent
-            || reader.work.as_deref().is_some_and(|work| !settled_work(work))
-            || reader.setup_work.as_deref().is_some_and(|work| !settled_work(work))
-        {
-            push_gap(&mut gaps, ProviderReadGap::ReaderAbandoned);
-        }
-        if [reader.work.as_deref(), reader.setup_work.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(|work| work.untracked_tasks > 0)
-        {
-            push_gap(&mut gaps, ProviderReadGap::UntrackedTasks);
-        }
+    for gap in state.readers.values().flat_map(ProviderReaderSummary::coverage_gaps) {
+        push_gap(&mut gaps, gap);
     }
     if state.omitted_readers > 0 {
         push_gap(&mut gaps, ProviderReadGap::OmittedReaders);
@@ -236,7 +237,7 @@ fn freeze(state: &mut State, failure: Option<ProviderReadFailure>) -> ProviderAc
     summary
 }
 
-impl ProviderReadContext {
+impl<Native: NativeWork> ProviderReadContext<Native> {
     pub fn unobserved() -> Self {
         Self::default()
     }
@@ -257,7 +258,7 @@ impl ProviderReadContext {
     pub fn is_observed(&self) -> bool {
         self.state.is_some()
     }
-    fn update(&self, work: impl FnOnce(&mut State)) {
+    fn update(&self, work: impl FnOnce(&mut State<Native::Summary>)) {
         if let Some(state) = &self.state {
             let mut state = locked(state);
             if !state.closed {
@@ -271,7 +272,7 @@ impl ProviderReadContext {
     pub fn partial_reader_coverage(&self, gap: ProviderReadGap) {
         self.update(|state| state.gap(gap));
     }
-    pub fn reader(&self, engine: EngineId) -> ProviderReaderObservation {
+    pub fn reader(&self, engine: EngineId) -> ProviderReaderObservation<Native> {
         let mut id = None;
         self.update(|state| {
             if state.readers.len() >= MAX_PROVIDER_READERS {
@@ -304,7 +305,7 @@ fn push_gap(gaps: &mut Vec<ProviderReadGap>, gap: ProviderReadGap) {
         gaps.push(gap);
     }
 }
-fn add_gap(summary: &mut ProviderAcquisitionSummary, gap: ProviderReadGap) {
+fn add_gap<Summary>(summary: &mut ProviderAcquisitionSummary<Summary>, gap: ProviderReadGap) {
     match &mut summary.coverage {
         ProviderReadCoverage::Complete => summary.coverage = ProviderReadCoverage::Partial { gaps: vec![gap] },
         ProviderReadCoverage::Partial { gaps } => push_gap(gaps, gap),
@@ -315,7 +316,7 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
 }
 
-fn locked(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+fn locked<Summary>(state: &Mutex<State<Summary>>) -> std::sync::MutexGuard<'_, State<Summary>> {
     match state.lock() {
         Ok(state) => state,
         Err(poisoned) => {
