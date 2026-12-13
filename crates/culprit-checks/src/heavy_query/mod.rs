@@ -157,7 +157,7 @@ impl Diagnosis for HeavyDiagnosis<'_> {
         selected.sort_by(|a, b| b.2.total_cmp(&a.2));
         let (history, running): (Vec<_>, Vec<_>) = selected
             .into_iter()
-            .partition(|(_, query, _)| culprit_check_kit::evidence::query_is_history(workload, query, complete));
+            .partition(|(_, query, _)| culprit_check_kit::evidence::query_is_history(Some(workload), query, complete));
         let cx = self.context(base, scan.engine().spec(), complete);
         Ok(running
             .into_iter()

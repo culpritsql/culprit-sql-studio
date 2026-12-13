@@ -123,9 +123,8 @@ ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts
 RecipeCostScope.ts
 RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts
-RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLookup.ts
-RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
-RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
+RecordedExecutionFocus.ts RecordedExecutionLookup.ts
+RecordedProviderAcquisition.ts
 RecordedSourceAcquisition.ts
 ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts

@@ -2,7 +2,7 @@
 #[cfg(test)]
 use super::RefineFixture;
 use super::{
-    BTreeMap, Finding, FindingCause, Severity, Snapshot, SubjectKind, indexes, merge, queries, rules, support, writes,
+    BTreeMap, Finding, FindingCause, Severity, Snapshot, SubjectKind, indexes, merge, queries, support, writes,
 };
 use crate::QueryCosts;
 use culprit_model::finding::{Category, FindingLargeRows, FindingLogWrite, FindingPlanChange, QueryRef};
@@ -371,7 +371,7 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
                 (f.id.clone(), old)
             })
             .collect();
-        for rule in rules() {
+        for rule in culprit_checks::refine::BUILTIN_POLICIES {
             rule.refine_fixture(&s, &mut expected);
             rule.refine_fixture(&s, &mut actual);
         }

@@ -91,7 +91,8 @@ impl CaptureEnvelope for ClickhouseFact {
         };
         let EngineFact::Clickhouse(requested) = target.as_ref() else { return false };
         self.investigation().is_some_and(|focus| {
-            requested.investigation() == Some(focus)
+            snapshot.dataset == SnapshotDataset::Operational
+                && requested.investigation() == Some(focus)
                 && focus.matches_capture(&source.source, &source.target, &source.partition)
         }) && source.observation.covers_request()
     }

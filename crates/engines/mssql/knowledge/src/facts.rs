@@ -8,6 +8,7 @@ use crate::agent_jobs::{
     MssqlAgentJobsSnapshot, MssqlAgentStep,
 };
 use crate::catalog::database_properties::{DatabasePropertiesObservation, DatabasePropertiesRead};
+use crate::operations::change_capture::history::RecordedChangeCaptureHistories;
 use crate::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
@@ -33,6 +34,7 @@ use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::resources::FileIoCounters;
+use culprit_protocol::capture_history::RecordedRead;
 
 use crate::backup_history::{MssqlBackupHistoryObservation, MssqlBackupHistoryScope};
 use crate::catalog::check_constraints::MssqlCheckConstraint;
@@ -67,7 +69,7 @@ use crate::source_read::MssqlQuestion;
 use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
 use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
-use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
+use culprit_protocol::redact::FactShareDisposition;
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
 
 mod definitions;
@@ -93,15 +95,12 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MssqlFact<
     Request,
-    RecordedOperationalRead,
-    RecordedManagedInstanceResourceRead,
-    RecordedPoolSettingsRead,
+    CapturedManagedInstanceResourceRead,
+    CapturedPoolSettingsRead,
     CachedRuntimeRead,
     CapturedOperationalRead,
-    RecordedChangeCaptureHistories,
     Row,
-    RecordedPerformanceCounters,
-    RecordedQueryHistoryRead,
+    CapturedQueryHistoryRead,
     SessionQualification,
 > {
     SourceQuestion(MssqlQuestion),
@@ -111,17 +110,17 @@ pub enum MssqlFact<
     ReadableSecondaryRecoveryScope,
     // Snapshot & read containers
     IndexedViews(Box<MssqlIndexedViewCatalog>),
-    IndexedViewOriginal(RecordedOperationalRead),
-    IndexConfiguration(RecordedOperationalRead),
-    ManagedInstanceResources(Box<RecordedManagedInstanceResourceRead>),
-    PoolSettings(Box<RecordedPoolSettingsRead>),
+    IndexedViewOriginal(RecordedRead<CapturedOperationalRead>),
+    IndexConfiguration(RecordedRead<CapturedOperationalRead>),
+    ManagedInstanceResources(Box<RecordedRead<CapturedManagedInstanceResourceRead>>),
+    PoolSettings(Box<RecordedRead<CapturedPoolSettingsRead>>),
     CachedRuntime(Box<CachedRuntimeRead>),
     MemoryClerks(Box<CapturedOperationalRead>),
-    TableMemory(RecordedOperationalRead),
-    FullTextPopulation(RecordedOperationalRead),
-    ChangeCapture(Box<RecordedChangeCaptureHistories>),
-    NumaNodes(RecordedOperationalRead),
-    ProcessCpuOriginal(RecordedOperationalRead),
+    TableMemory(RecordedRead<CapturedOperationalRead>),
+    FullTextPopulation(RecordedRead<CapturedOperationalRead>),
+    ChangeCapture(Box<RecordedChangeCaptureHistories<CapturedOperationalRead>>),
+    NumaNodes(RecordedRead<CapturedOperationalRead>),
+    ProcessCpuOriginal(RecordedRead<CapturedOperationalRead>),
     TempdbMetadataMemory(Box<CapturedOperationalRead>),
     HyperscaleLogComponents(Box<CapturedOperationalRead>),
     QueryCompilation(Box<CompilationSnapshot<Row>>),
@@ -137,9 +136,9 @@ pub enum MssqlFact<
     PageWaits(Box<PageWaitSnapshot<Request>>),
     TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
     CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
-    DatabasePerformanceCounters(Box<RecordedPerformanceCounters>),
-    RuntimeFragments(Box<RecordedQueryHistoryRead>),
-    QueryWaitFragments(Box<RecordedQueryHistoryRead>),
+    DatabasePerformanceCounters(Box<RecordedRead<CapturedOperationalRead>>),
+    RuntimeFragments(Box<RecordedRead<CapturedQueryHistoryRead>>),
+    QueryWaitFragments(Box<RecordedRead<CapturedQueryHistoryRead>>),
 
     // Operational sample rows
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
@@ -285,28 +284,22 @@ pub enum MssqlFact<
 impl<
     NativeSession: RequestSession,
     Lock: ActivityLock,
-    RecordedOperationalRead,
-    RecordedManagedInstanceResourceRead,
-    RecordedPoolSettingsRead,
+    CapturedManagedInstanceResourceRead,
+    CapturedPoolSettingsRead,
     CachedRuntimeRead,
     CapturedOperationalRead,
-    RecordedChangeCaptureHistories,
     Row,
-    RecordedPerformanceCounters,
-    RecordedQueryHistoryRead,
+    CapturedQueryHistoryRead,
     SessionQualification,
 >
     MssqlFact<
         RequestPoint<NativeSession, Lock>,
-        RecordedOperationalRead,
-        RecordedManagedInstanceResourceRead,
-        RecordedPoolSettingsRead,
+        CapturedManagedInstanceResourceRead,
+        CapturedPoolSettingsRead,
         CachedRuntimeRead,
         CapturedOperationalRead,
-        RecordedChangeCaptureHistories,
         Row,
-        RecordedPerformanceCounters,
-        RecordedQueryHistoryRead,
+        CapturedQueryHistoryRead,
         SessionQualification,
     >
 {
@@ -678,17 +671,7 @@ impl<
     }
 
     /// Withhold originals whose indivisible receipts cannot authorize a rewritten body.
-    pub fn withdraw_for_sharing(
-        &mut self,
-        withdraw_changes: impl FnOnce(&mut RecordedChangeCaptureHistories),
-    ) -> FactShareDisposition
-    where
-        RecordedManagedInstanceResourceRead: WithholdRecordedRead,
-        RecordedOperationalRead: WithholdRecordedRead,
-        RecordedPerformanceCounters: WithholdRecordedRead,
-        RecordedPoolSettingsRead: WithholdRecordedRead,
-        RecordedQueryHistoryRead: WithholdRecordedRead,
-    {
+    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition {
         match self {
             Self::ManagedInstanceResources(read) => {
                 read.withhold_for_sharing(culprit_model::message!("view.mi_resources.sharing_withheld"))
@@ -723,7 +706,7 @@ impl<
             Self::DatabasePerformanceCounters(read) => {
                 read.withhold_for_sharing(culprit_model::message!("view.performance_counters.sharing_withheld"))
             }
-            Self::ChangeCapture(read) => withdraw_changes(read),
+            Self::ChangeCapture(read) => read.withdraw_for_sharing(),
             Self::HyperscaleLogComponents(_) => {
                 return FactShareDisposition::DropAndRecordUnavailable {
                     order: 0,

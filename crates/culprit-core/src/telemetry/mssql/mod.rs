@@ -48,7 +48,7 @@ pub use cdc::cdc_header_is_valid;
 pub use cdc::cdc_point_fits_source;
 pub use change_capture::{
     RecordedChangeCaptureHistories, cdc_from_capture, cdc_from_original, change_feed_from_capture,
-    change_feed_from_original, valid_change_capture_header,
+    change_feed_from_original,
 };
 pub use change_feed::change_feed_point_fits_source;
 pub use cleanup::CleanupSnapshot;

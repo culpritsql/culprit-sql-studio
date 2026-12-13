@@ -16,7 +16,10 @@ mod history;
 pub mod requirements;
 
 pub use culprit_model::plan::INDEX_KEEPS_AT_MOST;
-pub use history::{LockAdvice, all_stopped, lock_advice, query_is_history, query_stopped, ran_once};
+pub use history::{
+    LockAdvice, all_stopped, last_ran_by_first_scan, lock_advice, query_is_history, query_stopped, ran_once,
+    shared_silence,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum RateBasis {

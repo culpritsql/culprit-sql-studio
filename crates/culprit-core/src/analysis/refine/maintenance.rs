@@ -1,17 +1,12 @@
 //! Core fixture tests for portable maintenance refinement rules in `culprit_checks::refine::maintenance`.
 
-use super::{Finding, FindingCause, PolicyRule, RefineFixture, Severity, SubjectKind, retention_slot_proofs, support};
+use super::{Finding, FindingCause, RefineFixture, Severity, SubjectKind, retention_slot_proofs, support};
 use crate::SnapshotDraft as Snapshot;
-use culprit_checks::refine::RefinePolicy;
+use culprit_checks::refine::RefinePolicy::Maintenance as Rule;
 use culprit_checks::refine::maintenance::{COMPILES, Evidence, Policy, SlotHold, decide, slot_holds};
 use culprit_model::finding::FindingRole;
 use culprit_model::key;
 use culprit_model::{finding::CatalogObjectRef, refinement::RefinementOutcome, resources::CleanupHolder};
-
-#[allow(non_snake_case)]
-fn Rule(policy: Policy) -> PolicyRule {
-    PolicyRule(RefinePolicy::Maintenance(policy))
-}
 
 fn retention_proofs(snapshot: &Snapshot, findings: &[Finding]) -> Vec<SlotHold> {
     slot_holds(&retention_slot_proofs(snapshot), findings)

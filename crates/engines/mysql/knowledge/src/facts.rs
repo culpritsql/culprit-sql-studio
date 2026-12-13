@@ -1,5 +1,6 @@
 //! The closed MySQL and MariaDB catalog. The host supplies authenticated carrier types.
 use culprit_model::{MeasurementScope, plan::DefinitionPayload};
+use culprit_protocol::capture_history::RecordedRead;
 use culprit_protocol::{NativeReadContext, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -19,11 +20,11 @@ use crate::{
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MysqlFact<Row, Receipt, Focus> {
+pub enum MysqlFact<Row, Read, Focus> {
     ClusterHealth(ClusterHealth),
     SessionMemorySnapshot(Box<SessionMemorySnapshot>),
-    GroupReplication(Receipt),
-    Galera(Receipt),
+    GroupReplication(RecordedRead<Read>),
+    Galera(RecordedRead<Read>),
     ScheduledEvents { snapshot: Box<MysqlEventsSnapshot<Row>>, read_complete: bool },
     ErrorLog(Box<MysqlErrorLogSnapshot>),
     MysqlErrorLog(Box<MysqlErrorLogObservation>),
@@ -57,7 +58,7 @@ enum PublishedSnapshot<'a, D> {
     },
 }
 
-impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
+impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     /// Public coverage deliberately omits the native database, group identity and private replica topology.
     pub fn published_snapshot<'a, D: Serialize>(
         &'a self,
@@ -223,7 +224,7 @@ impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
     }
 }
 
-impl<Row: ScheduledEventRecord, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
+impl<Row: ScheduledEventRecord, Read, Focus> MysqlFact<Row, Read, Focus> {
     pub fn is_valid_jobs_read(&self) -> bool {
         match self {
             Self::ScheduledEvents { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),

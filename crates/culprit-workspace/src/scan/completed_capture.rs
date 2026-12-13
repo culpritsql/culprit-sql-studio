@@ -178,7 +178,7 @@ fn validate_selection(inputs: &[CompletedCaptureScanInput<'_>]) -> Result<()> {
             return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
         }
     }
-    if inputs.is_empty() || inputs.len() > culprit_core::telemetry::MAX_RECORDED_OPERATIONAL_READS {
+    if inputs.is_empty() || inputs.len() > culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS {
         return Err(capacity());
     }
     for input in inputs {

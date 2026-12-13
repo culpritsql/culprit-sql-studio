@@ -1,8 +1,7 @@
 //! Attach SQL Server's typed change-capture interpreter to the original host receipt.
 
 use crate::facts::{EngineFact, MssqlFact};
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{CapturedOperationalRead, CollectionDescription, SnapshotDataset, StateSnapshotDescription};
+use crate::telemetry::{CapturedOperationalRead, CollectionDescription};
 use crate::{Observation, ObservationBody};
 use culprit_model::{Result, SourceContinuity, locate_error};
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
@@ -11,18 +10,12 @@ use culprit_mssql::operations::{
     change_capture::{ChangeCaptureRead, ChangeCaptureRow},
     change_feed::{self, ChangeFeedReport},
 };
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::CollectionStop;
 #[cfg(test)]
 use culprit_protocol::NativeReadContext;
-mod history;
-use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-pub use history::RecordedChangeCaptureHistories;
-
-pub fn valid_change_capture_header(family: MssqlChangeCaptureFamily, header: &StateSnapshotDescription) -> bool {
-    header.dataset == SnapshotDataset::Native(NativeDataset::Mssql(family.dataset()))
-        && header.is_valid()
-        && family.has_valid_coverage(&header.sources)
-}
+pub type RecordedChangeCaptureHistories =
+    culprit_mssql::operations::change_capture::history::RecordedChangeCaptureHistories<CapturedOperationalRead>;
 
 pub fn cdc_from_capture(read: &CapturedOperationalRead) -> Result<CdcReport> {
     if !read.is_valid() {
@@ -71,7 +64,7 @@ fn capture_read(
 ) -> Result<ChangeCaptureRead<'_>> {
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let context = source.snapshot_read_context()?;
-    if source.continuity != SourceContinuity::Unverified || !valid_change_capture_header(family, header) {
+    if source.continuity != SourceContinuity::Unverified || !family.accepts_header(header) {
         return Err(locate_error!(invalid()));
     }
     Ok(ChangeCaptureRead { context, sources: &header.sources, read_complete })

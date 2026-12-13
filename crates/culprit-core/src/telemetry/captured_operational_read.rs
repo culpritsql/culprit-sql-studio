@@ -1,6 +1,6 @@
 //! Canonical OperationalSamples snapshot positions; independent of live observations and native read rights.
 #[cfg(test)]
-export_bindings!(CapturedOperationalRead, RecordedOperationalRead,);
+export_bindings!(CapturedOperationalRead,);
 
 use super::{
     CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, Deserialize, Error, Result, Serialize,
@@ -10,7 +10,7 @@ use crate::telemetry::valid_key;
 use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_protocol::{
     CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
-    capture_history::{CaptureHistory, RecordedCapture},
+    capture_history::{OperationalReceipt, RecordedRead},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,51 +115,20 @@ fn invalid() -> Error {
 #[cfg(test)]
 mod tests;
 
-/// A saved family retains complete original evidence or an explicit withdrawal; no masked receipt is issued.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub enum RecordedOperationalRead {
-    Captured { read: Box<CapturedOperationalRead> },
-    Unavailable { reason: culprit_model::i18n::Message },
-}
+pub type RecordedOperationalRead = RecordedRead<CapturedOperationalRead>;
 
-/// Bounded saved attachments do not change the Outbox/store retention or native collection limits.
-pub const MAX_RECORDED_OPERATIONAL_READS: usize = 32;
+impl OperationalReceipt for CapturedOperationalRead {
+    type NativeDataset = super::NativeDataset;
 
-impl RecordedCapture for RecordedOperationalRead {
-    fn capture_identity(&self) -> Option<&CaptureIdentity> {
-        match self {
-            Self::Captured { read } => Some(&read.origin.capture.capture),
-            Self::Unavailable { .. } => None,
-        }
-    }
-}
-
-impl RecordedOperationalRead {
-    pub(crate) fn replay<'a>(records: impl IntoIterator<Item = &'a Self>) -> Vec<Result<&'a Self>> {
-        CaptureHistory::classify(records).into_entries()
+    fn capture_identity(&self) -> &CaptureIdentity {
+        &self.origin.capture.capture
     }
 
-    pub(crate) fn prepare_append<'a>(
-        records: impl IntoIterator<Item = &'a Self>,
-        read: Box<CapturedOperationalRead>,
-    ) -> Result<Option<Self>> {
-        if !read.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let candidate = Self::Captured { read };
-        let append = CaptureHistory::classify(records).requires_append(&candidate, MAX_RECORDED_OPERATIONAL_READS)?;
-        Ok(append.then_some(candidate))
+    fn is_valid(&self) -> bool {
+        self.is_valid()
     }
-}
 
-pub fn append_recorded_operational_read(
-    originals: &mut Vec<RecordedOperationalRead>,
-    read: Box<CapturedOperationalRead>,
-) -> Result<()> {
-    if let Some(record) = RecordedOperationalRead::prepare_append(originals.iter(), read)? {
-        originals.push(record);
+    fn snapshot(&self) -> Option<&super::StateSnapshotDescription> {
+        self.description.observation.snapshot()
     }
-    Ok(())
 }

@@ -3,6 +3,7 @@ use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
 use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
 use culprit_model::{coverage::SourceState, plan::digest};
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_workspace::LocalSnapshotAnalysis;
 async fn analyze_original(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured

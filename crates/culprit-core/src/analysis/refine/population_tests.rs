@@ -90,6 +90,31 @@ fn observed_window_keeps_positive_runtime_but_cannot_mark_a_statement_quiet_or_s
 }
 
 #[test]
+fn an_old_plan_cannot_mark_a_table_gone_without_a_complete_statement_population() {
+    fn marked(snapshot: &Snapshot) -> bool {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let plans = crate::analysis::plan_catalog::mark_snapshot_in(admitted).unwrap();
+        plans[0]
+            .as_ref()
+            .unwrap()
+            .nodes()
+            .iter()
+            .any(|node| node.facts().table_missing.as_deref() == Some("shop.customers"))
+    }
+    let mut snapshot = snapshot();
+    snapshot.tables.retain(|table| table.schema != "shop" || table.name != "customers");
+    assert!(marked(&snapshot));
+    snapshot.sources[0].state = SourceState::Partial;
+    snapshot.sources[0].reason = Some("missing workload rows".into());
+    assert!(!marked(&snapshot));
+    snapshot.sources[0].state = SourceState::Collected;
+    snapshot.sources[0].reason = None;
+    snapshot.workload.as_mut().unwrap().queries[0].executions = 1.0;
+    assert!(!marked(&snapshot));
+}
+
+#[test]
 fn recorded_partial_source_also_withholds_silence_without_erasing_the_native_last_seen_point() {
     let mut snapshot = snapshot();
     let query = &snapshot.workload.as_ref().unwrap().queries[0];

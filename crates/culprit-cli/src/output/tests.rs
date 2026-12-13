@@ -185,7 +185,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
         culprit_core::analysis::performance_counters::explain_source_in(&source, coverage, &observations, true, engine)
             .unwrap();
     let selected = culprit_core::analysis::performance_counters::explain_recorded(
-        &culprit_core::telemetry::RecordedPerformanceCounters::Unavailable {
+        &culprit_core::telemetry::RecordedOperationalRead::Unavailable {
             reason: culprit_model::message!("view.performance_counters.sharing_withheld"),
         },
         engine,

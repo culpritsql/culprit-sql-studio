@@ -1,5 +1,6 @@
 //! Query relationships come from recorded statement and plan identities, independently of their description.
 
+use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::statement_handle::app_queries_with_profile;
 use culprit_check_kit::workload_finding::slow_log_only;
 use culprit_model::finding::{FindingPlanChange, FindingRole};
@@ -11,7 +12,7 @@ use crate::regression::regression_timeline_message_with;
 
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefinePlanVariant, RefineTable, append_summary_message,
-    extend_metrics_from, merge, query_is_history,
+    extend_metrics_from, merge,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,7 +237,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb:
                 };
                 let named = findings[d.into].finding().queries.len() > 1;
                 let sentence = timeline_message(cx, &source, named);
-                let history = query_is_history(s.workload, s.workload_absence_problem, q);
+                let history = query_is_history(s.workload, q, !s.workload_absence_problem);
                 let mut added = Vec::new();
                 if let Some(sentence) = sentence {
                     added.push(sentence);

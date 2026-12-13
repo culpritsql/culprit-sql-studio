@@ -1,13 +1,7 @@
 //! Core fixture tests for portable index refinement rules in `culprit_checks::refine::indexes`.
 
-use super::PolicyRule;
-use culprit_checks::refine::RefinePolicy;
+pub(super) use culprit_checks::refine::RefinePolicy::Indexes as Rule;
 pub(super) use culprit_checks::refine::indexes::{Policy, same_table};
-
-#[allow(non_snake_case)]
-pub(super) fn Rule(policy: Policy) -> PolicyRule {
-    PolicyRule(RefinePolicy::Indexes(policy))
-}
 
 #[cfg(test)]
 mod identity_tests {

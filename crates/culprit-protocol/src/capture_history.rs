@@ -7,19 +7,83 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
 };
 
-/// A withheld entry still occupies its own position. It cannot identify another entry.
-pub trait RecordedCapture: PartialEq {
-    fn capture_identity(&self) -> Option<&CaptureIdentity>;
+use crate::{DatasetFields, StateSnapshotDescription};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// A saved family retains complete original evidence or an explicit withdrawal; no masked receipt is issued.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum RecordedRead<Read> {
+    Captured { read: Box<Read> },
+    Unavailable { reason: culprit_model::i18n::Message },
 }
 
-pub struct CaptureHistory<'a, T> {
+/// Bounded saved attachments do not change the Outbox/store retention or native collection limits.
+pub const MAX_RECORDED_OPERATIONAL_READS: usize = 32;
+
+/// The host binds the authenticated original and the closed dataset roster.
+pub trait OperationalReceipt: PartialEq {
+    type NativeDataset;
+
+    fn capture_identity(&self) -> &CaptureIdentity;
+    fn is_valid(&self) -> bool;
+    fn snapshot(&self) -> Option<&StateSnapshotDescription<DatasetFields<Self::NativeDataset>>>;
+}
+
+impl<Read> RecordedRead<Read> {
+    /// Replace the indivisible original when masking it would invalidate its receipt.
+    pub fn withhold_for_sharing(&mut self, reason: culprit_model::i18n::Message) {
+        *self = Self::Unavailable { reason };
+    }
+}
+
+impl<Read: OperationalReceipt> RecordedRead<Read> {
+    /// A withheld entry still occupies its own position. It cannot identify another entry.
+    fn capture_identity(&self) -> Option<&CaptureIdentity> {
+        match self {
+            Self::Captured { read } => Some(read.capture_identity()),
+            Self::Unavailable { .. } => None,
+        }
+    }
+
+    pub fn replay<'a>(records: impl IntoIterator<Item = &'a Self>) -> Vec<Result<&'a Self>>
+    where
+        Read: 'a,
+    {
+        CaptureHistory::classify(records).entries
+    }
+
+    pub fn prepare_append<'a>(records: impl IntoIterator<Item = &'a Self>, read: Box<Read>) -> Result<Option<Self>>
+    where
+        Read: 'a,
+    {
+        if !read.is_valid() {
+            return Err(culprit_model::locate_error!(crate::invalid_page()));
+        }
+        let candidate = Self::Captured { read };
+        let append = CaptureHistory::classify(records).requires_append(&candidate, MAX_RECORDED_OPERATIONAL_READS)?;
+        Ok(append.then_some(candidate))
+    }
+
+    pub fn append(originals: &mut Vec<Self>, read: Box<Read>) -> Result<()> {
+        if let Some(record) = Self::prepare_append(originals.iter(), read)? {
+            originals.push(record);
+        }
+        Ok(())
+    }
+}
+
+struct CaptureHistory<'a, Read> {
     positions: HashMap<&'a CaptureIdentity, usize>,
-    entries: Vec<Result<&'a T>>,
+    entries: Vec<Result<&'a RecordedRead<Read>>>,
     stored: usize,
 }
 
-impl<'a, T: RecordedCapture> CaptureHistory<'a, T> {
-    pub fn classify(records: impl IntoIterator<Item = &'a T>) -> Self {
+impl<'a, Read: OperationalReceipt> CaptureHistory<'a, Read> {
+    fn classify(records: impl IntoIterator<Item = &'a RecordedRead<Read>>) -> Self {
         let mut history = Self { positions: HashMap::new(), entries: Vec::new(), stored: 0 };
         for record in records {
             history.record(record);
@@ -27,7 +91,7 @@ impl<'a, T: RecordedCapture> CaptureHistory<'a, T> {
         history
     }
 
-    fn record(&mut self, record: &'a T) {
+    fn record(&mut self, record: &'a RecordedRead<Read>) {
         self.stored += 1;
         if let Some(identity) = record.capture_identity() {
             match self.positions.entry(identity) {
@@ -48,7 +112,7 @@ impl<'a, T: RecordedCapture> CaptureHistory<'a, T> {
 
     /// An exact repeat costs no storage, even at capacity. A conflict takes precedence
     /// over the size limit. Only a new original needs a free position.
-    pub fn requires_append(&self, candidate: &T, capacity: usize) -> Result<bool> {
+    fn requires_append(&self, candidate: &RecordedRead<Read>, capacity: usize) -> Result<bool> {
         let identity = candidate.capture_identity().ok_or_else(crate::invalid_page)?;
         if let Some(&position) = self.positions.get(identity) {
             return match &self.entries[position] {
@@ -60,10 +124,6 @@ impl<'a, T: RecordedCapture> CaptureHistory<'a, T> {
             return Err(CollectionStop::RowLimit.error());
         }
         Ok(true)
-    }
-
-    pub fn into_entries(self) -> Vec<Result<&'a T>> {
-        self.entries
     }
 }
 

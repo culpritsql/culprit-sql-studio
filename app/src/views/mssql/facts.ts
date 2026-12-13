@@ -4,11 +4,7 @@ import type { DatabasePropertiesRead } from "../../gen/DatabasePropertiesRead";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { MemoryFailureSnapshot } from "../../gen/MemoryFailureSnapshot";
 import type { MssqlIndexedViewCatalog } from "../../gen/MssqlIndexedViewCatalog";
-import type { RecordedChangeCaptureHistories } from "../../gen/RecordedChangeCaptureHistories";
-import type { RecordedManagedInstanceResourceRead } from "../../gen/RecordedManagedInstanceResourceRead";
-import type { RecordedOperationalRead } from "../../gen/RecordedOperationalRead";
-import type { RecordedPerformanceCounters } from "../../gen/RecordedPerformanceCounters";
-import type { RecordedPoolSettingsRead } from "../../gen/RecordedPoolSettingsRead";
+import type { RecordedRead } from "../../gen/RecordedRead";
 import type { Snapshot } from "../../gen/Snapshot";
 
 type HasObservations = Pick<Snapshot, "observations">;
@@ -16,6 +12,7 @@ type MssqlFact = Extract<EngineFact, { engine: "mssql" }>["fact"];
 type MssqlPayloadFact = Extract<MssqlFact, { data: unknown }>;
 type MssqlPayloadByKind = { [F in MssqlPayloadFact as F["kind"]]: F["data"] };
 
+export type RecordedOperationalRead = RecordedRead<CapturedOperationalRead>;
 type CleanupSnapshot = MssqlPayloadByKind["cleanup"];
 export type CompilationSnapshot = MssqlPayloadByKind["query-compilation"];
 export type CompilerAdmissionSnapshot = MssqlPayloadByKind["compiler-admission"];
@@ -45,10 +42,10 @@ export const cachedRuntime = (snapshot: HasObservations): CachedRuntimeRead | nu
 export const hyperscaleLogComponents = (snapshot: HasObservations): CapturedOperationalRead | null => firstMssqlOf(snapshot, "hyperscale-log-components");
 export const numaNodes = (snapshot: HasObservations): RecordedOperationalRead[] => allMssqlOf(snapshot, "numa-nodes");
 export const processCpuOriginals = (snapshot: HasObservations): RecordedOperationalRead[] => allMssqlOf(snapshot, "process-cpu-original");
-export const poolSettings = (snapshot: HasObservations): RecordedPoolSettingsRead | null => firstMssqlOf(snapshot, "pool-settings");
-export const changeCapture = (snapshot: HasObservations): RecordedChangeCaptureHistories =>
+export const poolSettings = (snapshot: HasObservations): MssqlPayloadByKind["pool-settings"] | null => firstMssqlOf(snapshot, "pool-settings");
+export const changeCapture = (snapshot: HasObservations): MssqlPayloadByKind["change-capture"] =>
   firstMssqlOf(snapshot, "change-capture") ?? { cdc: [], change_feed: [] };
-export const managedInstanceResources = (snapshot: HasObservations): RecordedManagedInstanceResourceRead | null =>
+export const managedInstanceResources = (snapshot: HasObservations): MssqlPayloadByKind["managed-instance-resources"] | null =>
   firstMssqlOf(snapshot, "managed-instance-resources");
 export const tempdbMetadataMemory = (snapshot: HasObservations): CapturedOperationalRead | null => firstMssqlOf(snapshot, "tempdb-metadata-memory");
 export const memoryClerks = (snapshot: HasObservations): CapturedOperationalRead | null => firstMssqlOf(snapshot, "memory-clerks");
@@ -60,4 +57,4 @@ export const compilerAdmission = (snapshot: HasObservations): CompilerAdmissionS
 export const cleanupReads = (snapshot: HasObservations): CleanupSnapshot[] => allMssqlOf(snapshot, "cleanup");
 export const storageRead = (snapshot: HasObservations): StorageRead | null => firstMssqlOf(snapshot, "storage");
 export const databasePropertiesRead = (snapshot: HasObservations): DatabasePropertiesRead | null => firstMssqlOf(snapshot, "database-properties-read");
-export const databasePerformanceCounters = (snapshot: HasObservations): RecordedPerformanceCounters | null => firstMssqlOf(snapshot, "database-performance-counters");
+export const databasePerformanceCounters = (snapshot: HasObservations): RecordedOperationalRead | null => firstMssqlOf(snapshot, "database-performance-counters");

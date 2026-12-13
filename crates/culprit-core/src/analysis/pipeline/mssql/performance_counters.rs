@@ -1,5 +1,5 @@
 use crate::SnapshotDraft as Snapshot;
-use crate::telemetry::RecordedPerformanceCounters;
+use crate::telemetry::RecordedOperationalRead;
 use culprit_mssql::resources::performance::report::{PerformanceCounterReport, unavailable};
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 
@@ -23,7 +23,7 @@ pub(crate) fn explain(
                 // A foreign/edited original cannot change the separate shared source outcome.
                 let reason = culprit_model::message!("view.performance_counters.invalid");
                 let report = unavailable(PerformanceCounterPopulation::SelectedDatabase, &reason);
-                *recorded = RecordedPerformanceCounters::Unavailable { reason };
+                *recorded = RecordedOperationalRead::Unavailable { reason };
                 report
             }
         };

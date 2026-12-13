@@ -1,18 +1,13 @@
 //! Core fixture tests for portable lifecycle refinement rules in `culprit_checks::refine::lifecycle`.
 
-use super::{Finding, PolicyRule, RefineFixture, Severity, SubjectKind, core_snapshot, support, with_context};
+use super::{Finding, RefineFixture, Severity, SubjectKind, core_snapshot, support, with_context};
 use crate::SnapshotDraft as Snapshot;
-use culprit_checks::refine::RefinePolicy;
+pub(super) use culprit_checks::refine::RefinePolicy::Lifecycle as Rule;
 pub(super) use culprit_checks::refine::lifecycle::Policy;
 use culprit_checks::refine::lifecycle::{Change, Decision as PortableDecision};
 use culprit_model::finding::{Actionability, NothingToCheck};
 use culprit_model::refinement::{FixWithholdingBasis, HistoryBasis, RefinementOutcome};
 use culprit_model::t;
-
-#[allow(non_snake_case)]
-pub(super) fn Rule(policy: Policy) -> PolicyRule {
-    PolicyRule(RefinePolicy::Lifecycle(policy))
-}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Decision {

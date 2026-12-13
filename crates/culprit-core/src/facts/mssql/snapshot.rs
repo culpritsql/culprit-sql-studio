@@ -537,21 +537,21 @@ pub fn set_compiler_admission(snapshot: &mut Snapshot, value: Option<CompilerAdm
     );
 }
 
-pub fn database_performance_counters(snapshot: &Snapshot) -> Option<&RecordedPerformanceCounters> {
+pub fn database_performance_counters(snapshot: &Snapshot) -> Option<&RecordedOperationalRead> {
     mssql_facts(snapshot).find_map(|f| match f {
         MssqlFact::DatabasePerformanceCounters(v) => Some(v.as_ref()),
         _ => None,
     })
 }
 
-pub fn database_performance_counters_mut(snapshot: &mut Snapshot) -> Option<&mut RecordedPerformanceCounters> {
+pub fn database_performance_counters_mut(snapshot: &mut Snapshot) -> Option<&mut RecordedOperationalRead> {
     mssql_facts_mut(snapshot).find_map(|f| match f {
         MssqlFact::DatabasePerformanceCounters(v) => Some(v.as_mut()),
         _ => None,
     })
 }
 
-pub fn set_database_performance_counters(snapshot: &mut Snapshot, value: Option<RecordedPerformanceCounters>) {
+pub fn set_database_performance_counters(snapshot: &mut Snapshot, value: Option<RecordedOperationalRead>) {
     snapshot.replace_singleton(
         |fact| matches!(fact, EngineFact::Mssql(MssqlFact::DatabasePerformanceCounters(_))),
         value.map(|v| MssqlFact::DatabasePerformanceCounters(Box::new(v))),

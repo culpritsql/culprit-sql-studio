@@ -30,7 +30,6 @@ mod sources;
 mod statement_work;
 pub(crate) mod visit;
 mod wait_counters;
-mod withdrawal;
 
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 pub use plan::redact_plan_in;

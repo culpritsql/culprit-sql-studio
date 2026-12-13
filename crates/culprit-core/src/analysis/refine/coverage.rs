@@ -1,10 +1,8 @@
 //! Core fixture tests for portable coverage refinement rules in `culprit_checks::refine::coverage`.
 
-use super::{
-    Finding, FindingCause, PolicyRule, RefineFixture, Severity, SubjectKind, lifecycle, support, with_context,
-};
+use super::{Finding, FindingCause, RefineFixture, Severity, SubjectKind, lifecycle, support, with_context};
 use crate::SnapshotDraft as Snapshot;
-use culprit_checks::refine::RefinePolicy;
+pub(super) use culprit_checks::refine::RefinePolicy::Coverage as Rule;
 use culprit_checks::refine::coverage::Decision;
 pub(super) use culprit_checks::refine::coverage::Policy;
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole};
@@ -12,11 +10,6 @@ use culprit_model::{
     plan::{NodeKind, PlanKind, PlanWarning},
     refinement::RefinementOutcome,
 };
-
-#[allow(non_snake_case)]
-pub(super) fn Rule(policy: Policy) -> PolicyRule {
-    PolicyRule(RefinePolicy::Coverage(policy))
-}
 
 fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     let roster = culprit_portable_roster::builtin_roster();
