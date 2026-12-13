@@ -455,6 +455,19 @@ impl TelemetryRecord {
         }
     }
 
+    /// Only snapshot payloads have an acquisition source. Borrow it without constructing a durable key.
+    pub(crate) fn snapshot_source(&self) -> Option<&str> {
+        match self {
+            Self::Operational(row) => Some(row.source.as_str()),
+            Self::WaitCounter(row) => Some(&row.source),
+            Self::Replication(row) => Some(&row.source),
+            Self::Tuning(row) => Some(&row.source),
+            Self::ObjectDefinition(row) => Some(&row.source),
+            Self::Setting(row) => Some(&row.source),
+            _ => None,
+        }
+    }
+
     pub fn native_identity(&self) -> NativeRecordIdentity {
         match self {
             Self::CollectorConnection(row) => {

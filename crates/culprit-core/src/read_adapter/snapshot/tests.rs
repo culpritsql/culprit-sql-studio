@@ -1,9 +1,8 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::{
-    BTreeMap, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, PagedSnapshotDescription,
-    ReadBatch, ReadWorkMetrics, Result, SnapshotBuffer, SnapshotDataset, SnapshotReader, SnapshotRecheck,
-    SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord, TelemetrySource,
-    invalid_source,
+    CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, PagedSnapshotDescription, ReadBatch,
+    ReadWorkMetrics, Result, SnapshotDataset, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource,
+    SourceCompletion, SourceObservation, TelemetryRecord, TelemetrySource, invalid_source,
 };
 use culprit_model::ErrorCode;
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity};
@@ -15,8 +14,9 @@ use culprit_model::{
 };
 use culprit_protocol::SnapshotScope;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
+use culprit_read::SnapshotBuffer;
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex},
 };
 

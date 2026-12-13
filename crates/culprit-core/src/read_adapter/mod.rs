@@ -6,8 +6,6 @@ mod paged;
 pub use paged::{BoundPagedReader, PageBinding};
 mod pgwire_activity;
 mod profile;
-#[cfg(test)]
-mod progress;
 mod snapshot;
 pub use pgwire_activity::{bind_postgres_activity, bind_yugabyte_activity};
 mod yugabyte;
@@ -25,7 +23,7 @@ pub use mysql::{
     prepare_mysql_capture, prepare_mysql_profile,
 };
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
-pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource};
+pub use snapshot::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource};
 
 mod postgres;
 pub use postgres::{
