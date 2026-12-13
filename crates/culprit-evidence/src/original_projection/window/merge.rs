@@ -212,10 +212,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             Some(plan) => bind_plan(&plan.id, limitations)?,
             None => None,
         };
-        if let Some(history) = &mut query.plan_history {
-            history.captured_plan_id = query.plan_id.clone();
-            history.captured_plan = None;
-        }
+        query.plan_history = super::history::plan_history(self.source.name, query.plan_id.as_deref());
         Ok(Some(query))
     }
 }

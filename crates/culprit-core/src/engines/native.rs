@@ -228,6 +228,12 @@ pub trait NativeEngineSpec: Send + Sync {
         &[]
     }
 
+    /// Optional native source accounting for plans recovered from retained workloads.
+    /// Other owners can still supply parsed plans without claiming this source was read.
+    fn archive_retained_plan_source(&self) -> Option<culprit_model::Source> {
+        None
+    }
+
     /// Source IDs the built-in collector reports in response to this request.
     /// An empty slice means the collector leaves accounting to the scan backstop.
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str];

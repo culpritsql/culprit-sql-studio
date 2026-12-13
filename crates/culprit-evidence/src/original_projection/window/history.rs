@@ -17,12 +17,24 @@ use culprit_model::{
     plan::{DefinitionPayload, NativePlanFacts, PlanWire},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
     waits::WaitStat,
-    workload::{PlanVariant, QueryStat, QueryVariantFamily, StatementOrigin, Workload},
+    workload::{PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, QueryVariantFamily, StatementOrigin, Workload},
 };
 use culprit_protocol::{ExportedRecord, TelemetryStream};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod query;
+
+/// Record the provenance of the selected variant, even if its plan text is unavailable.
+pub(super) fn plan_history<P>(source: &str, plan_id: Option<&str>) -> Option<PlanHistory<P>> {
+    let id = plan_id?;
+    Some(PlanHistory {
+        source: culprit_model::LocalizedText::raw(source.to_owned()),
+        kind: PlanHistoryKind::Workload,
+        note: culprit_model::LocalizedText::new(culprit_model::message!("engine.collected_analysis.plan_population")),
+        captured_plan_id: Some(id.to_owned()),
+        captured_plan: None,
+    })
+}
 
 /// Only fields used by the projection are borrowed from the resolved definition.
 #[derive(Clone, Copy)]

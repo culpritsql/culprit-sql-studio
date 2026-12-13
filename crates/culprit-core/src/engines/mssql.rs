@@ -5,6 +5,7 @@ use super::{
 };
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_model::SettingChange;
+use culprit_mssql::sources::RETAINED_PLANS;
 use culprit_mssql_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
 
@@ -23,7 +24,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
     crate::source_id::OBJECTS,
     crate::source_id::TRIGGERS,
     crate::source_id::PARTITIONS,
-    culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE,
+    RETAINED_PLANS.name,
     culprit_mssql::agent_jobs::JOBS,
     culprit_mssql::agent_jobs::STEPS,
     culprit_mssql::agent_jobs::HISTORY,
@@ -382,6 +383,9 @@ impl NativeEngineSpec for Mssql {
 
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
+    }
+    fn archive_retained_plan_source(&self) -> Option<culprit_model::Source> {
+        Some(RETAINED_PLANS)
     }
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::{SnapshotOptIn::*, source_id};
