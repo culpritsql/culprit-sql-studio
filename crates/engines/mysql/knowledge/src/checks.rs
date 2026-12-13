@@ -248,13 +248,11 @@ pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
 
 pub struct RowLockWaitsDiagnosis {
     declaration: CheckDecl,
-    application_queries: Contributed<Vec<usize>>,
     handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
 }
 
 impl RowLockWaitsDiagnosis {
     pub fn bind(
-        application_queries: Contributed<Vec<usize>>,
         handle: fn(&culprit_model::workload::QueryStat) -> culprit_check_kit::statement_handle::Handle,
     ) -> Self {
         use culprit_model::resources::signal_id;
@@ -267,7 +265,7 @@ impl RowLockWaitsDiagnosis {
                     p.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_AVG)).is_some()
                 })
             })];
-        Self { declaration, application_queries, handle }
+        Self { declaration, handle }
     }
 }
 
@@ -280,7 +278,6 @@ impl Diagnosis for RowLockWaitsDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         use culprit_model::resources::signal_id;
-        let application_queries = scan.contribution(&self.application_queries)?;
         let fields = scan.base().fields();
         let Some(pressure) = &fields.pressure else { return Ok(Vec::new()) };
         let waits = pressure.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_WAITS));
@@ -290,10 +287,7 @@ impl Diagnosis for RowLockWaitsDiagnosis {
         });
         let product = scan.engine().spec().product(&scan.server().product);
         let mut queries = Vec::new();
-        for position in application_queries {
-            let query = workload
-                .and_then(|workload| workload.queries.get(*position))
-                .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+        for (_, query) in scan.application_queries() {
             let read_only = culprit_model::sql::reads_only_for_grammar(&query.text, scan.engine());
             if (read_only && !serializable)
                 || crate::lock_capture::lock_time_counts_the_run(&fields.settings, query, product)

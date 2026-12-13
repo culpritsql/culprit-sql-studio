@@ -1,5 +1,6 @@
 //! SQL Server source-question declaration and shared worker authority.
 use culprit_model::{i18n::Message, message};
+use culprit_protocol::source_read::{ReadAuthority, SharedReadAuthority};
 pub mod current_work;
 pub mod execution_profile;
 pub mod logical;
@@ -23,12 +24,6 @@ pub const WORKER_QUEUE_SOURCE: &str = crate::read_sources::activity::WORKER_QUEU
 
 pub use culprit_mssql_portable::capture::MssqlQuestion;
 
-pub enum Authority {
-    Logical,
-    Local,
-    LocalOrShared,
-}
-
 pub enum QuestionDataset {
     Native(MssqlDataset),
     RetainedPlans,
@@ -36,7 +31,7 @@ pub enum QuestionDataset {
 
 pub struct QuestionDefinition {
     pub order: usize,
-    pub authority: Authority,
+    pub authority: ReadAuthority,
     pub dataset: QuestionDataset,
     pub source: Option<&'static str>,
     pub needs_live_episode: bool,
@@ -44,8 +39,8 @@ pub struct QuestionDefinition {
 }
 
 pub const fn definition(question: MssqlQuestion) -> QuestionDefinition {
-    use self::Authority::{Local, LocalOrShared, Logical};
     use self::QuestionDataset::{Native, RetainedPlans};
+    use ReadAuthority::{Local, LocalOrShared, Logical};
 
     let (order, authority, dataset, source, needs_live_episode, prompt): (_, _, _, _, _, Option<fn() -> Message>) =
         match question {
@@ -133,39 +128,42 @@ pub struct SharedResourceReadScope {
     pub partition: SourcePartition,
 }
 impl SharedResourceReadScope {
-    pub fn from_context(context: &NativeReadContext) -> Result<Self> {
-        if !shared_worker_context(context) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let CollectionTarget::Shared(target) = &context.target else {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        Ok(Self { target: target.clone(), partition: context.partition.clone() })
-    }
     fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
         visitor.check_integrity(self.is_valid())
     }
+}
 
-    pub fn is_valid(&self) -> bool {
+impl SharedReadAuthority for SharedResourceReadScope {
+    fn accepts_target(target: &SharedResourceIdentity) -> bool {
+        target.engine == crate::ID && matches!(target.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+    }
+
+    fn from_context(context: &NativeReadContext) -> Result<Self> {
+        let CollectionTarget::Shared(target) = &context.target else {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        };
+        let scope = Self { target: target.clone(), partition: context.partition.clone() };
+        if !context.has_qualified_local_owner() || context.database_writable.is_some() || !scope.is_valid() {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(scope)
+    }
+
+    fn is_valid(&self) -> bool {
         self.target.is_valid()
-            && self.target.engine == crate::ID
-            && matches!(self.target.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+            && Self::accepts_target(&self.target)
             && self.partition.is_valid_for(&CollectionTarget::Shared(self.target.clone()))
             && matches!(&self.partition,
                 SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member == &self.target)
     }
-    pub fn matches_context(&self, context: &NativeReadContext) -> bool {
-        self.is_valid() && Self::from_context(context).is_ok_and(|actual| actual == *self)
-    }
-}
 
-fn shared_worker_context(context: &NativeReadContext) -> bool {
-    context.has_qualified_local_owner()
-        && context.database_writable.is_none()
-        && matches!((&context.target, &context.partition),
-            (CollectionTarget::Shared(owner),SourcePartition::InstanceLocal {member:Some(member),epoch:Some(_)} )
-                if owner==member && owner.engine==crate::ID
-                    && matches!(owner.kind,SharedResourceKind::Instance|SharedResourceKind::Node))
+    fn target(&self) -> &SharedResourceIdentity {
+        &self.target
+    }
+
+    fn partition(&self) -> &SourcePartition {
+        &self.partition
+    }
 }
 
 #[cfg(test)]
@@ -199,14 +197,14 @@ mod tests {
     #[test]
     fn worker_question_and_log_component_question_keep_distinct_native_populations() {
         let worker = definition(MssqlQuestion::WorkerStarvation);
-        assert!(matches!(worker.authority, Authority::LocalOrShared));
+        assert!(matches!(worker.authority, ReadAuthority::LocalOrShared));
         assert!(matches!(worker.dataset, QuestionDataset::Native(MssqlDataset::WorkerStarvation)));
         assert_eq!(worker.source, Some(WORKER_QUEUE_SOURCE));
         assert!(worker.needs_live_episode);
         assert!(requires_native_row(MssqlQuestion::WorkerStarvation));
 
         let components = definition(MssqlQuestion::HyperscaleLogComponents);
-        assert!(matches!(components.authority, Authority::Logical));
+        assert!(matches!(components.authority, ReadAuthority::Logical));
         assert!(matches!(components.dataset, QuestionDataset::Native(MssqlDataset::HyperscaleLogComponents)));
         assert!(!components.needs_live_episode);
         assert!(!requires_native_row(MssqlQuestion::HyperscaleLogComponents));

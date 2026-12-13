@@ -1,8 +1,10 @@
 use culprit_model::finding::DashboardSignalSlot;
+use culprit_model::workload::QueryStat;
 use culprit_model::{
     Engine, EngineOwners, EngineRefusal, Environment, GenericSection, JobEntryRow, JobsSection, Metric, OwnerVisitor,
     Result, SectionProvenance, ServerInfo, SnapshotBase, UtcInstant, parse_utc_instant,
 };
+use std::sync::OnceLock;
 
 /// Positive configuration cases selected by the owner from a qualified settings read.
 #[derive(Clone, Debug, PartialEq, EngineOwners)]
@@ -125,6 +127,7 @@ pub struct Scan<'s> {
     engine: Engine,
     contributions: &'s Contributions,
     file_stamps: Option<&'s culprit_model::RedactionStamps>,
+    application_queries: OnceLock<Vec<(usize, &'s QueryStat)>>,
 }
 
 impl<'s> Scan<'s> {
@@ -133,7 +136,7 @@ impl<'s> Scan<'s> {
     pub fn open(base: &'s SnapshotBase, engine: Engine, contributions: &'s Contributions) -> Result<Self> {
         let claims = OwnerVisitor::collect(contributions).map_err(|_| EngineRefusal::InvalidSource)?;
         Self::check_origins(base, contributions)?;
-        let scan = Self { base, engine, contributions, file_stamps: None };
+        let scan = Self { base, engine, contributions, file_stamps: None, application_queries: OnceLock::new() };
         if scan.server().engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
         }
@@ -200,6 +203,17 @@ impl<'s> Scan<'s> {
     }
     pub fn taken_at(&self) -> &'s UtcInstant {
         &self.base.fields().taken_at
+    }
+
+    /// The admitted engine classifies each original statement once. Retaining its position
+    /// keeps native observations aligned when earlier catalog queries are excluded.
+    pub fn application_queries(&self) -> impl Iterator<Item = (usize, &'s QueryStat)> + '_ {
+        self.application_queries
+            .get_or_init(|| {
+                crate::statement_handle::indexed_app_queries(self.base.queries(), self.engine.spec()).collect()
+            })
+            .iter()
+            .copied()
     }
 
     /// Reopen an owner projection against the exact admitted scan that supplied its evidence.

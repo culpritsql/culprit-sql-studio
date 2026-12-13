@@ -8,6 +8,7 @@ use crate::request_work::workers::{
     worker_point_key,
 };
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity, i18n::Message, locate_error};
+use culprit_protocol::source_read::SharedReadAuthority;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     LocalResourceReadScope, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,

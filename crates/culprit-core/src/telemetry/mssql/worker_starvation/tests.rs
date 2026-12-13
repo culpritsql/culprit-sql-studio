@@ -20,6 +20,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::SourceReadHeader;
+use culprit_protocol::source_read::SharedReadAuthority;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlWorkerStarvationPoint {
     let context = crate::telemetry::native_read_context::tests::read_context();

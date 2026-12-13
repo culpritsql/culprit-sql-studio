@@ -1441,7 +1441,15 @@ async fn a_catalog_cannot_displace_a_valid_head_or_hide_behind_the_primary_with_
 }
 
 async fn settings_interval(target: CollectionTarget, hour: u8, sequence: u64) -> EvidenceCapture {
-    let (mut source, rows) = captures::settings();
+    settings_capture(target, hour, sequence, captures::settings()).await
+}
+
+async fn settings_capture(
+    target: CollectionTarget,
+    hour: u8,
+    sequence: u64,
+    (mut source, rows): (CollectionDescription, Vec<TelemetryRecord>),
+) -> EvidenceCapture {
     let SourceObservation::Snapshot {
         snapshot,
         header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
@@ -1534,6 +1542,94 @@ async fn settings_decline_ties_at_either_selected_endpoint_but_preserve_earlier_
             assert!(plan.context_issues().contains(&DerivedContextIssue::AmbiguousCatalog));
         }
     }
+}
+
+#[tokio::test]
+async fn session_settings_cannot_grant_catalog_coverage_or_an_interval_across_captures() {
+    use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+    use culprit_evidence::original_projection::SelectedOriginals;
+    use culprit_model::{MeasurementScope, derived_diagnosis::DerivedContextIssue};
+    use culprit_protocol::SynthesisProjection;
+
+    let (source, rows) = captures::orders_history();
+    let target = source.target.clone();
+    let query =
+        ReadOnlyFixture::capture_selected(source, rows, 485, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let query = query.verified_original().unwrap();
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
+    let analyzer = ChecksSynthesizer::new(pipeline.clone(), BUILTIN_RULES_VERSION).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+
+    for scope in [MeasurementScope::Server, MeasurementScope::Session] {
+        let work_mem = |value: &str| {
+            let (source, mut rows) = captures::settings();
+            let [TelemetryRecord::Setting(setting)] = rows.as_mut_slice() else { panic!("one native setting") };
+            setting.name = "work_mem".into();
+            setting.scope = scope;
+            setting.value_in_use = Some(value.into());
+            setting.default_value = Some("4096".into());
+            setting.unit = Some("kB".into());
+            setting.native_context = Some("user".into());
+            if scope == MeasurementScope::Session {
+                setting.native_source = Some("session".into());
+            }
+            (source, rows)
+        };
+        let before = settings_capture(target.clone(), 10, 486, work_mem("4096")).await;
+        let after = settings_capture(target.clone(), 11, 487, work_mem("8192")).await;
+        let before = before.verified_original().unwrap();
+        let after = after.verified_original().unwrap();
+        let inputs: [&dyn OriginalProjection<NativeProjection>; 3] = [&query, &before, &after];
+        let context = catalogs::CatalogContext::from_originals_in(&query, &inputs, &roster).unwrap();
+        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+        let changes = plan.change_evaluations().unwrap();
+        let retained = settings::analyze_settings_original_in(&after, pipeline.as_ref(), &roster).unwrap();
+        let snapshot = &retained.report.snapshot;
+        let observations = &crate::facts::postgres::settings_read(snapshot).unwrap().observations;
+        assert_eq!(observations[0].scope, scope);
+        assert_eq!(observations[0].value_in_use.as_deref(), Some("8192"));
+        let server = scope == MeasurementScope::Server;
+        assert_eq!(snapshot.setting("work_mem").is_some(), server);
+        assert_eq!((context.settings_complete(), changes.len()), (server, usize::from(server)), "{scope:?}");
+        if !server {
+            assert!(context.issues().contains(&DerivedContextIssue::PartialCatalog));
+            assert!(plan.context_issues().contains(&DerivedContextIssue::PartialCatalog));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_settings_primary_requires_its_receipt_even_if_a_tie_withholds_the_comparison() {
+    use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+    use culprit_evidence::original_projection::SelectedOriginals;
+    use culprit_model::derived_diagnosis::DerivedContextIssue;
+    use culprit_protocol::SynthesisProjection;
+
+    let (source, _) = captures::orders_history();
+    let first = settings_interval(source.target.clone(), 10, 482).await;
+    let second = settings_interval(source.target.clone(), 10, 483).await;
+    let latest = settings_interval(source.target, 11, 484).await;
+    let first = first.verified_original().unwrap();
+    let second = second.verified_original().unwrap();
+    let latest = latest.verified_original().unwrap();
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
+    let analyzer = ChecksSynthesizer::new(pipeline, BUILTIN_RULES_VERSION).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+
+    let mut primary = BorrowedProjection::from_proof(&latest);
+    let inputs: [&dyn OriginalProjection<NativeProjection>; 3] = [&primary, &first, &second];
+    let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+    assert!(plan.change_evaluations().unwrap().is_empty());
+    assert!(plan.context_issues().contains(&DerivedContextIssue::AmbiguousCatalog));
+    drop(plan);
+
+    let row = &latest.records()[0];
+    primary.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated settings"));
+    let inputs: [&dyn OriginalProjection<NativeProjection>; 3] = [&primary, &first, &second];
+    let rejected = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster);
+    assert_eq!(rejected.err().and_then(|error| error.detail), DeliveryProblem::Integrity.error().detail);
 }
 
 #[tokio::test]

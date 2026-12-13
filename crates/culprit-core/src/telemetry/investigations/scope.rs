@@ -123,8 +123,9 @@ impl RecipeCostScope {
             Self::Activity(expected) | Self::RecordedExecution(expected) => {
                 source.diagnostic_scope().is_ok_and(|current| current.same_scope(expected))
             }
-            Self::NativeRead(expected) => SourceReadExecutionScope::context_from_source(source)
-                .is_ok_and(|context| expected.matches_context(&context)),
+            Self::NativeRead(expected) => {
+                source.source_read_context().is_ok_and(|context| expected.matches_context(&context))
+            }
             Self::SharedResource { target, partition, source: expected } => {
                 source.target == CollectionTarget::Shared(target.clone())
                     && source.partition == *partition

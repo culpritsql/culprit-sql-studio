@@ -1,8 +1,7 @@
 //! Qualify observed JIT work and the settings advice those readings permit.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, ScoreBasis, Tense, Verdict, Wording,
-    Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, Requirement, complete_workload, query_stopped},
     statement_handle::Handle,
     workload_finding::{number, statement_evidence, workload_at_least},
@@ -11,16 +10,15 @@ use culprit_model::finding::{
     Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, Subject, SubjectKind,
 };
 use culprit_model::workload::{Cadence, QueryStat, Workload};
-use culprit_model::{CheckId, EngineRefusal, Fix, Result, SettingChange, Severity, Unit, format, key, t};
+use culprit_model::{CheckId, Fix, Result, SettingChange, Severity, Unit, format, key, t};
 
 pub struct JitOverheadDiagnosis {
     declaration: CheckDecl,
-    queries: Contributed<Vec<usize>>,
     handle: fn(&QueryStat) -> Handle,
 }
 
 impl JitOverheadDiagnosis {
-    pub fn bind(queries: Contributed<Vec<usize>>, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(handle: fn(&QueryStat) -> Handle) -> Self {
         let mut declaration =
             CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
@@ -30,7 +28,7 @@ impl JitOverheadDiagnosis {
                 workload.queries.iter().any(|query| query.costs.as_ref().is_some_and(|costs| costs.jit_ms.is_some()))
             })
         })];
-        Self { declaration, queries, handle }
+        Self { declaration, handle }
     }
 }
 
@@ -42,23 +40,17 @@ impl Diagnosis for JitOverheadDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let queries = scan.contribution(&self.queries)?;
         let fields = scan.base().fields();
-        let Some(workload) = fields.workload.as_ref() else {
-            return if queries.is_empty() { Ok(Vec::new()) } else { Err(EngineRefusal::InvalidSource.into()) };
-        };
-        let observed = queries
-            .iter()
-            .map(|position| workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource.into()))
-            .collect::<Result<Vec<_>>>()?;
+        let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
         let threshold = fields
             .settings
             .iter()
             .find(|setting| setting.name.eq_ignore_ascii_case("jit_above_cost"))
             .map(|setting| setting.value.as_str());
         let complete = complete_workload(workload, &fields.sources);
-        let mut cases: Vec<_> = observed
-            .into_iter()
+        let mut cases: Vec<_> = scan
+            .application_queries()
+            .map(|(_, query)| query)
             .filter_map(|q| {
                 let jit = q.costs.as_ref()?.jit_ms.filter(|ms| *ms >= 1_000.0)?;
                 let share = per_run(jit, q.total_time_ms);

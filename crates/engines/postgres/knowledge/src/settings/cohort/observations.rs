@@ -1,4 +1,4 @@
-use super::PostgresSettingRow;
+use super::{PostgresSettingRow, PostgresSettingsAdviceLimit};
 use culprit_model::MeasurementScope;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
@@ -42,6 +42,7 @@ fn missing_values_native_scopes_and_defaults_do_not_become_empty_or_global_confi
     let mut value = native(Some("4096"), Some("kB"));
     value.scope = MeasurementScope::Session;
     assert_eq!(value.to_postgres_setting().unwrap().scope, "session");
+    assert_eq!(value.configuration_for_role(Some(true)).unwrap_err(), PostgresSettingsAdviceLimit::SessionValue);
     value.scope = MeasurementScope::Database;
     assert!(value.to_postgres_setting().is_none());
     value.scope = MeasurementScope::Server;
@@ -60,13 +61,18 @@ fn native_recovery_or_unknown_role_withholds_primary_maintenance_advice_without_
     let mut setting = native(Some("off"), None);
     setting.name = "autovacuum".into();
     assert_eq!(setting.to_postgres_setting().unwrap().value, "off");
-    assert!(setting.to_postgres_setting_for_role(Some(true)).is_some());
-    assert!(setting.to_postgres_setting_for_role(Some(false)).is_none());
-    assert!(setting.to_postgres_setting_for_role(None).is_none());
+    assert_eq!(setting.configuration_for_role(Some(true)).unwrap().value, "off");
+    assert_eq!(
+        setting.configuration_for_role(Some(false)).unwrap_err(),
+        PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive
+    );
+    assert_eq!(setting.configuration_for_role(None).unwrap_err(), PostgresSettingsAdviceLimit::UnqualifiedAcquisition);
+    setting.value_in_use = None;
+    assert_eq!(setting.configuration_for_role(Some(false)).unwrap_err(), PostgresSettingsAdviceLimit::UnavailableValue);
     setting.name = "shared_buffers".into();
     setting.value_in_use = Some("128".into());
     setting.unit = Some("MB".into());
-    assert_eq!(setting.to_postgres_setting_for_role(Some(false)).unwrap().value, "128MB");
+    assert_eq!(setting.configuration_for_role(Some(false)).unwrap().value, "128MB");
 }
 
 #[test]

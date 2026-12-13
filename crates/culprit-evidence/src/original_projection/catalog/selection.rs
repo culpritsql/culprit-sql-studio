@@ -4,8 +4,9 @@ use super::{CatalogPolicy, CatalogSource};
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{
-        ExportProjection, OriginalProjection, admit_records_in, invalid,
+        ExportProjection, OriginalProjection, SelectedOriginals, admit_records_in, invalid,
         references::verified_range,
+        settings,
         state::{SnapshotEnvelope, complete_catalog},
         validate_native_records,
     },
@@ -21,6 +22,11 @@ struct Candidate<'a, Row: RetainedRecord, Dataset> {
     input: usize,
     original: Original<'a, Row>,
     header: &'a StateSnapshotDescription<Dataset>,
+}
+
+pub struct ReplayCatalog<'a, Row: RetainedRecord> {
+    pub selection: CatalogSelection<'a, Row>,
+    pub changes: settings::Selection<'a, ExportProjection<Row>>,
 }
 
 pub struct CatalogInputs<'a, D: EvidenceDomain> {
@@ -80,7 +86,37 @@ where
             })
     }
 
+    /// A replay interprets catalog coverage and settings intervals from the very same originals.
+    pub fn replay(
+        originals: &SelectedOriginals<'a, ExportProjection<D::Row>>,
+        policy: CatalogPolicy,
+        roster: &Roster,
+    ) -> Result<ReplayCatalog<'a, D::Row>> {
+        let primary = originals.primary();
+        let inputs = if primary.source().supports_standalone_catalog() {
+            Self::standalone(primary, originals.all())?
+        } else {
+            Self::companions(primary, originals.all())
+        };
+        let mut settings = settings::Candidates::new(primary.collected_from())?;
+        if let Some(header) = primary.source().snapshot().filter(|header| header.dataset == DatasetFields::Settings) {
+            Self::authenticate(primary)?;
+            settings.consider(0, primary, header, policy.qualify(primary.source(), primary.source()))?;
+        }
+        let selection = inputs.rank(policy, roster, Some(&mut settings))?;
+        Ok(ReplayCatalog { selection, changes: settings.finish()? })
+    }
+
     pub fn select(self, policy: CatalogPolicy, roster: &Roster) -> Result<CatalogSelection<'a, D::Row>> {
+        self.rank(policy, roster, None)
+    }
+
+    fn rank(
+        self,
+        policy: CatalogPolicy,
+        roster: &Roster,
+        mut settings: Option<&mut settings::Candidates<'a, ExportProjection<D::Row>>>,
+    ) -> Result<CatalogSelection<'a, D::Row>> {
         let mut heads = match self.role {
             CatalogRole::Primary => {
                 let header = self.primary.source().catalog_snapshot().ok_or_else(|| locate_error!(invalid()))?;
@@ -94,22 +130,23 @@ where
             if matches!(self.role, CatalogRole::Primary) {
                 roster.admit_value(source)?;
             }
-            let eligible = heads.consider(
-                original,
-                header.dataset,
-                input,
-                original.collected_until(),
-                policy.qualify(self.primary.source(), source).is_some(),
-            )?;
+            let scope = policy.qualify(self.primary.source(), source);
+            let eligible =
+                heads.consider(original, header.dataset, input, original.collected_until(), scope.is_some())?;
             if eligible && matches!(self.role, CatalogRole::Companion) {
                 Self::authenticate(original)?;
+            }
+            if header.dataset == DatasetFields::Settings
+                && let Some(changes) = &mut settings
+            {
+                changes.consider(input, original, header, scope)?;
             }
         }
         let (mut heads, issues) = heads.finish();
         // Native index definitions can refer to the column context. Bind them last,
         // retaining the original input numbers for all projected references.
         heads.sort_by_key(|head| (head.dataset == DatasetFields::Indexes, head.input));
-        let mut selected = CatalogSelection { originals: Vec::new(), issues };
+        let mut selected = CatalogSelection { primary: self.primary, role: self.role, originals: Vec::new(), issues };
         for head in heads {
             let original = head.original;
             admit_records_in(original.source(), original.records().iter().map(|row| row.row()), roster)?;
@@ -126,6 +163,8 @@ where
 /// Native owners can withdraw an incomplete population or a mismatched set of relations.
 /// They cannot replace an original or grant completeness to a missing head.
 pub struct CatalogSelection<'a, Row: RetainedRecord> {
+    primary: Original<'a, Row>,
+    role: CatalogRole,
     originals: Vec<(u16, Original<'a, Row>)>,
     issues: Vec<Issue>,
 }
@@ -134,6 +173,14 @@ impl<'a, Row: RetainedRecord> CatalogSelection<'a, Row>
 where
     Row::Source: CatalogSource,
 {
+    pub fn primary(&self) -> Original<'a, Row> {
+        self.primary
+    }
+
+    pub fn role(&self) -> CatalogRole {
+        self.role
+    }
+
     pub fn originals(&self) -> &[(u16, Original<'a, Row>)] {
         &self.originals
     }

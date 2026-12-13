@@ -5,7 +5,7 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::resources::signal_id;
-use culprit_model::{CheckId, SnapshotBase, t};
+use culprit_model::{CheckId, t};
 use culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis;
 
 pub fn row_lock_waits_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
@@ -27,15 +27,12 @@ check!(
     }],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> RowLockWaitsDiagnosis {
-    RowLockWaitsDiagnosis::bind(
-        crate::analysis::portable::application_queries(source, base),
-        crate::analysis::support::query_handle_of,
-    )
+pub(crate) fn bind() -> RowLockWaitsDiagnosis {
+    RowLockWaitsDiagnosis::bind(crate::analysis::support::query_handle_of)
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
 }
 
 #[cfg(test)]

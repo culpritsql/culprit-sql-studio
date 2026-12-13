@@ -38,10 +38,7 @@ check!(
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> MemoryQueueDiagnosis {
     let point = recorded::qualified(source.wire(), EngineAccess::admitted(source.engine()));
-    MemoryQueueDiagnosis::bind(
-        crate::analysis::portable::application_queries(source, base),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), point),
-    )
+    MemoryQueueDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), point))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {

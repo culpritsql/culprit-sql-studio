@@ -424,6 +424,7 @@ fn export_protocol_declarations() {
     crate::diagnostic_scope::DiagnosticPopulation::<()>::export(&config).unwrap();
     DiagnosticAnalysisStatus::export(&config).unwrap();
     DiagnosticCaptureDescription::<()>::export(&config).unwrap();
+    source_read::SourceReadExecutionScope::<()>::export(&config).unwrap();
     source_read::SourceReadStageState::<()>::export(&config).unwrap();
     source_read::SourceReadStage::<(), ()>::export(&config).unwrap();
     source_read::SourceReadStages::<(), ()>::export(&config).unwrap();

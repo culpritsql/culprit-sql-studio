@@ -6,8 +6,8 @@ use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::work_comparison::{MIN_BASELINE_RUNS, MIN_EXTRA_MS, MIN_FACTOR, MIN_RECENT_RUNS};
 use culprit_check_kit::workload_finding::query_refs;
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, Tense, Verdict, Wording, Words,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingPlanChange, FindingRole,
@@ -263,13 +263,12 @@ pub fn declaration(id: CheckId) -> CheckDecl {
 
 pub struct RegressionDiagnosis {
     declaration: CheckDecl,
-    queries: Contributed<Vec<usize>>,
     handle: fn(&QueryStat) -> String,
 }
 
 impl RegressionDiagnosis {
-    pub fn bind(id: CheckId, queries: Contributed<Vec<usize>>, handle: fn(&QueryStat) -> String) -> Self {
-        Self { declaration: declaration(id), queries, handle }
+    pub fn bind(id: CheckId, handle: fn(&QueryStat) -> String) -> Self {
+        Self { declaration: declaration(id), handle }
     }
 }
 
@@ -281,9 +280,8 @@ impl Diagnosis for RegressionDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let positions = scan.contribution(&self.queries)?;
         let Some(workload) = scan.base().fields().workload.as_ref() else { return Ok(vec![]) };
-        let queries = positions.iter().filter_map(|&position| workload.queries.get(position));
+        let queries = scan.application_queries().map(|(_, query)| query);
         Ok(regression_cases(workload, scan.server().started_at.as_deref(), queries)
             .into_iter()
             .map(|mut case| {

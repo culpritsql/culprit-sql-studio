@@ -7,14 +7,7 @@ use culprit_model::i18n::Message;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReadAuthority {
-    Logical,
-    Local,
-    LocalOrShared,
-    ReadableSecondary,
-}
+use culprit_protocol::source_read::{ReadAuthority, ReadQuestion};
 
 pub(super) struct QuestionDefinition {
     pub(super) order: usize,
@@ -36,14 +29,16 @@ pub enum SourceReadQuestion {
     Postgres(PostgresQuestion),
     Mysql(MysqlQuestion),
 }
-impl culprit_protocol::source_read::ReadQuestion for SourceReadQuestion {
+impl ReadQuestion for SourceReadQuestion {
     fn requires_live_episode(self) -> bool {
         self.definition().needs_live_episode
     }
-}
 
-impl SourceReadQuestion {
-    pub(crate) fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+    fn authority(self) -> ReadAuthority {
+        self.definition().authority
+    }
+
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
@@ -51,7 +46,9 @@ impl SourceReadQuestion {
             Self::ReadableSecondaryRecovery => None,
         }
     }
+}
 
+impl SourceReadQuestion {
     const fn definition(self) -> QuestionDefinition {
         match self {
             Self::ReadableSecondaryRecovery => QuestionDefinition {
@@ -63,15 +60,11 @@ impl SourceReadQuestion {
                 prompt: Some(|| culprit_model::message!("view.secondary_recovery.question")),
             },
             Self::Mssql(question) => {
-                use culprit_mssql::source_read::{Authority, QuestionDataset};
+                use culprit_mssql::source_read::QuestionDataset;
                 let declared = culprit_mssql::source_read::definition(question);
                 QuestionDefinition {
                     order: declared.order,
-                    authority: match declared.authority {
-                        Authority::Logical => ReadAuthority::Logical,
-                        Authority::Local => ReadAuthority::Local,
-                        Authority::LocalOrShared => ReadAuthority::LocalOrShared,
-                    },
+                    authority: declared.authority,
                     dataset: Some(match declared.dataset {
                         QuestionDataset::Native(dataset) => SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
                         QuestionDataset::RetainedPlans => SnapshotDataset::RetainedPlans,
@@ -109,10 +102,6 @@ impl SourceReadQuestion {
             .chain(MssqlQuestion::ALL.iter().copied().map(Self::Mssql))
             .chain(PostgresQuestion::ALL.iter().copied().map(Self::Postgres))
             .chain(MysqlQuestion::ALL.iter().copied().map(Self::Mysql))
-    }
-
-    pub(super) fn authority(self) -> ReadAuthority {
-        self.definition().authority
     }
 
     pub(super) const fn order(self) -> usize {

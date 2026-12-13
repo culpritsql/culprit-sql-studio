@@ -26,7 +26,7 @@ impl EvidencePlanner<'_> {
         else {
             return Ok(None);
         };
-        let current = SourceReadExecutionScope::context_from_source(&binding.source)?;
+        let current = binding.source.source_read_context()?;
         let Ok(execution) = SourceReadExecutionScope::from_context(stage.focus.question, &current) else {
             crate::collector::diagnostics::set_source_read_issue(
                 outbox,

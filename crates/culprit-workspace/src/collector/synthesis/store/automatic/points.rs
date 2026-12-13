@@ -58,7 +58,7 @@ fn native(source: &CollectionDescription) -> Option<NativeReadContext> {
     }
     let context = match source.observation.snapshot_acquisition_context() {
         Some(context) => context.clone(),
-        None => SourceReadExecutionScope::context_from_source(source).ok()?,
+        None => source.source_read_context().ok()?,
     };
     context.has_qualified_local_owner().then_some(context)
 }

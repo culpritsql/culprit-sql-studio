@@ -1,27 +1,8 @@
 //! Warehouse synthesis for standalone database catalog, index, constraint, sequence, and statistics captures.
-use super::{DerivedFinding, FindingContext, Result, RetainedAccess, finding_rows};
+use super::{DerivedFinding, FindingContext, Result, finding_rows};
 use crate::evidence::NativeProjection;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_protocol::{IncidentDatabaseSelector, derived_diagnosis::DerivedFindingScope};
-
-pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
-    crate::retained_synthesis::collected_evidence::supports_catalog_findings(original)
-}
-
-pub(super) fn analyze(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    engine: RetainedAccess<'_>,
-) -> Result<crate::retained_synthesis::collected_evidence::RetainedCatalogAnalysis> {
-    crate::retained_synthesis::collected_evidence::analyze_catalog_originals_in(
-        primary,
-        originals,
-        pipeline,
-        engine.roster(),
-        engine.owner(),
-    )
-}
 
 pub(super) fn project(
     primary: &dyn OriginalProjection<NativeProjection>,

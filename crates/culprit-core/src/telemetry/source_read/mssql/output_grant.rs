@@ -14,6 +14,7 @@ use culprit_mssql::source_read::output_grant::{OutputGrantRetentionAnswer, Outpu
 use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl DiagnosticEpisode {

@@ -1,14 +1,14 @@
 //! Observed temporary work supplies context, without attributing elapsed time or memory exhaustion.
 
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload, query_stopped},
     statement_handle::{Handle, capitalize},
     work_comparison::WorkComparison,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::workload::{QueryStat, StatementTemporaryWork, Workload};
-use culprit_model::{CheckId, EngineRefusal, Fix, MetricKey, Result, Severity, format, t};
+use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, format, t};
 
 use crate::temporary_work_evidence::{self, Measurement, TemporaryWorkEvidence};
 
@@ -16,12 +16,11 @@ const MIN_QUERY_CONTEXT_SHARE: f64 = 0.01;
 
 pub struct TemporaryWorkDiagnosis {
     declaration: CheckDecl,
-    application_queries: Contributed<Vec<usize>>,
     handle: fn(&QueryStat) -> Handle,
 }
 
 impl TemporaryWorkDiagnosis {
-    pub fn bind(id: CheckId, application_queries: Contributed<Vec<usize>>, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(id: CheckId, handle: fn(&QueryStat) -> Handle) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.requires = &[Requirement::Observed(|scan| {
             let fields = scan.base().fields();
@@ -33,7 +32,7 @@ impl TemporaryWorkDiagnosis {
                     })
             })
         })];
-        Self { declaration, application_queries, handle }
+        Self { declaration, handle }
     }
 }
 
@@ -53,13 +52,11 @@ impl Diagnosis for TemporaryWorkDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let positions = scan.contribution(&self.application_queries)?;
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
         let complete = complete_workload(workload, &fields.sources);
         let mut decisions = Vec::new();
-        for position in positions {
-            let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
+        for (_, query) in scan.application_queries() {
             let Some(work) = query.temporary_work.as_ref().filter(|work| relevant_work(work)) else { continue };
             if workload.statement_share(query).min(1.0) < MIN_QUERY_CONTEXT_SHARE {
                 continue;

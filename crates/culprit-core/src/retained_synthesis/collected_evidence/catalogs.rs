@@ -7,7 +7,10 @@ use crate::{IndexStat, TableStat, telemetry::*};
 use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_evidence::original_projection::catalog::selection::{CatalogInputs, CatalogSelection};
 use culprit_model::catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo};
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticCaptureRef,
+    synthesis_catalog::{CatalogRole, coverage::CatalogCoverage},
+};
 mod bindings;
 mod mssql;
 mod projection;
@@ -15,7 +18,7 @@ pub(crate) use mssql::relational::Relations as SqlServerRelations;
 pub use projection::CatalogProjection;
 pub(crate) use projection::{SettingsOnly, project_sqlite_catalog};
 pub mod selection;
-pub mod settings;
+mod settings;
 
 #[derive(Default)]
 pub struct CatalogContext {
@@ -51,11 +54,7 @@ impl CatalogContext {
     ) -> Result<Self> {
         let selection = CatalogInputs::<NativeRange>::companions(primary, originals)
             .select(selection::policy(engine), engine.roster())?;
-        let mut context = Self::project_selection(primary, selection, engine)?;
-        if !context.inputs().is_empty() {
-            context.coverage.issue(culprit_model::derived_diagnosis::DerivedContextIssue::AcquisitionCatalogOnly);
-        }
-        Ok(context)
+        Self::project_selection(selection, engine)
     }
 
     pub fn from_catalog_primary_in(
@@ -77,15 +76,16 @@ impl CatalogContext {
         let inputs = CatalogInputs::<NativeRange>::standalone(primary, originals)?;
         let engine = admit()?;
         let selection = inputs.select(selection::policy(engine), engine.roster())?;
-        let context = Self::project_selection(primary, selection, engine)?;
+        let context = Self::project_selection(selection, engine)?;
         Ok((context, engine))
     }
 
-    fn project_selection(
-        primary: &dyn OriginalProjection<NativeProjection>,
+    pub(in crate::retained_synthesis) fn project_selection(
         mut selection: CatalogSelection<'_, TelemetryRecord>,
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
+        let primary = selection.primary();
+        let role = selection.role();
         let mut projection = crate::native_spec(engine.owner()).retained_catalog();
         projection.qualify(&mut selection);
         let (heads, issues) = selection.into_parts();
@@ -99,6 +99,9 @@ impl CatalogContext {
             context.project(index, original, &owner, projection.as_mut())?;
         }
         projection.finish(&mut context);
+        if matches!(role, CatalogRole::Companion) && !context.inputs().is_empty() {
+            context.coverage.issue(culprit_model::derived_diagnosis::DerivedContextIssue::AcquisitionCatalogOnly);
+        }
         Ok(context)
     }
     pub(super) fn require_primary(&self, original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {

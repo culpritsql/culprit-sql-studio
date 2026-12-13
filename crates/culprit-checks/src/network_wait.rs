@@ -1,8 +1,8 @@
 //! Material recorded network waits, without assigning exclusive elapsed time or a slow-client cause.
 
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Tense, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
+    Verdict, Wording, Words,
     evidence::{
         RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped, severity_for_recent_time,
     },
@@ -12,7 +12,7 @@ use culprit_check_kit::{
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::waits::WaitClass;
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{CheckId, EngineRefusal, Fix, MetricKey, Result, Severity, Unit, UtcInstant, format, key, t};
+use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, UtcInstant, format, key, t};
 
 const WAITED: &str = key!("check.network_wait.metric.recorded");
 const ROWS: &str = key!("check.network_wait.metric.rows");
@@ -20,17 +20,16 @@ const QUERY_WAITS: &str = "query_waits";
 
 pub struct NetworkWaitDiagnosis {
     declaration: CheckDecl,
-    application_queries: Contributed<Vec<usize>>,
     handle: fn(&QueryStat) -> Handle,
 }
 
 impl NetworkWaitDiagnosis {
-    pub fn bind(id: CheckId, application_queries: Contributed<Vec<usize>>, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(id: CheckId, handle: fn(&QueryStat) -> Handle) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, Some(QUERY_WAITS), |query| query.measured_wait_ms(WaitClass::Network).is_some())
         })];
-        Self { declaration, application_queries, handle }
+        Self { declaration, handle }
     }
 }
 
@@ -42,15 +41,11 @@ impl Diagnosis for NetworkWaitDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let positions = scan.contribution(&self.application_queries)?;
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
         let complete = complete_workload(workload, &fields.sources);
-        let queries = positions
-            .iter()
-            .map(|position| workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(cases(workload, queries.into_iter(), |query| query_stopped(workload, query, complete).is_some())
+        let queries = scan.application_queries().map(|(_, query)| query);
+        Ok(cases(workload, queries, |query| query_stopped(workload, query, complete).is_some())
             .into_iter()
             .map(decision)
             .collect())

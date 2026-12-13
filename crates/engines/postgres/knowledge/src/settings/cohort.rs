@@ -50,12 +50,21 @@ pub trait PostgresSettingRow {
 
     /// The observed recovery role is independent of session write permission.
     /// Keep a standby's raw facts without diagnosing primary-only maintenance there.
-    fn to_postgres_setting_for_role(&self, database_writable: Option<bool>) -> Option<Setting> {
+    fn configuration_for_role(&self, database_writable: Option<bool>) -> Result<Setting, PostgresSettingsAdviceLimit> {
         let fields = self.postgres_setting_fields();
-        if !applies_to_role(fields.name, database_writable) {
-            return None;
+        if fields.scope != MeasurementScope::Server {
+            return Err(PostgresSettingsAdviceLimit::SessionValue);
         }
-        project(fields)
+        let name = fields.name;
+        // An unavailable value is still a gap on a standby. Validate it before the role filter.
+        let setting = project(fields).ok_or(PostgresSettingsAdviceLimit::UnavailableValue)?;
+        if applies_to_role(name, database_writable) {
+            Ok(setting)
+        } else if database_writable == Some(false) {
+            Err(PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive)
+        } else {
+            Err(PostgresSettingsAdviceLimit::UnqualifiedAcquisition)
+        }
     }
 }
 
@@ -260,27 +269,10 @@ impl<Row: PostgresSettingRow> PostgresSettingsRead<Row> {
             advice.limitations.push(PostgresSettingsAdviceLimit::PartialPopulation);
         }
         for observation in &self.observations {
-            let fields = observation.postgres_setting_fields();
-            let issue = if fields.scope != MeasurementScope::Server {
-                Some(PostgresSettingsAdviceLimit::SessionValue)
-            } else if let Some(setting) = self.settings_context.project(observation) {
-                if applies_to_role(fields.name, role) {
-                    advice.settings.push(setting);
-                    None
-                } else {
-                    Some(if role == Some(false) {
-                        PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive
-                    } else {
-                        PostgresSettingsAdviceLimit::UnqualifiedAcquisition
-                    })
-                }
-            } else {
-                Some(PostgresSettingsAdviceLimit::UnavailableValue)
-            };
-            if let Some(issue) = issue
-                && !advice.limitations.contains(&issue)
-            {
-                advice.limitations.push(issue);
+            match observation.configuration_for_role(role) {
+                Ok(setting) => advice.settings.push(setting),
+                Err(issue) if !advice.limitations.contains(&issue) => advice.limitations.push(issue),
+                Err(_) => {}
             }
         }
         advice

@@ -8,7 +8,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
 use culprit_evidence::original_projection::analysis::report_limitations;
-use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
+use culprit_evidence::original_projection::catalog::{CatalogSource, provenance::CatalogProvenance};
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::{Capability, derived_diagnosis::DerivedContextIssue, locate_error};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -22,12 +22,7 @@ pub struct RetainedCatalogAnalysis {
 }
 
 pub fn supports_catalog_findings(original: &dyn OriginalProjection<NativeProjection>) -> bool {
-    original.source().target.database().is_some()
-        && original
-            .source()
-            .observation
-            .snapshot()
-            .is_some_and(|snapshot| snapshot.dataset.supports_standalone_catalog())
+    original.source().supports_standalone_catalog()
 }
 
 pub fn analyze_catalog_originals_in(
@@ -37,17 +32,25 @@ pub fn analyze_catalog_originals_in(
     roster: &Roster,
     owner: culprit_model::ResolvedEngine,
 ) -> Result<RetainedCatalogAnalysis> {
+    if !supports_catalog_findings(primary) {
+        return Err(locate_error!(invalid()));
+    }
+    let (context, engine) = catalogs::CatalogContext::select_catalog_primary(primary, originals, || {
+        RetainedAccess::bind(roster, owner, primary.source().target.engine())
+    })?;
+    analyze_selected(primary, context, pipeline, engine)
+}
+
+pub(in crate::retained_synthesis) fn analyze_selected(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    context: catalogs::CatalogContext,
+    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    engine: RetainedAccess<'_>,
+) -> Result<RetainedCatalogAnalysis> {
+    context.require_primary(primary)?;
     let source = primary.source();
     let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    if !header.dataset.supports_standalone_catalog() {
-        return Err(locate_error!(invalid()));
-    }
-
-    let (context, engine) = catalogs::CatalogContext::select_catalog_primary(primary, originals, || {
-        RetainedAccess::bind(roster, owner, database.engine.clone())
-    })?;
-
     let analysis_key = primary.original().key()?;
     let empty_catalogs = catalogs::CatalogContext::default();
     let policy = AnalysisPolicy {
