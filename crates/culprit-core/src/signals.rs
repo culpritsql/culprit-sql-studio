@@ -24,19 +24,6 @@ mod telemetry_signals {
 
     use culprit_mssql::query_store::compilation::CompileHistory;
 
-    /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct StatementWorkBaseline {
-        pub from: String,
-        pub until: String,
-        pub executions: f64,
-        pub mean_time_ms: f64,
-        pub temporary_work: Option<culprit_model::workload::StatementTemporaryWork>,
-        pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
-    }
-
     use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
     /// What a statement's runs cost besides elapsed time, as far as the engine keeps it. Totals cover all its runs in the
@@ -47,10 +34,10 @@ mod telemetry_signals {
     pub struct QueryCosts {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub preceding_work: Option<Box<StatementWorkBaseline>>,
+        pub preceding_work: Option<Box<culprit_model::workload::StatementWorkBaseline>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
+        pub parallel_workers: Option<culprit_model::workload::ParallelWorkerCounts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub clickhouse: Option<Box<culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources>>,
@@ -477,8 +464,8 @@ mod telemetry_signals {
 }
 
 pub use telemetry_signals::{
-    ContentionBaseline, EscalationBaseline, QueryCosts, StatementWorkBaseline, TableStorage, escalations_by_table,
-    setting_baseline, size_baseline,
+    ContentionBaseline, EscalationBaseline, QueryCosts, TableStorage, escalations_by_table, setting_baseline,
+    size_baseline,
 };
 
 #[cfg(test)]

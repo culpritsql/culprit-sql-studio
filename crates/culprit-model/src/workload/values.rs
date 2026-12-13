@@ -36,6 +36,7 @@ pub struct RequestEvidence {
 
 /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
 #[engine_owners(api = crate)]
 pub struct StatementWorkBaseline {
     pub from: String,

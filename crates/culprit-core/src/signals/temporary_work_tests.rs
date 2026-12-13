@@ -1,4 +1,5 @@
-use super::{QueryCosts, StatementWorkBaseline};
+use super::QueryCosts;
+use culprit_model::workload::StatementWorkBaseline;
 
 #[test]
 fn invalid_historical_work_invalidates_the_baseline_instead_of_disappearing() {
@@ -52,10 +53,9 @@ fn current_and_previous_worker_counts_require_canonical_exact_counters_at_decode
 
 #[test]
 fn query_costs_keep_native_and_portable_fields_flat_and_refuse_unknown_fields() {
-    let mut row = QueryCosts::default();
+    let mut row = QueryCosts { clickhouse: Some(Box::default()), ..Default::default() };
     row.failed = Some(2.0);
     row.aborted = Some(3.0);
-    row.clickhouse = Some(Box::default());
     let json = serde_json::to_string(&row).unwrap();
     assert!(json.starts_with(r#"{"clickhouse":{"bytes_read":"#));
     assert!(json.contains(r#""failed":2.0,"aborted":3.0"#));
