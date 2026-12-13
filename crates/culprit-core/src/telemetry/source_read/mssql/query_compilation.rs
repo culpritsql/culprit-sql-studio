@@ -1,17 +1,13 @@
 //! Authenticate the historical runtime receipt and the selected compilation capture before
 //! binding their retained native query candidates.
-use super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
+use super::TelemetryRecord;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, compilation_counter_point,
+    CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    compilation_counter_point,
 };
 use culprit_model::error::Result;
-use culprit_model::{NativePlanIdentity, ObservationBounds};
-use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-use culprit_mssql::source_read::query_compilation::{
-    QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
-};
+use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
@@ -42,60 +38,30 @@ impl SourceReadFocus {
             capture,
             rows,
         )?;
-        let Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory {
-            execution_type,
-            query,
-            plan,
-            cohort,
-        })) = DiagnosticOriginalCondition::from_record(original_source, &original.record)
+        let (SourceReadPrerequisite::Mssql(proof), TelemetryRecord::QueryRuntime(runtime)) =
+            (&self.prerequisite, &original.record)
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        let TelemetryRecord::QueryRuntime(original_runtime) = &original.record else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        let query = NativeQueryIdentity { query_id: query.id, qualifiers: query.qualifiers };
-        let plan = NativePlanIdentity { plan_id: plan.id, query: query.clone(), qualifiers: plan.qualifiers };
+        let query = proof.result_query().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let namespace =
             original_source.query_store_namespace().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let history = original_source.query_history().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        if !matches!(
-            self.prerequisite,
-            SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { .. })
-        ) || source.query_store_namespace() != Some(namespace)
-            || ObservationBounds::new(
-                &result.receipts.basis_context.observed_until,
-                &result.receipts.result_context.observed_from,
-            )
-            .is_none()
-        {
+        if source.query_store_namespace() != Some(namespace) {
             return Err(culprit_model::locate_error!(invalid()));
         }
+        let history = original_source.query_history().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let candidates = result.points().map(|candidate| {
             let (receipt, point) = candidate?;
             Ok((receipt, compilation_counter_point(point)?))
         });
-        let selection = QueryCompilationSelection::from_candidates(&query, capture, result.records, candidates)?;
-        let read = result.receipts;
-        let answer = QueryCompilationAnswer {
-            basis: read.basis,
-            basis_context: read.basis_context,
-            original_interval: history.interval.clone(),
-            original_references: original_runtime.key.references.clone(),
-            query,
-            plan,
-            cohort,
-            execution_type,
-            result: read.result,
-            result_context: read.result_context,
-            source_state: read.source_state,
+        let selection = QueryCompilationSelection::from_candidates(query, capture, result.records, candidates)?;
+        QueryCompilationAnswer::from_runtime(
+            result.receipts,
+            &original_source.source,
+            &history.interval,
+            runtime,
             selection,
-            unresolved: QueryCompilationGap::ALL.to_vec(),
-        };
-        if !answer.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(answer)
+        )
     }
 }
 

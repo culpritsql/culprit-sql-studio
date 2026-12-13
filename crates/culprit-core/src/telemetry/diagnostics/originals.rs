@@ -230,15 +230,8 @@ impl DiagnosticOriginalCondition {
                 row.body.engine_fact()?.original_failure(&source.target.engine())?
             }
             (DiagnosticSourceKind::QueryHistory, TelemetryRecord::QueryRuntime(row)) => {
-                let failure = culprit_mssql::query_store::failure::from_runtime(
-                    &source.target.engine(),
-                    &source.source,
-                    &row.executions,
-                    &row.key.native,
-                    &row.key.references.query.as_ref()?.native,
-                    &row.key.references.plan.as_ref()?.native,
-                    row.key.cohort.as_ref()?,
-                )?;
+                let failure =
+                    culprit_mssql::query_store::failure::from_runtime(&source.target.engine(), &source.source, row)?;
                 Self::Mssql(failure.into())
             }
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
