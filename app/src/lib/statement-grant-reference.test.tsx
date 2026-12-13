@@ -177,3 +177,14 @@ test("unavailable native statement reasons stay explicit without fallback SQL or
     expect(html).not.toContain(t("ui.statement_grants.missing"));
   }
 });
+
+test("a matching foreign database and member cannot supply a SQL Server cached statement", () => {
+  const read = statementGrantRead();
+  const { target, partition } = read.description;
+  if (target.scope !== "database" || partition.kind !== "instance-local" || !partition.member) throw new Error("grant fixture");
+  target.identity.engine = "postgres";
+  partition.member.engine = "postgres";
+  const snapshot = statementGrantSnapshot([read]);
+  snapshot.server.engine = "postgres";
+  expect(originalStatementGrant(snapshot, statementGrantReference(read))).toBeNull();
+});
