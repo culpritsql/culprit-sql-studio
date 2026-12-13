@@ -11,6 +11,7 @@ use culprit_checks::views::dashboard::{
 };
 #[cfg(test)]
 use culprit_model::Severity;
+use culprit_model::reports::advice::{CandidateSource, IndexAdvice};
 use culprit_model::{Capability, Profile, t};
 
 use crate::analysis::support::{app_queries_with_profile, check_query_plan, top_findings_share};
@@ -72,7 +73,7 @@ fn dashboard_with(
     report: &Report,
     owner: culprit_model::ResolvedEngine,
     profile: &Profile,
-    advice: &crate::IndexAdvice,
+    advice: &IndexAdvice,
     admitted: Option<(culprit_model::engine_access::EngineAccess, culprit_model::engine_access::CheckPlans<'_>)>,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
     refusal: impl Fn(culprit_model::Ability) -> culprit_model::error::Error,
@@ -243,7 +244,7 @@ fn top_queries_tile(s: &Snapshot, profile: &Profile) -> Tile {
     map_tile(portable_top_queries::top_queries(s.workload.as_ref(), candidates))
 }
 
-fn indexes_tile(report: &Report, advice: &crate::IndexAdvice) -> Tile {
+fn indexes_tile(report: &Report, advice: &IndexAdvice) -> Tile {
     let candidates: Vec<portable_indexes::IndexTileCandidate<'_>> = advice
         .candidates
         .iter()
@@ -251,7 +252,7 @@ fn indexes_tile(report: &Report, advice: &crate::IndexAdvice) -> Tile {
             schema: &c.schema,
             table: &c.table,
             keys: &c.keys,
-            is_foreign_key: c.source == crate::CandidateSource::ForeignKey,
+            is_foreign_key: c.source == CandidateSource::ForeignKey,
             db_time_share: c.db_time_share,
             queries: c.queries.iter().map(|q| portable_indexes::IndexTileQuery { id: &q.id, share: q.share }).collect(),
             finding_id: c.finding_id.as_deref(),

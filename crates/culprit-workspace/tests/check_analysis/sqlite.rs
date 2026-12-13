@@ -2,8 +2,8 @@
 //! `dev/sqlite/app-log.py` writes). The index SQLite builds for itself on every run becomes index advice, weighed by
 //! the statements that need it; nothing the plan doesn't have (costs, a hottest step) is invented.
 
-use culprit_core::{CandidateSource, SnapshotDraft as Snapshot};
 use culprit_model::Severity;
+use {culprit_core::SnapshotDraft as Snapshot, culprit_model::reports::advice::CandidateSource};
 
 pub(super) fn set_wal_sizes(snapshot: &mut Snapshot, current_mb: f64, previous_mb: Option<f64>) {
     const BYTES_PER_MIB: f64 = 1024.0 * 1024.0;

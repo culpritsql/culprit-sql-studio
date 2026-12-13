@@ -2,7 +2,8 @@
 //! every index, polling workers, document columns and a week of history spanning several deploys. Each test plants one
 //! condition on the SQL Server demo snapshot.
 
-use culprit_core::{CandidateSource, Finding, Pressure, SnapshotDraft as Snapshot};
+use culprit_core::{Finding, Pressure, SnapshotDraft as Snapshot};
+use culprit_model::reports::advice::CandidateSource;
 use culprit_model::{
     Severity,
     catalog::MissingIndex,

@@ -4,8 +4,9 @@
 
 use super::{advice_query_previews, project_advice_relation, sanitize_relation_identifier, withhold_invalid_instant};
 use crate::presentation::mask::{IdentityMasker, mask_finding_id, mask_finding_id_str};
-use culprit_core::{CandidateSource, CleanupKind, TableAdviceKind};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::reports::advice::{CandidateSource, CleanupKind, TableAdviceKind};
+use culprit_model::reports::advice::{IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice};
 use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, error::Result, t};
 use std::collections::BTreeMap;
 
@@ -37,7 +38,7 @@ fn table_reason(kind: TableAdviceKind) -> String {
 
 /// Replace explanations while the source and cleanup kind are still typed.
 /// The digest adds native recommendations before the common identifier and SQL pass.
-pub(crate) fn project_advice_messages(advice: &mut culprit_core::IndexAdvice) {
+pub(crate) fn project_advice_messages(advice: &mut IndexAdvice) {
     if !advice.counters.is_empty() {
         advice.counters = t!("engine.reporting.index.window");
     }
@@ -88,7 +89,7 @@ pub(crate) fn digest_advice(advice: &mut culprit_core::DigestIndexAdvice, policy
 }
 
 pub fn index_advice(
-    advice: &mut culprit_core::IndexAdvice,
+    advice: &mut IndexAdvice,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     findings: &[culprit_core::Finding],
@@ -109,16 +110,8 @@ pub fn index_advice(
     let known_findings = Some(&public_ids);
     project_advice_messages(advice);
     let grammar = owner.grammar();
-    let culprit_core::IndexAdvice {
-        connection: _,
-        engine: _,
-        taken_at,
-        counters: _,
-        candidates,
-        cleanups,
-        tables,
-        notes: _,
-    } = advice;
+    let IndexAdvice { connection: _, engine: _, taken_at, counters: _, candidates, cleanups, tables, notes: _ } =
+        advice;
     withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
         *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
@@ -130,7 +123,7 @@ pub fn index_advice(
     };
 
     for candidate in candidates {
-        let culprit_core::IndexCandidate {
+        let IndexCandidate {
             schema,
             table,
             keys,
@@ -165,7 +158,7 @@ pub fn index_advice(
             *write_cost = Some(t!("engine.reporting.index.write_cost"));
         }
         for request in requests {
-            let culprit_core::MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
+            let MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
             for col in equality {
                 sanitize_ident(col);
             }
@@ -184,7 +177,7 @@ pub fn index_advice(
         }
     }
     for cleanup in cleanups {
-        let culprit_core::IndexCleanup {
+        let IndexCleanup {
             kind: _,
             schema,
             table,
@@ -218,7 +211,7 @@ pub fn index_advice(
         }
     }
     for table in tables {
-        let culprit_core::TableAdvice {
+        let TableAdvice {
             kind: _,
             schema,
             table,

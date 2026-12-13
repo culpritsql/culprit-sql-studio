@@ -94,6 +94,8 @@ NATIVE_PLAN = {
     """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
+    AdviceQuery CandidateSource CleanupKind IndexAdvice IndexCandidate IndexCleanup MergedRequest TableAdvice
+    TableAdviceKind
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
     ExplainMode ResultSet SnapshotOptions StatementCheck
     ObservedWaitResource WaitResourceKind

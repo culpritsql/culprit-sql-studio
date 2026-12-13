@@ -2370,7 +2370,7 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
 
 #[test]
 fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
-    use culprit_core::{
+    use culprit_model::reports::advice::{
         AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest,
         TableAdvice, TableAdviceKind,
     };
