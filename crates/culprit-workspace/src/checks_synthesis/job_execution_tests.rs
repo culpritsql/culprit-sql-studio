@@ -159,6 +159,22 @@ async fn a_job_event_requires_one_original_from_its_recorded_execution_assessmen
 }
 
 #[tokio::test]
+async fn lowering_a_reply_count_cannot_hide_a_placed_job_execution() {
+    let capture = read_case(Case::TimescaleFailed).await;
+    let mut output = policy().synthesize_captures(&capture, &[], "2026-11-22T10:01:00Z", &display()).unwrap();
+    let [DerivedChangeEvaluation::JobExecutions { assessment, .. }] = output.description.change_evaluations.as_slice()
+    else {
+        panic!("one job source")
+    };
+    assert_eq!(assessment.utc_placed_records, 1);
+    assert_eq!(output.changes.len(), 1);
+    output.validate().unwrap();
+    output.changes.clear();
+    output.description.counts.changes = 0;
+    assert!(output.validate().is_err());
+}
+
+#[tokio::test]
 async fn summary_retry_and_step_records_are_not_summed_as_runs_or_attached_to_current_definitions() {
     let capture = read_case(Case::AgentSummaryAndRetries).await;
     let report =
