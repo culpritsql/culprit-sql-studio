@@ -406,8 +406,8 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     r.set_task_space(Some(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
-        title: "Task space".into(),
-        summary: "Task space summary".into(),
+        title: culprit_model::i18n::ReportText::display_only("Task space"),
+        summary: culprit_model::i18n::ReportText::display_only("Task space summary"),
         limitations: vec![],
         entries: vec![TaskSpaceExplanation {
             observation_key: "task-1".into(),
@@ -431,10 +431,10 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                     host: Some("canary-host-task.invalid".into()),
                 }),
             }),
-            title: "Task 51".into(),
-            explanation: "Task explanation".into(),
-            investigation: "Task investigate".into(),
-            verify: "Task verify".into(),
+            title: culprit_model::i18n::ReportText::display_only("Task 51"),
+            explanation: culprit_model::i18n::ReportText::display_only("Task explanation"),
+            investigation: culprit_model::i18n::ReportText::display_only("Task investigate"),
+            verify: culprit_model::i18n::ReportText::display_only("Task verify"),
         }],
     }));
     r.set_page_waits(Some(PageWaitReport {
@@ -493,9 +493,9 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 issues: vec![],
             },
             title: "Page wait".into(),
-            explanation: "Page wait explanation".into(),
-            investigation: "Page wait investigate".into(),
-            verify: "Page wait verify".into(),
+            explanation: culprit_model::i18n::ReportText::display_only("Page wait explanation"),
+            investigation: culprit_model::i18n::ReportText::display_only("Page wait investigate"),
+            verify: culprit_model::i18n::ReportText::display_only("Page wait verify"),
         }],
     }));
     r.set_completed_spills(Some(Box::new(
@@ -1402,9 +1402,9 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     r.set_task_space(Some(TaskSpaceReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some("CANARY_TS_SOURCE_REASON".into()),
-        title: "CANARY_TS_TITLE".into(),
-        summary: "CANARY_TS_SUMMARY".into(),
-        limitations: vec!["CANARY_TS_LIMITATION".into()],
+        title: culprit_model::i18n::ReportText::display_only("CANARY_TS_TITLE"),
+        summary: culprit_model::i18n::ReportText::display_only("CANARY_TS_SUMMARY"),
+        limitations: vec![culprit_model::i18n::ReportText::display_only("CANARY_TS_LIMITATION")],
         entries: vec![TaskSpaceExplanation {
             observation_key: "canary-ts-obs-key".into(),
             task: serde_json::from_value(json!({
@@ -1431,10 +1431,10 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
                 statement: DefinitionPayload::from_redacted_text("SELECT 'CANARY_TS_STMT'".into()),
                 client: None,
             }),
-            title: "CANARY_TS_ENTRY_TITLE".into(),
-            explanation: "CANARY_TS_ENTRY_EXPL".into(),
-            investigation: "CANARY_TS_ENTRY_INV".into(),
-            verify: "CANARY_TS_ENTRY_VERIFY".into(),
+            title: culprit_model::i18n::ReportText::display_only("CANARY_TS_ENTRY_TITLE"),
+            explanation: culprit_model::i18n::ReportText::display_only("CANARY_TS_ENTRY_EXPL"),
+            investigation: culprit_model::i18n::ReportText::display_only("CANARY_TS_ENTRY_INV"),
+            verify: culprit_model::i18n::ReportText::display_only("CANARY_TS_ENTRY_VERIFY"),
         }],
     }));
 
@@ -1445,7 +1445,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         title: "CANARY_PW_TITLE".into(),
         summary: "CANARY_PW_SUMMARY".into(),
         recorded_incident: None,
-        limitations: vec!["CANARY_PW_LIMITATION".into()],
+        limitations: vec![culprit_model::i18n::ReportText::display_only("CANARY_PW_LIMITATION")],
         entries: vec![PageWaitExplanation {
             observation_key: "canary-pw-obs-key".into(),
             request_key: ActivityKey {
@@ -1495,9 +1495,9 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
                 issues: vec![],
             },
             title: "CANARY_PW_ENTRY_TITLE".into(),
-            explanation: "CANARY_PW_ENTRY_EXPL".into(),
-            investigation: "CANARY_PW_ENTRY_INV".into(),
-            verify: "CANARY_PW_ENTRY_VERIFY".into(),
+            explanation: culprit_model::i18n::ReportText::display_only("CANARY_PW_ENTRY_EXPL"),
+            investigation: culprit_model::i18n::ReportText::display_only("CANARY_PW_ENTRY_INV"),
+            verify: culprit_model::i18n::ReportText::display_only("CANARY_PW_ENTRY_VERIFY"),
         }],
     }));
 

@@ -46,7 +46,7 @@ async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_w
         for (entry, expected) in view["entries"].as_array().unwrap().iter().zip(&expected.entries) {
             assert_eq!(entry["reference"].as_str().unwrap().len(), 64);
             assert_eq!(entry["title"], expected.title);
-            assert_eq!(entry["explanation"], expected.explanation);
+            assert_eq!(entry["explanation"], expected.explanation.as_str());
             assert_eq!(entry["investigation"], expected.investigation);
             assert_eq!(entry["verify"], expected.verify);
             assert_eq!(entry["conditions"], json!(expected.conditions));
