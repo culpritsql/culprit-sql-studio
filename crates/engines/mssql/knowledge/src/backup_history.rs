@@ -1,5 +1,6 @@
 //! Authority for selected-only native backup metadata. Media, restore and recovery operations are outside the read.
 
+pub mod reads;
 use std::collections::BTreeSet;
 
 use culprit_model::{

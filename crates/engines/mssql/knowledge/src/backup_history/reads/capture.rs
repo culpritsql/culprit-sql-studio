@@ -1,31 +1,46 @@
-//! Held-session backup history capture and its independent final metadata and ownership checks.
-use crate::backup_history::{self, Authority, Metadata};
+//! Bound the native backup history and prove the same source still owns the captured frame.
+use super::{Authority, Metadata};
+use crate::backup_history::{
+    BackupHistoryCoverage, BackupHistoryFrame, BackupRow, BackupWitness, MAX_ROWS, MssqlBackupHistoryProfile, SOURCE,
+};
 use crate::{
-    SourceReadMetrics,
-    read::{NativeRead, ReadError, invalid_data, source_failure, stops_remaining_reads},
+    row::invalid_data,
+    session::{ReadError, SqlServerSession, source_failure, stops_remaining_reads},
 };
 use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
-use culprit_mssql_knowledge::backup_history::{
-    BackupHistoryCoverage, BackupHistoryFrame, BackupRow, BackupWitness, MssqlBackupHistoryProfile, SOURCE,
-};
-use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
-use culprit_read::NativeFrozenCapture;
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 
-pub(crate) struct BackupHistoryReader<R: NativeRead> {
-    io: R,
+// Boxed/MI: first observed-platform1 +shared authority3, metadata before/after/final3,
+// admission1 +history1 +final shared authority3. Azure uses its existing logical/physical owner instead.
+const MAX_READER_QUERIES: u32 = 12;
+const MAX_PAGE_BYTES: u32 = 256 * 1024;
+const MAX_FRAME_BYTES: u32 = 512 * 1024;
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget {
+        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_ROWS),
+        page_rows: requested.page_rows.min(16),
+        page_bytes: requested.page_bytes.min(MAX_PAGE_BYTES),
+        total_bytes: requested.total_bytes.min(MAX_FRAME_BYTES),
+        max_pages: requested.max_pages.min(MAX_ROWS),
+        max_queries: requested.max_queries.min(MAX_READER_QUERIES),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(5_000),
+        ..requested.clone()
+    }
+}
+
+pub struct Capture {
     host: String,
     port: u16,
     limit: u32,
     original: Option<(Authority, BackupWitness)>,
 }
-
-impl<R: NativeRead> BackupHistoryReader<R> {
-    pub(crate) fn new(io: R, host: String, port: u16, limit: u32) -> Self {
-        Self { io, host, port, limit, original: None }
+impl Capture {
+    pub fn new(host: String, port: u16, limit: u32) -> Self {
+        Self { host, port, limit, original: None }
     }
-
     async fn read(
-        &mut self,
+        io: &mut impl SqlServerSession,
         authority: &Authority,
         metadata: &Metadata,
         witness: &BackupWitness,
@@ -33,31 +48,26 @@ impl<R: NativeRead> BackupHistoryReader<R> {
     ) -> Result<Vec<BackupRow>> {
         witness.require_layout()?;
         let admission = if authority.profile() == MssqlBackupHistoryProfile::AzureSqlDatabase {
-            crate::resources::admit_resources(&mut self.io).await
+            crate::resources::reads::admission::admit_resources(io).await
         } else {
-            crate::resources::admit_instance_resources(&mut self.io).await
+            crate::resources::reads::instance_admission::admit_instance_resources(io).await
         };
         admission.map_err(ReadError::into_error)?;
-        backup_history::read(&mut self.io, authority, metadata, limit).await
+        super::read(io, authority, metadata, limit).await
     }
-}
-#[async_trait::async_trait]
-impl<R: NativeRead> NativeFrozenCapture for BackupHistoryReader<R> {
-    type Frame = BackupHistoryFrame;
-    type Work = SourceReadMetrics;
-
-    async fn observe(&mut self) -> Result<BackupHistoryFrame> {
-        let authority = Authority::read(&mut self.io, &self.host, self.port).await?;
-        let before = backup_history::metadata(&mut self.io, &authority).await?;
+    pub async fn observe(&mut self, io: &mut impl SqlServerSession) -> Result<BackupHistoryFrame> {
+        self.original = None;
+        let authority = Authority::read(io, &self.host, self.port).await?;
+        let before = super::metadata(io, &authority).await?;
         let initial = before.witness(&authority, authority.at(), &before.observed_at)?;
         let limit = self.limit;
-        let points = self.read(&authority, &before, &initial, limit).await;
+        let points = Self::read(io, &authority, &before, &initial, limit).await;
         if let Err(error) = &points
             && stops_remaining_reads(error)
         {
             return Err(error.clone());
         }
-        let after = backup_history::metadata(&mut self.io, &authority).await?;
+        let after = super::metadata(io, &authority).await?;
         initial.recheck(&after.witness(&authority, &before.observed_at, &after.observed_at)?)?;
         let completed = before.witness(&authority, authority.at(), &after.observed_at)?;
         let context = NativeReadContext {
@@ -93,25 +103,16 @@ impl<R: NativeRead> NativeFrozenCapture for BackupHistoryReader<R> {
         Ok(BackupHistoryFrame { context, scope: before.scope, coverage, records })
     }
 
-    async fn verify(&mut self) -> Result<bool> {
+    pub async fn verify(&self, io: &mut impl SqlServerSession) -> Result<bool> {
         let (original, witness) = self.original.as_ref().ok_or_else(invalid_data)?;
-        let after = original.recheck(&mut self.io, &self.host, self.port).await?;
+        let after = original.recheck(io, &self.host, self.port).await?;
         if !original.same_source(&after) || ObservationBounds::new(witness.observed_until(), after.at()).is_none() {
             return Ok(false);
         }
-        let final_metadata = backup_history::metadata(&mut self.io, &after).await?;
+        let final_metadata = super::metadata(io, &after).await?;
         Ok(final_metadata
             .witness(&after, after.at(), &final_metadata.observed_at)
             .and_then(|checked| witness.recheck(&checked))
             .is_ok())
-    }
-    fn query_count(&self) -> u32 {
-        self.io.queries()
-    }
-    fn read_metrics(&self) -> Option<SourceReadMetrics> {
-        self.io.source_metrics()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
     }
 }
