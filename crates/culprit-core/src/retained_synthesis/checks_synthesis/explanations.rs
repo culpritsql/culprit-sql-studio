@@ -172,6 +172,17 @@ fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
     let rows = read.observations.iter().filter(|row| row.source == name).count();
     culprit_model::coverage::read_outcome(coverage, rows, read.read_complete)
 }
+fn operational_point(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+) -> Result<&crate::Observation> {
+    original
+        .records()
+        .get(position)
+        .and_then(|row| row.row().record.operational())
+        .ok_or_else(|| locate_error!(invalid()))
+}
+
 pub fn current_work(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
@@ -179,9 +190,7 @@ pub fn current_work(
     roster: &Roster,
 ) -> Result<Explanation> {
     let read = native_rows(original)?;
-    let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
-        return Err(locate_error!(invalid()));
-    };
+    let point = operational_point(original, position)?;
     let LocalSnapshotReport::CurrentRequestWork(report) = crate::retained_synthesis::operational_reports::explain_in(
         Kind::CurrentRequestWork,
         &read,
@@ -192,14 +201,7 @@ pub fn current_work(
     else {
         return Err(locate_error!(invalid()));
     };
-    let mut explanation = report
-        .entries
-        .iter()
-        .find(|entry| entry.observation_key == point.key)
-        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
-        .unwrap_or_default();
-    explanation.add_limits(report.limitations);
-    Ok(explanation)
+    Ok(culprit_checks::views::current_request_work::incident(*report, &point.key))
 }
 
 pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: &Roster) -> Result<Explanation> {

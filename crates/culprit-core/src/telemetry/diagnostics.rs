@@ -1,14 +1,14 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
 #[cfg(test)]
-export_bindings!(DiagnosticRecoveryProof, DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
+export_bindings!(DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
 
 use super::captured_snapshot::exported_bytes_end_with_record;
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
-    ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus,
-    ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
-    TelemetryRecord, replication_scope_complete,
+    ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result,
+    Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
+    replication_scope_complete,
 };
 use crate::telemetry::RequestFocusPolicy;
 use culprit_model::coverage::SourceState;
@@ -17,7 +17,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
     plan::digest,
-    time::{ObservationBounds, canonical_time},
+    time::ObservationBounds,
     valid_digest,
 };
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -44,6 +44,7 @@ pub use originals::{
 };
 
 use culprit_protocol::DiagnosticInputs;
+pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
 pub use culprit_protocol::source_observation::DIAGNOSTICS_SOURCE;
@@ -177,148 +178,83 @@ use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle};
 
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub enum DiagnosticRecoveryProof {
-    CompleteScope {
-        capture: DiagnosticCaptureRef,
-    },
-    ObservedHealthySubject {
-        observation: Box<DiagnosticEvidenceRef>,
-        capture: DiagnosticCaptureRef,
-        observed_at: String,
-    },
-    ReplicationGaugeReturned {
-        capture: DiagnosticCaptureRef,
-        observed_at: String,
-        point: Box<ReplicationPressurePoint>,
-    },
-    FocusedParticipantGone {
-        capture: DiagnosticCaptureRef,
-        parent: Box<DiagnosticEvidenceRef>,
-    },
-}
-impl DiagnosticRecoveryProof {
-    pub fn capture(&self) -> &DiagnosticCaptureRef {
-        match self {
-            Self::CompleteScope { capture }
-            | Self::ObservedHealthySubject { capture, .. }
-            | Self::ReplicationGaugeReturned { capture, .. }
-            | Self::FocusedParticipantGone { capture, .. } => capture,
-        }
-    }
-    pub fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
-        match self {
-            Self::ObservedHealthySubject { observation, .. } => Some(observation),
-            Self::ReplicationGaugeReturned { point, .. } => Some(&point.reference),
-            _ => None,
-        }
-    }
-    pub fn matches_source(
+impl DiagnosticEpisode {
+    /// Compare a proposed resolution with a reopened receipt, independent of whether the
+    /// episode has already been updated. The caller authenticates any admitted shared intent.
+    pub fn accepts_recovery(
         &self,
-        episode: &DiagnosticEpisode,
+        proof: &DiagnosticRecoveryProof,
         source: &CollectionDescription,
         capture: &DiagnosticCaptureRef,
+        intent: Option<&DiagnosticInvestigationIntent>,
     ) -> bool {
-        if episode.signal.is_capture_point()
-            || self.capture() != capture
-            || !self.qualifies(&episode.first)
-            || !episode.scope.is_valid()
-            || !source.target.same_resource(&episode.scope.target)
+        if proof.capture() != capture
+            || !self.accepts_recovery_receipt(proof)
+            || !self.scope.is_valid()
             || source.captured_range().ok().map(|range| range.scope_id).as_deref()
                 != Some(capture.source_scope_id.as_str())
         {
             return false;
         }
-        match self {
-            Self::ObservedHealthySubject { observation, observed_at, .. } => {
-                episode.signal.generation_bound_subject() == Some(&observation.native_key)
-                    && episode.original_scope_can_resolve(source)
+        if let Some(intent) =
+            intent.filter(|intent| matches!(intent.execution, DiagnosticExecutionBinding::Shared { .. }))
+        {
+            return self.accepts_shared_recovery(proof, source, intent);
+        }
+        if !source.target.same_resource(&self.scope.target) {
+            return false;
+        }
+        match proof {
+            DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. } => {
+                self.original_scope_can_resolve(source)
                     && source.observation.snapshot().is_some_and(|snapshot| &snapshot.observed_until == observed_at)
             }
-            Self::ReplicationGaugeReturned { observed_at, point, .. } => {
-                let Some(trigger) = episode.signal.replication_pressure() else { return false };
-                episode.original_scope_can_resolve(source)
+            DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. } => {
+                self.original_scope_can_resolve(source)
                     && replication_scope_complete(source)
                     && source.observation.snapshot().is_some_and(|header| {
                         &header.observed_until == observed_at
-                            && ObservationBounds::new(&episode.last_seen_at, &header.observed_from).is_some()
+                            && ObservationBounds::new(&self.last_seen_at, &header.observed_from).is_some()
                     })
-                    && trigger.accepts_recovery(point)
             }
-            Self::CompleteScope { .. } if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) => {
-                episode.signal.generation_bound_subject().is_none()
-                    && episode.signal.replication_pressure().is_none()
-                    && episode.original_scope_can_resolve(source)
+            DiagnosticRecoveryProof::CompleteScope { .. }
+                if matches!(self.signal, DiagnosticSignal::OriginalObservation { .. }) =>
+            {
+                self.original_scope_can_resolve(source)
             }
-            Self::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
+            DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
-                    && ObservationBounds::new(&episode.last_seen_at, &snapshot.at).is_some()
-                    && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&episode.scope))
+                    && ObservationBounds::new(&self.last_seen_at, &snapshot.at).is_some()
+                    && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
                     && diagnostic_baseline_can_resolve(
-                        &episode.scope,
+                        &self.scope,
                         snapshot.coverage.state,
                         snapshot.coverage.complete_scope,
                     )
             }),
-            Self::FocusedParticipantGone { parent, .. } => source.focused_page_wait().is_some_and(|result| {
-                result.is_valid()
-                    && result.confirms_disappearance(parent, &episode.last_seen_at)
-                    && episode.matches_page_wait_focus(&result.focus)
-            }),
+            DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } => {
+                source.focused_page_wait().is_some_and(|result| {
+                    result.is_valid()
+                        && result.confirms_disappearance(parent, &self.last_seen_at)
+                        && self.matches_page_wait_focus(&result.focus)
+                })
+            }
         }
     }
-    /// A shared result can establish the original participant's disappearance only through its admitted intent.
-    /// The caller authenticates that intent and both original/owner receipts; a manual shared capture is insufficient.
-    pub fn matches_source_with_intent(
+
+    /// A shared capture can prove disappearance only for the participant and execution that authorized it.
+    fn accepts_shared_recovery(
         &self,
-        episode: &DiagnosticEpisode,
+        proof: &DiagnosticRecoveryProof,
         source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
         intent: &DiagnosticInvestigationIntent,
     ) -> bool {
-        if !matches!(intent.execution, DiagnosticExecutionBinding::Shared { .. }) {
-            return self.matches_source(episode, source, capture);
-        }
-        let Self::FocusedParticipantGone { parent, .. } = self else {
-            return false;
-        };
-        self.capture() == capture
-            && self.qualifies(&episode.first)
-            && intent.matches_episode(episode)
+        let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof else { return false };
+        intent.matches_episode(self)
             && intent.matches_result_source(source)
-            && source.captured_range().ok().map(|range| range.scope_id).as_deref()
-                == Some(capture.source_scope_id.as_str())
             && source
                 .focused_page_wait()
-                .is_some_and(|result| result.confirms_disappearance(parent, &episode.last_seen_at))
-    }
-    fn qualifies(&self, original: &DiagnosticEvidenceRef) -> bool {
-        self.capture().is_valid()
-            && match self {
-                Self::CompleteScope { capture } => capture.source_scope_id == original.source_scope_id,
-                Self::ObservedHealthySubject { capture, observed_at, observation } => {
-                    capture.source_scope_id == original.source_scope_id
-                        && capture != &original.capture_ref()
-                        && observation.is_valid()
-                        && observation.capture_ref() == *capture
-                        && observation.native_key == original.native_key
-                        && canonical_time(observed_at).is_ok()
-                }
-                Self::ReplicationGaugeReturned { capture, observed_at, point } => {
-                    capture.source_scope_id == original.source_scope_id
-                        && canonical_time(observed_at).is_ok()
-                        && point.reference.is_valid()
-                        && point.reference.capture_ref() == *capture
-                }
-                Self::FocusedParticipantGone { parent, .. } => {
-                    parent.is_valid()
-                        && parent.source_scope_id == original.source_scope_id
-                        && matches!(&parent.native_key, NativeRecordIdentity::Activity(_))
-                        && parent.native_key == original.native_key
-                }
-            }
+                .is_some_and(|result| result.confirms_disappearance(parent, &self.last_seen_at))
     }
 }
 

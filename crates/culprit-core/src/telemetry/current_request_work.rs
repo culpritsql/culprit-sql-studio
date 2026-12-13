@@ -56,6 +56,27 @@ impl CurrentRequestWorkProfile {
             && matches!(sources, [coverage] if coverage.source == source)
             && result.focus.as_deref().is_none_or(|focus| self.accepts_focus(focus))
     }
+
+    pub(crate) fn accepts_read(
+        self,
+        context: &NativeReadContext,
+        coverage: &StateSourceCoverage,
+        result: &FocusedRequestResult,
+        rows: &[crate::Observation],
+        read_complete: bool,
+    ) -> bool {
+        self.accepts_receipt(context.target.engine(), &coverage.source, std::slice::from_ref(coverage), result)
+            && result.accepts_readback(context, coverage, rows.len(), read_complete)
+            && rows.iter().all(|row| {
+                row.is_valid()
+                    && row.source == coverage.source
+                    && row.scope == culprit_model::MeasurementScope::Database
+                    && row
+                        .body
+                        .engine_fact()
+                        .is_some_and(|fact| fact.matches_current_request_work_snapshot(self, context, result))
+            })
+    }
 }
 
 impl CurrentRequestWorkSnapshot {
@@ -64,20 +85,8 @@ impl CurrentRequestWorkSnapshot {
     }
 
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        self.profile.accepts_receipt(
-            self.context.target.engine(),
-            &self.source,
-            std::slice::from_ref(&self.coverage),
-            &self.result,
-        ) && self.result.accepts_readback(&self.context, &self.coverage, self.observations.len(), read_complete)
-            && self.observations.iter().all(|row| {
-                row.is_valid()
-                    && row.source == self.source
-                    && row.scope == culprit_model::MeasurementScope::Database
-                    && row.body.engine_fact().is_some_and(|fact| {
-                        fact.matches_current_request_work_snapshot(self.profile, &self.context, &self.result)
-                    })
-            })
+        self.source == self.coverage.source
+            && self.profile.accepts_read(&self.context, &self.coverage, &self.result, &self.observations, read_complete)
     }
 }
 

@@ -304,6 +304,18 @@ fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
     let mut fk = finding("unindexed-fk", "main.orders(customer_id)", &[]);
     fk.subject.name = "main.orders".into();
     fk.facts.index_keys = vec!["customer_id".into()];
+    let relation = |schema: &str| culprit_model::finding::CatalogObjectRef::Table {
+        schema: schema.to_owned(),
+        table: "orders".into(),
+    };
+    for owners in [vec![], vec![relation("archive")], vec![relation("main"), relation("archive")]] {
+        fk.facts.catalog_refs = owners;
+        let mut unrelated = vec![group.clone(), fk.clone()];
+        assert!(
+            indexes::Rule(indexes::Policy::AutomaticForeignKey).refine_fixture_traced(&s, &mut unrelated).is_empty()
+        );
+    }
+    fk.facts.catalog_refs = vec![relation("main")];
     let mut findings = vec![group.clone(), fk.clone()];
     let trace = indexes::Rule(indexes::Policy::AutomaticForeignKey).refine_fixture_traced(&s, &mut findings);
     assert!(

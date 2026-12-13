@@ -388,13 +388,7 @@ impl Files {
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)
             {
                 let proof = revision.episode.recovery.as_ref().ok_or_else(|| locate_error!(integrity()))?;
-                let matches_source = match &intent {
-                    Some(intent) => {
-                        proof.matches_source_with_intent(&revision.episode, &current.source, &current.parent, intent)
-                    }
-                    None => proof.matches_source(&revision.episode, &current.source, &current.parent),
-                };
-                if !matches_source {
+                if !revision.episode.accepts_recovery(proof, &current.source, &current.parent, intent.as_ref()) {
                     return Err(locate_error!(integrity()));
                 }
                 if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. })

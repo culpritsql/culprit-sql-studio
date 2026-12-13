@@ -183,6 +183,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     MaintenanceReference MaintenanceRelationIssue MaintenanceReport
     ActivityCaptureHeader DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
     DiagnosticLifecycle FocusedSnapshotHeader PagedCaptureHeader PagedSnapshotDescription
+    DiagnosticRecoveryProof
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
     NativeRuntimePopulation NativeRuntimePopulationCatalog

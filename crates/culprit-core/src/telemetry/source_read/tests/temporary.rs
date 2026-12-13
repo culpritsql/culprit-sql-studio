@@ -681,7 +681,9 @@ fn qualified_recovery_stops_only_unadmitted_live_questions_and_keeps_admitted_wo
     let mut resolved = pending.clone();
     resolved.lifecycle = DiagnosticLifecycle::Resolved;
     assert!(resolved.recover_source_read_stages().is_err(), "a lifecycle label has no recovery proof");
-    resolved.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: original.focus.basis.capture_ref() });
+    resolved.recovery = Some(DiagnosticRecoveryProof::CompleteScope {
+        capture: crate::test_support::captures::empty_inventory_after(&original.focus.basis),
+    });
     assert!(resolved.is_valid());
     assert!(!resolved.needs_question(&question));
     assert!(!resolved.has_owed_question());

@@ -405,6 +405,7 @@ fn export_protocol_declarations() {
     ObservationFrame::export(&config).unwrap();
     DiagnosticInputIneligibility::export(&config).unwrap();
     DiagnosticLifecycle::export(&config).unwrap();
+    DiagnosticRecoveryProof::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticScope::<()>::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticPopulation::<()>::export(&config).unwrap();
     DiagnosticAnalysisStatus::export(&config).unwrap();

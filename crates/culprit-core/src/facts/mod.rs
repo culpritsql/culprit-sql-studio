@@ -1054,7 +1054,6 @@ impl crate::telemetry::SourceReadQuestion {
 
 mod report_projection;
 pub(crate) use report_projection::CleanupObservation;
-pub(crate) use report_projection::maintenance_native_limitations;
 
 impl EngineFact {
     pub(crate) fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
@@ -1142,28 +1141,25 @@ impl EngineFact {
         }
     }
 
-    fn maintenance_progress_entry(&self) -> culprit_model::error::Result<crate::MaintenanceProgressEntry> {
+    fn maintenance_progress_entry(
+        &self,
+        limitations: &mut Vec<String>,
+    ) -> culprit_model::error::Result<crate::MaintenanceProgressEntry> {
         match self {
-            Self::Postgres(fact) => fact.maintenance_progress_entry(),
-            Self::Yugabyte(fact) => fact.maintenance_progress_entry(),
+            Self::Postgres(fact) => {
+                let entry = fact.maintenance_progress_entry()?;
+                PostgresFact::collect_maintenance_limitations([fact], limitations);
+                Ok(entry)
+            }
+            Self::Yugabyte(fact) => {
+                let entry = fact.maintenance_progress_entry()?;
+                YugabyteFact::collect_maintenance_limitations([fact], limitations);
+                Ok(entry)
+            }
             _ => Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
                 "view.maintenance_progress.invalid"
             )))),
         }
-    }
-
-    fn collect_maintenance_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>) {
-        let mut yugabyte = Vec::new();
-        let mut postgres = Vec::new();
-        for fact in facts {
-            match fact {
-                Self::Yugabyte(fact) => yugabyte.push(fact),
-                Self::Postgres(fact) => postgres.push(fact),
-                Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {}
-            }
-        }
-        collect_owner_limitations(yugabyte, limitations);
-        collect_owner_limitations(postgres, limitations);
     }
 
     fn secondary_recovery_context(
@@ -1177,16 +1173,6 @@ impl EngineFact {
             _ => Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error())),
         }
     }
-}
-
-pub(super) trait MaintenanceLimitations: Sized {
-    fn collect_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
-    where
-        Self: 'a;
-}
-
-fn collect_owner_limitations<'a, T: MaintenanceLimitations + 'a>(facts: Vec<&'a T>, limitations: &mut Vec<String>) {
-    T::collect_limitations(facts, limitations);
 }
 
 mod publication;

@@ -81,6 +81,17 @@ pub trait ProgressCapture<Row> {
         read_complete: bool,
     ) -> bool;
     fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &Row) -> bool;
+
+    fn accepts_progress(
+        &self,
+        context: &NativeReadContext,
+        coverage: &StateSourceCoverage,
+        rows: &[Row],
+        read_complete: bool,
+    ) -> bool {
+        self.accepts_readback(context, coverage, rows.len(), read_complete)
+            && rows.iter().all(|row| self.accepts_point(context, &coverage.source, row))
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -102,7 +113,6 @@ impl<Focus: ProgressCapture<Row>, Row> MaintenanceProgressSnapshot<Focus, Row> {
     /// The original membership rules survive a partial warehouse readback.
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
         self.coverage.source == self.source
-            && self.result.accepts_readback(&self.context, &self.coverage, self.observations.len(), read_complete)
-            && self.observations.iter().all(|row| self.result.accepts_point(&self.context, &self.source, row))
+            && self.result.accepts_progress(&self.context, &self.coverage, &self.observations, read_complete)
     }
 }

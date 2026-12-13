@@ -711,15 +711,6 @@ pub fn bind_sessions(
     }
 }
 
-impl super::MaintenanceLimitations for PostgresFact {
-    fn collect_limitations<'a>(facts: impl IntoIterator<Item = &'a Self>, limitations: &mut Vec<String>)
-    where
-        Self: 'a,
-    {
-        Self::collect_maintenance_limitations(facts, limitations);
-    }
-}
-
 impl From<crate::telemetry::PostgresReadableSecondaryRecoveryPoint> for EngineFact {
     fn from(point: crate::telemetry::PostgresReadableSecondaryRecoveryPoint) -> Self {
         PostgresFact::ReadableSecondaryRecovery(Box::new(point)).into()

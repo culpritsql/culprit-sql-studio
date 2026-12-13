@@ -566,25 +566,14 @@ pub struct PlanIndexColumns {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
+#[serde(deny_unknown_fields)]
 pub struct PlanAutomaticIndex {
-    pub table: String,
+    /// Only a catalog relation can benefit from a permanent replacement. The node's
+    /// decoded relation supplies its identity, including any schema and catalog.
+    pub on_catalog_table: bool,
     pub columns: Vec<String>,
 }
-impl PlanAutomaticIndex {
-    /// SQLite's `table(col, col)` description.
-    pub fn from_description(value: &str) -> Option<Self> {
-        let (table, cols) = value.split_once('(')?;
-        let columns = cols
-            .trim_end_matches(')')
-            .split(',')
-            .filter_map(|c| {
-                let name: String = c.trim().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                (!name.is_empty()).then_some(name)
-            })
-            .collect();
-        Some(Self { table: table.trim().into(), columns })
-    }
-}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[derive(crate::EngineOwners)]

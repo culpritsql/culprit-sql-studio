@@ -1,10 +1,9 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
 use super::{
-    Capability, Category, CheckInfo, Finding, IndexWriteCost, NewIndexAdvice, QueryStat, Snapshot, diagnosis,
-    index_write_cost, query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
+    Capability, Category, CheckInfo, Finding, IndexWriteCost, NewIndexAdvice, Snapshot, diagnosis, index_write_cost,
+    query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::plan_presentation::PlanInput;
 use culprit_checks::indexes::foreign_keys as portable;
 use culprit_checks::indexes::scan_heavy::QueryImpact as PortableImpact;
 #[cfg(test)]
@@ -151,37 +150,6 @@ pub(crate) fn fk_is_indexed(snapshot: &Snapshot, fk: &ForeignKey) -> bool {
     snapshot.indexes_on(&fk.schema, &fk.table).any(|index| diagnosis::search_index(index).serves_foreign_key(fk))
 }
 
-/// Whether `q`'s captured plan shows no index serving `table` by `columns`: a step that reads the table in full looking
-/// for rows by the key (its filter names a key column and keeps few of the rows it reads), or an index the engine
-/// builds on those columns for itself on every run. The engine's own account, never the text alone; a statement without
-/// a captured plan shows nothing. A full read that filters on something else, or on nothing (a report over every row,
-/// the build side of a hash join), wouldn't use an index on the key. On SQLite, whose plans name no conditions, a
-/// search through another index that isn't unique, by something other than the key, counts too when the statement
-/// compares the key with a value: it reads every row that index finds and checks the key on each (`customer_id = ? AND
-/// status = ?` searching an index on status).
-fn plan_reads_whole_for(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    input: PlanInput<'_>,
-    table: &str,
-    columns: &[String],
-) -> bool {
-    let leaf = |name: &str| {
-        name.rsplit('.')
-            .next()
-            .unwrap_or(name)
-            .trim_matches(|c| matches!(c, '[' | ']' | '"' | '`'))
-            .to_ascii_lowercase()
-    };
-    portable::plan_reads_whole_wire(&snapshot.server.database, &q.text, input, table, columns, |table, index| {
-        snapshot
-            .indexes
-            .iter()
-            .find(|i| leaf(&i.table) == table && i.name.eq_ignore_ascii_case(index))
-            .is_some_and(|i| !i.is_unique && !i.is_primary_key)
-    })
-}
-
 /// Keep text-only references to show a relation in use. When a plan is present,
 /// retain the statement only if its read is one this index would serve.
 pub(crate) fn through_foreign_key_in(
@@ -190,14 +158,18 @@ pub(crate) fn through_foreign_key_in(
     access: culprit_model::engine_access::EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> Vec<portable::KeyRead> {
-    let grammar = access.grammar();
-    crate::analysis::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, Some(plans))
-        .filter(|row| culprit_check_kit::index_findings::uses_foreign_key_in(grammar, &row.query.text, fk))
-        .filter(|row| {
-            row.plan.is_none_or(|plan| plan_reads_whole_for(snapshot, row.query, plan, &fk.table, &fk.columns))
-        })
-        .map(|row| portable::KeyRead { position: row.position, plan_reads_child: row.plan.is_some() })
-        .collect()
+    let target = crate::analysis::support::table_target(snapshot, &fk.schema, &fk.table);
+    let statements = snapshot.queries().iter().enumerate().map(|(position, query)| {
+        let plan = crate::analysis::support::check_query_plan(query, Some(plans));
+        (position, query.text.as_str(), plan)
+    });
+    portable::key_reads(
+        fk,
+        &target,
+        access.grammar(),
+        statements,
+        snapshot.indexes_on(&fk.schema, &fk.table).map(|row| &row.base),
+    )
 }
 
 #[cfg(test)]
@@ -283,6 +255,50 @@ mod admitted_policy_tests {
             assert_eq!(finding.facts.index_advice, Some(culprit_model::finding::IndexAdviceRole::Add));
             let note = culprit_model::i18n::scope("en", culprit_sqlite_knowledge::foreign_key_words::key_opt_in);
             assert_eq!(finding.caveats.contains(&note), is_file);
+        }
+    }
+
+    #[test]
+    fn a_local_plan_step_cannot_authorize_another_relations_automatic_index_for_a_foreign_key() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
+        let fk = snapshot
+            .foreign_keys
+            .iter()
+            .find(|fk| fk.table == "orders" && fk.columns == ["customer_id"])
+            .unwrap()
+            .clone();
+        let query = snapshot.queries().iter().find(|q| q.text.contains("LEFT OUTER JOIN")).unwrap().clone();
+        let plan = query.plan.as_ref().unwrap();
+        assert!(
+            plan.nodes().iter().any(|node| node
+                .names
+                .relation
+                .as_ref()
+                .is_some_and(|r| r.relation.as_str() == "orders")
+                && node.facts.automatic_index.is_none())
+        );
+        let roster = culprit_portable_roster::builtin_roster();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let engine = access(culprit_portable_roster::engine_ids::SQLITE);
+        for (database, schema, expected) in
+            [(None, Some("main"), 1), (Some("warehouse"), Some("main"), 0), (None, Some("archive"), 0), (None, None, 0)]
+        {
+            let mut observed = query.clone();
+            crate::analysis::plan_fixture::edit(observed.plan.as_mut().unwrap(), |plan| {
+                let step = plan.root.children.iter_mut().find(|n| n.facts.automatic_index.is_some()).unwrap();
+                step.names.relation = schema.map(|name| culprit_model::PlanRelationName {
+                    catalog: database.map(|value| culprit_model::SqlIdent::new(value).unwrap()),
+                    schema: Some(culprit_model::SqlIdent::new(name).unwrap()),
+                    relation: culprit_model::SqlIdent::new("orders").unwrap(),
+                });
+            });
+            snapshot.workload.as_mut().unwrap().queries = vec![observed];
+            assert_eq!(
+                through_foreign_key_in(&snapshot, &fk, engine, plans).len(),
+                expected,
+                "{database:?} {schema:?}"
+            );
         }
     }
 

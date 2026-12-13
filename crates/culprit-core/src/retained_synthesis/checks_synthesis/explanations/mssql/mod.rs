@@ -1,7 +1,7 @@
 use super::{
     DefinitionPayload, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation,
     LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, TelemetryRecord, invalid,
-    native_rows, source,
+    native_rows, operational_point, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
@@ -21,17 +21,6 @@ use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 pub(super) mod agent_steps;
-
-fn operational_point(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-) -> Result<&crate::Observation> {
-    original
-        .records()
-        .get(position)
-        .and_then(|row| row.row().record.operational())
-        .ok_or_else(|| locate_error!(invalid()))
-}
 
 pub fn request_memory(
     original: &dyn OriginalProjection<NativeProjection>,

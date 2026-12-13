@@ -434,8 +434,8 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
     assert_eq!(revision.episode.first, shared.scenario.episode.first);
     assert_eq!(revision.episode.latest, shared.scenario.episode.latest);
     let proof = revision.episode.recovery.as_ref().unwrap();
-    assert!(!proof.matches_source(&revision.episode, &source, &capture));
-    assert!(proof.matches_source_with_intent(&revision.episode, &source, &capture, &intent));
+    assert!(!revision.episode.accepts_recovery(proof, &source, &capture, None));
+    assert!(revision.episode.accepts_recovery(proof, &source, &capture, Some(&intent)));
     for mutation in ["epoch", "focus", "episode"] {
         let mut changed_source = source.clone();
         let mut changed_intent = intent.clone();
@@ -569,7 +569,7 @@ fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bou
         parent: Box::new(intent.focus.parent().clone()),
     };
     assert!(intent.matches_result_source(&source), "a valid admitted result is still too early to establish recovery");
-    assert!(!proof.matches_source_with_intent(episode, &source, &capture, &intent));
+    assert!(!episode.accepts_recovery(&proof, &source, &capture, Some(&intent)));
     for upper_bound in [episode.last_seen_at.as_str(), "2020-01-01T00:04:02Z"] {
         let SourceObservation::Snapshot {
             snapshot,
@@ -581,11 +581,11 @@ fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bou
         };
         result.observed_until = upper_bound.into();
         snapshot.observed_until = result.observed_until.clone();
-        assert!(proof.matches_source_with_intent(episode, &source, &capture, &intent));
+        assert!(episode.accepts_recovery(&proof, &source, &capture, Some(&intent)));
     }
     let mut malformed = episode.clone();
     malformed.last_seen_at = "unrecorded-native-clock".into();
-    assert!(!proof.matches_source_with_intent(&malformed, &source, &capture, &intent));
+    assert!(!malformed.accepts_recovery(&proof, &source, &capture, Some(&intent)));
     let SourceObservation::Snapshot {
         header: None,
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
@@ -595,7 +595,7 @@ fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bou
         panic!()
     };
     result.observed_until = "unrecorded-native-clock".into();
-    assert!(!proof.matches_source_with_intent(episode, &source, &capture, &intent));
+    assert!(!episode.accepts_recovery(&proof, &source, &capture, Some(&intent)));
 }
 
 #[test]

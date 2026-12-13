@@ -573,6 +573,7 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
     else {
         panic!()
     };
+    assert!(current_work(&original, original.records().len(), owner, &roster).is_err());
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     assert!(!report.limitations.is_empty());
     assert_eq!(explanation.limitations, report.limitations.iter().map(|text| text.message()).collect::<Vec<_>>());

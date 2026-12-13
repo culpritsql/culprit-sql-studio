@@ -11,28 +11,51 @@ use culprit_model::{Error, Metric, Result, locate_error, t};
 use culprit_model::{i18n::ReportText, message};
 use culprit_postgres_knowledge::maintenance_progress as postgres;
 
-use culprit_protocol::request_work::FocusedRequestRead;
+use culprit_model::StateSourceCoverage;
+use culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture;
+use culprit_protocol::{NativeReadContext, request_work::FocusedRequestRead};
 
 pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> Result<MaintenanceProgressReport> {
-    if !snapshot.is_valid_read(read_complete) {
-        return Err(locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))));
+    if snapshot.source != snapshot.coverage.source {
+        return Err(locate_error!(invalid()));
+    }
+    explain_read(snapshot.context.clone(), &snapshot.coverage, &snapshot.result, &snapshot.observations, read_complete)
+}
+
+pub(crate) fn explain_recorded(
+    source: &CollectionDescription,
+    rows: &[crate::Observation],
+    read_complete: bool,
+) -> Result<MaintenanceProgressReport> {
+    let Some((header, result)) = source.observation.maintenance_progress_result() else {
+        return Err(locate_error!(invalid()));
+    };
+    let [coverage] = header.sources.as_slice() else { return Err(locate_error!(invalid())) };
+    explain_read(source.snapshot_read_context()?, coverage, result, rows, read_complete)
+}
+
+fn explain_read(
+    context: NativeReadContext,
+    coverage: &StateSourceCoverage,
+    result: &FocusedRequestResult,
+    rows: &[crate::Observation],
+    read_complete: bool,
+) -> Result<MaintenanceProgressReport> {
+    if !result.accepts_progress(&context, coverage, rows, read_complete) {
+        return Err(locate_error!(invalid()));
     }
     let mut native_limits = Vec::new();
-    crate::facts::maintenance_native_limitations(snapshot, &mut native_limits);
+    let observations =
+        rows.iter().map(|row| row.maintenance_progress_entry(&mut native_limits)).collect::<Result<_>>()?;
     Ok(culprit_checks::views::maintenance_progress::report(
-        FocusedRequestRead {
-            context: snapshot.context.clone(),
-            coverage: snapshot.coverage.clone(),
-            outcome: snapshot.result.outcome(),
-            observations: snapshot.observations.iter().map(entry).collect::<Result<_>>()?,
-        },
+        FocusedRequestRead { context, coverage: coverage.clone(), outcome: result.outcome(), observations },
         read_complete,
         native_limits,
     ))
 }
 
-pub(crate) fn entry(row: &crate::Observation) -> Result<MaintenanceProgressEntry> {
-    row.maintenance_progress_entry()
+fn invalid() -> Error {
+    Error::invalid(t!("view.maintenance_progress.invalid"))
 }
 
 pub(crate) fn fits_source_scope(row: &crate::Observation, source: &CollectionDescription) -> bool {
