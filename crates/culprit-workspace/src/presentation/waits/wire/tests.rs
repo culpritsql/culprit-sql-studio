@@ -313,7 +313,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
     data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Native task visibility is partial.")),
-        title: culprit_model::i18n::ReportText::display_only("Page waits"),
+        title: culprit_model::message!("view.page_waits.title").into(),
         summary: "Distinct task waits on one request.".into(),
         recorded_incident: None,
         limitations: vec![ReportText::display_only("Task addresses do not establish an owner.")],
@@ -341,7 +341,7 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
     data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: None,
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Source completeness is unknown.")),
-        title: ReportText::display_only("Temporary activity"),
+        title: culprit_model::message!("view.task_space.title").into(),
         summary: ReportText::display_only("Native allocation classes remain separate."),
         limitations: vec![ReportText::display_only("No allocator or footprint established.")],
         entries: (0..PARTICIPANT_ENTRIES + 3)
@@ -415,7 +415,7 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
         data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
             source_state: state,
             source_reason: Some(culprit_model::i18n::ReportText::display_only("Native scope qualification.")),
-            title: culprit_model::i18n::ReportText::display_only("Page waits"),
+            title: culprit_model::message!("view.page_waits.title").into(),
             summary: "No retained page rows.".into(),
             recorded_incident: None,
             limitations: vec![ReportText::display_only("Missing task visibility is not zero.")],
@@ -424,7 +424,7 @@ fn empty_participant_views_preserve_unknown_partial_and_unavailable_coverage() {
         data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
             source_state: state,
             source_reason: Some(culprit_model::i18n::ReportText::display_only("Native counter qualification.")),
-            title: ReportText::display_only("Temporary activity"),
+            title: culprit_model::message!("view.task_space.title").into(),
             summary: ReportText::display_only("No retained task rows."),
             limitations: vec![ReportText::display_only("Unknown counters are not zero.")],
             entries: vec![],
@@ -1230,7 +1230,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_PAGE_SOURCE_REASON")),
-        title: culprit_model::i18n::ReportText::display_only("Page waits"),
+        title: culprit_model::message!("view.page_waits.title").into(),
         summary: "Distinct task waits.".into(),
         recorded_incident: None,
         limitations: vec![],
@@ -1253,7 +1253,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_TASK_SOURCE_REASON")),
-        title: ReportText::display_only("Temporary activity"),
+        title: culprit_model::message!("view.task_space.title").into(),
         summary: ReportText::display_only("Native allocation."),
         limitations: vec![],
         entries: vec![TaskSpaceExplanation {
