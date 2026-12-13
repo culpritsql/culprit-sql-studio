@@ -100,8 +100,9 @@ outcome. Read it with `culprit audit --json`.
 - For `explain`, `plan_insights` and `run_query`, the visible connection's engine must validate SQL and
   hypothetical indexes before they can enter the row. The approval dialog shows the submitted SQL.
   The audit stores bounded, redacted templates. For a submitted statement, `sql_len` counts the
-  original bytes. When a workspace key is available, `sql_fingerprint` identifies repetitions of
-  that exact text within the same connection.
+  original bytes. The keyed `sql_fingerprint` identifies repetitions of that exact text on the same
+  saved connection. If Culprit cannot load the key, it stops before requesting approval or calling
+  the provider. A rejected request can still leave an audit row without a fingerprint.
 - A hidden or missing connection can leave its requested name in the row. A well-formed policy
   denial retains the admitted fields.
 
@@ -260,7 +261,13 @@ culprit plan export shop-staging:10:7 shop-staging:10:9 --html -o compare.html  
 culprit plan export shop-staging:10:7 --native -o plan.sqlplan               # the stored plan, opens in SSMS
 ```
 
-Literal values in query text, predicates and parameter values are replaced with `'?'` and `?` unless `--no-redact`; names and parameter markers (`@P1`, `$1`, `?`) stay, each engine's quoting is followed, and SQL Server's four-part names drop their database. Shared analysis exports never include connection names, hosts or credentials. HTML pages are self-contained: inline CSS and SVG, no scripts, fonts or network requests. The editor's CSV/JSON result exports are separate: they keep the loaded query values and do not apply analysis redaction.
+Unless you select `--no-redact`, Culprit replaces literals in statements and predicates with `'?'` or `?`
+and masks parameter values. It follows the engine's quoting rules, keeps parameter markers such as
+`@P1` and `$1`, and can retain schema, table and column names. A SQL Server column reference such as
+`[demo].[shop].[orders].[customer_id]` becomes `….[shop].[orders].[customer_id]`.
+Treat retained identifiers as private to the intended reader. Shared analysis exports omit connection
+names, hosts and credentials. HTML exports include the CSS and SVG they need and use no scripts,
+external fonts or network requests. Editor CSV and JSON exports keep the loaded query values.
 
 MCP: `verify` (`connection`, optional `finding_ids`) and `export_finding` (`connection`, `finding_id`, `redact` default true) do the same for agents. `plan diff` results also carry `scenarios`: the conditions that differ (estimator version, parameter values, row estimates with stale statistics from the latest scan when the plans came from a connection, indexes, type conversions, parallelism, memory), each with a plain-language title and detail.
 
@@ -345,7 +352,16 @@ culprit scan staging --window-days 1 --json --full > report.json    # or --windo
 culprit digest --report report.json --since previous-digest.json > digest.json   # CI: keep digest.json for the next run
 ```
 
-Keep the digest between runs, not the report: a report holds the parameter values plans were compiled for and statements as the server saw them, which can include data the application sent. A digest is redacted: statements, plan predicates and the SQL quoted in its prose have their literal values replaced with placeholders, and parameter values are never in it. Reports given to `--report` or `--since` are re-checked with the current checks, so a finding means the same thing on each side. `--top` caps each list (5 by default). Text in it comes from the database (table names, query handles): escape it for the place you post it.
+Keep the digest for the next run. Reports can include submitted SQL and the parameter values used to
+compile plans. The digest masks literals in statements, plan predicates and quoted SQL, and omits
+parameter values. Escape database text such as table names and query handles for the destination.
+`--top` caps each list at five by default.
+
+Culprit applies today's checks to each input report before redaction. The workspace key gives the
+same finding a stable identifier within a saved connection. For scheduled `--report` jobs, keep the
+same workspace and source directory between runs. Explicit files use a separate scope from saved
+connections. A connection name inside a file cannot claim the saved connection's identifiers.
+Treat numbered placeholders as local to one response.
 
 ## JSON shapes
 
