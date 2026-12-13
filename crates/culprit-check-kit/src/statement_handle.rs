@@ -106,6 +106,19 @@ impl TableTarget {
         Self { database: database.to_owned(), schema: schema.to_owned(), table: table.to_owned(), unambiguous }
     }
 
+    /// Match decoded identifiers without losing quoted dots or treating a foreign catalog as local.
+    /// A single name still requires an unambiguous entry in the admitted catalog.
+    pub fn matches_parts(&self, parts: &[impl AsRef<str>]) -> bool {
+        match parts {
+            [table] => self.unambiguous && table.as_ref() == self.table,
+            [schema, table] => schema.as_ref() == self.schema && table.as_ref() == self.table,
+            [database, schema, table] => {
+                database.as_ref() == self.database && schema.as_ref() == self.schema && table.as_ref() == self.table
+            }
+            _ => false,
+        }
+    }
+
     pub fn touched_by<P, C, V, W, F: NativePlanFacts>(
         &self,
         query: &QueryStat<P, C, V, W>,

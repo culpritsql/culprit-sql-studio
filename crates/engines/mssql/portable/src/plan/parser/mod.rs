@@ -1,10 +1,9 @@
 //! Pure SQL Server Showplan parsing and original-input consistency checks.
 //! Native acquisition, permissions, budgets and receipt authentication remain with callers.
 
-use std::collections::BTreeMap;
-
 use culprit_model::plan::{
-    NodeKind, NodeRuntime, PARALLEL_THREADS, ParsedPlan, PlanIndexHint, PlanKind, PlanNode, PlanWarning, PortablePlan,
+    NativePlanFacts, NodeKind, NodeRuntime, PARALLEL_THREADS, ParsedPlan, PlanIndexHint, PlanKind, PlanNode,
+    PlanWarning, PortablePlan,
 };
 use culprit_model::{Error, Properties, Result};
 use culprit_model::{PlanJoinKind, PlanNodeNames, PlanRelationKind};
@@ -264,8 +263,8 @@ fn read_statement(
     let root_op = child(query_plan, "RelOp")
         .ok_or_else(|| Error::invalid(culprit_model::t!("provider.mssql.plan.no_operators")))?;
 
-    let mut page_server_io = BTreeMap::new();
-    let mut root = parse_relop(root_op, 1, &mut page_server_io)?;
+    let mut native = MssqlPlanFacts::default();
+    let mut root = parse_relop(root_op, 1, &mut native)?;
     relational_inputs::qualify(&mut root, statement, input.as_ref())?;
     let total_cost =
         statement.attribute("StatementSubTreeCost").and_then(|v| v.parse().ok()).unwrap_or(root.subtree_cost);
@@ -350,11 +349,7 @@ fn read_statement(
         raw: Some(xml.into()),
         insights: None,
     };
-    let native = if page_server_io.is_empty() {
-        None
-    } else {
-        Some(MssqlPlanFacts { current_type_schema: None, page_server_io })
-    };
+    let native = (!native.is_empty()).then_some(native);
     Ok(ParsedPlan { plan: portable, native })
 }
 
@@ -426,7 +421,7 @@ fn statement_facts(statement: Node, plan: Node) -> culprit_model::plan::PlanFact
 
 /// One operator and its inputs, `depth` steps from the root; deeper than [`culprit_model::plan::MAX_PLAN_DEPTH`] is
 /// refused before the recursion can exhaust the stack.
-fn parse_relop(relop: Node, depth: usize, page_server_io: &mut BTreeMap<u32, PlanPageServerIo>) -> Result<PlanNode> {
+fn parse_relop(relop: Node, depth: usize, native: &mut MssqlPlanFacts) -> Result<PlanNode> {
     if depth > culprit_model::plan::MAX_PLAN_DEPTH {
         return Err(culprit_model::plan::too_deep());
     }
@@ -628,7 +623,7 @@ fn parse_relop(relop: Node, depth: usize, page_server_io: &mut BTreeMap<u32, Pla
 
     let id = relop.attribute("NodeId").and_then(|v| v.parse().ok());
     if let Some(io) = remote_io
-        && page_server_io.insert(id.ok_or_else(invalid_data)?, io).is_some()
+        && native.page_server_io.insert(id.ok_or_else(invalid_data)?, io).is_some()
     {
         return Err(invalid_data());
     }
@@ -655,11 +650,13 @@ fn parse_relop(relop: Node, depth: usize, page_server_io: &mut BTreeMap<u32, Pla
         runtime,
         warnings,
         props,
-        children: child_ops
-            .into_iter()
-            .map(|child| parse_relop(child, depth + 1, page_server_io))
-            .collect::<Result<_>>()?,
+        children: child_ops.into_iter().map(|child| parse_relop(child, depth + 1, native)).collect::<Result<_>>()?,
     };
+    if let Some((join, lookup)) = operator.and_then(|op| prefetched_lookup(op, &node, id))
+        && native.prefetched_lookups.insert(join, lookup).is_some()
+    {
+        return Err(invalid_data());
+    }
     // Rows read across every execution, like `act_rows`: counted by SQL Server when it did (ActualRowsRead), else its
     // estimate per execution times the executions (the measured ones in an actual plan).
     node.rows_read = rows_read.or_else(|| estimated_read.map(|per_run| per_run * node.runs()));
@@ -690,6 +687,24 @@ fn collect_relops<'a, 'i>(node: Node<'a, 'i>, out: &mut Vec<Node<'a, 'i>>) {
             pending.extend(c.children().filter(Node::is_element).collect::<Vec<_>>().into_iter().rev());
         }
     }
+}
+
+fn prefetched_lookup(operator: Node, join: &PlanNode, id: Option<u32>) -> Option<(u32, u32)> {
+    if !operator.has_tag_name_local("NestedLoops") {
+        return None;
+    }
+    let flag = |name: &str| operator.attribute(name).map_or(Some(false), native_boolean);
+    if !matches!(
+        (flag("WithOrderedPrefetch"), flag("WithUnorderedPrefetch")),
+        (Some(true), Some(false)) | (Some(false), Some(true))
+    ) {
+        return None;
+    }
+    let lookup = MssqlPlanFacts::inner_lookup(join)?;
+    let mut inputs = children(operator, "RelOp");
+    let inner = inputs.nth(1)?;
+    let inner_id: u32 = inner.attribute("NodeId")?.parse().ok()?;
+    (inputs.next().is_none() && inner_id == lookup.id).then_some((id?, inner_id))
 }
 
 fn node_kind(op: &str, logical: &str) -> NodeKind {

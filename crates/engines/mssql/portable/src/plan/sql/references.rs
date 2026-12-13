@@ -34,16 +34,28 @@ pub struct MssqlRelationReference {
 /// rowset-changing APPLY, implicit joins and unknown hints are not resolved.
 /// Multiple relations require distinct explicit aliases. Nothing here infers variable kind or default schema.
 pub fn mssql_relational_references(text: &str) -> Option<Vec<MssqlRelationReference>> {
-    inventory(text, options::TextForm::Original)
+    Some(inventory(text, options::TextForm::Original)?.relations)
 }
 
 /// Structural replay of redacted SQL. This establishes no original kind or hint meaning: a caller must validate
 /// the original native proof and compare its complete binding set before retaining any positive classification.
 pub fn mssql_redacted_relational_references(text: &str) -> Option<Vec<MssqlRelationReference>> {
-    inventory(text, options::TextForm::Redacted)
+    Some(inventory(text, options::TextForm::Redacted)?.relations)
 }
 
-fn inventory(text: &str, form: options::TextForm) -> Option<Vec<MssqlRelationReference>> {
+/// Only a complete, unambiguous original statement can establish an explicit table hint.
+/// Redacted text and indirect common table expressions cannot identify the original hinted object.
+pub fn mssql_retained_lock_relations(text: &str) -> Option<Vec<MssqlRelationName>> {
+    Some(inventory(text, options::TextForm::Original)?.retained_locks)
+}
+
+#[derive(PartialEq, Eq)]
+struct Inventory {
+    relations: Vec<MssqlRelationReference>,
+    retained_locks: Vec<MssqlRelationName>,
+}
+
+fn inventory(text: &str, form: options::TextForm) -> Option<Inventory> {
     if text.len() > MAX_RELATIONAL_SQL_BYTES {
         return None;
     }
@@ -55,7 +67,7 @@ fn inventory(text: &str, form: options::TextForm) -> Option<Vec<MssqlRelationRef
     candidates.all(|candidate| candidate.as_ref() == Some(&first)).then_some(first)
 }
 
-fn references(text: &str, tokens: &[Token<'_>]) -> Option<Vec<MssqlRelationReference>> {
+fn references(text: &str, tokens: &[Token<'_>]) -> Option<Inventory> {
     let start = tokens.iter().take_while(|token| matches!(token, Token::Semicolon(_))).count();
     let end = tokens.iter().rposition(|token| !matches!(token, Token::Semicolon(_)))? + 1;
     let tokens = &tokens[start..end];
@@ -73,7 +85,7 @@ fn references(text: &str, tokens: &[Token<'_>]) -> Option<Vec<MssqlRelationRefer
     let input_start = at;
     let mut derived = None;
     let mut applied = None;
-    let mut table_hints = Vec::new();
+    let mut table_hints = table_hints::TableHints::default();
     let mut relations = vec![input(text, tokens, &mut at, &mut derived, &mut cte, &mut table_hints)?];
     while at < tokens.len() && !tail_clause(&tokens[at]) {
         if apply::starts(tokens, at) {
@@ -111,13 +123,14 @@ fn references(text: &str, tokens: &[Token<'_>]) -> Option<Vec<MssqlRelationRefer
         .map(|scope| scope.alias())
         .chain(applied.iter().map(|scope| scope.alias()))
         .chain(cte.iter().flat_map(|scope| scope.aliases()));
-    if !closed_scope(tokens, derived.as_ref(), applied.as_ref(), &table_hints)
+    if !closed_scope(tokens, derived.as_ref(), applied.as_ref(), &table_hints.ranges)
         || !distinct_aliases(&relations, scope_aliases)
         || cte.as_ref().is_some_and(|scope| !scope.is_bound(&relations))
     {
         return None;
     }
-    Some(relations)
+    let retained_locks = if cte.is_some() { Vec::new() } else { table_hints.retained };
+    Some(Inventory { relations, retained_locks })
 }
 
 fn input(
@@ -126,13 +139,13 @@ fn input(
     at: &mut usize,
     derived: &mut Option<derived::DerivedRelation>,
     cte: &mut Option<cte::CteRelation>,
-    table_hints: &mut Vec<std::ops::Range<usize>>,
+    table_hints: &mut table_hints::TableHints,
 ) -> Option<MssqlRelationReference> {
     if tokens.get(*at) != Some(&Token::Punct('(')) {
         let start = *at;
         let reference = relation(tokens, at)?;
         if word(tokens.get(*at), "WITH") {
-            table_hints.push(table_hints::read(text, tokens, at)?);
+            table_hints.read(text, tokens, at, &reference.name)?;
         }
         return match cte {
             Some(scope) => scope.resolve(reference, word(tokens.get(start + 1), "AS")),

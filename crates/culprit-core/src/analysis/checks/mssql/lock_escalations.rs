@@ -1,12 +1,13 @@
 //! Bind measured lock counters and admitted statement candidates to SQL Server's escalation diagnosis.
 
-use culprit_check_kit::statement_handle::{first_verb, mentions_word, names_table, writes_table_in};
+use culprit_check_kit::statement_handle::{first_verb, writes_table_in};
 use culprit_model::{
     engine_access::EngineAccess,
     finding::{Category, CheckInfo},
     sql::main_statement,
     t,
 };
+use culprit_portable_roster::BuiltinPlanExt;
 
 use crate::analysis::checks::signals::*;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -42,23 +43,15 @@ fn read_candidates(
     table: &str,
     row_versioning: bool,
 ) -> Vec<(usize, Option<owner::KeepsLocks>)> {
+    let target = crate::analysis::support::table_target(snapshot, schema, table);
     check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans))
         .filter(|row| !check_monitoring_query(row.query, row.plan) && is_read(row.query))
         .map(|row| {
-            let plan = row.plan.map(|plan| plan.wire());
-            let lookup = plan.is_some_and(|plan| {
-                plan.nodes().into_iter().any(|node| {
-                    node.kind == culprit_model::plan::NodeKind::Lookup
-                        && node.object.as_deref().is_some_and(|object| names_table(object, schema, table))
-                })
+            let plan = row.plan.and_then(|input| {
+                let wire = input.wire();
+                Some((wire.portable(), wire.mssql_facts()?))
             });
-            let hint = ["holdlock", "updlock", "xlock", "repeatableread", "serializable"]
-                .iter()
-                .any(|hint| mentions_word(&row.query.text, hint));
-            (
-                row.position,
-                owner::keeps_row_locks(hint, lookup, plan.and_then(|plan| plan.raw.as_deref()), row_versioning),
-            )
+            (row.position, owner::keeps_row_locks(&target, &row.query.text, plan, row_versioning))
         })
         .collect()
 }
@@ -238,6 +231,8 @@ mod read_lock_tests {
             ("", r#"<!-- WithUnorderedPrefetch="1" -->"#, "orders", false),
             (r#"WithUnorderedPrefetch="1""#, "", "customers", false),
             (r#"WithOrderedPrefetch="false""#, "", "orders", false),
+            (r#"WithOrderedPrefetch="1" WithUnorderedPrefetch="1""#, "", "orders", false),
+            (r#"WithOrderedPrefetch="1" WithUnorderedPrefetch="unknown""#, "", "orders", false),
             (r#"WithOrderedPrefetch="true""#, "", "orders", true),
             (r#"WithUnorderedPrefetch="1""#, "", "orders", true),
         ] {
@@ -256,7 +251,22 @@ mod read_lock_tests {
                 </RelOp></QueryPlan></StmtSimple>
             </Statements></Batch></BatchSequence></ShowPlanXML>"#
             );
-            let plan = crate::analysis::mssql_plan_capture::parse(&xml).unwrap();
+            let mut plan = crate::analysis::mssql_plan_capture::parse(&xml).unwrap();
+            if expected {
+                use culprit_model::plan::NativePlanFacts;
+                use culprit_portable_roster::BuiltinPlanExt;
+                crate::analysis::plan_fixture::edit(&mut plan, |plan| plan.raw = None);
+                plan = serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
+                let mut facts = plan.mssql_facts().unwrap().clone();
+                assert_eq!(facts.prefetched_lookups, [(0, 2)].into());
+                facts.prefetched_lookups.insert(0, 1);
+                assert!(facts.validate(plan.portable()).is_err());
+                facts.prefetched_lookups.insert(0, 2);
+                facts.rekey_nodes(&[(0, 7), (2, 9)].into()).unwrap();
+                assert_eq!(facts.prefetched_lookups, [(7, 9)].into());
+                facts.rekey_nodes(&[(7, 11)].into()).unwrap();
+                assert!(facts.is_empty());
+            }
             snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
             for versioned in [false, true] {
                 let rows =

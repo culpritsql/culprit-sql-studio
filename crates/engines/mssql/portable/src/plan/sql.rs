@@ -20,6 +20,7 @@ pub(crate) use references::statement_hints;
 mod references;
 pub use references::{
     MssqlRelationName, MssqlRelationReference, mssql_redacted_relational_references, mssql_relational_references,
+    mssql_retained_lock_relations,
 };
 
 fn declaration(tokens: &[Token<'_>]) -> Option<String> {
