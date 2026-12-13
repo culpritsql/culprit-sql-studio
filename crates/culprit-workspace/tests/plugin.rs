@@ -110,7 +110,19 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
     let engine = ws.roster().require(&engine_ids::YUGABYTE).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), engine).unwrap();
     culprit_workspace::reports::save(&ws.reports().directory("native-cache").unwrap(), &report).unwrap();
-    let plan = ws.query_plan_at("native-cache", &query, Some("-123"), Some(&report.snapshot.id)).await.unwrap();
+    let plan = ws
+        .execution()
+        .query_plan(
+            "native-cache",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query,
+                plan_id: Some("-123"),
+                report_id: Some(&report.snapshot.id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     assert!(plan.facts().constants_redacted && plan.facts().estimated_cost_unavailable);
     assert!(plan.nodes().iter().all(|n| n.table_rows.is_none()));
     let view = plan.view.as_ref().unwrap();
@@ -147,7 +159,7 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
             ..Default::default()
         })
         .unwrap();
-    let catalog = workspace.catalog("catalog").await.unwrap();
+    let catalog = workspace.execution().catalog("catalog").await.unwrap();
     assert_eq!(catalog.databases, ["replay-db"]);
     assert_eq!(catalog.tables.len(), 1);
     assert_eq!(catalog.tables[0].name, "replayed");
@@ -384,6 +396,7 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
         })
         .expect("save connection");
     let plan = ws
+        .execution()
         .explain("wrapped", "SELECT * FROM events ORDER BY created_at DESC", ExplainMode::Estimated, true)
         .await
         .expect("explained");
@@ -733,7 +746,12 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
         .expect("a scan the report's catalog marks");
     let explained = Explains.explain(&q.text, ExplainMode::Estimated).await.expect("explained");
     assert!(!marked(&explained), "the engine's plan has no catalog marks of its own");
-    let plan = ws.query_plan("replayed", &q.id, None).await.expect("plan");
+    let plan = ws
+        .execution()
+        .query_plan("replayed", culprit_workspace::QueryPlanRequest { query_id: &q.id, plan_id: None, report_id: None })
+        .await
+        .expect("plan")
+        .into_plan();
     assert!(marked(&plan), "{:?}", plan.nodes().iter().map(|n| &n.props).collect::<Vec<_>>());
     let _ = std::fs::remove_dir_all(home);
 }
@@ -786,11 +804,42 @@ async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_poin
         )
         .unwrap()
     );
-    let plan = ws.query_plan_at("replayed", &q.id, None, Some(&selected.snapshot.id)).await.unwrap();
+    let plan = ws
+        .execution()
+        .query_plan(
+            "replayed",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &q.id,
+                plan_id: None,
+                report_id: Some(&selected.snapshot.id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     assert!(plan.insights.is_some());
-    assert!(ws.query_plan("replayed", &q.id, None).await.is_err(), "latest has no such query");
     assert!(
-        ws.query_plan_at("replayed", &q.id, Some("999999"), Some(&selected.snapshot.id)).await.is_err(),
+        ws.execution()
+            .query_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest { query_id: &q.id, plan_id: None, report_id: None }
+            )
+            .await
+            .is_err(),
+        "latest has no such query"
+    );
+    assert!(
+        ws.execution()
+            .query_plan(
+                "replayed",
+                culprit_workspace::QueryPlanRequest {
+                    query_id: &q.id,
+                    plan_id: Some("999999"),
+                    report_id: Some(&selected.snapshot.id)
+                }
+            )
+            .await
+            .is_err(),
         "a missing requested variant must not be silently replaced"
     );
     for id in ["missing", "../latest", "../../other/20260828T120000.000Z"] {
@@ -844,34 +893,41 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
         limit: 100,
     };
     for name in ["prod", "dev"] {
-        let result = ws.preview_table(name, &preview).await.unwrap();
+        let result = ws.execution().preview_table(name, &preview).await.unwrap();
         assert_eq!(path(result.result), "read", "Table previews always use the read-only provider path");
         assert!(result.sql.ends_with("ORDER BY \"id\" DESC LIMIT 100"));
     }
     preview.filter = Some("1=1); DELETE FROM orders; --".into());
-    assert!(ws.preview_table("dev", &preview).await.is_err());
+    assert!(ws.execution().preview_table("dev", &preview).await.is_err());
     preview.filter = Some("pg_advisory_lock(1) IS NULL".into());
-    assert_eq!(ws.preview_table("dev", &preview).await.unwrap_err().code, ErrorCode::PermissionDenied);
-    assert_eq!(path(ws.run("prod", "SELECT * FROM orders", 10, false).await.unwrap()), "read");
-    assert_eq!(path(ws.run("prod", "SELECT * FROM orders", usize::MAX, false).await.unwrap()), "read");
-    assert_eq!(path(ws.run("dev", "DELETE FROM orders WHERE id = 1", usize::MAX, false).await.unwrap()), "wrote");
-    let refused = ws.run("prod", "DELETE FROM orders", 10, false).await.unwrap_err();
+    assert_eq!(ws.execution().preview_table("dev", &preview).await.unwrap_err().code, ErrorCode::PermissionDenied);
+    assert_eq!(path(ws.execution().run("prod", "SELECT * FROM orders", 10, false).await.unwrap()), "read");
+    assert_eq!(path(ws.execution().run("prod", "SELECT * FROM orders", usize::MAX, false).await.unwrap()), "read");
+    assert_eq!(
+        path(ws.execution().run("dev", "DELETE FROM orders WHERE id = 1", usize::MAX, false).await.unwrap()),
+        "wrote"
+    );
+    let refused = ws.execution().run("prod", "DELETE FROM orders", 10, false).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::ConfirmationRequired);
     assert!(refused.hint.unwrap().contains("every row"));
-    assert_eq!(path(ws.run("prod", "DELETE FROM orders WHERE id = 1", 10, true).await.unwrap()), "wrote");
-    assert_eq!(path(ws.run("dev", "UPDATE orders SET note = '' WHERE id = 1", 10, false).await.unwrap()), "wrote");
+    assert_eq!(path(ws.execution().run("prod", "DELETE FROM orders WHERE id = 1", 10, true).await.unwrap()), "wrote");
+    assert_eq!(
+        path(ws.execution().run("dev", "UPDATE orders SET note = '' WHERE id = 1", 10, false).await.unwrap()),
+        "wrote"
+    );
 
-    ws.save_query(SaveQuery {
-        name: "Purge one".into(),
-        sql: "DELETE FROM orders WHERE id = 1".into(),
-        connection: Some("prod".into()),
-        ..Default::default()
-    })
-    .unwrap();
-    let saved = ws.run_saved("purge ONE", None, 10, false).await.unwrap_err();
+    ws.queries()
+        .put(SaveQuery {
+            name: "Purge one".into(),
+            sql: "DELETE FROM orders WHERE id = 1".into(),
+            connection: Some("prod".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let saved = ws.execution().run_saved("purge ONE", None, 10, false).await.unwrap_err();
     assert_eq!(saved.code, ErrorCode::ConfirmationRequired, "saved queries follow the same rule");
-    assert_eq!(path(ws.run_saved("Purge one", Some("dev"), 10, false).await.unwrap()), "wrote");
-    assert!(ws.saved_query("Purge one").unwrap().last_run_at.is_some());
+    assert_eq!(path(ws.execution().run_saved("Purge one", Some("dev"), 10, false).await.unwrap()), "wrote");
+    assert!(ws.queries().get("Purge one").unwrap().last_run_at.is_some());
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -900,10 +956,11 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
         .unwrap();
 
     let q = recorded().workload.unwrap().queries.into_iter().find(|q| q.plan.is_some()).unwrap();
-    assert!(ws.verify_index("replayed", &q.text, &[]).await.is_err());
-    assert!(ws.verify_index("replayed", &q.text, &["DROP TABLE orders".into()]).await.is_err());
+    assert!(ws.execution().verify_index("replayed", &q.text, &[]).await.is_err());
+    assert!(ws.execution().verify_index("replayed", &q.text, &["DROP TABLE orders".into()]).await.is_err());
 
     let verified = ws
+        .execution()
         .verify_index("replayed", &q.text, &["CREATE INDEX CONCURRENTLY ix_test ON public.orders (customer_id)".into()])
         .await
         .expect("verify_index succeeds");
@@ -1016,7 +1073,14 @@ async fn recorded_request(query_log: bool) {
     let query =
         report.snapshot.queries().iter().find(|query| query.id == "opaque/model/id/that-is-not-native").unwrap();
     let expected = query.native_identity.clone();
-    ws.query_plan("recorded", &query.id, None).await.unwrap();
+    ws.execution()
+        .query_plan(
+            "recorded",
+            culprit_workspace::QueryPlanRequest { query_id: &query.id, plan_id: None, report_id: None },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     let calls = requests.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].source_id, (!query_log).then(|| query.id.clone()));

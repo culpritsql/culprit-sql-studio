@@ -191,10 +191,11 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
         let ws = configured(home.path(), &state);
         ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
         let sql = "UPDATE orders SET status = 1";
-        let token = ws.prepare_run_approval("pilot", &[sql.into(), "SELECT 1".into()]).unwrap().unwrap();
+        let token = ws.execution().prepare_run_approval("pilot", &[sql.into(), "SELECT 1".into()]).unwrap().unwrap();
+        let execution = ws.execution();
         let mut run = Box::pin(tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            ws.run_editor_statement("pilot", sql, 100, Some(&token)),
+            execution.run_editor_statement("pilot", sql, 100, Some(&token)),
         ));
         tokio::select! {
             _ = state.write_entered.notified() => {}
@@ -238,14 +239,15 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
     let ws = configured(home.path(), &state);
     ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
-    let token = ws.prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
+    let token = ws.execution().prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
     let gate = ws.source_gate_for("pilot");
     let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
+    let execution = ws.execution();
     let mut run = Box::pin(tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        ws.run_editor_statement("pilot", sql, 100, Some(&token)),
+        execution.run_editor_statement("pilot", sql, 100, Some(&token)),
     ));
     tokio::select! {
         _ = entered.notified() => {}
@@ -275,8 +277,10 @@ async fn hypothetical_verification_does_not_explain_a_replacement_route() {
     *state.after_hypothetical.lock().unwrap() = Some(Box::new(move || {
         store.insert_or_replace("pilot", replacement, true).unwrap();
     }));
-    let result =
-        workspace.verify_index("pilot", "SELECT * FROM orders", &["CREATE INDEX ix ON orders (id)".into()]).await;
+    let result = workspace
+        .execution()
+        .verify_index("pilot", "SELECT * FROM orders", &["CREATE INDEX ix ON orders (id)".into()])
+        .await;
     assert_eq!(state.explains.load(Ordering::Relaxed), 0);
     let error = result.expect_err("verification opened another connection");
     assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
@@ -376,7 +380,7 @@ async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing()
     let mut report = crate::fixture_admission::analyze_fixture(snapshot.clone());
     report.snapshot = snapshot;
     let route = ws.connections().saved_route("history").unwrap();
-    let (plan, _) = ws.execution_service().query_plan_on(&route, Some(&report), &query_id, Some("99")).await.unwrap();
+    let plan = ws.execution().select_query_plan_on(&route, Some(&report), &query_id, Some("99")).await.unwrap().plan;
     assert_eq!(plan.facts.server_maxdop, Some(0));
     assert_eq!(plan.facts.cost_threshold_for_parallelism, Some(5.0));
     let props = serde_json::to_value(&plan.props).unwrap();
@@ -417,13 +421,32 @@ async fn fetched_plan_is_admitted_before_contextual_presentation() {
         *state.plan.lock().unwrap() = Some(response);
         for selected in [&narrow, &full] {
             CONTEXTUAL_PLAN_ENTERED.set(false);
-            let error = selected.query_plan("pilot", "orders", Some("current")).await.unwrap_err();
+            let error = selected
+                .execution()
+                .query_plan(
+                    "pilot",
+                    crate::QueryPlanRequest { query_id: "orders", plan_id: Some("current"), report_id: None },
+                )
+                .await
+                .unwrap_err();
             assert_same_refusal(error, &expected, "fetched plan");
             assert!(!CONTEXTUAL_PLAN_ENTERED.get());
         }
     }
     *state.plan.lock().unwrap() = Some(plan);
-    assert!(narrow.query_plan("pilot", "orders", Some("current")).await.unwrap().view.is_some());
+    assert!(
+        narrow
+            .execution()
+            .query_plan(
+                "pilot",
+                crate::QueryPlanRequest { query_id: "orders", plan_id: Some("current"), report_id: None }
+            )
+            .await
+            .unwrap()
+            .into_plan()
+            .view
+            .is_some()
+    );
     assert!(CONTEXTUAL_PLAN_ENTERED.get());
 }
 
@@ -439,7 +462,7 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     add_pilot(&workspace);
     let progress = |engine| culprit_core::QueryProgress::unobserved("42", engine, "2026-01-01T00:00:00Z".into());
     *state.progress.lock().unwrap() = Some(progress(engine_ids::MYSQL));
-    let error = workspace.query_progress("pilot", "42", true).await.unwrap_err();
+    let error = workspace.execution().query_progress("pilot", "42", true).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
 
@@ -452,13 +475,13 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     let foreign = crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL);
     reply.plan = Some(foreign);
     *state.progress.lock().unwrap() = Some(reply.clone());
-    let shown = workspace.query_progress("pilot", "42", true).await.unwrap();
+    let shown = workspace.execution().query_progress("pilot", "42", true).await.unwrap();
     assert!(shown.plan.is_none());
     assert_eq!((shown.running, shown.elapsed_ms), (Some(true), Some(12.0)));
 
     reply.plan = Some(plan);
     *state.progress.lock().unwrap() = Some(reply);
-    assert!(workspace.query_progress("pilot", "42", true).await.unwrap().plan.unwrap().view.is_some());
+    assert!(workspace.execution().query_progress("pilot", "42", true).await.unwrap().plan.unwrap().view.is_some());
 }
 
 #[tokio::test]
@@ -495,18 +518,18 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     reply.plan = Some(crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL));
     *state.progress.lock().unwrap() = Some(reply.clone());
     for workspace in [&full, &narrow] {
-        let error = workspace.query_progress("pilot", "42", true).await.unwrap_err();
+        let error = workspace.execution().query_progress("pilot", "42", true).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
     }
 
     reply.session_context = None;
     *state.progress.lock().unwrap() = Some(reply);
-    assert!(narrow.query_progress("pilot", "42", true).await.unwrap().plan.is_none());
+    assert!(narrow.execution().query_progress("pilot", "42", true).await.unwrap().plan.is_none());
 
     *state.progress.lock().unwrap() =
         Some(culprit_core::QueryProgress::unobserved("43", engine_ids::POSTGRES, at.into()));
-    let error = full.query_progress("pilot", "42", false).await.unwrap_err();
+    let error = full.execution().query_progress("pilot", "42", false).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
 }
@@ -517,11 +540,11 @@ async fn wait_sampling_requires_the_saved_route_owner_even_under_the_full_roster
     let state = Arc::new(State::default());
     let workspace = configured(home.path(), &state);
     *state.wait_engine.lock().unwrap() = Some(engine_ids::MSSQL);
-    let error = workspace.wait_sample("pilot", 1).await.unwrap_err();
+    let error = workspace.execution().wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
-    assert_eq!(workspace.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(workspace.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
 }
 
 #[tokio::test]
@@ -538,7 +561,8 @@ async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_change
     let original = workspace.store.get("pilot").unwrap();
     let gate = workspace.source_gate_for("pilot");
     let occupied = gate.acquire().await.unwrap();
-    let write = workspace.run("pilot", "DELETE FROM orders", 1, false);
+    let execution = workspace.execution();
+    let write = execution.run("pilot", "DELETE FROM orders", 1, false);
     tokio::pin!(write);
     poll_fn(|cx| match write.as_mut().poll(cx) {
         Poll::Pending => Poll::Ready(()),
@@ -944,7 +968,7 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
         .await
         .is_err()
     );
-    assert!(ws.live("pilot").await.is_err());
+    assert!(ws.execution().live("pilot").await.is_err());
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
             .connections()
@@ -953,8 +977,8 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
         .await
         .is_err()
     );
-    assert!(ws.query_progress("pilot", "42", false).await.is_err());
-    assert!(ws.wait_sample("pilot", 1).await.is_err());
+    assert!(ws.execution().query_progress("pilot", "42", false).await.is_err());
+    assert!(ws.execution().wait_sample("pilot", 1).await.is_err());
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
 }
 #[tokio::test]
@@ -963,7 +987,7 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
     let state = Arc::new(State::default());
     state.live_timeout.store(true, Ordering::Relaxed);
     let ws = configured(home.path(), &state);
-    let error = ws.live("pilot").await.unwrap_err();
+    let error = ws.execution().live("pilot").await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(
@@ -1477,7 +1501,7 @@ async fn downgrading_query_access_during_classification_refuses_the_read() {
     let mut route = ws.connections().agent_route("pilot").unwrap();
     route.require_query();
     state.pause_classification.store(true, Ordering::Release);
-    let execution = ws.execution_service();
+    let execution = ws.execution();
     let read = execution.read_on("pilot", Some(&route), "SELECT 1", 1, false);
     tokio::pin!(read);
     tokio::select! {
@@ -1772,11 +1796,11 @@ fn local_mark_cycle_works_when_agent_access_is_off() {
     let ws = configured(home.path(), &Arc::new(State::default()));
     let former = ws.agent_read("pilot").unwrap();
     ws.set_agent_access("pilot", crate::AgentAccess::Off).unwrap();
-    let mark = ws.mark("pilot", "fixture note", None, "owner").unwrap();
-    assert_eq!(ws.marks("pilot").unwrap().iter().map(|mark| &mark.id).collect::<Vec<_>>(), [&mark.id]);
+    let mark = ws.timeline().mark("pilot", "fixture note", None, "owner").unwrap();
+    assert_eq!(ws.timeline().marks("pilot").unwrap().iter().map(|mark| &mark.id).collect::<Vec<_>>(), [&mark.id]);
     assert!(former.mark("an agent note", None, "agent").is_err());
-    assert_eq!(ws.unmark("pilot", &mark.id).unwrap().id, mark.id);
-    assert!(ws.marks("pilot").unwrap().is_empty());
+    assert_eq!(ws.timeline().unmark("pilot", &mark.id).unwrap().id, mark.id);
+    assert!(ws.timeline().marks("pilot").unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1789,17 +1813,22 @@ async fn immediate_consent_withholds_a_dispatched_write_after_route_loss() {
         state.pause_write.store(true, Ordering::Release);
         let sql = "UPDATE orders SET status = 1";
         if saved {
-            ws.save_query(crate::saved::SaveQuery {
-                name: "fixture".into(),
-                sql: sql.into(),
-                connection: Some("pilot".into()),
-                description: None,
-                previous_name: None,
-            })
-            .unwrap();
+            ws.queries()
+                .put(crate::saved::SaveQuery {
+                    name: "fixture".into(),
+                    sql: sql.into(),
+                    connection: Some("pilot".into()),
+                    description: None,
+                    previous_name: None,
+                })
+                .unwrap();
         }
         let mut run = Box::pin(tokio::time::timeout(std::time::Duration::from_secs(60), async {
-            if saved { ws.run_saved("fixture", None, 100, true).await } else { ws.run("pilot", sql, 100, true).await }
+            if saved {
+                ws.execution().run_saved("fixture", None, 100, true).await
+            } else {
+                ws.execution().run("pilot", sql, 100, true).await
+            }
         }));
         tokio::select! {
             _ = state.write_entered.notified() => {}
@@ -1812,7 +1841,7 @@ async fn immediate_consent_withholds_a_dispatched_write_after_route_loss() {
         assert_eq!(state.writes.load(Ordering::SeqCst), 1);
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
         if saved {
-            assert!(ws.saved_query("fixture").unwrap().last_run_at.is_none());
+            assert!(ws.queries().get("fixture").unwrap().last_run_at.is_none());
         }
     }
 }
@@ -1825,17 +1854,17 @@ async fn failing_to_issue_the_next_approval_reports_the_completed_statement() {
     ws.connections().set_environment("pilot", culprit_core::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let statements = [sql.to_string(), "DELETE FROM orders".into()];
-    let token = ws.prepare_run_approval("pilot", &statements).unwrap().unwrap();
+    let token = ws.execution().prepare_run_approval("pilot", &statements).unwrap().unwrap();
     state.pause_write.store(true, Ordering::Release);
     state.write_release.notify_one();
     crate::execution::approval::FAIL_NEXT_APPROVAL.set(true);
-    let error = ws.run_editor_statement("pilot", sql, 100, Some(&token)).await.unwrap_err();
+    let error = ws.execution().run_editor_statement("pilot", sql, 100, Some(&token)).await.unwrap_err();
     assert_eq!(
         error.message,
         "The statement completed, but approval for the remaining statements could not be issued, so check the database before running the batch again."
     );
     assert_ne!(error.message, crate::execution::approval::refused().message);
-    assert!(ws.run_editor_statement("pilot", &statements[1], 100, Some(&token)).await.is_err());
+    assert!(ws.execution().run_editor_statement("pilot", &statements[1], 100, Some(&token)).await.is_err());
     assert_eq!(state.writes.load(Ordering::SeqCst), 1);
 }
 
@@ -1908,9 +1937,10 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     tokio::time::timeout(std::time::Duration::from_secs(60), state.entered.notified()).await.unwrap();
 
     let peer = workspace(home.path(), &state);
-    let busy = peer.wait_sample("pilot", 1).await.unwrap_err();
+    let busy = peer.execution().wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
     let busy_preview = peer
+        .execution()
         .preview_table(
             "pilot",
             &culprit_core::TablePreviewOptions {
@@ -1924,7 +1954,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
         .await
         .unwrap_err();
     assert_eq!(busy_preview.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
-    assert_eq!(peer.wait_sample("other", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(peer.execution().wait_sample("other", 1).await.unwrap().engine, engine_ids::POSTGRES);
     let observation = ws.collection_admission_status().await.unwrap().observation_id.unwrap();
     assert!(peer.acknowledge_collection_quiescence(&observation).await.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
@@ -1932,7 +1962,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     assert!(task.await.unwrap_err().is_cancelled());
 
     ws.connections().set_environment("pilot", culprit_core::Environment::Staging).unwrap();
-    let edited = ws.wait_sample("pilot", 1).await.unwrap_err();
+    let edited = ws.execution().wait_sample("pilot", 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&edited), CollectionStop::CancellationUnconfirmed);
     ws.connections().rename("pilot", "moved").unwrap();
     assert_eq!(ws.store.get("moved").unwrap().id, original.id);
@@ -1941,14 +1971,14 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     drop(ws);
     drop(peer);
     let restarted = workspace(home.path(), &state);
-    let fenced = restarted.wait_sample("moved", 1).await.unwrap_err();
+    let fenced = restarted.execution().wait_sample("moved", 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&fenced), CollectionStop::CancellationUnconfirmed);
-    assert_eq!(restarted.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(restarted.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
     let pending = restarted.collection_admission_status().await.unwrap();
     assert_eq!(pending.observation_id.as_deref(), Some(observation.as_str()));
     assert_eq!(pending.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("pilot"));
     restarted.acknowledge_collection_quiescence(&observation).await.unwrap();
-    assert_eq!(restarted.wait_sample("moved", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(restarted.execution().wait_sample("moved", 1).await.unwrap().engine, engine_ids::POSTGRES);
     assert!(!restarted.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 
@@ -2036,7 +2066,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     }
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
-    assert_eq!(ws.wait_sample("orders", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(ws.execution().wait_sample("orders", 1).await.unwrap().engine, engine_ids::POSTGRES);
     assert_eq!(ws.collection_admission_summary().await.unwrap().len(), 1);
     ws.acknowledge_scan_quiescence(&first_start, &first_id).await.unwrap();
     assert!(ws.collection_admission_summary().await.unwrap().is_empty());
@@ -2331,7 +2361,7 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
     let error = ws.connections().test_draft(&draft, next.operation().unwrap()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert_eq!(ws.wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(ws.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
 }
 
 #[tokio::test]

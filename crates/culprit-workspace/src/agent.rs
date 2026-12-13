@@ -778,68 +778,51 @@ impl AgentRead<'_> {
 
     pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
         self.require_visible_grant()?;
-        let result = self.workspace.event_service().changes_on(self.admission.route(), request).await;
+        let result = self.workspace.timeline().changes_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
     pub async fn events(&self, request: &crate::EventsRequest) -> Result<crate::EventLog> {
         self.require_visible_grant()?;
-        let result = self.workspace.event_service().events_on(self.admission.route(), request).await;
+        let result = self.workspace.timeline().events_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
     pub async fn cloud_metrics(&self, request: &crate::EventsRequest) -> Result<culprit_core::CloudSignals> {
         self.require_visible_grant()?;
-        let result = self.workspace.event_service().cloud_on(self.admission.route(), request).await;
+        let result = self.workspace.timeline().cloud_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
     pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
         self.require_visible_grant()?;
-        let result =
-            self.workspace.execution_service().dashboard_on(self.admission.route(), window_minutes, live).await;
+        let result = self.workspace.execution().dashboard_on(self.admission.route(), window_minutes, live).await;
         self.finish_visible_read(result)
     }
 
-    pub async fn query_plan(&self, query: &str, plan: Option<&str>) -> Result<culprit_core::Plan> {
+    pub async fn query_plan(&self, query_id: &str, plan_id: Option<&str>) -> Result<crate::PreparedPlan> {
         self.require_visible_grant()?;
-        let result =
-            self.workspace.execution_service().query_plan_at_on(self.admission.route(), query, plan, None).await;
-        self.finish_visible_read(result).map(|(plan, _)| plan)
-    }
-
-    pub async fn last_actual_plan(&self, query: &str, plan: Option<&str>) -> Result<culprit_core::Plan> {
-        self.require_visible_grant()?;
-        let result = self.workspace.execution_service().last_actual_plan_on(self.admission.route(), query, plan).await;
+        let request = crate::QueryPlanRequest { query_id, plan_id, report_id: None };
+        let result = self.workspace.execution().query_plan_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
-    pub async fn query_plan_for_display(&self, query: &str, plan: Option<&str>) -> Result<crate::PreparedPlan> {
+    pub async fn last_actual_plan(&self, query_id: &str, plan_id: Option<&str>) -> Result<crate::PreparedPlan> {
         self.require_visible_grant()?;
-        let result =
-            self.workspace.execution_service().query_plan_for_display_on(self.admission.route(), query, plan).await;
-        self.finish_visible_read(result)
-    }
-
-    pub async fn last_actual_plan_for_display(&self, query: &str, plan: Option<&str>) -> Result<crate::PreparedPlan> {
-        self.require_visible_grant()?;
-        let result = self
-            .workspace
-            .execution_service()
-            .last_actual_plan_for_display_on(self.admission.route(), query, plan)
-            .await;
+        let request = crate::QueryPlanRequest { query_id, plan_id, report_id: None };
+        let result = self.workspace.execution().last_actual_plan_on(self.admission.route(), request).await;
         self.finish_visible_read(result)
     }
 
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         self.require_visible_grant()?;
-        let result = self.workspace.execution_service().wait_sample_on(self.admission.route(), seconds).await;
+        let result = self.workspace.execution().wait_sample_on(self.admission.route(), seconds).await;
         self.finish_visible_read(result)
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
         self.require_visible_grant()?;
-        let result = self.workspace.execution_service().deadlocks_on(self.admission.route(), since_hours).await;
+        let result = self.workspace.execution().deadlocks_on(self.admission.route(), since_hours).await;
         self.finish_visible_read(result)
     }
 
@@ -852,7 +835,7 @@ impl AgentRead<'_> {
     pub async fn query_progress(&self, session: &str) -> Result<culprit_core::QueryProgress> {
         self.require_visible_grant()?;
         let progress =
-            self.workspace.execution_service().query_progress_on(self.admission.route().clone(), session, true).await;
+            self.workspace.execution().query_progress_on(self.admission.route().clone(), session, true).await;
         self.require_visible_grant()?;
         progress
     }
@@ -864,7 +847,7 @@ impl AgentRead<'_> {
         sql: &str,
         indexes: &[String],
     ) -> Result<culprit_core::Plan, AgentReadFailure> {
-        let execution = self.workspace.execution_service();
+        let execution = self.workspace.execution();
         self.admission
             .run_agent_error_route(async |route| {
                 if indexes.is_empty() {
@@ -911,7 +894,7 @@ impl AgentRead<'_> {
         limit: usize,
         token: &str,
     ) -> Result<culprit_core::ResultSet, AgentReadFailure> {
-        let execution = self.workspace.execution_service();
+        let execution = self.workspace.execution();
         self.admission
             .run_agent_error_route(async |route| {
                 self.require_query_grant()?;
@@ -936,7 +919,7 @@ impl AgentRead<'_> {
     }
 
     async fn live_on_route(&self, route: &crate::connection::SavedRoute) -> Result<LiveState> {
-        let execution = self.workspace.execution_service();
+        let execution = self.workspace.execution();
         execution.connections.require_current_route(route)?;
         let result = execution.live_at_agent_route(route).await;
         // An admission or provider error can arrive before the native read's final route check.

@@ -35,7 +35,7 @@ pub(crate) async fn explain(
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
-            let plan = ws.explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
+            let plan = ws.execution().explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
             ws.plan_view(&plan).map_err(reject)?;
             granted(ws.roster(), &plan).map_err(reject)
         })
@@ -51,13 +51,15 @@ pub(crate) async fn query_plan(
     report_id: Option<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<PresentedJson> {
+    let request = culprit_workspace::QueryPlanRequest {
+        query_id: &query_id,
+        plan_id: plan_id.as_deref(),
+        report_id: report_id.as_deref(),
+    };
     lang.current()
         .run_async(async {
-            let plan = ws
-                .query_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
-                .await
-                .map_err(DesktopError::for_call(asked_for))?;
-            present_query_plan(&ws, plan).map_err(DesktopError::for_call(asked_for))
+            let plan = ws.execution().query_plan(&name, request).await;
+            plan.and_then(|plan| present_query_plan(&ws, plan)).map_err(DesktopError::for_call(asked_for))
         })
         .await
 }
@@ -72,17 +74,23 @@ pub(crate) async fn last_actual_plan(
     report_id: Option<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<PresentedJson> {
+    let request = culprit_workspace::QueryPlanRequest {
+        query_id: &query_id,
+        plan_id: plan_id.as_deref(),
+        report_id: report_id.as_deref(),
+    };
     lang.current()
         .run_async(async {
-            let plan = ws
-                .last_actual_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
-                .await
-                .map_err(DesktopError::for_call(asked_for))?;
-            present_query_plan(&ws, plan).map_err(DesktopError::for_call(asked_for))
+            let plan = ws.execution().last_actual_plan(&name, request).await;
+            plan.and_then(|plan| present_query_plan(&ws, plan)).map_err(DesktopError::for_call(asked_for))
         })
         .await
 }
-fn present_query_plan(ws: &culprit_workspace::Workspace, mut plan: Plan) -> Result<PresentedJson> {
+fn present_query_plan(
+    ws: &culprit_workspace::Workspace,
+    prepared: culprit_workspace::PreparedPlan,
+) -> Result<PresentedJson> {
+    let mut plan = prepared.into_plan();
     ws.plan_view(&plan)?;
     plan.edit_portable(|fields| {
         fields.raw = None;
@@ -102,7 +110,7 @@ pub(crate) async fn query_progress(
 ) -> Result<PresentedJson> {
     lang.current()
         .run_async(async {
-            let progress = ws.query_progress(&name, &session, with_plan).await?;
+            let progress = ws.execution().query_progress(&name, &session, with_plan).await?;
             granted(ws.roster(), &progress)
         })
         .await
@@ -213,7 +221,16 @@ pub(crate) async fn export_query_plan(
 ) -> Result<ExportFile> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(ws.export_query_plan_at(&name, &report_id, &query_id, plan_id.as_deref(), format, &options))
+        .run_async(ws.export_query_plan(
+            &name,
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: plan_id.as_deref(),
+                report_id: Some(&report_id),
+            },
+            format,
+            &options,
+        ))
         .await
 }
 

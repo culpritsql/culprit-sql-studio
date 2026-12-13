@@ -34,12 +34,13 @@ pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::C
         let dashboard = match select_report_source(ws, &args.connection, None)? {
             ReportSource::File(path) => from_file(ws, path)?,
             ReportSource::Alias if !args.scan => {
-                ws.dashboard(
-                    &args.connection,
-                    crate::resolve_window_minutes(args.window, args.window_days)?,
-                    !args.no_live,
-                )
-                .await?
+                ws.execution()
+                    .dashboard(
+                        &args.connection,
+                        crate::resolve_window_minutes(args.window, args.window_days)?,
+                        !args.no_live,
+                    )
+                    .await?
             }
             ReportSource::Alias => {
                 from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?

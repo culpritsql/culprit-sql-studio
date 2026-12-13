@@ -659,7 +659,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     .await
     .unwrap();
     assert_eq!(server.database, "ssh_fixture");
-    let result = ws.run_read("valid", "SELECT 42 AS answer", 10).await.unwrap();
+    let result = ws.execution().run_read("valid", "SELECT 42 AS answer", 10).await.unwrap();
     assert_eq!(result.rows[0][0], serde_json::json!(42));
     let error = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
         ws.connections().probe("mismatch", operation).await

@@ -518,7 +518,7 @@ fn round_four_once_polled_request_is_owned_before_spawn() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].message, Some(culprit_core::telemetry::CollectionStop::Cancelled.error().message));
     assert!(rows[0].connection.is_none());
-    assert!(f.ws.marks("replay-demo").unwrap().is_empty());
+    assert!(f.ws.timeline().marks("replay-demo").unwrap().is_empty());
 }
 
 #[test]

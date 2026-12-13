@@ -53,7 +53,19 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     reports::save(&ws.reports().directory("shop").unwrap(), &report).unwrap();
     let report_id = &report.snapshot.id;
     let options = ExportOptions::default();
-    let retained = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await.unwrap();
+    let retained = ws
+        .execution()
+        .query_plan(
+            "shop",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("retained"),
+                report_id: Some(report_id),
+            },
+        )
+        .await
+        .unwrap()
+        .into_plan();
     let title = format!("Plan retained of query {query_id}");
     let expected = crate::fixture_admission::fixture_plan_file(
         &retained,
@@ -64,7 +76,16 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     )
     .unwrap();
     let actual = ws
-        .export_query_plan_at("shop", report_id, &query_id, Some("retained"), ExportFormat::Native, &options)
+        .export_query_plan(
+            "shop",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("retained"),
+                report_id: Some(report_id),
+            },
+            ExportFormat::Native,
+            &options,
+        )
         .await
         .unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
@@ -75,7 +96,18 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     let foreign = culprit_core::analysis::analyze_admitted(foreign_snapshot, &[], roster, owner).unwrap();
     let report_id = &foreign.snapshot.id;
     reports::save(&ws.reports().directory("shop").unwrap(), &foreign).unwrap();
-    let Err(mismatch) = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await else {
+    let Err(mismatch) = ws
+        .execution()
+        .query_plan(
+            "shop",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("retained"),
+                report_id: Some(report_id),
+            },
+        )
+        .await
+    else {
         panic!("an admitted plan must still belong to the saved route");
     };
     assert_eq!(mismatch.message, culprit_core::t!("collection.invalid_source"));
@@ -85,7 +117,16 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
         Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap()),
     );
     let refusal = excluded
-        .export_query_plan_at("shop", report_id, &query_id, Some("retained"), ExportFormat::Native, &options)
+        .export_query_plan(
+            "shop",
+            culprit_workspace::QueryPlanRequest {
+                query_id: &query_id,
+                plan_id: Some("retained"),
+                report_id: Some(report_id),
+            },
+            ExportFormat::Native,
+            &options,
+        )
         .await
         .unwrap_err();
     assert_eq!(refusal.message, "Can't tell which database engine this is");

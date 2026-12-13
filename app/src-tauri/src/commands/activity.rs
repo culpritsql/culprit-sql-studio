@@ -21,7 +21,7 @@ pub(super) async fn read_live(
     name: &str,
     asked_for: Option<bool>,
 ) -> DesktopResult<LiveState> {
-    ws.live(name).await.map_err(DesktopError::for_call(asked_for))
+    ws.execution().live(name).await.map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) async fn dashboard_live(
@@ -33,7 +33,7 @@ pub(crate) async fn dashboard_live(
 ) -> Result<culprit_model::PresentedJson> {
     lang.current()
         .run_async(async {
-            let reply = ws.dashboard_live(&name, &report_id, &binding).await?;
+            let reply = ws.execution().dashboard_live(&name, &report_id, &binding).await?;
             dashboard_live_reply(ws.roster(), reply)
         })
         .await
@@ -85,7 +85,7 @@ pub(crate) async fn wait_sample(
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
-            let sample = ws.wait_sample(&name, seconds).await.map_err(reject)?;
+            let sample = ws.execution().wait_sample(&name, seconds).await.map_err(reject)?;
             ws.roster().require(&sample.engine).map_err(reject)?;
             Ok(sample)
         })
@@ -98,7 +98,10 @@ pub(crate) async fn interrupt_session(
     request: SessionActionRequest,
     asked_for: Option<bool>,
 ) -> DesktopResult<SessionActionOutcome> {
-    lang.current().run_async(ws.interrupt_session(&request)).await.map_err(DesktopError::for_call(asked_for))
+    lang.current()
+        .run_async(ws.execution().interrupt_session(&request))
+        .await
+        .map_err(DesktopError::for_call(asked_for))
 }
 /// Recent deadlocks on a connection, explained (pattern, statements, fixes).
 #[tauri::command]
@@ -114,7 +117,7 @@ pub(crate) async fn deadlocks(
     let reject = DesktopError::for_call(asked_for);
     lang.current()
         .run_async(async {
-            let report = ws.deadlocks(&name, since_hours).await.map_err(reject)?;
+            let report = ws.execution().deadlocks(&name, since_hours).await.map_err(reject)?;
             granted(ws.roster(), &report).map_err(reject)
         })
         .await
@@ -196,7 +199,7 @@ mod tests {
             })
             .unwrap();
         for bad in [0.0, 0.001, -1.0, f64::NAN, f64::INFINITY, 2161.0] {
-            let err = ws.deadlocks("shop", bad).await.unwrap_err();
+            let err = ws.execution().deadlocks("shop", bad).await.unwrap_err();
             assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput, "desktop deadlocks since_hours={bad}: {err:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);

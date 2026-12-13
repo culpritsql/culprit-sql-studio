@@ -162,7 +162,10 @@ async fn load(
         let selected = ws.query_plan_for_comparison(connection, query_id, plan_id).await?;
         return Ok((LoadedPlan::Selected(Box::new(selected)), name));
     }
-    let prepared = ws.query_plan_for_display(connection, query_id, plan_id).await?;
+    let prepared = ws
+        .execution()
+        .query_plan(connection, culprit_workspace::QueryPlanRequest { query_id, plan_id, report_id: None })
+        .await?;
     Ok((LoadedPlan::Prepared(Box::new(prepared)), name))
 }
 

@@ -226,8 +226,10 @@ pub(crate) async fn dashboard(
     report_id: Option<String>,
 ) -> Result<(PresentedJson, Option<String>)> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let (dashboard, binding) =
-            ws.select_dashboard(&name, requested_window(window_minutes)?, report_id.as_deref())?;
+        let (dashboard, binding) = ws.execution().select_dashboard(
+            &name,
+            culprit_workspace::ReportTarget::displayed(report_id.as_deref(), requested_window(window_minutes)?),
+        )?;
         Ok((presentation::granted(ws.roster(), &dashboard)?, binding))
     })
     .await

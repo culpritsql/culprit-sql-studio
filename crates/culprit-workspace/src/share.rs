@@ -82,7 +82,7 @@ impl Workspace {
         query_id: &str,
         plan_id: Option<&str>,
     ) -> Result<SelectedPlanComparison> {
-        let execution = self.execution_service();
+        let execution = self.execution();
         let route = execution.connections.saved_route(connection)?;
         execution.connections.require_current_route(&route)?;
         let captured = route.clone();
@@ -311,47 +311,20 @@ impl Workspace {
         Ok(())
     }
 
-    /// A plan of a query from the latest scan, with the original plan text when the engine keeps it (Query Store).
+    /// Export the plan with the workload and native context of the selected saved scan.
     pub async fn export_query_plan(
         &self,
         name: &str,
-        query_id: &str,
-        plan_id: Option<&str>,
+        request: crate::QueryPlanRequest<'_>,
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
-        self.export_selected_query_plan(name, query_id, plan_id, None, format, options).await
-    }
-
-    /// Export the plan selected from this exact report, including its native query/plan and workload context.
-    pub async fn export_query_plan_at(
-        &self,
-        name: &str,
-        report_id: &str,
-        query_id: &str,
-        plan_id: Option<&str>,
-        format: ExportFormat,
-        options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        self.export_selected_query_plan(name, query_id, plan_id, Some(report_id), format, options).await
-    }
-
-    async fn export_selected_query_plan(
-        &self,
-        name: &str,
-        query_id: &str,
-        plan_id: Option<&str>,
-        report_id: Option<&str>,
-        format: ExportFormat,
-        options: &ExportOptions,
-    ) -> Result<ExportFile> {
-        let (plan, policy) = self.execution_service().query_plan_at_in(name, query_id, plan_id, report_id).await?;
-        let view = PlanView::open(&plan, policy)?;
-        let title = match plan_id {
-            Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = query_id),
-            None => t!("engine.share.plan_of_query", query = query_id),
+        let plan = self.execution().query_plan(name, request).await?;
+        let title = match request.plan_id {
+            Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = request.query_id),
+            None => t!("engine.share.plan_of_query", query = request.query_id),
         };
-        self.export_plan_in(view, &title, format, options)
+        self.export_plan_in(plan.view(), &title, format, options)
     }
 
     /// Re-scan and compare the selected saved report. An exact selection never falls back to the latest report.

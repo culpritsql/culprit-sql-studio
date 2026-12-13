@@ -34,7 +34,6 @@ pub mod deadlocks;
 pub mod discover;
 mod event_context;
 mod execution;
-pub use execution::PreparedPlan;
 pub mod export;
 pub mod files;
 #[cfg(feature = "collector")]
@@ -126,8 +125,8 @@ pub mod window;
 use std::sync::Arc;
 
 use culprit_core::{
-    Check, CheckInfo, ConnectionSpec, DeadlockReport, Drift, EngineId, Error, ExplainMode, LiveState, LockedCheck,
-    Plan, Provider, Report, Result, ResultSet, ServerInfo, SessionActionOutcome, SessionActionRequest, SnapshotOptions,
+    Check, CheckInfo, ConnectionSpec, Drift, EngineId, Error, LockedCheck, Provider, Report, Result, ServerInfo,
+    SnapshotOptions,
 };
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
@@ -150,7 +149,8 @@ pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
 pub use connection::Connections;
-pub use execution::Execution;
+pub use event_context::Timeline;
+pub use execution::{Execution, PreparedPlan, QueryPlanRequest};
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
 pub use reporting::{
     DigestOptions, LocalSavedReport, ReportOptions, ReportSelection, ReportTarget, Reports, resolve_report,
@@ -371,12 +371,25 @@ impl Workspace {
         }
     }
 
-    pub fn execution_service(&self) -> Execution<'_> {
-        execution::Execution { connections: self.connections(), reports: self.reports() }
+    /// Native operations with saved-route, approval and publication checks.
+    pub fn execution(&self) -> Execution<'_> {
+        Execution {
+            connections: self.connections(),
+            reports: self.reports(),
+            saved: &self.saved,
+            run_approvals: &self.run_approvals,
+            dashboard_bindings: &self.dashboard_bindings,
+        }
     }
 
-    fn event_service(&self) -> event_context::Events<'_> {
-        event_context::Events { connections: self.connections(), reports: self.reports() }
+    /// Changes, cloud metrics and marks tied to a saved route.
+    pub fn timeline(&self) -> Timeline<'_> {
+        Timeline { connections: self.connections(), reports: self.reports() }
+    }
+
+    /// Named local queries. Execution retains ownership of consent and recording a successful run.
+    pub fn queries(&self) -> &saved::SavedQueries {
+        &self.saved
     }
 
     /// Show Microsoft Entra ID device codes (the CLI prints them, the app opens a dialog). Without a handler, connections
@@ -749,249 +762,6 @@ impl Workspace {
         }
         .await;
         Ok((outcome, route.clone()))
-    }
-
-    /// The dashboard for a connection's latest report (the one scanned with a window of `window_minutes`, when given).
-    /// With `live`, sessions are read once too; if that fails, the "right now" tile says why and the rest still comes
-    /// back.
-    pub async fn dashboard(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        live: bool,
-    ) -> Result<culprit_core::Dashboard> {
-        self.execution_service().dashboard(name, window_minutes, live).await
-    }
-
-    /// The dashboard for the report already displayed by the caller, even if a newer scan was saved in the meantime.
-    pub fn dashboard_for_report(&self, name: &str, report_id: &str) -> Result<culprit_core::Dashboard> {
-        self.execution_service().dashboard_for_report(name, report_id)
-    }
-
-    /// Select the saved dashboard and issue the binding used for its live refresh.
-    pub fn select_dashboard(
-        &self,
-        name: &str,
-        window_minutes: Option<u32>,
-        report_id: Option<&str>,
-    ) -> Result<(culprit_core::Dashboard, Option<String>)> {
-        let execution = self.execution_service();
-        let Some(route) = execution.connections.optional_saved_route(name)? else {
-            // The desktop also displays reports left by an offline replay.
-            if report_id.is_some() {
-                return Err(store::connection_not_found(name));
-            }
-            let report = self
-                .reports()
-                .latest(name, crate::ReportOptions::window(window_minutes))?
-                .ok_or_else(|| reporting::no_saved_report(name))?;
-            let mut dashboard = dashboard_report_in(&resolve_report(&report, self.roster())?)?;
-            dashboard.connection = name.into();
-            return Ok((dashboard, None));
-        };
-        let dashboard = execution.dashboard_selected(&route, report_id, window_minutes)?;
-        let binding = self.dashboard_bindings.issue(&route, &dashboard)?;
-        Ok((dashboard, Some(binding)))
-    }
-
-    /// Refresh sessions for the exact saved report and connection associated with the display binding.
-    pub async fn dashboard_live(
-        &self,
-        name: &str,
-        report_id: &str,
-        binding: &str,
-    ) -> Result<culprit_core::DashboardLive> {
-        self.execution_service().dashboard_live(name, report_id, binding, &self.dashboard_bindings).await
-    }
-
-    /// Explain without running the statement, or measure it with Analyze. Production measurements only run proven reads.
-    pub async fn explain(&self, name: &str, sql: &str, mode: ExplainMode, confirmed: bool) -> Result<Plan> {
-        self.execution_service().explain(name, sql, mode, confirmed).await
-    }
-
-    /// Estimated plan of `sql` with one or more virtual indexes (`CREATE INDEX ...`) in planner memory (`hypopg`).
-    pub async fn explain_hypothetical(&self, name: &str, sql: &str, indexes: &[String]) -> Result<Plan> {
-        self.execution_service().explain_hypothetical(name, sql, indexes).await
-    }
-
-    /// Compare a statement's current estimated plan against its estimated plan with one or more virtual indexes
-    /// (`CREATE INDEX ...`) in planner memory (`hypopg`), returning both plans, their structural diff, and whether
-    /// the virtual index was chosen.
-    pub async fn verify_index(
-        &self,
-        name: &str,
-        sql: &str,
-        indexes: &[String],
-    ) -> Result<culprit_plans::HypotheticalIndexVerification<culprit_core::AnyNativePlan>> {
-        self.execution_service().verify_index(name, sql, indexes).await
-    }
-
-    /// The actual plan of a query's last run as the engine kept it (SQL Server 2019+ with LAST_QUERY_PLAN_STATS).
-    /// Never runs the query; other engines say why they can't and how to measure it instead.
-    pub async fn last_actual_plan(&self, name: &str, query_id: &str, plan_id: Option<&str>) -> Result<Plan> {
-        self.execution_service().last_actual_plan(name, query_id, plan_id).await
-    }
-
-    pub async fn last_actual_plan_at(
-        &self,
-        name: &str,
-        query_id: &str,
-        plan_id: Option<&str>,
-        report_id: Option<&str>,
-    ) -> Result<Plan> {
-        self.execution_service().last_actual_plan_at(name, query_id, plan_id, report_id).await
-    }
-
-    /// How far along a session's running statement is: per-operator progress on SQL Server, the estimated plan with
-    /// elapsed time and command/stage progress on Postgres and MySQL. Reads only; works on production too.
-    pub async fn query_progress(
-        &self,
-        name: &str,
-        session: &str,
-        with_plan: bool,
-    ) -> Result<culprit_core::QueryProgress> {
-        self.execution_service().query_progress(name, session, with_plan).await
-    }
-
-    /// A plan for a query from the latest report: the stored plan when the engine keeps them (Query Store), otherwise an
-    /// estimated plan of the query text. Never executes the statement.
-    pub async fn query_plan(&self, name: &str, query_id: &str, plan_id: Option<&str>) -> Result<Plan> {
-        self.execution_service().query_plan(name, query_id, plan_id).await
-    }
-
-    /// Fetch a plan using the exact report/window the caller is displaying.
-    pub async fn query_plan_at(
-        &self,
-        name: &str,
-        query_id: &str,
-        plan_id: Option<&str>,
-        report_id: Option<&str>,
-    ) -> Result<Plan> {
-        self.execution_service().query_plan_at(name, query_id, plan_id, report_id).await
-    }
-
-    /// What the server waits on right now: a sample `seconds` long (capped at 60). Reads statistics views only.
-    pub async fn wait_sample(&self, name: &str, seconds: u32) -> Result<culprit_core::WaitSample> {
-        self.execution_service().wait_sample(name, seconds).await
-    }
-
-    /// Sessions, blocking and waits, plus what Live may do to other sessions here (nothing on production).
-    pub async fn live(&self, name: &str) -> Result<LiveState> {
-        self.execution_service().live(name).await
-    }
-
-    /// Recent deadlocks on `name` (newest first, explained), with fixes linked to the latest report's findings.
-    pub async fn deadlocks(&self, name: &str, since_hours: f64) -> Result<DeadlockReport> {
-        self.execution_service().deadlocks(name, since_hours).await
-    }
-
-    /// What changed between two periods: each query's runs and time per run before and after, judged with the same
-    /// rules everywhere. Query Store answers from its own intervals (any period it still keeps); sources that only keep
-    /// running totals answer from Culprit's saved scans, so periods snap to the scans nearest to what was asked.
-    pub async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
-        self.event_service().changes(name, request).await
-    }
-
-    /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,
-    /// restarts, upgrades and, for cloud databases, throttling. Reads saved scans and the cloud CLI; never the database.
-    pub async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
-        self.event_service().events(name, request).await
-    }
-
-    /// Put a moment on a connection's timeline (a deploy, a migration) so charts and What changed line queries up with it.
-    pub fn mark(&self, name: &str, text: &str, at: Option<&str>, by: &str) -> Result<marks::Mark> {
-        self.event_service().mark(name, text, at, by)
-    }
-
-    pub fn marks(&self, name: &str) -> Result<Vec<marks::Mark>> {
-        self.event_service().marks(name)
-    }
-
-    pub fn unmark(&self, name: &str, id: &str) -> Result<marks::Mark> {
-        self.event_service().unmark(name, id)
-    }
-
-    /// What the cloud measured for a connection's server (CloudWatch, Azure Monitor) and when it held the server back,
-    /// through the person's own `aws` / `az` sign-in. Cached for a few minutes.
-    pub async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_core::CloudSignals> {
-        self.event_service().cloud(name, request).await
-    }
-
-    /// Cancel another session's statement or end the session. Refused on production connections, whatever the caller says.
-    pub async fn interrupt_session(&self, request: &SessionActionRequest) -> Result<SessionActionOutcome> {
-        self.execution_service().interrupt_session(request).await
-    }
-
-    /// One-call consent for a caller that submits the route, statement and approval together.
-    /// A caller that shows a question first must use the route-bound approval API.
-    /// Run a statement. Reads (as Culprit's classifier proves them) run in a read-only transaction and never ask.
-    /// Anything else commits; on production only when the person confirmed it, otherwise this returns
-    /// `ConfirmationRequired` with what the statement does, for the question to ask.
-    pub async fn run(&self, name: &str, sql: &str, limit: usize, confirmed: bool) -> Result<ResultSet> {
-        self.execution_service().run_with_immediate_consent(name, sql, limit, confirmed, Ok).await
-    }
-
-    /// Run a statement that must only read (agents, previews, the editor's reads). Refused unless Culprit's classifier
-    /// proves it reads; Postgres and MySQL run it in a read-only transaction, and SQL Server, which has none, inside a
-    /// transaction that is always rolled back.
-    pub async fn run_read(&self, name: &str, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.execution_service().run_read(name, sql, limit).await
-    }
-
-    /// An explicitly requested table read, with a predicate and column ordering, always under the read-only policy.
-    pub async fn preview_table(
-        &self,
-        name: &str,
-        options: &culprit_core::TablePreviewOptions,
-    ) -> Result<culprit_core::TablePreview> {
-        self.execution_service().preview_table(name, options).await
-    }
-
-    /// Databases, tables, views and columns for editor completion, read live through the read-only run path.
-    pub async fn catalog(&self, name: &str) -> Result<catalog::Catalog> {
-        self.execution_service().catalog(name).await
-    }
-
-    pub fn saved_queries(&self) -> Result<Vec<saved::SavedQuery>> {
-        self.saved.list()
-    }
-
-    pub fn saved_query(&self, name: &str) -> Result<saved::SavedQuery> {
-        self.saved.get(name)
-    }
-
-    pub fn save_query(&self, query: saved::SaveQuery) -> Result<saved::SavedQuery> {
-        self.saved.put(query)
-    }
-
-    pub fn delete_saved_query(&self, name: &str) -> Result<()> {
-        self.saved.delete(name)
-    }
-
-    /// Run a saved query on `connection` (default: the one it was saved for), with the same rules as `run`.
-    pub async fn run_saved(
-        &self,
-        name: &str,
-        connection: Option<&str>,
-        limit: usize,
-        confirmed: bool,
-    ) -> Result<ResultSet> {
-        let query = self.saved.get(name)?;
-        let target = connection.map(str::to_string).or(query.connection.clone()).ok_or_else(|| {
-            Error::invalid(culprit_core::t!("engine.workspace.query_without_connection", name = &query.name))
-                .with_hint(culprit_core::t!("engine.workspace.query_without_connection_hint"))
-        })?;
-        self.execution_service()
-            .run_with_immediate_consent(&target, &query.sql, limit, confirmed, |result| {
-                self.saved.touch(&query.name)?;
-                Ok(result)
-            })
-            .await
-    }
-
-    /// Record that a saved query ran (the editor runs the text itself).
-    pub fn saved_query_ran(&self, name: &str) -> Result<()> {
-        self.saved.touch(name)
     }
 }
 
