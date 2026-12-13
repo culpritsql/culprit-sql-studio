@@ -96,6 +96,16 @@ pub(crate) fn fixture() -> (PageTaskHolderFocus, NativeReadContext, PageTaskHold
 }
 
 #[test]
+fn a_holder_focus_cannot_reuse_the_page_receipt_for_another_task() {
+    let (mut focus, _, _) = fixture();
+    focus.task.execution_context_id += 1;
+    assert!(focus.task.is_valid());
+    assert!(focus.page.is_valid());
+    assert!(!focus.is_valid());
+    assert!(focus.key().is_err());
+}
+
+#[test]
 fn task_holder_keeps_native_task_and_exact_request_generations_without_replacing_the_waiter() {
     let (focus, context, value) = fixture();
     let decoded: PageTaskHolderObservation = serde_json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap();
