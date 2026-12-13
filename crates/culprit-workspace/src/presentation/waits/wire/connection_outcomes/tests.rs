@@ -71,7 +71,7 @@ fn report_with_rows(rows: usize) -> Box<Report> {
 fn compact_output_rewords_current_raw_facts_and_keeps_exact_counts_coverage_and_a_real_entry_limit() {
     let mut data = report_with_rows(ENTRY_LIMIT + 3);
     let mut stale = culprit_core::analysis::connection_outcomes::explain_snapshot(&data.snapshot).unwrap().unwrap();
-    stale.title = "stale-language-canary".into();
+    stale.title = culprit_model::ReportText::display_only("stale-language-canary");
     stale.entries[0].metrics[0].display_value = Some("wrong-rounded-value".into());
     data.put_shared_fixture(culprit_core::SharedDetail::ConnectionOutcomes(Box::new(stale)));
     let mut response = json!({});
