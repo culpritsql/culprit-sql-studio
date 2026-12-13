@@ -384,6 +384,23 @@ impl<Focus> MssqlCurrentExecutionProfilePoint<Focus> {
     }
 }
 
+pub(crate) fn profile_point_key(
+    context: &NativeReadContext,
+    focus: &impl ExecutionFocus,
+    observed_at: &str,
+) -> Result<String> {
+    serde_json::to_vec(&(
+        "mssql-current-execution-profile-v1",
+        context,
+        focus.parent(),
+        focus.actor(),
+        focus.statement_identity(),
+        observed_at,
+    ))
+    .map(|bytes| digest(&bytes))
+    .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+}
+
 impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
     pub fn is_valid(&self) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.context.observed_from, &self.context.observed_until) else {
@@ -423,16 +440,7 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        serde_json::to_vec(&(
-            "mssql-current-execution-profile-v1",
-            &self.context,
-            self.focus.parent(),
-            self.focus.actor(),
-            self.focus.statement_identity(),
-            &self.observed_at,
-        ))
-        .map(|bytes| digest(&bytes))
-        .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        profile_point_key(&self.context, self.focus.as_ref(), &self.observed_at)
     }
     pub fn redact(&mut self)
     where

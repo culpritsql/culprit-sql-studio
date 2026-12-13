@@ -117,8 +117,14 @@ impl SourceReadFocus {
         &self,
         answer: &CurrentExecutionProfileAnswer,
     ) -> bool {
-        matches!(&self.prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite {observation,request,observed_until,..}))
-            if observation.as_ref()==&answer.current_work && request.parent==answer.basis && observed_until==&answer.prerequisite_observed_until)
+        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(proof)) =
+            &self.prerequisite
+        else {
+            return false;
+        };
+        proof.observation.as_ref() == &answer.current_work
+            && proof.observed_until == answer.prerequisite_observed_until
+            && answer.matches_request(proof.request.as_ref())
     }
 }
 impl SourceReadFocus {

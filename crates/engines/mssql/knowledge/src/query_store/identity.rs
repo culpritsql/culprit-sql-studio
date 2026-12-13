@@ -121,6 +121,11 @@ pub fn query_store_query_identity_is_complete(identity: &NativeQueryIdentity) ->
             .is_some_and(|value| value.len() <= 64 && canonical_time(value).is_ok())
 }
 
+pub fn same_query_incarnation(expected: &NativeQueryIdentity, candidate: &NativeQueryIdentity) -> bool {
+    query_store_query_incarnation_key(expected)
+        .is_ok_and(|key| query_store_query_incarnation_key(candidate).is_ok_and(|actual| key == actual))
+}
+
 /// Canonical comparison of the complete native query incarnation; this supplies no source authentication.
 pub fn query_store_query_incarnation_key(identity: &NativeQueryIdentity) -> Result<String> {
     if !query_store_query_identity_is_complete(identity) {

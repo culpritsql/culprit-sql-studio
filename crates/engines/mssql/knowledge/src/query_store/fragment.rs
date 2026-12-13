@@ -78,11 +78,13 @@ fn wait_description(row: &NativeRow, name: &str) -> Result<Option<String>> {
     Ok(value)
 }
 
+pub(super) const EXECUTION_POPULATION: &str = "query-store-execution-population";
+
 /// Within the captured interval and exact native query incarnation, only the plan dimension is combinable.
 /// Outcome, replica and any additional native dimensions remain independent execution populations.
 fn cohort(native: &NativeIdentity) -> NativeIdentity {
     let mut cohort = native.clone();
-    cohort.id = "query-store-execution-population".into();
+    cohort.id = EXECUTION_POPULATION.into();
     cohort.qualifiers.remove("plan_id");
     cohort
 }

@@ -14,7 +14,7 @@ use culprit_model::i18n::Message;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
 use culprit_mssql::{
     plan_cache::runtime::CachedStatementContext,
-    query_store::identity::{query_store_query_identity_is_complete, query_store_query_incarnation_key},
+    query_store::identity::{query_store_query_identity_is_complete, same_query_incarnation},
     source_read::current_work::{admits_relational_input, valid_work_receipt},
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -299,15 +299,10 @@ impl MssqlPrerequisite {
                 else {
                     return false;
                 };
-                query_store_query_incarnation_key(query).is_ok_and(|key| {
-                    query_store_query_incarnation_key(&NativeQueryIdentity {
-                        query_id: original.id,
-                        qualifiers: original.qualifiers,
-                    })
-                    .ok()
-                    .as_ref()
-                        == Some(&key)
-                })
+                same_query_incarnation(
+                    query,
+                    &NativeQueryIdentity { query_id: original.id, qualifiers: original.qualifiers },
+                )
             }
             Self::ObservedWorkerQueue => worker_starvation::original_worker_queue_matches(source, row),
             Self::ObservedCurrentExecutionRequest(proof) => {

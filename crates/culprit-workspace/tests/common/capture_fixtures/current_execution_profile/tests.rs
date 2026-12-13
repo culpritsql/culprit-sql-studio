@@ -208,6 +208,31 @@ fn adverse_serial_or_unknown_exchange_context_uses_same_profile_without_needing_
     assert!(fixture.answer.is_valid());
 }
 #[test]
+fn execution_profile_explanation_and_reuse_require_the_original_native_point_key() {
+    let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+            )),
+        ..
+    }) = &fixture.row.record
+    else {
+        panic!()
+    };
+    let mut answer = fixture.answer;
+    assert!(answer.explain(point).is_ok());
+    let culprit_protocol::NativeRecordIdentity::Operational { key, .. } = &mut answer.observation.native_key else {
+        panic!()
+    };
+    *key = digest(b"distinct-profile-point");
+    assert!(answer.observation.is_valid());
+    assert!(answer.explain(point).is_err());
+    let saved = SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)));
+    assert!(!saved.matches_focus(&fixture.focus));
+}
+
+#[test]
 fn curated_profile_keeps_exact_counters_and_payload_locations_without_exposing_native_focus_authority() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let public = culprit_core::telemetry::publication::project_record(&fixture.row.record, &fixture.source).unwrap();

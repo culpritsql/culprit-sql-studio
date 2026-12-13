@@ -1,5 +1,7 @@
-use crate::telemetry::SourceReadFocus;
+use super::MssqlPrerequisite;
+use crate::telemetry::{SourceReadFocus, SourceReadPrerequisite};
 use culprit_model::i18n::Message;
+use culprit_mssql::query_store::identity::same_query_incarnation;
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql::source_read::relational_input::RelationalInputAnswer;
@@ -20,7 +22,9 @@ impl MssqlAnswer {
     pub(in crate::telemetry::source_read) fn matches_participant(&self, focus: &SourceReadFocus) -> bool {
         match self {
             Self::TemporaryResources(_) => true,
-            Self::QueryCompilation(_) => true,
+            Self::QueryCompilation(answer) => matches!(&focus.prerequisite,
+                SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query })
+                    if same_query_incarnation(query, &answer.query)),
             Self::WorkerStarvation(_) => true,
             Self::RelationalInputs(answer) => focus.matches_relational_input_answer(answer),
             Self::CurrentExecutionProfile(answer) => focus.matches_current_execution_profile_answer(answer),
