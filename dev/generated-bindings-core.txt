@@ -78,7 +78,6 @@ JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LogRateGovernanceReason.ts MaintenanceBlockingReport.ts
-MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
 MetadataQueueCascade.ts
 MetadataQueueEvidence.ts
 MetadataQueueReport.ts MetadataQueueResource.ts
