@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{ProviderReadContext, telemetry::*};
+use culprit_core::ProviderReadContext;
 use culprit_model::error::{Error, ErrorCode, ErrorDetail};
 use culprit_model::{
     ServerInfo,

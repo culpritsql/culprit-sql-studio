@@ -166,8 +166,7 @@ fn database_property_field(field: &culprit_core::reports::mssql::DatabasePropert
 }
 
 fn compilation(analysis: &LocalSnapshotAnalysis, report: &culprit_core::CompilationReport) -> Value {
-    let source = &analysis.original().read().description;
-    let namespace = culprit_core::telemetry::query_store_database_namespace(&source.target, &source.partition);
+    let namespace = analysis.original().read().description.query_store_namespace();
     summary(
         &report.title,
         &report.summary,

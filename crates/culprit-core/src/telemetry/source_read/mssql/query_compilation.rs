@@ -7,7 +7,6 @@ use crate::telemetry::{
     DiagnosticOriginalCondition, ExportedRecord, MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlDataset, MssqlQuestion,
     SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
     SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, compilation_counter_point,
-    query_store_database_namespace,
 };
 use culprit_model::error::Result;
 use culprit_model::{NativePlanIdentity, ObservationBounds};
@@ -16,6 +15,13 @@ pub use culprit_mssql::source_read::query_compilation::{
 };
 use culprit_protocol::SourceReadHeader;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+
+impl CollectionDescription {
+    /// The original Query Store target and partition authorize a database incarnation together.
+    pub fn query_store_namespace(&self) -> Option<String> {
+        culprit_mssql::query_store::identity::query_store_database_namespace(&self.target, &self.partition)
+    }
+}
 
 impl SourceReadFocus {
     /// Call `focus.query_compilation_answer(...)` in place of `QueryCompilationAnswer::from_originals(focus, ...)`.
@@ -55,8 +61,8 @@ impl SourceReadFocus {
         };
         let query = NativeQueryIdentity { query_id: query.id, qualifiers: query.qualifiers };
         let plan = NativePlanIdentity { plan_id: plan.id, query: query.clone(), qualifiers: plan.qualifiers };
-        let namespace = query_store_database_namespace(&original_source.target, &original_source.partition)
-            .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        let namespace =
+            original_source.query_store_namespace().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let history = original_source.query_history().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if self.question != SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)
             || !matches!(
@@ -75,7 +81,7 @@ impl SourceReadFocus {
             || (snapshot.records as usize) > MAX_QUERY_COMPILATION_OBSERVATIONS
             || (snapshot.records as usize) < rows.len()
             || rows.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
-            || query_store_database_namespace(&source.target, &source.partition) != Some(namespace)
+            || source.query_store_namespace() != Some(namespace)
             || ObservationBounds::new(&basis_context.observed_until, &result_context.observed_from).is_none()
         {
             return Err(culprit_model::locate_error!(invalid()));

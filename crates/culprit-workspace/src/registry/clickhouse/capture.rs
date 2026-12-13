@@ -23,7 +23,7 @@ use culprit_clickhouse_provider::{
 };
 use culprit_core::{
     Observation, TelemetryProvider,
-    facts::{ClickhouseFact, EngineFact, clickhouse::check_operational_capture},
+    facts::clickhouse::{check_operational_capture, investigation_focus, operational_observation},
     read_adapter::{FrozenObservation, FrozenSource, ObservationReader},
     telemetry::*,
 };
@@ -122,22 +122,6 @@ fn activity_focus(selection: &CollectionSelection) -> Option<&ActivityRequestFoc
     }
 }
 
-fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
-    match selection {
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Operational,
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } => match target.as_ref() {
-            EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => Some(focus.as_ref()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 struct Reader {
     native: CaptureReader,
     owner: ResolvedEngine,
@@ -187,13 +171,7 @@ fn operational(
         records: records.len() as u32,
         sources: captured.sources,
     };
-    let observation = match focus {
-        Some(focus) => SourceObservation::engine_snapshot(
-            snapshot,
-            ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) },
-        ),
-        None => SourceObservation::plain_snapshot(snapshot),
-    };
+    let observation = operational_observation(snapshot, focus);
     let description = CollectionDescription {
         partition: captured.partition,
         target: captured.target,

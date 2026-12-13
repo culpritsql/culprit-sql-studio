@@ -244,11 +244,38 @@ pub(crate) fn split_workload(
     Ok((Some(positioned.workload), native))
 }
 
+fn investigation_scope(focus: impl Into<Box<ClickHouseInvestigation>>) -> ClickhouseFact {
+    ClickhouseFact::ClickHouseInvestigationScope { focus: focus.into() }
+}
+
+pub fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
+    match selection {
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::Operational,
+            source: None,
+            focus: None,
+            target: Some(target),
+            partition: None,
+        } => match target.as_ref() {
+            EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => Some(focus.as_ref()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub fn operational_observation(
+    snapshot: StateSnapshotDescription,
+    focus: Option<&ClickHouseInvestigation>,
+) -> SourceObservation {
+    match focus {
+        Some(focus) => SourceObservation::engine_snapshot(snapshot, investigation_scope(focus.clone())),
+        None => SourceObservation::plain_snapshot(snapshot),
+    }
+}
+
 pub fn investigation_selection(focus: impl Into<Box<ClickHouseInvestigation>>) -> CollectionSelection {
-    CollectionSelection::target_snapshot(
-        SnapshotDataset::Operational,
-        ClickhouseFact::ClickHouseInvestigationScope { focus: focus.into() },
-    )
+    CollectionSelection::target_snapshot(SnapshotDataset::Operational, investigation_scope(focus))
 }
 
 /// Construct a Core selection from the native focus without making knowledge depend on the union.

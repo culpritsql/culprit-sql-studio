@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, format, t};
+use culprit_model::{error_detail::DeliveryProblem, t};
 
 #[test]
 fn maintenance_blocking_selects_explicit_distinct_ranges_without_expanding_recovery_allowance() {

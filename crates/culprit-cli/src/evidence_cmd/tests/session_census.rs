@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::format;
 
 #[test]
 fn session_census_selects_only_original_activity_bodies_and_keeps_the_common_read_budget() {
