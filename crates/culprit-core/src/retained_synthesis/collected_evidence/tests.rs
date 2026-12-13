@@ -1072,6 +1072,18 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     ));
     reject("duplicate position", &duplicate, &reference);
 
+    // Replaying the same native measurement at a second valid position leaves the
+    // requested ordinal unique but makes the stream's record identity ambiguous.
+    let mut repeated = valid();
+    let next = original.records()[1].row_ordinal();
+    assert_ne!(next, row.row_ordinal());
+    repeated.rows.as_mut().unwrap()[1] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), next, row.native_payload_sha256().into());
+    reject("repeated record at another ordinal", &repeated, &reference);
+    let at_next = repeated.reference(1).unwrap();
+    assert_eq!(at_next.record_id, reference.record_id);
+    reject("second occurrence of the same record", &repeated, &at_next);
+
     let mut changed = row.row().clone();
     let TelemetryRecord::QueryRuntime(measurement) = &mut changed.record else { panic!("runtime") };
     measurement.executions = "4567".into();
