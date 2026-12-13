@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
 use culprit_mssql_knowledge::backup_history::{
-    BackupHistoryFrame, BackupRow, BackupWitness, MssqlBackupHistoryProfile, SOURCE,
+    BackupHistoryCoverage, BackupHistoryFrame, BackupRow, BackupWitness, MssqlBackupHistoryProfile, SOURCE,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
