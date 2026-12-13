@@ -632,7 +632,7 @@ pub fn bind_timescale_job_read(
     read: culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead,
     byte_limit: usize,
 ) -> culprit_model::error::Result<crate::telemetry::TimescaleJobsSnapshot> {
-    use culprit_model::plan::{JsonSizeError, json_size};
+    use culprit_model::serialization::{JsonSizeError, json_size};
     use culprit_postgres_knowledge::timescale::jobs::{
         acquisition::JobValue,
         evidence::{TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE},

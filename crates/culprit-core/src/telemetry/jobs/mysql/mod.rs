@@ -93,7 +93,7 @@ pub fn check_mysql_event_wire_size(read: &EventAcquisition, budget: &CollectionB
     if !value.is_valid_read(true) {
         return Err(invalid());
     }
-    use culprit_model::plan::{JsonSizeError, json_size};
+    use culprit_model::serialization::{JsonSizeError, json_size};
     json_size(&value, budget.total_bytes as usize).map(|_| ()).map_err(|error| match error {
         JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
         JsonSizeError::Serialization => invalid(),

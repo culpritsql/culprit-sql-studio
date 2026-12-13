@@ -315,7 +315,7 @@ fn statement_allowance(
     let size = wire_size(row, limit)?;
     let mapping = row.page.as_ref().and_then(|page| page.target.as_ref());
     let mapping_bytes = mapping
-        .map(|target| culprit_model::plan::json_size(target, limit))
+        .map(|target| culprit_model::serialization::json_size(target, limit))
         .transpose()
         .map_err(|_| CollectionStop::ByteLimit.error())?
         .unwrap_or(0);

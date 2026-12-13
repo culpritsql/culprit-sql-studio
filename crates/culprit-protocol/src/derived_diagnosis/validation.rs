@@ -4,7 +4,8 @@ use super::{DerivedCause, DerivedQuery, MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_RE
 use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity};
 use culprit_model::{
     derived_diagnosis::DerivedDisplayContext,
-    plan::{DefinitionPayload, PayloadUnavailable, json_size},
+    plan::{DefinitionPayload, PayloadUnavailable},
+    serialization::json_size,
     valid_digest,
 };
 use serde::Serialize;

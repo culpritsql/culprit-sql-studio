@@ -54,7 +54,7 @@ pub fn writer_request(request: &CollectionRequest) -> Result<WriterLookup> {
 
 pub fn writer_wire_size(row: &NativeWriterObservation, limit: usize) -> Result<usize> {
     let observation = row.clone().map_requests(bind_activity_point);
-    culprit_model::plan::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
+    culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
 }
 
 pub fn bind_writer_observation(
@@ -68,7 +68,7 @@ pub fn bind_writer_observation(
         return Err(invalid());
     }
     let limit = (budget.page_bytes.min(budget.total_bytes) as usize).saturating_sub(WRITER_ENVELOPE_BYTES);
-    culprit_model::plan::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
+    culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
     Ok(observation)
 }
 

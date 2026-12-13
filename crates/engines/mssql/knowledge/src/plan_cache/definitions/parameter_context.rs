@@ -3,8 +3,8 @@ use super::{binding::PayloadBinding, *};
 use culprit_model::plan::{
     digest,
     facts::{PlanParameterContext, PlanParameterIssue, redact_parameter_context},
-    json_size,
 };
+use culprit_model::serialization::json_size;
 
 pub const MAX_MSSQL_PARAMETER_CONTEXT_BYTES: usize = 16 * 1024;
 const MAX_PARAMETER_FACT_BYTES: usize = 8 * 1024;

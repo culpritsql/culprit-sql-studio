@@ -10,7 +10,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     plan::digest,
 };
-use culprit_model::{ComponentVersion, plan::json_size};
+use culprit_model::{ComponentVersion, serialization::json_size};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DERIVED_OUTPUT_BYTES,
     derived_diagnosis::DerivedDiagnosisDescription,

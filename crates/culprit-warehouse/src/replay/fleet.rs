@@ -25,7 +25,7 @@ use culprit_evidence::{
 };
 use culprit_model::{
     ErrorDetail, Result, Roster, SharedResourceKind, derived_diagnosis::DerivedOutputCoverage,
-    error_detail::DeliveryProblem, plan::JsonSizeError, t,
+    error_detail::DeliveryProblem, serialization::JsonSizeError, t,
 };
 use culprit_protocol::{
     DiagnosticLifecycle, EvidenceGapReason, IncidentDatabaseSelector, MAX_DERIVED_OUTPUT_BYTES,
@@ -259,7 +259,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
         qualifications,
         collector_targets: None,
     };
-    culprit_model::plan::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
+    culprit_model::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
         JsonSizeError::LimitExceeded => capacity(),
         JsonSizeError::Serialization => DeliveryProblem::Integrity.error(),
     })?;
