@@ -146,12 +146,18 @@ impl<'a> WaitIntervals<'a> {
         let mut intervals = Vec::new();
         for mut points in self.groups.into_values() {
             check_cancelled()?;
-            points.sort_by(|a, b| {
-                (a.from, a.until, &a.original.manifest_sha256).cmp(&(b.from, b.until, &b.original.manifest_sha256))
-            });
+            // The interval clock is the observation end. An equal end cannot
+            // select either receipt, and remains a boundary for neighboring pairs.
+            let mut endpoints = HashMap::<_, usize>::new();
+            for point in &points {
+                *endpoints.entry(point.until).or_default() += 1;
+            }
+            points.sort_by_key(|point| (point.from, point.until));
             for pair in points.windows(2) {
                 check_cancelled()?;
-                intervals.extend(pair[1].intervals_since(&pair[0]));
+                if pair.iter().all(|point| endpoints[&point.until] == 1) {
+                    intervals.extend(pair[1].intervals_since(&pair[0]));
+                }
             }
         }
         intervals.sort_by(|a, b| (&a.from, &a.until).cmp(&(&b.from, &b.until)));
