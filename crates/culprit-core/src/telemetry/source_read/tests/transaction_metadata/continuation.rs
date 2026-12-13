@@ -5,7 +5,7 @@ use super::{
     fixture::{continuation, fresh, trial},
 };
 use culprit_model::SourceState;
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, DiagnosticLifecycle};
 
 #[test]
 fn the_supplied_cooldown_starts_at_the_end_of_the_first_native_observation() {
@@ -82,7 +82,7 @@ fn restored_metadata_stages_require_one_statement_across_both_observations() {
     assert!(changed.is_valid(), "each isolated stage has a valid shape");
     assert!(SourceReadStages::from_stages(vec![changed.clone(), next.clone()]).is_err());
     let mut restored = SourceReadStages::from_stages(vec![changed]).unwrap();
-    assert!(restored.enroll(next).is_err());
+    assert!(restored.enroll(next, DiagnosticLifecycle::Active).is_err());
     assert_eq!(restored.len(), 1);
 }
 
@@ -110,12 +110,12 @@ fn failed_continuation_enrollment_cannot_leave_an_orphan() {
     let pending = crate::telemetry::SourceReadStage { focus, state: SourceReadStageState::Pending };
     assert!(pending.is_valid());
     let mut empty = SourceReadStages::new();
-    assert!(empty.enroll(pending.clone()).is_err());
+    assert!(empty.enroll(pending.clone(), DiagnosticLifecycle::Active).is_err());
     assert!(empty.is_empty());
     assert!(empty.is_valid());
 
     let mut with_first = episode.source_reads;
-    with_first.enroll(pending).unwrap();
+    with_first.enroll(pending, DiagnosticLifecycle::Active).unwrap();
     assert!(with_first.is_valid());
     assert_eq!(with_first.len(), 2);
 

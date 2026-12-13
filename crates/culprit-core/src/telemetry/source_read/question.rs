@@ -36,6 +36,12 @@ pub enum SourceReadQuestion {
     Postgres(PostgresQuestion),
     Mysql(MysqlQuestion),
 }
+impl culprit_protocol::source_read::ReadQuestion for SourceReadQuestion {
+    fn requires_live_episode(self) -> bool {
+        self.definition().needs_live_episode
+    }
+}
+
 impl SourceReadQuestion {
     pub(crate) fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
@@ -127,9 +133,6 @@ impl SourceReadQuestion {
             Some(source) => RecipeSelector::source(self.collection(), source),
             None => RecipeSelector::Collection(self.collection()),
         }
-    }
-    pub fn requires_live_episode(self) -> bool {
-        self.definition().needs_live_episode
     }
     pub(super) fn admit_before(self) -> Option<Self> {
         match self {

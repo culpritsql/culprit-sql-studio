@@ -1,6 +1,6 @@
 //! A recorded read advances from admission to a single immutable outcome.
 //! The diagnostic owner binds a question, its answer and the episode that admitted it.
-use crate::{DiagnosticCaptureRef, collector_fleet::DiagnosticAnalysisIssue, invalid_page};
+use crate::{DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, invalid_page};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,9 +14,18 @@ pub enum ObservationOrdinal {
     Continuation,
 }
 
+/// Recovery closes admission to new live work. A previously admitted read still owns its result.
+pub trait ReadQuestion: Copy + Eq {
+    fn requires_live_episode(self) -> bool;
+
+    fn can_start_during(self, lifecycle: DiagnosticLifecycle) -> bool {
+        lifecycle != DiagnosticLifecycle::Resolved || !self.requires_live_episode()
+    }
+}
+
 /// Native proof required to attach an observation to its owner.
 pub trait ReadFocus<Answer>: Clone + PartialEq {
-    type Question: Copy + Eq;
+    type Question: ReadQuestion;
     type Episode;
     const STAGE_LIMIT: usize;
 
@@ -94,6 +103,14 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         matches!(self.state, SourceReadStageState::Pending | SourceReadStageState::Deferred { .. })
     }
 
+    fn awaits_recovery(&self, lifecycle: DiagnosticLifecycle) -> bool {
+        self.needs_admission() && !self.focus.question().can_start_during(lifecycle)
+    }
+
+    pub fn owes_work(&self, lifecycle: DiagnosticLifecycle) -> bool {
+        self.needs_work() && !self.awaits_recovery(lifecycle)
+    }
+
     pub fn result(&self) -> Option<&DiagnosticCaptureRef>
     where
         Answer: ReadAnswer,
@@ -105,19 +122,25 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         }
     }
 
-    pub fn transition(&self, state: SourceReadStageState<Answer>) -> Result<Self>
+    fn permits(&self, state: &SourceReadStageState<Answer>, lifecycle: DiagnosticLifecycle) -> bool
     where
-        Answer: Clone + PartialEq,
+        Answer: PartialEq,
     {
-        if !self.is_valid() || !self.state.permits(&state) {
+        self.state.permits(state)
+            && match state {
+                SourceReadStageState::Collecting => !self.awaits_recovery(lifecycle),
+                SourceReadStageState::Recovered => !self.focus.question().can_start_during(lifecycle),
+                _ => true,
+            }
+    }
+
+    fn check_transition(&self, state: &SourceReadStageState<Answer>, lifecycle: DiagnosticLifecycle) -> Result<()>
+    where
+        Answer: PartialEq,
+    {
+        if !self.is_valid() || !self.permits(state, lifecycle) || self.state != *state && !self.focus.accepts(state) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        if self.state == state {
-            return Ok(self.clone());
-        }
-        if !self.focus.accepts(&state) {
-            return Err(culprit_model::locate_error!(invalid_page()));
-        }
-        Ok(Self { focus: self.focus.clone(), state })
+        Ok(())
     }
 }
