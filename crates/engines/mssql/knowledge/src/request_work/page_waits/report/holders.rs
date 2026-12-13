@@ -1,10 +1,8 @@
 //! Reported task holders are point relationships, independently of planned writers and measured contribution.
 use culprit_model::i18n::ReportText;
-use culprit_model::{ActivityKey, Error, NativeIdentity, SourceOutcome, SourceState, plan::DefinitionPayload, t};
+use culprit_model::{Error, SourceOutcome, SourceState, t};
 use culprit_model::{i18n::Message, message};
 use culprit_protocol::DiagnosticEvidenceRef;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 pub fn invalid() -> Error {
     Error::invalid(t!("view.page_holders.invalid"))
@@ -12,54 +10,17 @@ pub fn invalid() -> Error {
 
 use super::super::{
     PageWaitRelation, PageWaitRequestState,
-    holders::{
-        MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, PageTaskHolderObservation, PageTaskHolderRelation,
-        PageTaskHolderTargetCheck,
-    },
+    holders::{MssqlPageTaskHolderPoint, PageTaskHolderObservation, PageTaskHolderRelation},
     writers::PageWriterTargetState,
 };
 use crate::request_work::participant::RequestObservation;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct PageTaskHolderReport {
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub original_page: DiagnosticEvidenceRef,
-    pub focus_key: String,
-    pub target_state: Option<PageWriterTargetState>,
-    pub final_target: Option<Box<PageTaskHolderTargetCheck>>,
-    pub title: ReportText,
-    pub summary: ReportText,
-    pub limitations: Vec<ReportText>,
-    pub entries: Vec<PageTaskHolderExplanation>,
-}
+pub type PageTaskHolderReport = culprit_mssql_portable::reports::page_holders::PageTaskHolderReport<
+    culprit_protocol::DiagnosticEvidenceRef,
+    culprit_protocol::NativeReadContext,
+>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum PageTaskHolderBound {
-    Before,
-    After,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct PageTaskHolderExplanation {
-    pub bound: PageTaskHolderBound,
-    pub observed_at: String,
-    pub request_state: PageWaitRequestState,
-    pub wait_state: PageWaitRelation,
-    pub relation: PageTaskHolderRelation,
-    pub task: Option<MssqlPageTaskIdentity>,
-    pub request: Option<ActivityKey>,
-    pub statement_identity: Option<NativeIdentity>,
-    pub statement: Option<DefinitionPayload>,
-    pub title: ReportText,
-    pub explanation: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-}
+pub use culprit_mssql_portable::reports::page_holders::{PageTaskHolderBound, PageTaskHolderExplanation};
 
 pub fn render_report<Request: RequestObservation>(
     original_page: DiagnosticEvidenceRef,

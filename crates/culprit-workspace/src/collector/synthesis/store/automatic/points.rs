@@ -1,7 +1,5 @@
 //! Nearby native point context is selected by original identity and UTC, never by display name or current lookup.
 
-use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
-
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use culprit_model::locate_error;
@@ -161,7 +159,7 @@ impl FrozenPoint {
         let binding = match &self.witness {
             PointWitness::CommitWait { row } => match self.wait(original, row)? {
                 Some(wait)
-                    if wait.class.and_then(TransactionMetadataWait::from_class).is_none()
+                    if !wait.class.is_some_and(ActivityWaitClass::is_transaction_metadata)
                         && (wait.class == Some(ActivityWaitClass::LogRateGovernance) || wait.native_type.is_some()) =>
                 {
                     activity_anchor(original, Purpose::CommitPipeline)?
@@ -169,7 +167,7 @@ impl FrozenPoint {
                 _ => return Ok(false),
             },
             PointWitness::TransactionWait { row } => match self.wait(original, row)? {
-                Some(wait) if wait.class.and_then(TransactionMetadataWait::from_class).is_some() => {
+                Some(wait) if wait.class.is_some_and(ActivityWaitClass::is_transaction_metadata) => {
                     activity_anchor(original, Purpose::TransactionMetadata)?
                 }
                 _ => return Ok(false),
@@ -259,7 +257,7 @@ fn eligible_wait(row: &TelemetryRecord) -> Option<&ActivityWait> {
 
 fn activity_purpose(row: &TelemetryRecord, is_commit_wait: impl FnOnce(&str) -> bool) -> Option<Purpose> {
     let wait = eligible_wait(row)?;
-    if wait.class.and_then(TransactionMetadataWait::from_class).is_some() {
+    if wait.class.is_some_and(ActivityWaitClass::is_transaction_metadata) {
         return Some(Purpose::TransactionMetadata);
     }
     (wait.class == Some(ActivityWaitClass::LogRateGovernance)

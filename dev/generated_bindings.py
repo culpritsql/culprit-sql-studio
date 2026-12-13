@@ -34,6 +34,9 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        PageServerReadAvailability PageServerReadExplanation
+        ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
+        PageTaskHolderRelation PageTaskHolderReport PageWaitRelation PageWaitRequestState PageWriterTargetState
         QueryStoreScope TuningExplanation TuningReport
         MappedPageTarget PageHeaderFacts PageTargetIdentityBasis PageTargetScope PageTaskHolderTargetCheck
         PageWaitActivityReference PageWaitBlockingBasis PageWaitBlockingContext PageWaitBlockingIssue
@@ -320,9 +323,9 @@ def binding_owners():
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation
-            ActivityRequestSelector MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitRelation PageWaitRequestState PageWaitResolution PageWaitObservation PageWaitSnapshot
-            MssqlPageTaskHolder MssqlPageTaskHolderPoint MssqlPageTaskIdentity PageTaskHolderObservation PageTaskHolderRelation
-            MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation PageWriterTargetState
+            MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
+            MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
+            MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation
             CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
             CompilationBaseline CompilationCounterPoint
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
@@ -353,7 +356,7 @@ def binding_owners():
 
             MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
-            PageServerReadAvailability PageServerReadStatistics PageServerReadSummary
+            PageServerReadStatistics PageServerReadSummary
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
             MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn

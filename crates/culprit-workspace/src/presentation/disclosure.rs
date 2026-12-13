@@ -28,7 +28,7 @@ use culprit_model::{
     refinement::{RefinementDecision, RefinementOutcome},
     wait_resources::ObservedWaitResource,
 };
-use culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation;
+use culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 use culprit_mssql_portable::reports::page_waits::PageWaitTaskReference;
 use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport};

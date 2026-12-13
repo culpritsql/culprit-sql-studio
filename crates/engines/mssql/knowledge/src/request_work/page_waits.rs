@@ -85,41 +85,30 @@ pub enum PageWaitResolution {
     Limit,
 }
 
-/// Whether the later native request still matches the originally observed generation and statement identity.
-/// This is independent of whether its short-lived page wait remains active.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum PageWaitRequestState {
-    SameStatement,
-    Missing,
-    Changed,
-    Unverified,
+pub use culprit_mssql_portable::reports::page_holders::{PageWaitRelation, PageWaitRequestState};
+
+pub trait RequestPageEvidence: Sized {
+    fn admits_wait_relation(self, wait: PageWaitRelation) -> bool;
+    fn permits_page_lookup(self, wait: PageWaitRelation) -> bool;
+    fn confirms_disappearance(
+        self,
+        wait: PageWaitRelation,
+        last_positive_at: &str,
+        matched_source_until: Option<&str>,
+    ) -> bool;
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub enum PageWaitRelation {
-    OriginalObserved,
-    NoLongerObserved,
-    Different,
-    Unqualified,
-}
-
-impl PageWaitRequestState {
-    pub fn admits_wait_relation(self, wait: PageWaitRelation) -> bool {
+impl RequestPageEvidence for PageWaitRequestState {
+    fn admits_wait_relation(self, wait: PageWaitRelation) -> bool {
         self == Self::SameStatement || wait == PageWaitRelation::Unqualified
     }
 
-    pub fn permits_page_lookup(self, wait: PageWaitRelation) -> bool {
+    fn permits_page_lookup(self, wait: PageWaitRelation) -> bool {
         self == Self::SameStatement && wait == PageWaitRelation::OriginalObserved
     }
 
     /// Only a newer point from the same source can prove that the original participant disappeared.
-    pub fn confirms_disappearance(
+    fn confirms_disappearance(
         self,
         wait: PageWaitRelation,
         last_positive_at: &str,

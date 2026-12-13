@@ -1,4 +1,6 @@
 //! Bind Query Store archive receipts and workload plans to the owner's pure page-server-reads interpreter.
+
+use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use std::collections::BTreeSet;
 
 use super::query_store_definitions::{

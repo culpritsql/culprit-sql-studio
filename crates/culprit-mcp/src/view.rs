@@ -1072,16 +1072,19 @@ mod tests {
         let engine = roster.require(&observed.engine).unwrap();
         observed.running = Some(true);
         observed.page_server_reads = Some("9007199254740993".into());
-        observed.page_server_reads_report = serde_json::from_value(json!({
-            "availability":"available",
-            "title":"Native request evidence",
-            "summary":"One original request lifetime",
-            "metrics":[culprit_model::Metric::said_text("view.page_server_reads.request.count","9007199254740993")],
-            "limitations":["No statement, storage, time or cache-miss attribution"],
-            "investigate":"Separate native observations",
-            "verify":"Unknown without request identity",
-        }))
-        .unwrap();
+        observed.page_server_reads_report =
+            Some(Box::new(culprit_mssql_portable::reports::page_reads::PageServerReadExplanation {
+                availability: culprit_mssql_portable::reports::page_reads::PageServerReadAvailability::Available,
+                title: "Native request evidence".into(),
+                summary: "One original request lifetime".into(),
+                metrics: vec![culprit_model::Metric::said_text(
+                    "view.page_server_reads.request.count",
+                    "9007199254740993",
+                )],
+                limitations: vec!["No statement, storage, time or cache-miss attribution".into()],
+                investigate: "Separate native observations".into(),
+                verify: "Unknown without request identity".into(),
+            }));
         let masker = IdentityMasker::unstamped();
         let value =
             progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &masker, &roster).unwrap();

@@ -11,6 +11,7 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
     DiagnosticFocus,
 };
+use culprit_mssql::request_work::page_waits::capture::ActivityPageRoster;
 use culprit_mssql::request_work::{mssql_request_statement_identity, page_waits::capture::ActivityRequestSelector};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
