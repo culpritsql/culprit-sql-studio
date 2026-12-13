@@ -45,11 +45,7 @@ pub(super) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector
 
 impl MysqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = context.admitted_engine().unwrap_or_else(|| {
-            culprit_portable_roster::builtin_roster()
-                .require(&culprit_portable_roster::engine_ids::MYSQL)
-                .expect("the built-in roster includes MySQL")
-        });
+        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::MYSQL)?;
         let observer =
             context.is_observed().then(|| -> Arc<dyn ReaderObserver> { Arc::new(ReadObservation(context.clone())) });
         let driver = MysqlProvider::new_in(spec, owner, observer)?;

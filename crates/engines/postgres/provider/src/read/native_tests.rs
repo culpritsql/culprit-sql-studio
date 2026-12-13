@@ -21,7 +21,7 @@ fn spec() -> ConnectionSpec {
     }
 }
 fn connector() -> Connector {
-    let roster = crate::native_roster();
+    let roster = crate::DRIVER.roster();
     {
         let owner = roster.require(&culprit_postgres_portable::ID).unwrap();
         crate::wire::connector(&spec(), owner)
@@ -35,7 +35,7 @@ fn session(budget: CollectionBudget) -> ReadSession {
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
-    let roster = crate::native_roster();
+    let roster = crate::DRIVER.roster();
     use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::Arc;
     struct Route(std::net::SocketAddr);

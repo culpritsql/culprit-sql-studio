@@ -9,7 +9,7 @@ use culprit_yugabyte_portable::ID;
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boundaries() {
-    let roster = crate::native_roster();
+    let roster = crate::DRIVER.roster();
     let port = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
         engine: Some(ID),

@@ -21,15 +21,9 @@ pub(super) struct SqliteBinding(SqliteProvider);
 
 impl SqliteBinding {
     pub(super) fn open(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        let owner = match context.admitted_engine() {
-            Some(owner) => {
-                culprit_core::ResolvedConnection::open(spec, owner)?;
-                owner
-            }
-            None => culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::SQLITE)?,
-        };
+        let owner = super::driver_owner(spec, &context, culprit_portable_roster::engine_ids::SQLITE)?;
         let observer = observation::observe(&context);
-        let driver = SqliteProvider::open(spec, owner, observer)?;
+        let driver = SqliteProvider::new_in(spec, owner, observer)?;
         context.complete_reader_coverage();
         Ok(Self(driver))
     }

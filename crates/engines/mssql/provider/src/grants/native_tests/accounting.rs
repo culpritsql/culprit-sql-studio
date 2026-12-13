@@ -89,7 +89,7 @@ mod tests {
         SnapshotOptions { top_queries: 50, plans: 2, ..Default::default() }
     }
     fn metrics() -> crate::SourceReadMetrics {
-        let recorder = ReadMetricsRecorder::with_grammar(crate::native_owner().grammar());
+        let recorder = ReadMetricsRecorder::with_grammar(crate::DRIVER.owner().grammar());
         for (_, sql) in templates(3, 2) {
             let template = recorder.begin(&sql);
             recorder.finish(template.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());

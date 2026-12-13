@@ -50,7 +50,7 @@ fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across
         assert_eq!(plan.text(), Some(xml.as_str()));
         let archived = culprit_mssql_knowledge::request_work::original::redact_showplan_payload_in(
             plan.text().unwrap(),
-            crate::native_owner().grammar(),
+            crate::DRIVER.owner().grammar(),
         );
         // The historical Showplan redactor masks the two SQL strings and copies the
         // surrounding markup and spaces verbatim. The digests are of those expected UTF-8 bytes.

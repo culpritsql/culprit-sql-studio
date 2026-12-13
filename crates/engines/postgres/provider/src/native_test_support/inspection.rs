@@ -41,10 +41,10 @@ pub fn held_connector(driver: &crate::PostgresProvider) -> &culprit_pgwire_host:
     &driver.connector
 }
 pub fn owner() -> culprit_model::ResolvedEngine {
-    crate::native_owner()
+    crate::DRIVER.owner()
 }
 pub fn roster() -> culprit_model::Roster {
-    crate::native_roster()
+    crate::DRIVER.roster()
 }
 pub fn quote_ident(name: &str) -> String {
     crate::rows::quote_ident(name)

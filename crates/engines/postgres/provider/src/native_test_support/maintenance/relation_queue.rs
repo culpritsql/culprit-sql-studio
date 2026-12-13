@@ -389,7 +389,7 @@ impl MaintenanceFixture {
 impl MaintenanceFixture {
     /// A storage-only constructor: no client, runtime, native owner proof or database is created.
     pub fn unconnected_relation_future_fixture() -> Self {
-        let roster = crate::native_roster();
+        let roster = crate::DRIVER.roster();
         let specification = ConnectionSpec {
             engine: Some(culprit_postgres_knowledge::ID),
             host: "never-contact.invalid".into(),

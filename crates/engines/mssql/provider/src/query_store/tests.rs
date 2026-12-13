@@ -188,7 +188,7 @@ async fn definitions_read_complete_bounded_native_text_and_keep_private_literals
     assert_eq!(definition.payload.text(), Some(sql));
     assert_eq!(definition.query.unwrap().query_id, "3");
     let redacted =
-        DefinitionPayload::sql_with_grammar(definition.payload.text().unwrap(), crate::native_owner().grammar());
+        DefinitionPayload::sql_with_grammar(definition.payload.text().unwrap(), crate::DRIVER.owner().grammar());
     let DefinitionPayload::Available { text, .. } = redacted else { panic!("safe SQL") };
     assert!(!text.contains("private-definition-canary"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
