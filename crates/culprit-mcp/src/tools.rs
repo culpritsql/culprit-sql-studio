@@ -1339,8 +1339,7 @@ impl CulpritMcp {
                 let a: SqlArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = self.report_for(&source, &a.connection, None, None)?;
-                let policy = self.publication_sql(&source, &a.connection)?;
-                let findings = self.lint_report(&report, &a.sql, policy);
+                let findings = self.lint_report(&report, &a.sql);
                 #[cfg(test)]
                 if let Some(probe) = &self.saved_report_probe {
                     probe();
@@ -1493,19 +1492,11 @@ impl CulpritMcp {
             .ok_or_else(|| hidden_connection(requested_name))
     }
 
-    fn lint_report(
-        &self,
-        report: &Report,
-        sql: &str,
-        policy: culprit_model::disclosure::SqlDisclosure,
-    ) -> Result<Vec<culprit_core::Finding>> {
+    /// A grant determines which fragments may be published. Eligibility and rank
+    /// always come from the original workload and the submitted migration.
+    fn lint_report(&self, report: &Report, sql: &str) -> Result<Vec<culprit_core::Finding>> {
         let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
-        if policy.allows_original() {
-            return culprit_workspace::lint_sql_in(&snapshot, sql);
-        }
-        let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
-        let redacted = culprit_workspace::resolve_snapshot(&redacted, self.roster())?;
-        culprit_workspace::lint_sql_in(&redacted, sql)
+        culprit_workspace::lint_sql_in(&snapshot, sql)
     }
 
     fn publish_lint_sql(
@@ -1516,26 +1507,33 @@ impl CulpritMcp {
         findings: Result<Vec<culprit_core::Finding>>,
     ) -> Result<Value> {
         let name = &args.connection;
+        let publish = |source: &AgentRead<'_>,
+                       report: &Report,
+                       findings: Result<Vec<culprit_core::Finding>>,
+                       current: &culprit_workspace::agent::AgentConnectionMetadata| {
+            let engine = self.roster().require(&source.engine())?;
+            let policy = crate::disclosure::for_current_grant(engine, current);
+            let projected = findings.and_then(|rows| view::lint_sql(report, &rows, policy, &source.identity_masker()?));
+            self.authorized_result(source, name, projected)
+        };
         if let Some(current) = original
             .checked_current_grant_if(|alias, access| self.grant_visible(alias, access))
             .map_err(|error| self.agent_route_error(error, name))?
         {
-            let engine = self.roster().require(&original.engine())?;
-            let policy = crate::disclosure::for_current_grant(engine, &current);
-            return view::lint_sql(report, &findings?, policy, &original.identity_masker()?);
+            return publish(original, report, findings, &current);
         }
 
-        // A permission change invalidates both the computation and its source.
-        // Retry once from the newly admitted row, and fence that read before publication too.
+        // A grant edit fences the old report. Only a fresh read of the same saved
+        // connection may retry, once. Never carry the previous rows across the edit.
         let current = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
         let source = self.start_agent_read(&current, name)?;
         if !source.is_grant_change_from(original) {
             return Err(hidden_connection(name));
         }
         let report = self.report_for(&source, name, None, None)?;
-        let policy = self.publication_sql(&source, name)?;
-        let findings = self.authorized_result(&source, name, self.lint_report(&report, &args.sql, policy))?;
-        view::lint_sql(&report, &findings, policy, &source.identity_masker()?)
+        let findings = self.lint_report(&report, &args.sql);
+        let current = self.publication_connection(&source, name)?;
+        publish(&source, &report, findings, &current)
     }
 
     fn publication_sql(
