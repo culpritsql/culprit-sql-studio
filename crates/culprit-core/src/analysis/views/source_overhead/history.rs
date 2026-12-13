@@ -3,7 +3,7 @@ use crate::{
     HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, SnapshotDraft as Snapshot,
     source_acquisition_positions,
 };
-use culprit_model::{format, message};
+use culprit_model::{i18n::MessageValue, message};
 
 pub(super) fn explain(snapshot: &Snapshot) -> Vec<HistoricalSourceOverhead> {
     let originals = snapshot.source_acquisitions_vec();
@@ -34,8 +34,8 @@ pub(super) fn explain(snapshot: &Snapshot) -> Vec<HistoricalSourceOverhead> {
         reports.push(HistoricalSourceOverhead::Unavailable {
             reason: message!(
                 "view.source_overhead.history_overflow",
-                shown = format::digits(MAX_RECORDED_SOURCE_ACQUISITIONS.to_string()),
-                recorded = format::digits(count.to_string())
+                shown = MessageValue::Digits(MAX_RECORDED_SOURCE_ACQUISITIONS.to_string()),
+                recorded = MessageValue::Digits(count.to_string())
             )
             .render(),
         });

@@ -11,8 +11,8 @@ pub(crate) fn explain(
         |shown, total| {
             culprit_model::message!(
                 "view.numa_nodes.limited",
-                shown = culprit_model::format::digits(shown.to_string()),
-                total = culprit_model::format::digits(total.to_string())
+                shown = culprit_model::i18n::MessageValue::Digits(shown.to_string()),
+                total = culprit_model::i18n::MessageValue::Digits(total.to_string())
             )
         },
     )
