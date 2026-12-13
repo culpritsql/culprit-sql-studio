@@ -25,15 +25,15 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Failures)],
 );
 
-pub(crate) fn bind() -> FailureDiagnosis<'static> {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> FailureDiagnosis<'_> {
     FailureDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        crate::engines::builtin_analysis_policies(),
+        source.policies(),
         log_lock_waits,
         query_handle_of,
     )
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source))
 }

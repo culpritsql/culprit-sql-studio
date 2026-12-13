@@ -210,8 +210,7 @@ impl culprit_core::analysis::Prepare for NeverPrepare {
     fn prepare_in_roster(
         &self,
         _: &mut Snapshot,
-        _: culprit_model::engine_access::EngineAccess,
-        _: &culprit_model::Roster,
+        _: crate::analysis::PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
         panic!("an excluded original reached the analysis pipeline");
     }

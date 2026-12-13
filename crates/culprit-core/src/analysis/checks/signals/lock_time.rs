@@ -28,8 +28,8 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Waits(WaitClass::Lock))],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> LockTimeDiagnosis<'static> {
-    let policies = crate::engines::builtin_analysis_policies();
+pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, scan: &Scan<'_>) -> LockTimeDiagnosis<'s> {
+    let policies = source.policies();
     let policy = policies.statements_for(source.engine());
     // Bind only the native reads whose admitted plans permit a versioning suggestion.
     let mut candidates = std::collections::BTreeSet::new();
