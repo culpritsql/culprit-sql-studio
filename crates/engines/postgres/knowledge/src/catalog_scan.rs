@@ -524,6 +524,9 @@ pub fn project_archived_index(
     })
 }
 
+pub const SEQUENCES_SOURCE: &str = "pg_sequences";
+pub const SEQUENCE_OBJECT: &str = "sequence";
+
 pub fn sequence_query(limit: Option<usize>) -> String {
     let sql="SELECT sc.oid::text AS sequence_oid, (SELECT oid::text FROM pg_database WHERE datname=current_database()) AS database_oid, s.schemaname || '.' || s.sequencename AS name,
  own.table_name,

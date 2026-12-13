@@ -262,16 +262,16 @@ impl ProviderIncident {
         source
             == match self {
                 Self::MysqlDigestRegression { .. } => MYSQL_DIGEST_SOURCE,
-                Self::SequenceBoundary { .. } => "pg_sequences",
-                Self::AutoIncrementBoundary { .. } => "information_schema.tables",
+                Self::SequenceBoundary { .. } => culprit_postgres_knowledge::catalog_scan::SEQUENCES_SOURCE,
+                Self::AutoIncrementBoundary { .. } => culprit_mysql_knowledge::incidents::ALLOCATOR_SOURCE,
                 Self::ThreadPoolGroupStalled { .. } => MARIADB_THREAD_POOL_GROUPS,
-                Self::ChecksumFailure { .. } => "pg_stat_database",
+                Self::ChecksumFailure { .. } => culprit_postgres_knowledge::operational::SESSIONS_SOURCE,
                 Self::PostgresCleanupHorizon { pin } => pin.native_source(),
                 Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } => INNODB_METRICS,
                 Self::ReplicationMemberChange { interval } => interval.native_source(),
-                Self::ConnectionRefusals { .. } => "global-status",
+                Self::ConnectionRefusals { .. } => culprit_mysql_knowledge::operations::GLOBAL_STATUS,
                 Self::PostgresReplicationErrors { interval } => interval.error.native_source(),
-                Self::ArchiveFailure { .. } => "pg_stat_archiver",
+                Self::ArchiveFailure { .. } => culprit_postgres_knowledge::operational::ARCHIVER_SOURCE,
                 Self::Replication { .. } | Self::ReplicationPressure { .. } => return false,
                 Self::YsqlStorageWait { .. } => YSQL_ASH_SOURCE,
                 Self::YsqlTermination { .. } => YB_TERMINATED_QUERIES_SOURCE,
@@ -318,10 +318,8 @@ impl ProviderIncident {
                     native_run_id: run.native_run_id.clone(),
                 },
             },
-            (ProviderIncidentSource::PostgresSequences, crate::ObservationBody::CatalogCounters(point))
-                if row.source == "pg_sequences" && point.catalog.object_type == "sequence" =>
-            {
-                let sequence = qualified_sequence(&point.catalog.identity, &point.catalog.properties)?;
+            (ProviderIncidentSource::PostgresSequences, crate::ObservationBody::CatalogCounters(point)) => {
+                let sequence = qualified_sequence(&row.source, point)?;
                 let steps = sequences::capacity_steps(row, point, &sequence)?;
                 Self::SequenceBoundary { sequence: sequence.name, remaining_steps: std::num::NonZeroU16::new(steps) }
             }

@@ -8,11 +8,14 @@ fn project(row: &ChannelObservation<'_>) -> Option<ChannelReading> {
         return None;
     }
     let (binding, subject, measurement) = match row.source {
-        "pg_replication_slots" if row.property("kind") == Some("slot") && row.identity.id == row.source => {
-            let slot = row.slot?;
-            if row.property("slot_name") != Some(slot) || row.identity.qualifiers.get("native_id")?.as_str() != slot {
-                return None;
-            }
+        source if source == super::slot_source() => {
+            let slot = super::slot::recorded_name(
+                source,
+                row.identity,
+                row.slot,
+                row.property("kind"),
+                row.property("slot_name"),
+            )?;
             let binding = slot_binding(row, slot)?;
             (binding, slot, ChannelMeasurement::RetainedWalBytes((row.gauge)("kept", CounterUnit::Bytes, &["kept"])?))
         }
