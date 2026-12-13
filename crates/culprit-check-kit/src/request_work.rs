@@ -4,6 +4,7 @@ use culprit_model::i18n::ReportText;
 use culprit_model::{Metric, format};
 
 pub struct RequestWorkDetails {
+    pub title: Option<String>,
     pub explanation: ReportText,
     pub metrics: Vec<Metric>,
     pub investigation: ReportText,

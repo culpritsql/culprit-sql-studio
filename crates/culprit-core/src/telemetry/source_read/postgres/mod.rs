@@ -2,20 +2,31 @@ use super::{
     CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion,
 };
-use crate::telemetry::PostgresDiagnosticSignal;
-use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
+use crate::telemetry::{ActivityObservation, DiagnosticEpisode, DiagnosticSignal, PostgresDiagnosticSignal};
 use culprit_postgres_portable::capture::PostgresQuestion;
 
 mod transaction_metadata;
 mod transaction_metadata_continuation;
 
-pub use transaction_metadata_continuation::TransactionMetadataContinuation;
+pub type TransactionMetadataContinuation =
+    culprit_postgres_knowledge::transaction_metadata::continuation::TransactionMetadataContinuation<
+        ActivityObservation,
+    >;
 
 mod answers;
 pub use answers::PostgresAnswer;
 
-mod prerequisite;
-pub use prerequisite::PostgresPrerequisite;
+pub type PostgresPrerequisite =
+    culprit_postgres_knowledge::transaction_metadata::prerequisite::PostgresPrerequisite<ActivityObservation>;
+
+impl DiagnosticEpisode {
+    fn postgres_wait(&self) -> Option<&PostgresDiagnosticSignal> {
+        match (&self.signal, &self.report) {
+            (DiagnosticSignal::Postgres(signal), None) => Some(signal),
+            _ => None,
+        }
+    }
+}
 
 /// Connects the native question to the checked diagnostic originals and stage transitions.
 pub(super) trait PostgresQuestionReceipts {
@@ -31,31 +42,14 @@ pub(super) trait PostgresQuestionReceipts {
 impl PostgresQuestionReceipts for PostgresQuestion {
     fn nominate(self, episode: &DiagnosticEpisode) -> Option<SourceReadFocus> {
         match self {
-            Self::TransactionMetadata => {
-                let (
-                    DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
-                        key,
-                        statement_identity: Some(statement),
-                        mechanism,
-                    }),
-                    None,
-                ) = (&episode.signal, &episode.report)
-                else {
-                    return None;
-                };
-                Some(SourceReadFocus {
-                    question: SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
-                    prerequisite: SourceReadPrerequisite::Postgres(
-                        PostgresPrerequisite::ObservedTransactionMetadataWait {
-                            key: key.clone(),
-                            statement_identity: statement.clone(),
-                            mechanism: *mechanism,
-                        },
-                    ),
-                    target: episode.scope.target.clone(),
-                    basis: Box::new(episode.first.clone()),
-                })
-            }
+            Self::TransactionMetadata => Some(SourceReadFocus {
+                question: SourceReadQuestion::Postgres(self),
+                prerequisite: SourceReadPrerequisite::Postgres(PostgresPrerequisite::from_signal(
+                    episode.postgres_wait()?,
+                )?),
+                target: episode.scope.target.clone(),
+                basis: Box::new(episode.first.clone()),
+            }),
         }
     }
 

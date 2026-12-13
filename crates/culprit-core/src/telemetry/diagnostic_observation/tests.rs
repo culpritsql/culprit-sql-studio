@@ -170,7 +170,9 @@ fn native_wait_signals_keep_the_original_tag_and_require_the_recording_engine() 
     wait.class = Some(ActivityWaitClass::ExecutionGrant);
     wait.native_type = Some("RESOURCE_SEMAPHORE".into());
     wait.identified_resources.clear();
-    let signals = |point, engine| super::signals(point, None, false, &ActivityPolicy::default(), engine);
+    fn signals(point: &ActivityObservation, engine: EngineId) -> Vec<DiagnosticSignal> {
+        super::signals(point, None, false, &ActivityPolicy::default(), engine)
+    }
     for (point, owner, foreign, kind) in [
         (actor(), MSSQL, POSTGRES, "page-wait"),
         (grant, MSSQL, POSTGRES, "request-memory"),

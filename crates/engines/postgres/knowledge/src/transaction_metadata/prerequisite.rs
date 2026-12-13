@@ -1,0 +1,113 @@
+//! A transaction metadata question and its one permitted continuation retain the same
+//! native request, statement and wait mechanism. A new receipt does not change those facts.
+use super::{TransactionMetadataWait, continuation::TransactionMetadataContinuation};
+use crate::{diagnostic_signal::PostgresDiagnosticSignal, source_question::PostgresQuestion};
+use culprit_model::{ActivityKey, NativeIdentity, i18n::Message};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
+    activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum PostgresPrerequisite<Row> {
+    ObservedTransactionMetadataWait {
+        key: ActivityKey,
+        statement_identity: NativeIdentity,
+        mechanism: TransactionMetadataWait,
+    },
+    ObservedTransactionMetadataContinuation {
+        continuation: Box<TransactionMetadataContinuation<Row>>,
+    },
+}
+
+impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>> {
+    pub fn from_signal(signal: &PostgresDiagnosticSignal) -> Option<Self> {
+        let (key, statement, mechanism) = signal.metadata_participant()?;
+        Some(Self::ObservedTransactionMetadataWait {
+            key: key.clone(),
+            statement_identity: statement.clone(),
+            mechanism,
+        })
+    }
+
+    pub fn participant(&self) -> (&ActivityKey, &NativeIdentity, TransactionMetadataWait) {
+        match self {
+            Self::ObservedTransactionMetadataWait { key, statement_identity, mechanism } => {
+                (key, statement_identity, *mechanism)
+            }
+            Self::ObservedTransactionMetadataContinuation { continuation } => {
+                (&continuation.request.original.key, &continuation.request.statement_identity, continuation.mechanism)
+            }
+        }
+    }
+
+    pub fn matches_signal(&self, signal: &PostgresDiagnosticSignal) -> bool {
+        signal.metadata_participant() == Some(self.participant())
+    }
+
+    pub fn question(&self) -> PostgresQuestion {
+        PostgresQuestion::TransactionMetadata
+    }
+
+    pub fn is_valid_for(&self, question: PostgresQuestion) -> bool {
+        self.question() == question
+            && match self {
+                Self::ObservedTransactionMetadataContinuation { continuation } => continuation.is_valid(),
+                Self::ObservedTransactionMetadataWait { key, statement_identity, .. } => {
+                    key.is_valid() && key.request.is_some() && statement_identity.is_valid()
+                }
+            }
+    }
+
+    pub fn accepts_basis(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
+        target.engine() == crate::ID
+            && basis.is_for_stream(TelemetryStream::ActivityObservations)
+            && matches!(&basis.native_key, NativeRecordIdentity::Activity(key) if key == self.participant().0)
+            && self.continuation().is_none_or(|c| c.request.parent == *basis && c.request.target == *target)
+    }
+
+    pub fn matches_activity(
+        &self,
+        source: &impl ActivityFocusSource,
+        original: &RequestPoint<N, L>,
+        basis: &DiagnosticEvidenceRef,
+    ) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        if let Some(continuation) = self.continuation() {
+            return continuation.request.matches_parent(source, original, basis);
+        }
+        let (target, _) = source.target_partition();
+        let (key, statement, mechanism) = self.participant();
+        self.accepts_basis(basis, target)
+            && key == &original.key
+            && original.statement_identity.as_ref() == Some(statement)
+            && PostgresDiagnosticSignal::observed_wait(original) == Some(mechanism)
+            && N::profile_for_engine(&crate::ID)
+                .is_some_and(|profile| original.has_session_generation_authority_for_profile(profile))
+    }
+}
+
+impl<Row> PostgresPrerequisite<Row> {
+    pub fn continuation(&self) -> Option<&TransactionMetadataContinuation<Row>> {
+        match self {
+            Self::ObservedTransactionMetadataContinuation { continuation } => Some(continuation),
+            Self::ObservedTransactionMetadataWait { .. } => None,
+        }
+    }
+
+    pub fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
+        self.continuation().map_or_else(Vec::new, |c| vec![&c.previous, &c.request.parent])
+    }
+
+    pub fn append_history(&self, reasons: &mut Vec<Message>) {
+        if self.continuation().is_some() {
+            reasons.extend(crate::incident_history::transaction_metadata_prerequisite());
+        }
+    }
+}

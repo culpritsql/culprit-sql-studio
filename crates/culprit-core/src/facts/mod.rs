@@ -1114,13 +1114,14 @@ impl EngineFact {
 
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>
     {
         match self {
-            Self::Clickhouse(fact) => fact.request_work_entry(),
-            Self::Mysql(fact) => fact.request_work_entry(),
-            Self::Postgres(fact) => fact.request_work_entry(),
-            Self::Mssql(fact) => fact.request_work_entry(),
+            Self::Clickhouse(fact) => fact.request_work_entry(context),
+            Self::Mysql(fact) => fact.request_work_entry(context),
+            Self::Postgres(fact) => fact.request_work_entry(context),
+            Self::Mssql(fact) => fact.request_work_entry(context),
             _ => Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
                 "view.current_request_work.invalid"
             )))),

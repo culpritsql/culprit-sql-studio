@@ -107,6 +107,7 @@ pub(super) trait PostgresRecords {
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn scope_database_writable(&self) -> Option<bool>;
     fn scope_partition_is_consistent(
@@ -331,24 +332,19 @@ impl PostgresRecords for PostgresFact {
 
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
-        use crate::analysis::current_request_work::build_entry;
-        use culprit_model::{Error, locate_error, t};
-        use culprit_postgres_knowledge::request_work as copy;
         let PostgresFact::CurrentRequestWork(row) = self else {
-            return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
+            return Err(culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
+                "view.current_request_work.invalid"
+            ))));
         };
-        Ok(build_entry(
+        culprit_checks::views::current_request_work::entry(
+            context,
+            row.as_ref(),
             row.key()?,
-            row.observed_at.clone(),
-            row.actor.clone(),
-            row.database.clone(),
-            row.scope,
-            row.statement_identity.clone(),
-            row.statement.clone(),
-            None,
-            copy::details(&row.progress),
-        ))
+            culprit_postgres_knowledge::request_work::details(&row.progress),
+        )
     }
 
     fn scope_database_writable(&self) -> Option<bool> {
