@@ -293,7 +293,8 @@ fn overlapping(
     if !usage.all_read_members || !usage.covers_week() {
         return Vec::new();
     }
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut pairs = Vec::new();
+    let mut reported = std::collections::HashSet::new();
     for (a, row) in rows.iter().enumerate() {
         let redundant = redundant.iter().any(|(i, _)| rows[*i].identity() == row.identity());
         if row.primary
@@ -318,7 +319,7 @@ fn overlapping(
             .filter(|(_, other)| other.reads.is_some_and(|r| r >= 1000.0 && reads * 100.0 <= r))
             .max_by(|(_, x), (_, y)| x.reads.unwrap_or(0.0).total_cmp(&y.reads.unwrap_or(0.0)));
         if let Some((b, _)) = keeper
-            && !pairs.iter().any(|(i, _)| rows[*i].name == row.name)
+            && reported.insert(row.identity())
         {
             pairs.push((a, b));
         }
