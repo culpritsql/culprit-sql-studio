@@ -11,7 +11,8 @@ use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    CollectionDescription, ExportedRecord, PageWaitObservation, SourceObservation, TaskSpaceObservation,
+    ActivityObservation, CollectionDescription, ExecutionGrantObservation, ExportedRecord, PageWaitObservation,
+    SourceObservation, TaskSpaceObservation,
 };
 use culprit_model::locate_error;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
@@ -40,11 +41,27 @@ pub fn request_memory(
     else {
         return Err(locate_error!(invalid()));
     };
-    let rows = original.records().iter().enumerate().filter_map(|(index, record)| {
-        let TelemetryRecord::Operational(point) = &record.row().record else { return None };
-        Some((index, point.body.execution_grant()?))
-    });
-    let incident = memory::incident::reservations(*report, &point.key, rows)?;
+    bind_grants(original, memory::incident::reservations(*report, &point.key, grant_rows(original)?)?)
+}
+
+pub(super) fn grant_rows(
+    original: &dyn OriginalProjection<NativeProjection>,
+) -> Result<Vec<(usize, &ExecutionGrantObservation)>> {
+    original
+        .records()
+        .iter()
+        .enumerate()
+        .map(|(index, record)| {
+            let point = record.row().record.operational().ok_or_else(|| locate_error!(invalid()))?;
+            Ok((index, point.body.execution_grant().ok_or_else(|| locate_error!(invalid()))?))
+        })
+        .collect()
+}
+
+pub(super) fn bind_grants(
+    original: &dyn OriginalProjection<NativeProjection>,
+    incident: memory::incident::ReservationIncident<'_, ActivityObservation>,
+) -> Result<Explanation> {
     let mut explanation = incident.try_map_queries(|(index, participant)| {
         super::super::causal_actors::mssql::bind_request(original, index, participant)
     })?;
