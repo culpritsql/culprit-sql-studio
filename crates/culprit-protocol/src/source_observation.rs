@@ -16,8 +16,10 @@ use ts_rs::TS;
 mod admission;
 mod binding;
 mod capture;
+mod publication;
 mod range;
 pub use binding::*;
+pub use publication::PublishedReadKeys;
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]

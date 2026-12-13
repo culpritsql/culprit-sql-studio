@@ -28,7 +28,7 @@ pub fn describe_capture(source: &CollectionDescription, context: &mut OptionalDi
             context.observed_from = json!(description.observed_from);
             context.observed_until = json!(description.observed_until);
         }
-        Env::Diagnostics(description) => context.diagnostic = super::investigations::diagnostic_context(description)?,
+        Env::Diagnostics(description) => context.diagnostic = description.published_context()?,
         Env::QueryHistory(_) => (),
         Env::PagedSnapshot(_) => return Err(locate_error!(invalid(), "evidence.capture_context.paged_snapshot")),
     }

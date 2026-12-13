@@ -1,10 +1,10 @@
 //! Performance Schema metadata tickets are observations, without a native pending-blocker queue.
 use crate::source_question::MysqlMetadataLockFocus;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::ActivitySnapshotDescription;
 use culprit_protocol::activity::{
     ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, RequestPoint, RequestSession,
 };
+use culprit_protocol::{ActivitySnapshotDescription, source_observation::PublishedReadKeys};
 use std::collections::BTreeSet;
 
 use crate::{
@@ -420,8 +420,8 @@ impl<Focus> MetadataLockContextDescription<Focus> {
 enum PublishedActivity<'a> {
     MetadataLockContext {
         snapshot: &'a ActivitySnapshotDescription,
-        focus_key: &'a str,
-        execution_key: String,
+        #[serde(flatten)]
+        keys: PublishedReadKeys<'a>,
         binding: FocusedRequestBinding,
         membership: FocusedRequestMembership,
         request_end: BlockingRequestState,
@@ -454,8 +454,7 @@ impl<N: RequestSession, L: ActivityLock>
     pub fn published_context<'a>(
         &'a self,
         snapshot: &'a ActivitySnapshotDescription,
-        focus_key: &'a str,
-        execution_key: String,
+        keys: PublishedReadKeys<'a>,
     ) -> Result<impl Serialize + 'a> {
         if !self.is_valid_header(snapshot) {
             return Err(culprit_model::locate_error!(
@@ -465,8 +464,7 @@ impl<N: RequestSession, L: ActivityLock>
         }
         Ok(PublishedActivity::MetadataLockContext {
             snapshot,
-            focus_key,
-            execution_key,
+            keys,
             binding: self.request.binding,
             membership: self.request.membership,
             request_end: self.request.request_end,

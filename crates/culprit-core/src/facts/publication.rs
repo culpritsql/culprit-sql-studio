@@ -29,7 +29,8 @@ impl EngineFact {
                 let question = source.source_read_question().ok_or_else(invalid)?;
                 let execution = SourceReadExecutionScope::from_context(question, &header.execution)?;
                 let context = fact.metadata_lock_context().ok_or_else(invalid)?;
-                serialize(context.published_context(snapshot, &header.focus_key, execution.key()?)?)
+                let keys = header.published_keys(execution.key()?)?;
+                serialize(context.published_context(snapshot, keys)?)
             }
             (_, SourceObservation::Snapshot { snapshot, header: None, .. }) => match self {
                 Self::Clickhouse(fact) => serialize(fact.published_investigation(snapshot)?.ok_or_else(invalid)?),
