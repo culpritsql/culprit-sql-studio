@@ -79,12 +79,9 @@ pub fn first_observation_evidence(
     }
     match case {
         FirstObservationCase::ConflictingClock => {
-            output.incidents[0].entry.recorded_at =
-                chrono::DateTime::parse_from_rfc3339(&output.incidents[0].entry.recorded_at)
-                    .unwrap()
-                    .checked_add_signed(chrono::Duration::days(7))
-                    .unwrap()
-                    .to_rfc3339();
+            let recorded = &mut output.incidents[0].entry.recorded_at;
+            let later = recorded.datetime().checked_add_signed(chrono::Duration::days(7)).unwrap();
+            *recorded = culprit_model::UtcInstant::try_from(later.to_rfc3339()).unwrap();
         }
         FirstObservationCase::ConflictingReference => {
             let incident = &mut output.incidents[0];
