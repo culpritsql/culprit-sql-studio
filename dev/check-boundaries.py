@@ -372,11 +372,19 @@ def final_knowledge_rules(root):
         yield owner, package, allowed, consumers
 
 
+# Concrete adapters link at composition roots. Archive Web shares Workspace's
+# store registry, which alone also composes readers and their authentication.
+STORE_REGISTRY = "culprit-store-registry"
+READER_ADAPTER_PREFIXES = ("culprit-store-", "culprit-blob-", "culprit-auth-")
+
+
 def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
     for owner in workspace.packages:
         if owner in SOURCES or owner.startswith("culprit-notify-"):
             allowed_consumers[owner] = {"culprit-workspace"}
+        elif owner != STORE_REGISTRY and owner.startswith(READER_ADAPTER_PREFIXES):
+            allowed_consumers[owner] = {"culprit-workspace", STORE_REGISTRY}
     for consumer in workspace.packages:
         for alias, declarations in workspace.dependencies(consumer).items():
             for dependency in declarations:
@@ -1057,11 +1065,30 @@ RETIRED_MODEL_TYPES = (
 RETIRED_MODEL_RE = re.compile(r"\b(?:" + "|".join(RETIRED_MODEL_TYPES) + r")\b")
 
 
+def tag_variant(tag):
+    return "".join(word.capitalize() for word in tag.split("-"))
+
+
+def tag_spellings(tag):
+    return {tag, tag.replace("-", "_"), tag_variant(tag)}
+
+
 ENGINE_DIRS = {owner.tag for owner in BUILTIN_MANIFEST.owners}
-ENGINE_VARIANTS = {"".join(word.capitalize() for word in tag.split("-")) for tag in ENGINE_DIRS}
-# Product and legacy type spellings supplement canonical enum names.
-ENGINE_NAMES = ENGINE_VARIANTS | {alias for alias in {"ClickHouse"} if alias.lower() in ENGINE_DIRS}
-PRODUCT_NAMES = {"PostgreSql", "Timescale", "Mariadb", "Galera", "Ysql", "Docdb"}
+ENGINE_MODULES = {tag.replace("-", "_") for tag in ENGINE_DIRS}
+ENGINE_VARIANTS = {tag_variant(tag) for tag in ENGINE_DIRS}
+ENGINE_NAMES = ENGINE_VARIANTS | {owner.native_variant for owner in BUILTIN_MANIFEST.owners if owner.native_plan_facts}
+# A wire tag, Rust module, and type name can all denote the same registered owner.
+ENGINE_BY_SPELLING = {
+    spelling.lower(): owner.tag
+    for owner in BUILTIN_MANIFEST.owners
+    for spelling in tag_spellings(owner.tag) | ({owner.native_variant} if owner.native_plan_facts else set())
+}
+PRODUCT_TAGS = {product for owner in BUILTIN_MANIFEST.owners for product in owner.products}
+PRODUCT_NAMES = {tag_variant(tag) for tag in PRODUCT_TAGS} | {"PostgreSql", "Galera", "Ysql", "Docdb"}
+
+
+def engine_tag(name):
+    return ENGINE_BY_SPELLING.get(name.lower(), name.lower())
 
 
 def alternatives(names):
@@ -1736,7 +1763,7 @@ def verify_dataset_owners(root, rust=None):
     variants = _extract_pub_enum_variants(model.read_text(), "SnapshotDataset") or set()
     if rust.strict and not variants:
         raise RuntimeError(f"cannot identify production SnapshotDataset in {model}")
-    portable = {variant for variant in variants if variant.lower() not in ENGINE_DIRS}
+    portable = {variant for variant in variants if engine_tag(variant) not in ENGINE_DIRS}
     if rust.strict:
         registry = root / "crates/culprit-workspace/src/registry.rs"
         verify_runtime_dataset_inventory(registry.read_text(), portable)
@@ -1790,7 +1817,9 @@ PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
 
 ENGINE_REFERENCE = re.compile(r"\bEngine\s*::\s*(?!ALL\b|engines_where\b)\w+")
-ENGINE_NAME = re.compile(alternatives(ENGINE_NAMES), re.IGNORECASE)
+# Match a longer compound owner before a previously registered prefix.
+ENGINE_PATTERN = "|".join(re.escape(name) for name in sorted(ENGINE_BY_SPELLING, key=lambda n: (-len(n), n)))
+ENGINE_NAME = re.compile(ENGINE_PATTERN, re.IGNORECASE)
 CORE_MODEL_CRATES = ("culprit-core", "culprit-model")
 CALL_ARGUMENTS = r"\s*(?:::\s*<[^;{}()]+>\s*)?\("
 LEGACY_CHECK_SWITCH = re.compile(r"\.\s*check\s*(?:[!=]=|\.\s*as_str\s*\(\s*\))")
@@ -2175,8 +2204,23 @@ def engine_reference_sites(root, directory, rust):
                         yield location(path.relative_to(root), body, literal.start() + match.start(), match[0])
 
 
-def engine_owned(path):
-    return any(part in ENGINE_DIRS for part in (*path.parts[:-1], path.stem))
+def engine_path_owner(path):
+    for part in reversed((*path.parts[:-1], path.stem)):
+        tag = part.replace("_", "-")
+        if tag in ENGINE_DIRS:
+            return tag
+    return None
+
+
+def engine_fact_pattern(except_owner=None):
+    names = {name for name in ENGINE_NAMES if engine_tag(name) != except_owner}
+    tags = ENGINE_DIRS - {except_owner}
+    modules = tags | {tag.replace("-", "_") for tag in tags} | {name.lower() for name in names}
+    return re.compile(
+        rf"\b(?:{alternatives(names)})(?:Fact|OperationalFact|SourceObservation)\b"
+        rf"|\bEngineFact::(?:{alternatives(names)})\b"
+        rf"|\bfacts::(?:{alternatives(modules)})\b"
+    )
 
 
 def collector_journal_spans(relative, code):
@@ -2223,7 +2267,7 @@ def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
         # filenames never identify a target database.
         wire_names = (*collector_journal_spans(relative, code), *pgwire_driver_spans(relative, code))
         for match in ENGINE_NAME.finditer(code):
-            if match[0].lower() not in allowed and not any(start <= match.start() < end for start, end in wire_names):
+            if engine_tag(match[0]) not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])
 
 
@@ -2264,10 +2308,10 @@ def native_helper_sites(root, rust, package, modules, sources):
 
     def is_engine_helper(identity):
         crate, item = source_item(sources, package, identity)
-        return item and sources[crate].items.get(item) == "fn" and ENGINE_DIRS.intersection(item[:-1])
+        return item and sources[crate].items.get(item) == "fn" and ENGINE_MODULES.intersection(item[:-1])
 
     for module in modules:
-        if engine_owned(module.path.relative_to(root / "crates" / package / "src")) or ENGINE_DIRS.intersection(module.name):
+        if engine_path_owner(module.path.relative_to(root / "crates" / package / "src")) or ENGINE_MODULES.intersection(module.name):
             continue
         syntax = module.syntax
         local_uses = []
@@ -2316,7 +2360,7 @@ FUNCTION_OPERAND = re.compile(rf"(?P<path>{PATH.pattern})(?:{CALL_ARGUMENTS}|(?P
 MODEL_ITEM = re.compile(r"\b(enum|struct)\s+([A-Z]\w*)\s*(?:<[^;{]*?>\s*)?(?:where\b[^{;]*\s*)?([({])")
 MEMBER_START = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?(\w+)")
 # Serialized field names may use snake_case, kebab-case or camelCase.
-ENGINE_FIELD = re.compile(rf"(?i:{alternatives(ENGINE_DIRS)})(?=[_-]|[A-Z])")
+ENGINE_FIELD = re.compile(rf"(?i:{ENGINE_PATTERN})(?=[_-]|[A-Z])")
 RETURN_ARROW = re.compile(r"\s*->\s*")
 RUST_FUNCTION = re.compile(r"\bfn\s+(?:r#)?(\w+)\s*(?=[<(])")
 TYPE_ALIAS = re.compile(r"\btype\s+(?:r#)?(\w+)\b")
@@ -2568,7 +2612,7 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
         model = module.name
         path = module.path.relative_to(root)
         source_root = Path("crates") / package / "src"
-        portable = not engine_owned(path.relative_to(source_root)) and not ENGINE_DIRS.intersection(model)
+        portable = not engine_path_owner(path.relative_to(source_root)) and not ENGINE_MODULES.intersection(model)
         if trait_name := SPEC_RESULT_TRAITS.get(model):
             for trait in re.finditer(rf"\btrait\s+{trait_name}\b[^{{]*\{{", module.surface):
                 returned.extend((package, model, result, ())
@@ -3178,7 +3222,10 @@ RETIRED_RENDERER_DIRECTORIES = (
 
 
 NATIVE_ENGINE_OR_PRODUCT = re.compile(
-    alternatives(ENGINE_NAMES | PRODUCT_NAMES | {"SQL Server", "CockroachDB", "Percona", "Aurora", "HypoPG", "Kusto"}),
+    alternatives(
+        set(ENGINE_BY_SPELLING) | PRODUCT_NAMES | {name for tag in PRODUCT_TAGS for name in tag_spellings(tag)}
+        | {"SQL Server", "CockroachDB", "Percona", "Aurora", "HypoPG", "Kusto"}
+    ),
     re.IGNORECASE,
 )
 
@@ -3495,7 +3542,7 @@ ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
     "app/src-tauri/src/sign_in_page.rs",
 })
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
-CORE_CUT_BRIDGE_CEILING = 65
+CORE_CUT_BRIDGE_CEILING = 0
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
 HTTP_AGENT_CONSTRUCTION = re.compile(
@@ -5613,35 +5660,20 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                 if "Engine::" in line:
                     raise RuntimeError(f"Engine:: branch forbidden in {zero_engine_file}:{lineno}; use the engine profile")
 
-    engine_fact_re = re.compile(
-        rf"\b(?:{alternatives(ENGINE_NAMES)})(?:Fact|OperationalFact|SourceObservation)\b"
-        rf"|\bEngineFact::(?:{alternatives(ENGINE_NAMES)})\b"
-        rf"|\bfacts::(?:{alternatives(ENGINE_DIRS)})\b"
-    )
-    other_engine_fact_res = {
-        owner: re.compile(
-            r"\b(?:"
-            + "|".join(re.escape(tok) for name in sorted(ENGINE_NAMES) if name.lower() != owner
-                       for tok in (f"{name}Fact", f"EngineFact::{name}", f"facts::{name.lower()}"))
-            + r")\b"
-        )
-        for owner in ENGINE_DIRS
-    }
+    engine_fact_re = engine_fact_pattern()
+    other_engine_fact_res = {owner: engine_fact_pattern(owner) for owner in ENGINE_DIRS}
     for checks_src, path in ((source, path) for source in analysis_sources(root / "crates")
                              for path in legacy_rust_files(source)):
         body = rust_line_source(rust, path)
         rel_checks = path.relative_to(checks_src)
         rel = path.relative_to(root).as_posix()
-        owners = [part for part in rel_checks.parts if part in ENGINE_DIRS]
-        if path.stem in ENGINE_DIRS:
-            owners.append(path.stem)
-        if owners:
-            foreign_re = other_engine_fact_res[owners[-1]]
+        if owner := engine_path_owner(rel_checks):
+            foreign_re = other_engine_fact_res[owner]
             for lineno, line in enumerate(body.splitlines(), 1):
                 match = foreign_re.search(line)
                 if match:
                     raise RuntimeError(
-                        f"{rel}:{lineno} ({owners[-1]}) references foreign engine fact {match.group(0)}"
+                        f"{rel}:{lineno} ({owner}) references foreign engine fact {match.group(0)}"
                     )
             continue
         for lineno, code in enumerate(body.splitlines(), 1):
@@ -5669,15 +5701,14 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         for path in legacy_rust_files(source):
             body = rust_line_source(rust, path)
             relative = path.relative_to(source)
-            owners = [name for name in (*relative.parts[:-1], path.stem) if name in ENGINE_DIRS]
-            owner = owners[-1] if owners else None
+            owner = engine_path_owner(relative)
             # Catalog patterns may span lines. Check the original joined tokens too when a
             # recovered literal suffix would separate tokens that were adjacent in that view.
             historical = re.sub(r"//[^\n]*", "", rust.read(path).raw)
             for view in (historical, body) if historical != body else (body,):
                 for pattern in patterns:
                     for match in pattern.finditer(view):
-                        engine, kind = (part.lower() for part in match.groups())
+                        engine, kind = engine_tag(match[1]), match[2].lower()
                         if engine != owner:
                             line_number = view.count("\n", 0, match.start()) + 1
                             raise RuntimeError(f"{path.relative_to(root)}:{line_number} inspects {engine} {kind} outside {engine}/")
@@ -5688,16 +5719,13 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         body = rust_line_source(rust, path)
         rel_core = path.relative_to(core_src)
         rel = path.relative_to(root).as_posix()
-        owners = [part for part in rel_core.parts if part in ENGINE_DIRS]
-        if path.stem in ENGINE_DIRS:
-            owners.append(path.stem)
-        if owners:
-            foreign_re = other_engine_fact_res[owners[-1]]
+        if owner := engine_path_owner(rel_core):
+            foreign_re = other_engine_fact_res[owner]
             for lineno, line in enumerate(body.splitlines(), 1):
                 match = foreign_re.search(line)
                 if match:
                     raise RuntimeError(
-                        f"{rel}:{lineno} ({owners[-1]}) references foreign engine fact {match.group(0)}"
+                        f"{rel}:{lineno} ({owner}) references foreign engine fact {match.group(0)}"
                     )
             continue
         if rel == "crates/culprit-core/src/engines/mod.rs":
@@ -5815,7 +5843,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         "PlanSurface.tsx": 'plan.native?.engine === "yugabyte" ? plan.native.facts.docdb',
         "PlanTypeSchema.tsx": 'plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema',
     }
-    native_prefixes = alternatives(ENGINE_DIRS | {"timescale", "mariadb", "hyperscale"})
+    native_prefixes = alternatives(ENGINE_DIRS | PRODUCT_TAGS | {"hyperscale"})
     ui_engine_fact = re.compile(
         rf"\b(?:{alternatives(ENGINE_NAMES)})(?:Fact|OperationalFact|SourceObservation)\b"
         rf"""|fact\??\.kind\s*(?:===|!==)\s*['"](?:{native_prefixes})-"""

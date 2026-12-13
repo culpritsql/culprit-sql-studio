@@ -13,8 +13,10 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 
+from test_architecture_metrics import ArchitectureMetricsTests, DependencyAtlasTests
 from test_boundary_driver_reads import DriverReadTests
 from test_boundary_pgwire import PgwireBoundaryTests
+from test_seventh_engine_touchpoints import SeventhEngineTouchpoints, append_fixture_owner
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
@@ -1028,7 +1030,11 @@ class FinalArchitectureTests(unittest.TestCase):
                         BOUNDARIES.verify_final_manifest_graphs(workspace, generic_root, knowledge_root)
 
     def test_direct_owner_edges_include_external_workspace_members_and_inherited_target_aliases(self):
-        for owner in ("culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook"):
+        for owner in (
+            "culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook",
+            "culprit-auth-aws", "culprit-blob-azure", "culprit-store-adx",
+            "culprit-auth-example", "culprit-blob-example", "culprit-store-example", "culprit-notify-example",
+        ):
             with self.subTest(owner=owner), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / "Cargo.toml").write_text(
@@ -1047,6 +1053,23 @@ class FinalArchitectureTests(unittest.TestCase):
                     manifest.write('[target."cfg(windows)".build-dependencies]\n' + declaration)
                 with self.assertRaisesRegex(RuntimeError, f"desktop directly depends on {owner}"):
                     BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
+
+    def test_store_registry_composes_adapters_without_acquiring_driver_or_notification_ownership(self):
+        workspace = self.fixture()
+        registry = "culprit-store-registry"
+        adapters = {"culprit-store-example", "culprit-blob-example", "culprit-auth-example"}
+        workspace.packages.update({name: {} for name in adapters})
+        workspace.packages[registry] = {"dependencies": {name: {} for name in adapters}}
+        workspace.packages["culprit-workspace"] = {"dependencies": {name: {} for name in adapters | {registry}}}
+        workspace.packages["culprit-archive-web"] = {"dependencies": {registry: {}}}
+        BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
+        for forbidden in ("culprit-postgres-provider", "culprit-notify-example"):
+            with self.subTest(forbidden=forbidden):
+                workspace.packages[forbidden] = {}
+                dependencies = workspace.packages[registry]["dependencies"]
+                dependencies["foreign"] = {"package": forbidden}
+                with self.assertRaisesRegex(RuntimeError, f"{registry} directly depends on {forbidden}"):
+                    BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
 
     def test_all_features_includes_implicit_optional_edges(self):
         workspace = self.fixture()
@@ -2096,24 +2119,16 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     BOUNDARIES.verify_ui_component_layer(self.root)
         bad_component.unlink()
 
-    def test_core_cut_bridge_ceiling_ratchets_at_measured_count(self):
-        markers = "".join(f"// bridge(core-cut): item {i}\n" for i in range(BOUNDARIES.CORE_CUT_BRIDGE_CEILING))
-        bridge_file = self.write("crates/culprit-core/src/bridges.rs", markers)
+    def test_even_one_core_cut_bridge_is_forbidden(self):
         BOUNDARIES.verify_no_core_cut_bridges(self.root)
         BOUNDARIES.verify_ceilings(self.root)
-
-        bridge_file.write_text(markers + "// bridge(core-cut): one too many\n")
-        with self.assertRaisesRegex(
-            RuntimeError,
-            rf"workspace: {BOUNDARIES.CORE_CUT_BRIDGE_CEILING + 1} core-cut bridge \(ratchet ceiling {BOUNDARIES.CORE_CUT_BRIDGE_CEILING}\)",
-        ):
-            BOUNDARIES.verify_no_core_cut_bridges(self.root)
-        with self.assertRaisesRegex(
-            RuntimeError,
-            rf"workspace: {BOUNDARIES.CORE_CUT_BRIDGE_CEILING + 1} core-cut bridge \(ratchet ceiling {BOUNDARIES.CORE_CUT_BRIDGE_CEILING}\)",
-        ):
-            BOUNDARIES.verify_ceilings(self.root)
-        bridge_file.unlink()
+        bridge = self.write("crates/culprit-core/src/bridges.rs", "// bridge(core-cut): compatibility facade\n")
+        for verify in (BOUNDARIES.verify_no_core_cut_bridges, BOUNDARIES.verify_ceilings):
+            with self.subTest(verify=verify.__name__), self.assertRaisesRegex(
+                RuntimeError, r"workspace: 1 core-cut bridge \(ratchet ceiling 0\)",
+            ):
+                verify(self.root)
+        bridge.unlink()
 
     def write_window_owners(self):
         for relative in (
@@ -3283,6 +3298,50 @@ class ArchitectureCeilingTests(unittest.TestCase):
             cli.write_text(cli.read_text() + '\n[build-dependencies]\nsecond = { package = "culprit-store-second", version = "1" }')
             with self.assertRaisesRegex(RuntimeError, r"(?s)2 direct concrete store.*culprit-store-first.*culprit-store-second"):
                 BOUNDARIES.verify_ceilings(self.root)
+
+    def checker_with_seventh_engine(self):
+        # Load the checker exactly as CI would after an owner registers, without
+        # modifying the checkout or overriding any derived lists or patterns.
+        manifest = BOUNDARIES.ROOT / BOUNDARIES.ROSTER_PATH / "engines.toml"
+        expanded = self.write("engines.toml", manifest.read_text())
+        append_fixture_owner(expanded)
+        read = Path.read_text
+
+        def read_with_fixture(path, *args, **kwargs):
+            return read(expanded if path == manifest else path, *args, **kwargs)
+
+        checker = importlib.util.module_from_spec(SPEC)
+        with patch.object(Path, "read_text", read_with_fixture):
+            SPEC.loader.exec_module(checker)
+        return checker
+
+    def test_seventh_engine_cannot_escape_boundaries_by_spelling_its_tag_differently(self):
+        checker = self.checker_with_seventh_engine()
+        foundation = self.root / "crates/culprit-protocol"
+        self.write("crates/culprit-protocol/src/lib.rs", (
+            'const ID: &str = "fixture-seventh";\n'
+            'use fixture_seventh::Source;\n'
+            'type Native = FixtureSeventhPlanFacts;\n'
+        ))
+        rust = checker.RustSources(self.root)
+
+        def sites(owner=None):
+            return list(checker.foundation_engine_sites(self.root, foundation, rust, owner=owner))
+
+        self.assertEqual(len(sites()), 3)
+        self.assertEqual(len(sites("postgres")), 3)
+        self.assertEqual(sites("fixture-seventh"), [])
+        self.assertTrue(checker.ENGINE_FIELD.match("fixture_seventh_rows"))
+        self.assertTrue(checker.ENGINE_FIELD.match("fixtureSeventhRows"))
+        for path in ("fixture_seventh.rs", "fixture-seventh/items.rs", "registry/fixture_seventh/items.rs"):
+            self.assertEqual(checker.engine_path_owner(Path(path)), "fixture-seventh")
+        for fact in ("FixtureSeventhFact", "EngineFact::FixtureSeventh", "facts::fixture_seventh"):
+            self.assertIsNotNone(checker.engine_fact_pattern("postgres").fullmatch(fact))
+            self.assertIsNone(checker.engine_fact_pattern("fixture-seventh").fullmatch(fact))
+        for spelling in ("fixture-seventh", "fixture_seventh", "FixtureSeventh",
+                         "fixture-db", "fixture_db", "FixtureDb"):
+            with self.subTest(spelling=spelling):
+                self.assertIsNotNone(checker.NATIVE_ENGINE_OR_PRODUCT.fullmatch(spelling))
 
     def test_manifest_owner_drives_directory_type_and_fact_rules(self):
         self.write("crates/culprit-checks/src/example/rule.rs", "type Native = ExampleFact;")
@@ -5036,7 +5095,7 @@ class SemanticBoundaryTests(unittest.TestCase):
         registry = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/registry.rs").read_text()
         model = (BOUNDARIES.ROOT / "crates/culprit-core/src/telemetry/state.rs").read_text()
         variants = BOUNDARIES._extract_pub_enum_variants(model, "SnapshotDataset")
-        shared = {name for name in variants if name.lower() not in BOUNDARIES.ENGINE_DIRS}
+        shared = {name for name in variants if BOUNDARIES.engine_tag(name) not in BOUNDARIES.ENGINE_DIRS}
         BOUNDARIES.verify_runtime_dataset_inventory(registry, shared)
         for mutation in ("", "SnapshotDataset::Other,", "SnapshotDataset::Tables, SnapshotDataset::Tables,"):
             with self.subTest(replacement=mutation), self.assertRaisesRegex(RuntimeError, "dataset inventory"):

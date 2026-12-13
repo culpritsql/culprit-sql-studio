@@ -54,8 +54,11 @@ def generate(scratch, mode):
     )
 
 
-def append_owner(manifest, priority, rank):
-    with manifest.open("a", encoding="utf-8") as file:
+def append_fixture_owner(path):
+    manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+    rank = len(manifest["engines"])
+    priority = 1 + max(codec["priority"] for owner in manifest["engines"] for codec in owner["plan_codecs"])
+    with path.open("a", encoding="utf-8") as file:
         file.write(f"""
 [[engines]]
 package = "culprit-fixture-seventh-portable"
@@ -89,9 +92,7 @@ class SeventhEngineTouchpoints(unittest.TestCase):
             before = snapshot(scratch)
             before_ts = generator["typescript_preview"](generator["parse_manifest"](manifest))
 
-            ranks = len(manifest["engines"])
-            priority = 1 + max(codec["priority"] for owner in manifest["engines"] for codec in owner["plan_codecs"])
-            append_owner(manifest_path, priority, ranks)
+            append_fixture_owner(manifest_path)
             # Generator inputs describe the owner but never read its implementation. The executable fixture lives in tests/.
             owned_files = {OWNER / "Cargo.toml", OWNER / "src/lib.rs"}
             for file in owned_files:
