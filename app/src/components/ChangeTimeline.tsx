@@ -1,8 +1,7 @@
 import { dateFormat } from "../lib/format";
 import { Clock, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { ChangeEvent } from "../lib/report-events";
-import type { Changes } from "../gen/Changes";
+import type { ChangeEvent, Changes } from "../lib/report-events";
 import { api, errorMessage } from "../lib/api";
 import { eventSpan, eventTime, eventsChanged, KIND_LABEL } from "../lib/events";
 import { t } from "../lib/i18n";

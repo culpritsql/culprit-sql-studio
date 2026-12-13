@@ -1,3 +1,4 @@
+import type { Changes as WorkloadChanges } from "../gen/Changes";
 import type { EventLog } from "../gen/EventLog";
 import type { JobsReport } from "../gen/JobsReport";
 
@@ -5,3 +6,4 @@ import type { JobsReport } from "../gen/JobsReport";
 export type ChangeEvent = EventLog["events"][number];
 export type JobExecutionProjection = JobsReport["executions"];
 export type JobExecution = JobExecutionProjection["entries"][number];
+export type Changes = WorkloadChanges<JobExecution["reference"]["native"]>;
