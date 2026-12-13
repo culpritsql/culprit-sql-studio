@@ -8,7 +8,6 @@ mod binding;
 pub use binding::MssqlPageWritePlanProof;
 pub use culprit_mssql_portable::plan::{MssqlPageWriteAccess, PageWriteOperation};
 
-pub const WRITER_ENVELOPE_BYTES: usize = 4096;
 pub const MAX_PAGE_WAIT_WRITER_CANDIDATES: usize = 8;
 pub const MAX_PAGE_WAIT_WRITE_ACCESSES: usize = 64;
 
@@ -70,6 +69,14 @@ pub type WriterWireSize = fn(&NativeWriterObservation, usize) -> Result<usize>;
 pub struct WriterRead {
     pub context: NativeReadContext,
     pub observation: NativeWriterObservation,
+}
+
+impl WriterRead {
+    pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
+        let mut coverage = super::capture::page_coverage(1);
+        coverage.stopped = self.observation.stopped();
+        coverage
+    }
 }
 
 impl NativeWriterObservation {

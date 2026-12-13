@@ -6,9 +6,36 @@ use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
-use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
+use culprit_model::{StateSourceCoverage, error::Result};
 use culprit_mssql::operations::current::OperationalFrame;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::NativeReadContext;
+
+/// Single-source native captures publish the clock and population of the same original read.
+pub(super) fn scoped_snapshot(
+    context: NativeReadContext,
+    dataset: MssqlDataset,
+    coverage: StateSourceCoverage,
+    scope: super::MssqlFact,
+) -> CollectionDescription {
+    CollectionDescription {
+        target: context.target,
+        partition: context.partition,
+        source: coverage.source.clone(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
+                observed_from: context.observed_from,
+                observed_until: context.observed_until,
+                records: coverage.records,
+                sources: vec![coverage],
+            },
+            scope,
+        ),
+    }
+}
 
 pub fn bind_operational_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = OperationalFrame, Work = SourceReadMetrics>>,

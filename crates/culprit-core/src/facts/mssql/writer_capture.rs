@@ -5,31 +5,19 @@ use crate::telemetry::SnapshotInput;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
-use super::{MssqlFact, bind_activity_point, page_wait_lookup};
+use super::{MssqlFact, bind_activity_point};
 use crate::{
     Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
-use culprit_mssql::request_work::page_waits::writers::{
-    NativeWriterObservation, WRITER_ENVELOPE_BYTES, WriterLookup, WriterRead,
-};
+use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::request_work::page_waits::writers::{NativeWriterObservation, WriterLookup, WriterRead};
 use culprit_protocol::CollectionBudget;
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
-}
-
-pub fn writer_lookup(focus: &PageWaitWriterFocus) -> Result<WriterLookup> {
-    Ok(WriterLookup {
-        waiter: page_wait_lookup(&focus.waiter)?,
-        key: focus.key()?,
-        address: focus.address,
-        target: focus.target.clone(),
-        candidates: focus.candidates.clone(),
-    })
 }
 
 fn writer_selection(request: &CollectionRequest) -> Result<&PageWaitWriterFocus> {
@@ -49,7 +37,7 @@ fn writer_selection(request: &CollectionRequest) -> Result<&PageWaitWriterFocus>
 pub fn writer_request(request: &CollectionRequest) -> Result<WriterLookup> {
     request.validate()?;
     request.subject.require_database()?;
-    writer_lookup(writer_selection(request)?)
+    writer_selection(request)?.lookup()
 }
 
 pub fn writer_wire_size(row: &NativeWriterObservation, limit: usize) -> Result<usize> {
@@ -57,7 +45,7 @@ pub fn writer_wire_size(row: &NativeWriterObservation, limit: usize) -> Result<u
     culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())
 }
 
-pub fn bind_writer_observation(
+fn bind_writer_observation(
     row: NativeWriterObservation,
     context: &culprit_protocol::NativeReadContext,
     focus: &PageWaitWriterFocus,
@@ -67,43 +55,27 @@ pub fn bind_writer_observation(
     if !focus.accepts_observation(context, &observation) {
         return Err(invalid());
     }
-    let limit = (budget.page_bytes.min(budget.total_bytes) as usize).saturating_sub(WRITER_ENVELOPE_BYTES);
+    let limit = culprit_mssql::request_work::page_waits::budget::writer_record_limit(budget);
     culprit_model::serialization::json_size(&observation, limit).map_err(|_| CollectionStop::ByteLimit.error())?;
     Ok(observation)
 }
 
 fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let focus = writer_selection(request)?;
-    let source = crate::source_id::PAGE_WAIT_TARGETS;
-    let stopped = read.observation.stopped();
+    let coverage = read.coverage();
     let WriterRead { context, observation } = read;
     let observation = bind_writer_observation(observation, &context, focus, &request.budget)?;
-    let mut coverage = StateSourceCoverage::observed(source.into(), 1, false);
-    coverage.stopped = stopped;
     let record = TelemetryRecord::Operational(Observation::engine_sample(
-        source,
+        crate::source_id::PAGE_WAIT_TARGETS,
         observation.key()?,
         MssqlFact::PageWaitWriters(Box::new(observation)).into(),
     ));
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: source.into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::engine_snapshot(
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
-                observed_from: context.observed_from,
-                observed_until: context.observed_until,
-                records: 1,
-                sources: vec![coverage],
-            },
-            MssqlFact::PageWaitWritersScope {
-                focus: Box::new(focus.clone()),
-                database_writable: context.database_writable,
-            },
-        ),
+    let scope = MssqlFact::PageWaitWritersScope {
+        focus: Box::new(focus.clone()),
+        database_writable: context.database_writable,
     };
+    let description =
+        super::operational_capture::scoped_snapshot(context, MssqlDataset::PageWaitWriters, coverage, scope);
     Ok(FrozenObservation { description, records: vec![record] })
 }
 
