@@ -1286,8 +1286,21 @@ def installed_native_selector(root, engine, provider, host, rust):
 def installs_recipe_catalog(registry, recipes, engine):
     install = rust_function_body(registry, f"{engine}_registration")
     declarations = rust_function_body(recipes, "declarations")
+    installed = rust_function_body(recipes, "registered_declarations")
     return (re.search(rf"\b{engine}::recipes::declarations\s*\(", install)
-            and re.search(r"\bREGISTRATIONS\.iter\(\)\.map\(Registration::descriptor\)\.collect\(\)", declarations))
+            and re.fullmatch(r"\s*registered_declarations\(\)\.to_vec\(\)\s*", declarations)
+            and re.fullmatch(
+                r"\s*static\s+(\w+)\s*:[^=]+=\s*(?:\w+::)*LazyLock::new\(\|\|\s*"
+                r"REGISTRATIONS\.iter\(\)\.map\(Registration::descriptor\)\.collect\(\)\);\s*&\1\s*",
+                installed,
+            ))
+
+
+def module_imports(syntax):
+    for statement in USE.finditer(syntax):
+        end = syntax.index(";", statement.end())
+        for parts, alias in import_paths(syntax[statement.end():end]):
+            yield alias, parts
 
 
 def installed_streamed_datasets(root, engine, rust, family):
@@ -1323,7 +1336,9 @@ def installed_streamed_datasets(root, engine, rust, family):
         (delegate, rf"self\.0\.open_{family}\(read,\s*&request\.budget\b"),
         (syntax(routes.parent / "lib.rs"), rf"\btelemetry::open_{family}\(\s*self\.pool\.clone\(\),\s*read,"),
         (syntax(routes / "mod.rs"), rf"\buse streamed::{family}::open as open_{family}\s*;"),
-        (native, rf"\b{kind}Reader::new\(\$recipe,\s*io,"),
+        (rust_function_body(native, "open"), r"\bOk\(from_reader\(io,\s*read,\s*budget,"),
+        (rust_function_body(native, "from_reader"),
+         rf"\bStreamReader::bind\(io,\s*{kind}Declaration::new\(\$recipe,\s*budget\b"),
     )
     if any(not re.search(pattern, source) for source, pattern in route):
         return set()
@@ -1332,22 +1347,25 @@ def installed_streamed_datasets(root, engine, rust, family):
     if any(not re.search(pattern, delegate) for pattern in transfer):
         return set()
 
-    imports = {}
-    for statement in USE.finditer(native):
-        end = native.index(";", statement.end())
-        for parts, alias in import_paths(native[statement.end():end]):
-            if parts[:2] == ("crate", "telemetry") and len(parts) == 4:
-                imports[alias] = parts[-2:]
+    # Resolve both a directly imported recipe and a recipe selected through
+    # its imported module. It must come from the declaration bound to this IO.
+    imports = dict(module_imports(native))
+    declaration = imports.get(f"{kind}Declaration", ())
+    if not declaration or declaration[0] != f"culprit_{engine}_knowledge" or declaration[-1] != f"{kind}Capture":
+        return set()
+    owner = declaration[:-1]
+    capture = routes.parents[2].joinpath("knowledge/src", *owner[1:])
     bindings = native_dataset_bindings(syntax(host), recipes)
     datasets = set()
     for selector, path in re.findall(rf"\b{kind}Read::(\w+)\s*=>\s*reader!\((\w+(?:::\w+)?)\)", native):
         if selector not in registered:
             continue
-        target = path.split("::") if "::" in path else imports.get(path)
-        if not target:
+        name, *suffix = path.split("::")
+        target = (*imports.get(name, ()), *suffix)
+        if target[:-2] != owner:
             continue
-        module, reader = target
-        recipe = syntax(routes / f"{module}.rs")
+        module, reader = target[-2:]
+        recipe = syntax(capture / f"{module}.rs")
         impl = re.search(rf"\bimpl {kind}Recipe for {reader}\s*\{{", recipe)
         if impl:
             end = after_balanced(recipe, impl.end(), BRACES, "{")
@@ -1392,6 +1410,47 @@ def constructs_frozen_reader(module, concrete):
             and re.fullmatch(rf"\s*{boxed}\s*{io},[^;]*\}}\s*\)\s*", rust_function_body(module, constructor)))
 
 
+def bound_frozen_declaration(reader):
+    """Follow a single acquired session through a direct or delegated constructor."""
+    opening = rust_function_body(reader, "open")
+    acquire = re.search(r"\blet (?:mut )?(\w+)\s*=\s*ReadSession::collection\(\s*pool,", opening)
+    if not acquire:
+        return None
+    io = acquire[1]
+    delegated = re.search(rf"\bOk\(\s*(\w+)\(\s*{io},[^;]*\)\s*\)\s*$", opening)
+    constructor = rust_function_body(reader, delegated[1]) if delegated else opening
+    binding = re.search(rf"\bBox::new\(\s*FrozenReader::bind\({io},\s*(\w+)\s*\)\s*\)\s*\)?\s*$", constructor)
+    if not binding:
+        return None
+    declaration = re.search(rf"\blet {binding[1]}\s*=\s*(\w+)::new\(", constructor[:binding.start()])
+    return declaration[1] if declaration else None
+
+
+def declared_frozen_frame(syntax, provider, reader, declaration):
+    transport = syntax(provider / "read/frozen.rs")
+    if not (re.search(r"NativeFrozenCapture for FrozenReader<R, D>\s*\{\s*type Frame = D::Frame;", transport)
+            and re.fullmatch(r"\s*self\.declaration\.observe\(&mut self\.io\)\.await\s*",
+                             rust_function_body(transport, "observe"))):
+        return None
+    engine = provider.parents[1]
+    for alias, parts in module_imports(reader):
+        if alias not in {declaration, "*"} or parts[0] != f"culprit_{engine.name}_knowledge":
+            continue
+        name = declaration if alias == "*" else parts[-1]
+        source = syntax(engine.joinpath("knowledge/src", *parts[1:-1]).with_suffix(".rs"))
+        implementation = re.search(
+            rf"\bimpl (?:\w+::)*FrozenDeclaration for {name}\s*\{{\s*type Frame\s*=\s*(\w+)", source
+        )
+        if not implementation:
+            continue
+        end = after_balanced(source, source.index("{", implementation.start()) + 1, BRACES, "{")
+        observe = rust_function_body(source[implementation.end():end], "observe")
+        if (re.search(r"\b\w+\(\s*io\b[^;]*?\.await\b", observe)
+                and re.search(rf"\bNativeFrozenCapture<Frame\s*=\s*{implementation[1]}\b", reader)):
+            return implementation[1]
+    return None
+
+
 def native_frozen_frame(syntax, provider, opening):
     constructor = rust_function_body(syntax(provider / "lib.rs"), opening)
     native = re.search(r"\b(\w+)::(open(?:_\w+)?)\(\s*self\.pool\.clone\(\)", constructor)
@@ -1407,6 +1466,8 @@ def native_frozen_frame(syntax, provider, opening):
         reader = syntax(provider / f"{module}.rs")
     else:
         return None
+    if declaration := bound_frozen_declaration(reader):
+        return declared_frozen_frame(syntax, provider, reader, declaration)
     implementation = re.search(r"\bNativeFrozenCapture for (\w+)[^{;]*\{\s*type Frame\s*=\s*(\w+)", reader)
     if not implementation or not constructs_frozen_reader(reader, implementation[1]):
         return None
