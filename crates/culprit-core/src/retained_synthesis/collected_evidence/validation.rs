@@ -28,10 +28,6 @@ pub(super) fn capture(
     Ok((database, range))
 }
 
-pub(super) fn time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
-}
-
 pub(super) struct Definitions<'a> {
     source: &'a CollectionDescription,
     queries: BTreeMap<&'a str, &'a QueryDefinition>,

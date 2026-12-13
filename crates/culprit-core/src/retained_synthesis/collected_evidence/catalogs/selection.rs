@@ -3,11 +3,11 @@ use super::{
     SourceObservation, StateSnapshotDescription,
 };
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::{invalid, validation};
+use crate::retained_synthesis::collected_evidence::invalid;
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_model::locate_error;
+use culprit_protocol::CatalogHeads;
 use culprit_protocol::SourcePartition;
-use culprit_protocol::{CatalogCandidate, CatalogHeads};
 
 pub fn dataset(original: &dyn OriginalProjection<NativeProjection>) -> Option<SnapshotDataset> {
     catalog_snapshot(original.source()).map(|snapshot| snapshot.dataset)
@@ -154,40 +154,31 @@ pub(super) fn heads<'a>(
     originals: &[&'a dyn OriginalProjection<NativeProjection>],
     engine: RetainedAccess<'_>,
 ) -> Result<CatalogSelection<'a>> {
-    let as_of = validation::time(primary.collected_from())?;
-    let mut heads = CatalogHeads::default();
-    let mut issues = Vec::new();
+    select(primary, originals, engine, CatalogHeads::as_of(primary.collected_from())?)
+}
+
+fn select<'a>(
+    primary: &dyn OriginalProjection<NativeProjection>,
+    originals: &[&'a dyn OriginalProjection<NativeProjection>],
+    engine: RetainedAccess<'_>,
+    mut heads: CatalogHeads<'a, dyn OriginalProjection<NativeProjection> + 'a, SnapshotDataset>,
+) -> Result<CatalogSelection<'a>> {
     for (index, &original) in originals.iter().enumerate() {
         if original.capture() == primary.capture() {
             continue;
         }
-        let Some(dataset) = dataset(original) else {
-            continue;
-        };
-        if !same_scope_with(primary, original, engine) {
-            issue(&mut issues, Issue::UnqualifiedCatalogScope);
-            continue;
-        }
-        let Ok(until) = validation::time(original.collected_until()) else {
-            issue(&mut issues, Issue::UnknownCatalogClock);
-            continue;
-        };
-        if until > as_of {
-            issue(&mut issues, Issue::CatalogNotRetainedAsOf);
-            continue;
-        }
-        let index = index.try_into().map_err(|_| locate_error!(invalid()))?;
-        heads.offer(CatalogCandidate { dataset, original, input: index, until });
+        let Some(dataset) = dataset(original) else { continue };
+        heads.consider(
+            original,
+            dataset,
+            index,
+            original.collected_until(),
+            same_scope_with(primary, original, engine),
+        )?;
     }
-    let mut selected = Vec::new();
-    for (head, ambiguous) in heads.finish() {
-        if ambiguous {
-            issue(&mut issues, Issue::AmbiguousCatalog);
-        } else {
-            selected.push((head.input, head.original));
-        }
-    }
-    Ok(CatalogSelection { originals: selected, issues })
+    let (selected, issues) = heads.finish();
+    let originals = selected.into_iter().map(|head| (head.input, head.original)).collect();
+    Ok(CatalogSelection { originals, issues })
 }
 
 pub(super) fn heads_including_primary<'a, 'r>(
@@ -195,8 +186,8 @@ pub(super) fn heads_including_primary<'a, 'r>(
     originals: &[&'a dyn OriginalProjection<NativeProjection>],
     admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
 ) -> Result<(CatalogSelection<'a>, RetainedAccess<'r>)> {
-    let as_of = validation::time(primary.collected_until())?;
     let primary_dataset = dataset(primary).ok_or_else(|| locate_error!(invalid()))?;
+    let heads = CatalogHeads::with_primary(primary, primary_dataset, primary.collected_until())?;
     if originals.first().is_some_and(|head| head.original() != primary.original()) {
         return Err(locate_error!(invalid()));
     }
@@ -204,52 +195,19 @@ pub(super) fn heads_including_primary<'a, 'r>(
     if !primary.source().partition.is_qualified() {
         return Err(locate_error!(invalid()));
     }
-    for candidate in originals.iter().skip(1).copied().filter(|candidate| candidate.capture() != primary.capture()) {
-        if dataset(candidate).is_some() {
-            validate_catalog_envelope(candidate)?;
-        }
+    let companions = originals
+        .iter()
+        .skip(1)
+        .copied()
+        .filter(|candidate| candidate.capture() != primary.capture() && dataset(*candidate).is_some());
+    for candidate in companions.clone() {
+        validate_catalog_envelope(candidate)?;
     }
     let engine = admit()?;
-    let mut heads = CatalogHeads::default();
-    heads.offer(CatalogCandidate { dataset: primary_dataset, original: primary, input: 0, until: as_of });
-    let mut issues = Vec::new();
-    for (index, &original) in originals.iter().enumerate().skip(1) {
-        if original.capture() == primary.capture() {
-            continue;
-        }
-        let Some(ds) = dataset(original) else {
-            continue;
-        };
-        engine.roster().admit_value(original.source())?;
-        let qualification = if same_scope_with(primary, original, engine) {
-            validation::time(original.collected_until())
-                .map_err(|_| Issue::UnknownCatalogClock)
-                .and_then(|until| if until <= as_of { Ok(until) } else { Err(Issue::CatalogNotRetainedAsOf) })
-        } else {
-            Err(Issue::UnqualifiedCatalogScope)
-        };
-        let until = match qualification {
-            Ok(until) => until,
-            Err(problem) => {
-                issue(&mut issues, problem);
-                continue;
-            }
-        };
-        if ds == primary_dataset {
-            continue;
-        }
-        let index = index.try_into().map_err(|_| locate_error!(invalid()))?;
-        heads.offer(CatalogCandidate { dataset: ds, original, input: index, until });
+    for candidate in companions {
+        engine.roster().admit_value(candidate.source())?;
     }
-    let mut selected = Vec::new();
-    for (head, ambiguous) in heads.finish() {
-        if ambiguous {
-            issue(&mut issues, Issue::AmbiguousCatalog);
-        } else {
-            selected.push((head.input, head.original));
-        }
-    }
-    Ok((CatalogSelection { originals: selected, issues }, engine))
+    Ok((select(primary, originals, engine, heads)?, engine))
 }
 
 fn validate_catalog_envelope(original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {
@@ -266,9 +224,4 @@ fn validate_catalog_envelope(original: &dyn OriginalProjection<NativeProjection>
         return Err(locate_error!(invalid()));
     }
     Ok(())
-}
-fn issue(issues: &mut Vec<Issue>, issue: Issue) {
-    if !issues.contains(&issue) {
-        issues.push(issue);
-    }
 }
