@@ -99,6 +99,10 @@ impl PlanDefinition {
 }
 
 pub trait StatementReferencesExt {
+    /// The native identity can exist without a captured definition. These conversions do not authenticate it.
+    fn query_identity(&self) -> Option<NativeQueryIdentity>;
+    fn plan_identity(&self) -> Option<NativePlanIdentity>;
+
     fn bind_query_definition<'a>(
         &self,
         source: &impl DefinitionSource,
@@ -112,6 +116,20 @@ pub trait StatementReferencesExt {
 }
 
 impl StatementReferencesExt for StatementReferences {
+    fn query_identity(&self) -> Option<NativeQueryIdentity> {
+        let native = &self.query.as_ref()?.native;
+        Some(NativeQueryIdentity { query_id: native.id.clone(), qualifiers: native.qualifiers.clone() })
+    }
+
+    fn plan_identity(&self) -> Option<NativePlanIdentity> {
+        let native = &self.plan.as_ref()?.native;
+        Some(NativePlanIdentity {
+            plan_id: native.id.clone(),
+            qualifiers: native.qualifiers.clone(),
+            query: self.query_identity()?,
+        })
+    }
+
     /// One pure source-scoped definition binding, reused by workload joins and archive detail links.
     /// A numerically equal identifier in another incarnation/namespace is never a fallback.
     fn bind_query_definition<'a>(
@@ -124,10 +142,8 @@ impl StatementReferencesExt for StatementReferences {
         }
         let Some(reference) = &self.query else { return Ok(None) };
         let Some(id) = &reference.definition_id else { return Ok(None) };
-        let identity = NativeQueryIdentity {
-            query_id: reference.native.id.clone(),
-            qualifiers: reference.native.qualifiers.clone(),
-        };
+        let identity =
+            self.query_identity().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         if identity.definition_id(source)? != *id
             || definition.is_some_and(|value| value.id != *id || value.identity != identity)
         {
@@ -145,14 +161,8 @@ impl StatementReferencesExt for StatementReferences {
         let Some(query_id) = &query.definition_id else { return Ok(None) };
         let Some(reference) = &self.plan else { return Ok(None) };
         let Some(id) = &reference.definition_id else { return Ok(None) };
-        let identity = NativePlanIdentity {
-            plan_id: reference.native.id.clone(),
-            qualifiers: reference.native.qualifiers.clone(),
-            query: NativeQueryIdentity {
-                query_id: query.native.id.clone(),
-                qualifiers: query.native.qualifiers.clone(),
-            },
-        };
+        let identity =
+            self.plan_identity().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
         if identity.definition_id(source)? != *id
             || definition.is_some_and(|value| {
                 value.id != *id
