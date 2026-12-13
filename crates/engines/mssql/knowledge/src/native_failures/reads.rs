@@ -8,7 +8,7 @@ use crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 use crate::row::{integer, invalid_data, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use crate::{database_identity, instance};
+use crate::{database_identity, instance, sources};
 use culprit_model::plan::{NativeLogLimits, digest};
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{Error, ErrorCode, Result, SharedResourceKind, t};
