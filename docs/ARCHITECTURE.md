@@ -1594,9 +1594,11 @@ recorded observations and real source behavior.
 The external [seventh-engine fixture](../tests/seventh_engine_proof.rs) registers a test owner alongside
 a separate SQLite-only roster. It exercises codec detection, the tagged companion, insights, comparison,
 export, capture, and the check and section contracts. It refuses a companion tagged for a different
-owner. The root is a virtual Cargo workspace. Generate the standalone harness with
-`python3 -B dev/test_seventh_engine_touchpoints.py --write-harness`. Use the printed test command on
-the assembled tree with Protocol and Check Kit available. The featureless harness covers only plans.
+owner. Run these cases in the Workspace test binary with
+`cargo test --locked -p culprit-workspace --test all seventh_engine_proof::`.
+To test the same contracts from an external package, generate the standalone harness with
+`python3 -B dev/test_seventh_engine_touchpoints.py --write-harness` and run the printed command.
+Both paths cover plans, typed capture, analysis and localized messages.
 
 The [structural proof](../dev/test_seventh_engine_touchpoints.py) runs the real portable roster generator
 in a scratch tree. It measures **one authored roster edit outside the synthetic owner directory, zero

@@ -164,9 +164,6 @@ publish = false
 name = "seventh_engine_proof"
 path = {json.dumps(str(test))}
 
-[features]
-typed-evidence = []
-
 [dependencies]
 culprit-model = {{ path = {json.dumps(str(crate / "culprit-model"))} }}
 culprit-plans = {{ path = {json.dumps(str(crate / "culprit-plans"))}, default-features = false }}
@@ -177,7 +174,7 @@ culprit-checks = {{ path = {json.dumps(str(crate / "culprit-checks"))} }}
 serde = {{ version = {serde_version}, features = ["derive"] }}
 serde_json = {json_version}
 """, encoding="utf-8")
-    print(shlex.join(["cargo", "test", "--offline", "--manifest-path", str(path), "--features", "typed-evidence"]))
+    print(shlex.join(["cargo", "test", "--offline", "--manifest-path", str(path)]))
 
 
 if __name__ == "__main__":
