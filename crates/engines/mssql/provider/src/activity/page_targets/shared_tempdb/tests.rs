@@ -409,7 +409,7 @@ async fn native_process_changes_and_total_query_exhaustion_never_publish_a_share
     assert_eq!(reader.query_count(), 13);
 
     let mut reader = native_reader(replies());
-    reader.session() = reader.session().with_query_limit(13);
+    reader = reader.map_fixture_session(|session| session.with_query_limit(13));
     let error = reader.capture_shared_tempdb_page_wait_targets(&resource).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(reader.query_count(), 13);

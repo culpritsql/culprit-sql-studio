@@ -232,7 +232,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         })
     }
 }
-pub fn unavailable(check: &Check, state: RequestState) -> SelectedDetail {
+fn unavailable(check: &Check, state: RequestState) -> SelectedDetail {
     let (binding, membership, reason) = match state {
         RequestState::Missing => (
             FocusedRequestBinding::Matched,

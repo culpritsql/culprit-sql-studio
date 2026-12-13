@@ -108,7 +108,7 @@ pub struct ActivityBaseline {
     restriction: Option<Error>,
 }
 impl ActivityBaseline {
-    fn into_complete(self) -> Result<ActivityFrame> {
+    pub fn into_complete(self) -> Result<ActivityFrame> {
         if let Some(error) = self.restriction {
             return Err(error);
         }

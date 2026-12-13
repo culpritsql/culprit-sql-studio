@@ -55,6 +55,13 @@ pub struct PageWaitCapture {
     pub guard: PageWaitGuard,
 }
 pub struct PageWaitGuard(context::LookupContext);
+
+#[cfg(feature = "native-test-support")]
+impl PageWaitGuard {
+    pub fn from_fixture(initial: context::LookupContext) -> Self {
+        Self(initial)
+    }
+}
 impl PageWaitCapture {
     pub fn into_population(
         self,
@@ -432,7 +439,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         finish(frame, candidates, limited, initial, until)
     }
 
-    async fn page_headers(
+    pub async fn page_headers(
         &mut self,
         addresses: &BTreeSet<PageAddress>,
         context: &context::LookupContext,
@@ -658,12 +665,12 @@ fn finish(
     Ok(PageWaitCapture { context, snapshot, limited, guard: PageWaitGuard(guard) })
 }
 
-fn chronological(instants: &[&str]) -> bool {
+pub fn chronological(instants: &[&str]) -> bool {
     // All values came through canonical_time, so lexical order preserves their exact native UTC instants.
     instants.windows(2).all(|pair| pair[0] <= pair[1])
 }
 
-fn mapped_target(context: &context::LookupContext, record: &HeaderRecord) -> Result<MappedPageTarget> {
+pub fn mapped_target(context: &context::LookupContext, record: &HeaderRecord) -> Result<MappedPageTarget> {
     let (_, database) = context.database_identity(record.address)?;
     let epoch = file_epoch::FileEpoch::select(context, record).ok_or_else(invalid_data)?;
     let facts = header_facts(record)?;

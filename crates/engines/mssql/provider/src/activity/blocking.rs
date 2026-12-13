@@ -1,5 +1,3 @@
-pub(crate) use culprit_mssql_knowledge::activity::reads::held::blocking::*;
-
 use super::ActivityReader;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
 use culprit_mssql_knowledge::activity::blocking::BlockingLookup;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::Parameter;
 use crate::{
     activity::memory::tests::{columns, context, reader_with_identity, row},
     activity::tests::details,

@@ -1,5 +1,6 @@
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::page_targets::*;
 
+#[cfg(test)]
 use super::ActivityReader;
 #[cfg(test)]
 use crate::read::Parameter;
@@ -8,14 +9,32 @@ use culprit_model::ErrorCode;
 #[cfg(test)]
 use culprit_model::wait_resources::WaitResourceKind;
 #[cfg(test)]
+use culprit_model::{
+    NativeIdentity, Result,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+#[cfg(test)]
+use culprit_mssql_knowledge::request_work::page_waits::{
+    NativePageWait, PageIndexOperations,
+    capture::ActivityRequestSelector,
+    holders::PageTaskHolderRelation,
+    writers::{PageWriterRelation, PageWriterTargetState},
+};
+#[cfg(test)]
 use culprit_mssql_knowledge::request_work::page_waits::{
     PageWaitAddress, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind,
 };
+#[cfg(test)]
 use culprit_protocol::CollectionBudget;
 #[cfg(test)]
 use culprit_protocol::CollectionStop;
 #[cfg(test)]
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+#[cfg(test)]
 use rows::HeaderRecord;
+use rows::PageAddress;
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 #[cfg(test)]
 pub(crate) mod file_epoch;

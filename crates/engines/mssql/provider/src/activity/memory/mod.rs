@@ -1,9 +1,7 @@
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::memory::*;
 
 #[cfg(test)]
-use super::{ActivityReader, IdentityDetail, rows};
-#[cfg(test)]
-use crate::read::text;
+use super::{ActivityReader, IdentityDetail};
 #[cfg(test)]
 use crate::value::Rec;
 #[cfg(test)]

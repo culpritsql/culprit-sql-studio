@@ -1,5 +1,6 @@
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::page_targets::task_waits::*;
 
+#[cfg(test)]
 use super::*;
 #[cfg(test)]
 use crate::activity::NativeStatement;

@@ -4,6 +4,8 @@ use super::ActivityReader;
 use crate::{SourceReadMetrics, read::NativeRead};
 use culprit_model::Result;
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::activity::reads::held::census::redacted_points;
 use culprit_protocol::{NativeReadContext, SourceShutdown, activity::ActivityFrame};
 use culprit_read::NativeFrozenCapture;
 

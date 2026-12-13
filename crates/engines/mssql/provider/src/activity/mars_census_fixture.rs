@@ -1,6 +1,7 @@
 //! Explicit small/medium cost control with a genuine SqlClient MARS actor; no ordinary smoke admission.
 use super::{ActivityReader, IdentityDetail, ReadOptions, census};
 use crate::SourceReadMetrics;
+use crate::read::NativeRead;
 use crate::read::{Parameter, ReadSession};
 use crate::read::{invalid_data, text};
 use crate::test_support::{

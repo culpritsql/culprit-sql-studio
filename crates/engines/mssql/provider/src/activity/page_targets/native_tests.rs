@@ -61,7 +61,7 @@ async fn local_limited_header_projection_preserves_native_file_epoch_and_bounded
             assert_eq!(target.header.page_id, 0);
             assert!(!target.file.id.is_empty());
             assert!(target.database.qualifiers.contains_key("instance_epoch"));
-            assert!(reader.verify_page_wait_context(&PageWaitGuard(initial)).await.unwrap());
+            assert!(reader.verify_page_wait_context(&PageWaitGuard::from_fixture(initial)).await.unwrap());
             assert_eq!(reader.query_count(), 8, "two bounded page reads and three native context statements per bound");
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
             let mut quiet = crate::activity::open(pool.clone(), options(), "127.0.0.1".into(), port).unwrap();

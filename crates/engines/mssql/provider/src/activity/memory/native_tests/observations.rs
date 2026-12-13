@@ -1,5 +1,6 @@
 //! One complete existing source owner per point. A failed point is recorded and is never retried.
 use super::{SOURCE_QUERY_LIMIT, SOURCE_ROW_LIMIT, options};
+use crate::read::NativeRead;
 use crate::{
     SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail},
@@ -123,10 +124,10 @@ pub(super) async fn capture(
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, async {
         let mut frame = reader.observe_memory().await?;
         let layout = super::super::fields::observed_layout(
-            &frame.grants.first().map(|row| row.available_columns.clone()).unwrap_or_default(),
+            &frame.grants().first().map(|row| row.available_columns.clone()).unwrap_or_default(),
         );
         let targets = frame
-            .activity
+            .activity()
             .records
             .iter()
             .enumerate()
@@ -139,7 +140,7 @@ pub(super) async fn capture(
                 IdentityDetail::Endpoint,
                 frame.context.request_page_server_read_capability,
             ),
-            selectors: super::super::super::selectors(&frame.activity, &targets, false)?,
+            selectors: super::super::super::selectors(frame.activity(), &targets, false)?,
         };
         reader.enrich_memory(&mut frame).await?;
         let context = reader.verify_memory_context(&frame.owner).await?;
