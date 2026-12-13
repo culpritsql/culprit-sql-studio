@@ -42,7 +42,7 @@ pub fn explain_source(
     let mut report = if let Some(authority) = pool {
         let snapshot =
             source.observation.snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        if observations.iter().any(|row| !pool_accepts_operational(authority, snapshot, row)) {
+        if !MssqlPoolOperationalRead::accepts(authority, snapshot, observations, read_complete) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         owner::pool_operational(source.snapshot_read_context()?, snapshot.coverage_state()?, read_complete)
