@@ -2,11 +2,11 @@
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
 
 use super::{
-    AnalysisPolicy, EvidenceCapture, PreparedPopulation, Result, RetainedAccess, Roster, catalogs, finish_population,
-    invalid, output_size_error,
+    AnalysisPolicy, EvidenceCapture, Result, RetainedAccess, Roster, catalogs, finish_population, invalid,
+    output_size_error,
 };
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
+use crate::{CollectedQueryWindowAnalysis, CollectedWindowSection};
 use culprit_evidence::original_projection::{
     OriginalProjection,
     window::{
@@ -19,7 +19,6 @@ use culprit_model::locate_error;
 use culprit_mssql::query_store::page_server_reads::PageServerReadSummary;
 use culprit_protocol::{CollectedWindowGap, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow};
 use std::rc::Rc;
-mod comparison;
 
 /// No source or archive I/O. The caller authenticates every capture using its one cumulative EvidenceSession.
 /// This entry point never constructs a native capture/header or repairs a missing native identity.
@@ -132,7 +131,8 @@ fn section(
     let native_scope_qualified = first.history.source().qualifies_population(&identity.population);
     let catalog = first.catalog.clone();
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-    let (prepared, comparison) = comparison::prepare(parts, &identity.observed, engine, check)?;
+    let (prepared, comparison) =
+        Part::compare(parts, &identity.observed, engine.owner(), |text| engine.parse(text), check)?;
     let policy = AnalysisPolicy {
         analysis_key: &identity.analysis_key,
         pipeline,
