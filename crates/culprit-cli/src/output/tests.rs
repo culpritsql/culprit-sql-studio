@@ -622,19 +622,19 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         }],
     })));
     r.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(
-        serde_json::from_value(json!({
-            "context": native_context("canary-spill-host.invalid", "canary-spill-db"),
-            "sources": [],
-            "read_complete": true,
-            "native_rows": 1,
-            "observed_rows": 1,
-            "definition_context": native_context("canary-spill-def-host.invalid", "canary-spill-def-db"),
-            "definition_sources": [],
-            "definition_read_complete": true,
-            "title": culprit_model::t!("view.completed_spills.title"),
-            "summary": "Spills",
-            "limitations": [],
-            "entries": [{
+        culprit_mssql_portable::reports::statements::CompletedSpillReport {
+            context: native_context("canary-spill-host.invalid", "canary-spill-db"),
+            sources: vec![],
+            read_complete: true,
+            native_rows: 1,
+            observed_rows: 1,
+            definition_context: Some(native_context("canary-spill-def-host.invalid", "canary-spill-def-db")),
+            definition_sources: vec![],
+            definition_read_complete: Some(true),
+            title: culprit_model::message!("view.completed_spills.title").into(),
+            summary: "Spills".into(),
+            limitations: vec![],
+            entries: serde_json::from_value(json!([{
                 "observation": {
                     "kind": "native-read",
                     "read_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -663,18 +663,18 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                 "metrics": [],
                 "investigation": "Spill investigate",
                 "verify": "Spill verify"
-            }]
-        }))
-        .unwrap(),
+            }]))
+            .unwrap(),
+        },
     )));
     r.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(
-        serde_json::from_value(json!({
-            "source_state": "collected",
-            "source_reason": null,
-            "title": culprit_model::t!("view.compilation.title"),
-            "summary": "Compilation summary",
-            "limitations": [],
-            "entries": [{
+        culprit_mssql_portable::reports::compilation::CompilationReport {
+            source_state: Some(culprit_model::coverage::SourceState::Collected),
+            source_reason: None,
+            title: culprit_model::message!("view.compilation.title").into(),
+            summary: "Compilation summary".into(),
+            limitations: vec![],
+            entries: serde_json::from_value(json!([{
                 "observation_key": "comp-1",
                 "identity": NativeQueryIdentity { query_id: "100".into(), qualifiers: Default::default() },
                 "title": "Compilation entry",
@@ -693,26 +693,26 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                     "unavailable_explanation": null,
                     "explanation": "Matched"
                 }
-            }],
-            "definition_read": null,
-            "comparison": null
-        }))
-        .unwrap(),
+            }]))
+            .unwrap(),
+            definition_read: None,
+            comparison: None,
+        },
     )));
     r.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(
-        serde_json::from_value(json!({
-            "source": "query_store",
-            "availability": "available",
-            "read_complete": true,
-            "selected_rows": 1,
-            "observed_rows": 1,
-            "presentation_limited": false,
-            "source_state": "collected",
-            "source_reason": null,
-            "title": culprit_model::t!("view.page_server_reads.title"),
-            "summary": "Page server reads summary",
-            "limitations": [],
-            "entries": [{
+        culprit_core::page_server_read_report::PageServerReadReport {
+            source: "query_store".into(),
+            availability: serde_json::from_value(json!("available")).unwrap(),
+            read_complete: true,
+            selected_rows: Some(1),
+            observed_rows: 1,
+            presentation_limited: false,
+            source_state: Some(culprit_model::coverage::SourceState::Collected),
+            source_reason: None,
+            title: culprit_model::message!("view.page_server_reads.title").into(),
+            summary: "Page server reads summary".into(),
+            limitations: vec![],
+            entries: serde_json::from_value(json!([{
                 "identity": {
                     "kind": "recorded-plan",
                     "query_label": "q1",
@@ -743,9 +743,12 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                     "unavailable_explanation": null,
                     "explanation": "Matched"
                 }
-            }]
-        }))
-        .unwrap(),
+            }]))
+            .unwrap(),
+            runtime_read: None,
+            reference_coverage: None,
+            definition_read: None,
+        },
     )));
 
     // Tier 2: host, server, database, pool, object, session identities across report sections.
@@ -819,9 +822,9 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         limitations: vec![],
         entries: vec![],
     })));
-    r.put_native_fixture(culprit_core::NativeDetail::TableMemory(
-        serde_json::from_value(json!([{
-            "original": {
+    r.put_native_fixture(culprit_core::NativeDetail::TableMemory(vec![
+        culprit_mssql_portable::reports::table_memory::TableMemoryReport {
+            original: serde_json::from_value(json!({
                 "context": native_context("canary-tablemem-host.invalid", "canary-tablemem-db"),
                 "target": { "database_id": 5, "object_id": 99, "created_without_offset": "2026-10-01T09:00:00" },
                 "metadata": {
@@ -834,45 +837,46 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
                     "metadata_visible": true,
                     "layout_available": true
                 }
-            },
-            "source": SourceOutcome {
+            }))
+            .unwrap(),
+            source: SourceOutcome {
                 source: culprit_model::SourceId::try_from("mssql.table_memory".to_string()).unwrap(),
                 state: SourceState::Collected,
                 reason: None,
             },
-            "read_complete": true,
-            "native_rows": 1,
-            "observed_rows": 1,
-            "title": culprit_model::t!("view.table_memory.title"),
-            "summary": "Table memory canary_tablemem_schema.canary_tablemem_table",
-            "metrics": [],
-            "limitations": []
-        }]))
-        .unwrap(),
-    ));
+            read_complete: true,
+            native_rows: Some(1),
+            observed_rows: 1,
+            title: culprit_model::message!("view.table_memory.title").into(),
+            summary: "Table memory canary_tablemem_schema.canary_tablemem_table".into(),
+            metrics: vec![],
+            limitations: vec![],
+        },
+    ]));
     r.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(
-        serde_json::from_value(json!({
-            "source_state": "collected",
-            "source_reason": null,
-            "title": culprit_model::t!("view.compiler_admission.title"),
-            "summary": "Compiler admission summary",
-            "limitations": [],
-            "waiters": [{
+        culprit_mssql_portable::reports::admission::CompilerAdmissionReport {
+            source_state: Some(culprit_model::coverage::SourceState::Collected),
+            source_reason: None,
+            title: culprit_model::message!("view.compiler_admission.title").into(),
+            summary: "Compiler admission summary".into(),
+            limitations: vec![],
+            waiters: serde_json::from_value(json!([{
                 "observation_key": "w1",
                 "activity": activity_key("canary-compiler-session"),
                 "title": "Waiter",
                 "explanation": "Waiting",
                 "investigation": "Check",
                 "verify": "Verify"
-            }],
-            "gateways": [{
+            }]))
+            .unwrap(),
+            gateways: serde_json::from_value(json!([{
                 "observation_key": "g1",
                 "identity": NativeIdentity::new("canary-compiler-gateway"),
                 "title": "Gateway",
                 "explanation": "Gateway"
-            }]
-        }))
-        .unwrap(),
+            }]))
+            .unwrap(),
+        },
     )));
     r.put_native_fixture(culprit_core::NativeDetail::MemoryClerks(Box::new(MemoryClerkReport {
         context: Some(ObservationReadContext::Native {
@@ -1653,13 +1657,13 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
 
     // Nested query_compilation canaries (source_reason, limitations, metrics, qualifiers, monitoring_template_id, unavailable_explanation, comparison).
     r.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(
-        serde_json::from_value(json!({
-            "source_state": "collected",
-            "source_reason": "CANARY_QC_SOURCE_REASON",
-            "title": culprit_model::t!("view.compilation.title"),
-            "summary": "CANARY_QC_SUMMARY CANARY_QC_TITLE",
-            "limitations": ["CANARY_QC_LIMITATION"],
-            "entries": [{
+        culprit_mssql_portable::reports::compilation::CompilationReport {
+            source_state: Some(culprit_model::coverage::SourceState::Collected),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_QC_SOURCE_REASON")),
+            title: culprit_model::message!("view.compilation.title").into(),
+            summary: "CANARY_QC_SUMMARY CANARY_QC_TITLE".into(),
+            limitations: serde_json::from_value(json!(["CANARY_QC_LIMITATION"])).unwrap(),
+            entries: serde_json::from_value(json!([{
                 "observation_key": "canary-qc-obs-key",
                 "identity": NativeQueryIdentity {
                     query_id: "canary-qc-query-id".into(),
@@ -1681,9 +1685,10 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
                     "unavailable_explanation": "CANARY_QC_UNAVAIL_EXPL",
                     "explanation": "CANARY_QC_STMT_EXPL"
                 }
-            }],
-            "definition_read": null,
-            "comparison": {
+            }]))
+            .unwrap(),
+            definition_read: None,
+            comparison: serde_json::from_value(json!({
                 "baseline": null,
                 "observed_from": null,
                 "observed_until": null,
@@ -1694,26 +1699,26 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
                 "summary": "CANARY_QC_CMP_SUMMARY",
                 "limitations": [],
                 "entries": []
-            }
-        }))
-        .unwrap(),
+            }))
+            .unwrap(),
+        },
     )));
 
     // Nested page_server_reads canaries (RuntimeFragment drop, native_plan, native_fragment, metrics, limitations, unavailable_explanation).
     r.put_native_fixture(culprit_core::NativeDetail::PageServerReads(Box::new(
-        serde_json::from_value(json!({
-            "source": "canary-psr-source",
-            "availability": "available",
-            "read_complete": true,
-            "selected_rows": 2,
-            "observed_rows": 2,
-            "presentation_limited": false,
-            "source_state": "collected",
-            "source_reason": "CANARY_PSR_SOURCE_REASON",
-            "title": culprit_model::t!("view.page_server_reads.title"),
-            "summary": "CANARY_PSR_SUMMARY CANARY_PSR_TITLE",
-            "limitations": ["CANARY_PSR_LIMITATION"],
-            "entries": [
+        culprit_core::page_server_read_report::PageServerReadReport {
+            source: "canary-psr-source".into(),
+            availability: serde_json::from_value(json!("available")).unwrap(),
+            read_complete: true,
+            selected_rows: Some(2),
+            observed_rows: 2,
+            presentation_limited: false,
+            source_state: Some(culprit_model::coverage::SourceState::Collected),
+            source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_PSR_SOURCE_REASON")),
+            title: culprit_model::message!("view.page_server_reads.title").into(),
+            summary: "CANARY_PSR_SUMMARY CANARY_PSR_TITLE".into(),
+            limitations: serde_json::from_value(json!(["CANARY_PSR_LIMITATION"])).unwrap(),
+            entries: serde_json::from_value(json!([
                 {
                     "identity": {
                         "kind": "runtime-fragment",
@@ -1789,9 +1794,12 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
                         "explanation": "CANARY_PSR_STMT_EXPL"
                     }
                 }
-            ]
-        }))
-        .unwrap(),
+            ]))
+            .unwrap(),
+            runtime_read: None,
+            reference_coverage: None,
+            definition_read: None,
+        },
     )));
 
     let roster = culprit_portable_roster::builtin_roster();
