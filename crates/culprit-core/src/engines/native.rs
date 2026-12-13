@@ -66,11 +66,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Synthetic computed-expression output column prefixes omitted from lookup include suggestions.
-    fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
-        &[]
-    }
-
     /// Engine-declared source IDs used by portable evidence rules.
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy::default()

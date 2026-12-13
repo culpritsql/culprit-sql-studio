@@ -373,7 +373,7 @@ fn ordinary_lookup_advice_cannot_name_an_unrelated_siblings_index() {
     let original = lookup_insight(&plan);
     assert_eq!(original.nodes, vec![2, 1]);
     assert!(original.detail.to_string().contains("ix_customer"));
-    for case in ["schema", "catalog", "alias", "unknown-relation", "unknown-index"] {
+    for case in ["schema", "catalog", "alias", "unknown-relation", "unknown-index", "not-an-access"] {
         let mut changed = plan.clone();
         crate::plan_boundary::fixture::edit(&mut changed, |plan| {
             let input = &mut plan.root.children[0];
@@ -383,6 +383,7 @@ fn ordinary_lookup_advice_cannot_name_an_unrelated_siblings_index() {
                 "alias" => input.names.alias = Some(culprit_model::SqlIdent::new("different_reference").unwrap()),
                 "unknown-relation" => input.names.relation = None,
                 "unknown-index" => input.names.index = None,
+                "not-an-access" => input.kind = NodeKind::Sort,
                 _ => unreachable!(),
             }
         });

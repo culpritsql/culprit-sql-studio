@@ -49,6 +49,16 @@ impl<'a> SearchIndex<'a> {
         Self { index, layout }
     }
 
+    pub fn fits_filter(&self, grammar: &culprit_model::GrammarProfile, statement: (&str, &str)) -> bool {
+        culprit_check_kit::index_filter::fits_index_filter_parts(
+            grammar,
+            &self.index.table,
+            self.index.filter.as_deref(),
+            self.index.filter_facts.as_ref(),
+            &[statement],
+        )
+    }
+
     pub(super) fn leads_with(&self, equality: &[String], wanted: &[String]) -> bool {
         self.index.columns.len() >= wanted.len()
             && self.layout.can_seek(equality)

@@ -16,6 +16,8 @@ pub struct PlanAnalysisPolicy {
     pub advice_downgrade_rules: &'static [PlanRuleId],
     /// Only these additional rules can contribute native interpretations to findings.
     pub insight_rules: &'static [InsightRule],
+    /// Native expression names omitted from lookup projections because they are not catalog columns.
+    pub synthetic_column_prefixes: &'static [&'static str],
     /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
     pub statistics_maintenance_operation: fn(&str) -> Option<&'static str>,
     /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
@@ -32,6 +34,7 @@ impl PlanAnalysisPolicy {
     pub const DEFAULT: Self = Self {
         advice_downgrade_rules: &[],
         insight_rules: &[],
+        synthetic_column_prefixes: &[],
         statistics_maintenance_operation: |_| None,
         checks_changed_columns: false,
         expands_possible_keys: false,

@@ -133,9 +133,8 @@ fn non_repeating_ancestors(cx: &Cx<'_>, node: &PlanNode) -> bool {
 }
 
 fn same_native_relation(cx: &Cx<'_>, seek: &PlanNode, lookup: &PlanNode) -> bool {
-    let (Some(object), Some(alias)) = (seek.names.relation.as_ref(), seek.names.alias.as_ref()) else { return false };
-    lookup.names.relation.as_ref() == Some(object)
-        && lookup.names.alias.as_ref() == Some(alias)
+    let Some(alias) = seek.names.alias.as_ref() else { return false };
+    lookup.names.same_relation_binding(&seek.names)
         && !cx.nodes.iter().any(|node| {
             node.id != seek.id
                 && node.id != lookup.id
