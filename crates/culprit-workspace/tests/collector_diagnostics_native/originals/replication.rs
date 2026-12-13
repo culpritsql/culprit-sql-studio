@@ -334,6 +334,17 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
             assert_eq!(observed_at, "2020-01-01T12:00:13Z");
             assert!(revision.inputs.contains(&point.reference));
             assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
+            assert!(revision.is_valid());
+            assert_eq!(revision.inputs.first(), Some(&revision.episode.latest));
+            let trigger = revision.episode.signal.replication_pressure().unwrap();
+            let measurements = trigger.points().into_iter().chain([point.as_ref()]);
+            for measurement in measurements {
+                let mut missing = revision.clone();
+                missing.inputs.retain(|input| input != &measurement.reference);
+                assert_eq!(missing.inputs.len() + 1, revision.inputs.len());
+                missing.id = missing.expected_id().unwrap();
+                assert!(!missing.is_valid(), "each trigger and recovery measurement needs its exact receipt");
+            }
         }
         assert_eq!(harness.work(1).await, 1);
         let derived = harness.outbox.status(64,None).await.unwrap().entries.into_iter()
