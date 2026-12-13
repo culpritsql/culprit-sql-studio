@@ -1,12 +1,9 @@
 //! Project the workload and catalog facts read by the native snapshot into plan inputs.
 
-use super::{apply_changed_columns, apply_possible_keys, apply_possible_keys_for, mark_query_for};
+use super::mark_query_for;
 use crate::analysis::indexes::diagnosis::search_index;
 use crate::{IndexStat, QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot, engines::PlanView};
-use culprit_checks::plan_catalog::{
-    CatalogIndex, apply_index_methods, catalog_columns, observations::CatalogContext, stopped_for_catalog,
-};
-use culprit_model::catalog::ColumnInfo;
+use culprit_checks::plan_catalog::{CatalogIndex, CatalogIndexes, observations::CatalogContext, stopped_for_catalog};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn catalog(snapshot: ResolvedSnapshot<'_>) -> CatalogContext<'_> {
@@ -75,10 +72,10 @@ fn mark_plan(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>, attached: bool)
     }
     catalog(snapshot).apply_attached(&mut plan, false, view.policy());
     if view.id() == snapshot.engine().id() {
-        let indexes = indexes(&snapshot.wire().indexes);
-        apply_possible_keys_for(&mut plan, &indexes, view.policy(), snapshot.policies());
+        let indexes = indexes(&snapshot.wire().server.database, &snapshot.wire().indexes);
+        indexes.apply_possible_keys(&mut plan, view.policy(), snapshot.policies());
         plan.edit_portable(|plan| {
-            apply_index_methods(&mut plan.root, &indexes);
+            indexes.apply_index_methods(&mut plan.root);
             Ok(())
         })
         .expect("marking index methods preserves the paired plan");
@@ -118,7 +115,7 @@ pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> culprit_model::R
     if rows.iter().all(Option::is_none) {
         return Ok(vec![None; rows.len()]);
     }
-    let indexes = indexes(&snapshot.wire().indexes);
+    let indexes = indexes(&snapshot.wire().server.database, &snapshot.wire().indexes);
     let policies = snapshot.policies();
     Ok(rows
         .into_iter()
@@ -126,7 +123,7 @@ pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> culprit_model::R
             let (_, view) = row?;
             let mut plan = view.wire().clone();
             if view.id() == snapshot.engine().id() {
-                apply_possible_keys_for(&mut plan, &indexes, view.policy(), policies);
+                indexes.apply_possible_keys(&mut plan, view.policy(), policies);
             }
             Some(plan)
         })
@@ -150,40 +147,22 @@ fn admitted_workload_rows(
         .collect()
 }
 
-pub fn mark_changed_columns(plan: &mut Plan, catalog: &[ColumnInfo]) {
-    apply_changed_columns(plan, &catalog_columns(catalog));
-}
-
-pub fn mark_possible_keys(plan: &mut Plan, catalog: &[IndexStat]) {
-    apply_possible_keys(plan, &indexes(catalog));
-}
-
 pub fn mark_snapshot_index_kinds(snapshot: &mut Snapshot) {
     let Some(workload) = snapshot.workload.as_mut() else { return };
-    let indexes = indexes(&snapshot.indexes);
+    let indexes = indexes(&snapshot.server.database, &snapshot.indexes);
     for plan in
         workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()).filter(|plan| plan.engine == snapshot.server.engine)
     {
         plan.edit_portable(|plan| {
-            apply_index_methods(&mut plan.root, &indexes);
+            indexes.apply_index_methods(&mut plan.root);
             Ok(())
         })
         .expect("marking index methods preserves the paired plan");
     }
 }
 
-pub fn mark_snapshot_keys(snapshot: &mut Snapshot) {
-    let Some(workload) = snapshot.workload.as_mut() else { return };
-    let indexes = indexes(&snapshot.indexes);
-    for plan in
-        workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()).filter(|plan| plan.engine == snapshot.server.engine)
-    {
-        apply_possible_keys(plan, &indexes);
-    }
-}
-
-fn indexes(indexes: &[IndexStat]) -> Vec<CatalogIndex<'_>> {
-    indexes.iter().map(|index| CatalogIndex::from(&index.base)).collect()
+fn indexes<'a>(database: &'a str, indexes: &'a [IndexStat]) -> CatalogIndexes<'a> {
+    CatalogIndexes::new(database, indexes.iter().map(|index| CatalogIndex::from(&index.base)))
 }
 
 /// Statistics belong to the exact plan selected from this acquisition.

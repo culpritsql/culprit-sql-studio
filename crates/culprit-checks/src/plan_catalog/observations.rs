@@ -127,7 +127,7 @@ impl<'a> CatalogContext<'a> {
 
     fn mark_relation(&self, node: &mut PlanNode, policy: PlanPolicy) {
         let relation = node.names.relation.as_ref().and_then(|name| {
-            if !self.in_database(name) {
+            if !super::in_database(name, self.database) {
                 return None;
             }
             let schema = name.schema.as_ref()?.as_str();
@@ -147,19 +147,14 @@ impl<'a> CatalogContext<'a> {
         }
     }
 
-    fn in_database(&self, name: &PlanRelationName) -> bool {
-        name.catalog.as_ref().is_none_or(|part| part.as_str() == self.database)
-    }
-
     fn mark_indexes(&self, node: &mut PlanNode, stopped: bool, policy: PlanPolicy) {
         node.facts_mut().table_indexes = None;
         node.facts_mut().table_missing = None;
         node.props.remove(TABLE_INDEXES);
         node.props.remove(TABLE_GONE);
-        let Some(name) = node
-            .advice_relation(policy.plan)
-            .filter(|name| self.in_database(name) && relational_input_kind(node).is_none() && !self.tables.is_empty())
-        else {
+        let Some(name) = node.advice_relation(policy.plan).filter(|name| {
+            super::in_database(name, self.database) && relational_input_kind(node).is_none() && !self.tables.is_empty()
+        }) else {
             return;
         };
         let schema = name.schema.as_ref().map(|name| name.as_str().to_ascii_lowercase());
@@ -171,14 +166,7 @@ impl<'a> CatalogContext<'a> {
                         index.hash_columns = None;
                     }
                 }
-                node.props.insert(
-                    TABLE_INDEXES.into(),
-                    indexes
-                        .iter()
-                        .map(|i| format!("{}={}", i.name, i.columns.join(",")))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                );
+                node.props.insert(TABLE_INDEXES.into(), super::display_columns(&indexes));
                 node.facts_mut().table_indexes = Some(indexes);
             }
             None if stopped && name.schema.is_some() && name.catalog.is_none() => {
