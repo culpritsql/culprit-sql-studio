@@ -66,11 +66,13 @@ pub fn explain_in(
             Ok(LocalSnapshotReport::Jobs { report: Box::new(report), section: Box::new(section) })
         }
         LocalCaptureAnalysisKind::StatementWork => {
-            let native = StatementCounterSnapshot::from_source(source, read.observations.clone())?;
-            Ok(LocalSnapshotReport::StatementWork(Box::new(culprit_core::analysis::statement_work::explain_in(
-                &native,
+            let native = StatementCounterSnapshot::retained_read(
+                source,
+                read.observations.iter().map(crate::Observation::statement_point),
                 read.read_complete,
-                access,
+            )?;
+            Ok(LocalSnapshotReport::StatementWork(Box::new(crate::analysis::statement_work::explain_read(
+                &native, access,
             )?)))
         }
         LocalCaptureAnalysisKind::CurrentRequestWork => current_request_work(read),

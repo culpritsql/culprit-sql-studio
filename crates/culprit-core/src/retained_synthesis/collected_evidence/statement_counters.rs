@@ -19,7 +19,7 @@ use culprit_postgres_knowledge::synthesis::statement_counters::{
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 use culprit_protocol::derived_diagnosis::DerivedQuery;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
-use culprit_protocol::{CollectionTarget, NativeReadContext, StatementQueryMetrics};
+use culprit_protocol::{CollectionTarget, NativeReadContext, StatementCounterRead, StatementQueryMetrics};
 
 pub enum StatementCounterOutcome {
     CounterOnly { limitations: Vec<CollectedAnalysisLimit> },
@@ -45,12 +45,10 @@ pub fn analyze_statement_counters_in(
         roster.require(&original.source().target.engine())?;
     }
     let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
-    culprit_core::analysis::statement_work::explain_in(
-        &primary_snapshot,
-        primary.is_read_complete(),
-        culprit_model::engine_access::EngineAccess::admitted(engine.owner()),
-    )?;
-    let complete = primary.is_read_complete() && primary_snapshot.coverage.complete_scope;
+    let context = primary_snapshot.context().ok_or_else(|| locate_error!(invalid()))?;
+    culprit_model::engine_access::EngineAccess::admitted(engine.owner()).require_owner(context.target.engine())?;
+    culprit_checks::views::statement_work::validate_measurements(&primary_snapshot)?;
+    let complete = primary_snapshot.read_complete() && primary_snapshot.coverage().complete_scope;
     let counter_only = StatementQueryMetrics::counter_only_limits(primary_rows.iter().map(|row| row.sample), complete)?;
 
     let CollectionTarget::Database(database) = &primary.source().target else {
@@ -94,7 +92,7 @@ pub fn analyze_statement_counters_in(
 
 fn counter_snapshot(
     original: &dyn OriginalProjection<NativeProjection>,
-) -> Result<(StatementCounterSnapshot, Vec<CounterRow<'_>>)> {
+) -> Result<(StatementCounterRead<'_>, Vec<CounterRow<'_>>)> {
     let header = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if header.dataset != SnapshotDataset::StatementCounters
         || !header.is_valid()
@@ -103,21 +101,22 @@ fn counter_snapshot(
         return Err(locate_error!(invalid()));
     }
     verified_range::<NativeRange>(original)?;
-    let mut observations = Vec::with_capacity(original.records().len());
-    let mut rows = Vec::with_capacity(original.records().len());
-    for (position, row) in original.records().iter().enumerate() {
-        let exported = row.row();
-        let TelemetryRecord::Operational(observation) = &exported.record else { return Err(locate_error!(invalid())) };
-        let crate::ObservationBody::StatementCounters(sample) = &observation.body else {
-            return Err(locate_error!(invalid()));
-        };
-        observations.push(observation.clone());
-        rows.push(CounterRow { position, record_id: exported.record_id.clone(), sample });
-    }
-    let snapshot = StatementCounterSnapshot::from_source(original.source(), observations)?;
-    if !snapshot.is_valid_read(original.is_read_complete()) {
-        return Err(locate_error!(invalid()));
-    }
+    let records = original.records();
+    let points = records.iter().map(|row| match &row.row().record {
+        TelemetryRecord::Operational(observation) => observation.statement_point(),
+        _ => None,
+    });
+    let snapshot = StatementCounterSnapshot::retained_read(original.source(), points, original.is_read_complete())?;
+    let rows = records
+        .iter()
+        .zip(snapshot.points())
+        .enumerate()
+        .map(|(position, (record, point))| CounterRow {
+            position,
+            record_id: record.row().record_id.clone(),
+            sample: point.sample(),
+        })
+        .collect();
     Ok((snapshot, rows))
 }
 
@@ -211,7 +210,7 @@ fn preceding_roster<'a>(
         return Ok(None);
     };
     let (snapshot, rows) = counter_snapshot(original)?;
-    Ok(snapshot.coverage.complete_scope.then_some(CounterRoster { original, context, rows }))
+    Ok(snapshot.coverage().complete_scope.then_some(CounterRoster { original, context, rows }))
 }
 
 fn select_windows(

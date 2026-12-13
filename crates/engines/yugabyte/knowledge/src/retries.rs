@@ -4,9 +4,9 @@ use culprit_model::Counter;
 
 use crate::docdb::NodeId;
 use culprit_model::{
-    Severity,
+    Metric, Severity,
     finding::{Actionability, Confidence},
-    format, t,
+    format, key, t,
 };
 
 const MIN_CALLS: u64 = 10;
@@ -31,6 +31,18 @@ pub struct RetryCase<'a> {
     pub read_restarts: Option<Counter>,
     pub node: &'a NodeId,
     pub stopped: bool,
+}
+
+/// Only recorded reasons are displayed. A missing native column is not a measured zero.
+pub fn outcome_metrics(counts: &StatementRetryCounts) -> Vec<Metric> {
+    [
+        (key!("view.statement_work.outcome.retries"), counts.total.as_ref()),
+        (key!("view.statement_work.outcome.conflicts"), counts.conflicts.as_ref()),
+        (key!("view.statement_work.outcome.read_restarts"), counts.read_restarts.as_ref()),
+    ]
+    .into_iter()
+    .filter_map(|(label, value)| Some(Metric::said_text(label, format::digits(value?.clone()))))
+    .collect()
 }
 
 impl RetryCounts {

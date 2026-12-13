@@ -200,7 +200,15 @@ impl Observation {
         }
     }
 
+    pub(crate) fn statement_point(&self) -> Option<culprit_protocol::StatementPoint<'_>> {
+        let ObservationBody::StatementCounters(sample) = &self.body else { return None };
+        culprit_protocol::StatementPoint::bind(self.observed_sample(), self.scope, sample)
+    }
+
     pub fn is_valid_sample(&self) -> bool {
+        if matches!(&self.body, ObservationBody::StatementCounters(_)) {
+            return self.statement_point().is_some();
+        }
         self.observed_sample().is_valid()
             && self.body.is_valid_sample()
             && match &self.body {
@@ -211,7 +219,6 @@ impl Observation {
                         && self.window.is_none()
                         && self.coverage.is_none()
                 }
-                ObservationBody::StatementCounters(sample) if self.scope != sample.scope => false,
                 body => body.matches_sample_key(&self.key) && body.matches_sample_source(&self.source),
             }
     }

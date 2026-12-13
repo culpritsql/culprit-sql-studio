@@ -7,4 +7,5 @@ pub mod current_request_work_report;
 pub mod incident_history_report;
 pub mod replication_report;
 pub mod session_census_report;
+pub mod statement_work_report;
 pub mod wait_counter_report;

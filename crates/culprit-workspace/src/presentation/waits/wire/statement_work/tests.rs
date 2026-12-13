@@ -1,6 +1,5 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
-use culprit_core::telemetry::StatementCounterEvidence as _;
 use culprit_core::{StatementWorkReport, telemetry::*};
 use culprit_model::{MeasurementScope, Metric, coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
 use culprit_model::{
@@ -89,7 +88,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
         .iter()
         .map(|row| {
             let culprit_core::ObservationBody::StatementCounters(point) = &row.body else { panic!() };
-            let outcomes = point.outcomes().unwrap();
+            let outcomes = point.outcomes(None).unwrap();
             let outcome_metrics = [
                 ("view.statement_work.outcome.errors", &outcomes.errors),
                 ("view.statement_work.outcome.warnings", &outcomes.warnings),

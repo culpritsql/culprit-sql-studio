@@ -2,7 +2,6 @@ use super::fixture::Fixture;
 use crate::capture_fixtures::statement_work::node_statement_work_evidence_cases;
 use crate::capture_fixtures::statement_work::statement_outcome_evidence_cases;
 use crate::capture_fixtures::statement_work::statement_work_evidence_cases;
-use culprit_core::telemetry::StatementCounterEvidence as _;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -40,7 +39,7 @@ async fn exact_outcomes_reuse_the_same_pure_view_and_keep_same_digest_schemas_se
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let analysis = collected_resources::statement_work_in(&capture, &roster).unwrap();
         let expected = match &observations(&rows)[0].body {
-            culprit_core::ObservationBody::StatementCounters(sample) => sample.outcomes().unwrap(),
+            culprit_core::ObservationBody::StatementCounters(sample) => sample.outcomes(None).unwrap(),
             _ => panic!(),
         };
         assert_eq!(analysis.report.entries[0].outcomes, expected);

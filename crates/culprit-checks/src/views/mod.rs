@@ -16,5 +16,6 @@ pub mod maintenance;
 pub mod replication;
 pub mod session_census;
 pub mod source_overhead;
+pub mod statement_work;
 pub mod wait_counters;
 pub mod waits;
