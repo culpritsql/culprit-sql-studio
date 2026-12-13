@@ -1,11 +1,11 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
 use super::*;
 use culprit_check_kit::Tense;
-use culprit_check_kit::statement_handle::Handle;
+use culprit_check_kit::statement_handle::{Handle, TableAccess, first_verb, mentions_word};
 use culprit_model::ReadUnit;
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{AdviceDisposition, ElapsedTimeExplanation, FindingRole, QueryRef, WorkloadDependency};
-use culprit_model::plan::{INDEX_KEEPS_AT_MOST, NodeKind, PortablePlan};
+use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 use culprit_model::workload::QueryStat;
 use wording::{BetweenScans, IndexWriteCost};
 
@@ -13,9 +13,7 @@ use wording::{BetweenScans, IndexWriteCost};
 pub struct QueryTouch<'a> {
     pub position: usize,
     pub query: &'a QueryStat,
-    pub plan: Option<&'a PortablePlan>,
-    pub has_where: bool,
-    pub single_table: bool,
+    pub access: TableAccess,
 }
 
 pub struct QueryImpact {
@@ -108,20 +106,12 @@ pub fn full_scans_measured(
 /// of it (SELECT, UPDATE, DELETE, MERGE) and name it. A statement that seeks the table through an index, or only
 /// inserts into it, isn't behind its full reads, so its time isn't theirs. The check sets apart those with no WHERE
 /// ([`reads_every_row`]), which read every row on purpose, and lists the rest; the index advisor lists what it lists.
-fn reading_in_full(q: &QueryStat, plan: Option<&PortablePlan>, schema: &str, table: &str) -> bool {
-    let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-    let names_table = |object: &str| {
-        let o = object.to_ascii_lowercase().replace(['[', ']', '"', '`'], "");
-        o == qualified || o.ends_with(&format!(".{qualified}")) || o == table.to_ascii_lowercase()
-    };
-    match plan {
-        Some(plan) => {
-            plan.nodes().iter().any(|n| n.kind == NodeKind::Scan && n.object.as_deref().is_some_and(names_table))
-        }
-        None => {
-            let verb = q.text.trim_start_matches(|c: char| c.is_whitespace() || c == '(').to_ascii_lowercase();
-            ["select", "with", "update", "delete", "merge"].iter().any(|v| verb.starts_with(v))
-        }
+fn reading_in_full(touch: &QueryTouch<'_>) -> bool {
+    match touch.access {
+        TableAccess::PlanScan => true,
+        TableAccess::OtherPlanStep => false,
+        TableAccess::Statement => first_verb(culprit_model::sql::main_statement(&touch.query.text))
+            .is_some_and(|(_, verb)| matches!(verb, "select" | "update" | "delete" | "merge")),
     }
 }
 
@@ -138,7 +128,9 @@ fn examined_reads_whole(profile: &culprit_model::Profile, touch: QueryTouch<'_>,
     if examined < table_rows * 0.1 {
         return Some(false);
     }
-    (examined >= table_rows * 0.5 && touch.single_table).then_some(true)
+    (examined >= table_rows * 0.5
+        && culprit_model::sql::tables_in_for_grammar(&touch.query.text, profile.grammar()).len() == 1)
+        .then_some(true)
 }
 
 /// The sentence for statements with no WHERE that read the table in full: on purpose, and nothing an index on a
@@ -235,10 +227,11 @@ fn scan_heavy_tables<'s>(
         let (whole, scanning): (Vec<_>, Vec<_>) = touching
             .iter()
             .copied()
-            .filter(|touch| reading_in_full(touch.query, touch.plan, &t.schema, &t.name))
-            .partition(|touch| !touch.has_where);
+            .filter(reading_in_full)
+            .partition(|touch| !mentions_word(&touch.query.text, "where"));
         let table_rows = t.rows.unwrap_or(0.0);
-        let (by_plan, rest): (Vec<_>, Vec<_>) = scanning.iter().copied().partition(|touch| touch.plan.is_some());
+        let (by_plan, rest): (Vec<_>, Vec<_>) =
+            scanning.iter().copied().partition(|touch| touch.access == TableAccess::PlanScan);
         let mut by_rows = Vec::new();
         let mut unplanned = Vec::new();
         for touch in rest {
@@ -260,8 +253,11 @@ fn scan_heavy_tables<'s>(
         // Statements with no WHERE are behind full reads too, but on purpose. When the query history has nothing else
         // that reads it in full and their plans read it whole as often as it was read in full, the reads are theirs, and
         // no index on a filter has anything to remove.
-        let whole_runs: f64 =
-            whole.iter().filter(|touch| touch.plan.is_some()).map(|touch| touch.query.executions).sum();
+        let whole_runs: f64 = whole
+            .iter()
+            .filter(|touch| touch.access == TableAccess::PlanScan)
+            .map(|touch| touch.query.executions)
+            .sum();
         if scanning.is_empty() && !whole.is_empty() && whole_runs >= scans_total {
             continue;
         }
