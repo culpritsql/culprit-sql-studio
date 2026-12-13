@@ -1,15 +1,14 @@
 //! A native recovery question preserves the affected original and a separately acquired local-secondary point.
 use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext,
-    NativeRecordIdentity, Result, Serialize, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, TS,
-    TelemetryStream, invalid,
+    Result, Serialize, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, TS, TelemetryStream, invalid,
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_model::ObservationBounds;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::LocalResourceReadScope;
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle};
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, NativeRecordIdentity};
 
 impl SourceReadFocus {
     pub(super) fn from_readable_secondary(

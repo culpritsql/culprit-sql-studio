@@ -1,6 +1,6 @@
 //! Bind one canonical current-work point to its adverse activity request. Both live nomination and
 //! replay use the same native selection, even when the question has no parallel exchange wait.
-use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, TelemetryRecord};
+use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::{invalid, receipts::verify_export};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
@@ -46,34 +46,6 @@ fn selected_work<'a>(
     Ok(selection.map(|selection| (request, selection)))
 }
 
-impl SourceReadPrerequisite {
-    fn from_selected_work(
-        receipt: &DiagnosticEvidenceRef,
-        request: &ActivityRequestFocus,
-        selection: CurrentWorkSelection<'_>,
-    ) -> Self {
-        let observation = Box::new(receipt.clone());
-        Self::Mssql(match selection {
-            CurrentWorkSelection::ExecutionProfile { work_until } => {
-                MssqlPrerequisite::ObservedCurrentExecutionRequest(CurrentExecutionPrerequisite {
-                    observation,
-                    request: Box::new(request.clone()),
-                    observed_until: work_until.into(),
-                    exchange_wait: CurrentExecutionPrerequisite::exchange(request),
-                })
-            }
-            CurrentWorkSelection::RelationalInput { cache, cache_from, cache_until } => {
-                MssqlPrerequisite::ObservedCurrentRequestPlan {
-                    observation,
-                    context: Box::new(cache.clone()),
-                    observed_from: cache_from.into(),
-                    observed_until: cache_until.into(),
-                }
-            }
-        })
-    }
-}
-
 impl SourceReadFocus {
     pub(super) fn from_current_work(
         question: MssqlQuestion,
@@ -104,7 +76,9 @@ impl SourceReadFocus {
             basis: Box::new(request.parent.clone()),
             target: episode.scope.target.clone(),
             question: selected,
-            prerequisite: SourceReadPrerequisite::from_selected_work(reference, request, selection),
+            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::from_selected_work(
+                reference, request, selection,
+            )),
         };
         if !focus.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
@@ -130,6 +104,7 @@ impl SourceReadFocus {
         let Ok(Some((request, selection))) = selected_work(question, source, &record) else { return false };
         request.matches_parent(original_source, original, &self.basis)
             && reference.validate_canonical_record(source, &record).is_ok()
-            && self.prerequisite == SourceReadPrerequisite::from_selected_work(reference, request, selection)
+            && self.prerequisite
+                == SourceReadPrerequisite::Mssql(MssqlPrerequisite::from_selected_work(reference, request, selection))
     }
 }

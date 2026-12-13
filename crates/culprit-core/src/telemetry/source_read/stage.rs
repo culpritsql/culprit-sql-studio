@@ -88,7 +88,7 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
             && self.target.same_resource(&episode.scope.target)
             && (!matches!(state, SourceReadStageState::Recovered) || episode.lifecycle == DiagnosticLifecycle::Resolved)
             && match &self.prerequisite {
-                SourceReadPrerequisite::Mssql(proof) => proof.matches_episode(episode),
+                SourceReadPrerequisite::Mssql(proof) => episode.matches_mssql_prerequisite(proof),
                 SourceReadPrerequisite::Postgres(proof) => proof.matches_episode(episode),
                 SourceReadPrerequisite::Mysql(proof) => proof.matches_episode(episode),
                 SourceReadPrerequisite::ObservedReadableSecondaryReader { request } => {
@@ -113,7 +113,7 @@ impl SourceReadFocus {
                         && episode.matches_recorded_request_origin(&continuation.request)
                 },
             ),
-            SourceReadPrerequisite::Mssql(proof) => proof.basis_matches_episode(&self.basis, episode),
+            SourceReadPrerequisite::Mssql(proof) => episode.matches_mssql_basis(&self.basis, proof),
             _ => *self.basis == episode.first,
         }
     }

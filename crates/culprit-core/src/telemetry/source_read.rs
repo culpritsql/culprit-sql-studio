@@ -5,9 +5,7 @@ use super::{
 };
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, plan::digest, time::canonical_time};
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
-use culprit_protocol::{
-    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
-};
+use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, TelemetryStream};
 
 mod question;
 mod receipts;
@@ -129,14 +127,7 @@ pub struct SourceReadFocus {
     pub question: SourceReadQuestion,
     pub prerequisite: SourceReadPrerequisite,
 }
-fn basis_is_activity(basis: &DiagnosticEvidenceRef) -> bool {
-    basis.stream == TelemetryStream::ActivityObservations
-        && matches!(basis.native_key, NativeRecordIdentity::Activity(_))
-}
-fn basis_is_operational(basis: &DiagnosticEvidenceRef) -> bool {
-    basis.stream == TelemetryStream::OperationalSamples
-        && matches!(basis.native_key, NativeRecordIdentity::Operational { .. })
-}
+
 impl SourceReadFocus {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.target.engine())
@@ -165,7 +156,9 @@ impl SourceReadFocus {
             }
     }
     fn matches_request_basis(&self, request: &ActivityRequestFocus) -> bool {
-        basis_is_activity(&self.basis) && request.parent == *self.basis && request.target == self.target
+        self.basis.is_for_stream(TelemetryStream::ActivityObservations)
+            && request.parent == *self.basis
+            && request.target == self.target
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -184,7 +177,7 @@ impl SourceReadFocus {
     ) -> bool {
         match &self.prerequisite {
             SourceReadPrerequisite::Mssql(proof) => {
-                proof.matches_input(self, original_source, original_row, source, rows)
+                self.matches_mssql_input(proof, original_source, original_row, source, rows)
             }
             SourceReadPrerequisite::Postgres(proof) => proof.continuation().is_some_and(|continuation| {
                 continuation.matches_input(self, original_source, original_row, source, rows)
@@ -205,22 +198,30 @@ impl SourceReadFocus {
     /// Query-number candidates include changed incarnations, which the answer must explicitly refuse.
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof.retains_result_record(record),
+            SourceReadPrerequisite::Mssql(proof) => proof.result_query().map_or_else(
+                || proof.retains_result_rows(),
+                |query| mssql::retains_query_compilation_record(record, query),
+            ),
             _ => self.retains_result_rows(),
         }
     }
     pub fn selects_result_rows(&self) -> bool {
-        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.selects_result_rows())
+        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.result_query().is_some())
     }
     pub fn original_context(&self, source: &CollectionDescription) -> Result<NativeReadContext> {
         match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof.original_context(source),
+            SourceReadPrerequisite::Mssql(
+                MssqlPrerequisite::ObservedQueryHistoryFailure { .. } | MssqlPrerequisite::ObservedWorkerQueue,
+            ) => SourceReadExecutionScope::context_from_source(source),
+            SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { .. }) => {
+                source.snapshot_read_context()
+            }
             _ => source.activity_read_context(),
         }
     }
     fn original_condition_matches(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::Mssql(proof) => proof.original_matches(self, source, row),
+            SourceReadPrerequisite::Mssql(proof) => self.matches_mssql_original(proof, source, row),
             SourceReadPrerequisite::Postgres(proof) => proof.original_matches(self, source, row),
             SourceReadPrerequisite::Mysql(proof) => {
                 matches!(row, TelemetryRecord::Activity(original) if proof.request().matches_parent(source,original,&self.basis))
@@ -246,7 +247,9 @@ impl SourceReadFocus {
     ) -> bool {
         self.matches_original_structure(source, row)
             && match &self.prerequisite {
-                SourceReadPrerequisite::Mssql(proof) => proof.original_policy_matches(output_wait),
+                SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) => {
+                    output_wait(request)
+                }
                 _ => true,
             }
     }

@@ -10,7 +10,10 @@ mod relational_input;
 mod temporary;
 mod workers;
 
-pub use execution_profile::CurrentExecutionPrerequisite;
+pub type CurrentExecutionPrerequisite =
+    culprit_mssql::source_read::prerequisite::CurrentExecutionPrerequisite<crate::telemetry::ActivityObservation>;
+pub type MssqlPrerequisite =
+    culprit_mssql::source_read::prerequisite::MssqlPrerequisite<crate::telemetry::ActivityObservation>;
 
 pub(in crate::telemetry::source_read) fn retains_query_compilation_record(
     record: &TelemetryRecord,
@@ -48,6 +51,5 @@ mod answers;
 pub use answers::MssqlAnswer;
 
 mod prerequisite;
-pub use prerequisite::MssqlPrerequisite;
 
 mod preference;

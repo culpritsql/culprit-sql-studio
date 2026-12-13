@@ -1,53 +1,17 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
-use super::MssqlPrerequisite;
+use super::{CurrentExecutionPrerequisite, MssqlPrerequisite};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, ExportedRecord, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, execution_profile_fits_source,
+    ActivityRequestFocus, CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, execution_profile_fits_source,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
-use culprit_mssql::request_work::execution_profile::{CurrentExecutionProfileEvidence, MssqlParallelExchangeWait};
-use culprit_mssql::source_read::{current_work::valid_work_receipt, execution_profile::CurrentExecutionProfileAnswer};
+use culprit_mssql::request_work::execution_profile::CurrentExecutionProfileEvidence;
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct CurrentExecutionPrerequisite {
-    pub observation: Box<DiagnosticEvidenceRef>,
-    pub request: Box<ActivityRequestFocus>,
-    pub observed_until: String,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub exchange_wait: Option<MssqlParallelExchangeWait>,
-}
-
-impl CurrentExecutionPrerequisite {
-    pub(super) fn exchange(request: &ActivityRequestFocus) -> Option<MssqlParallelExchangeWait> {
-        request
-            .original
-            .wait
-            .as_ref()
-            .and_then(|wait| wait.native_type.as_deref())
-            .and_then(MssqlParallelExchangeWait::from_native)
-    }
-
-    pub(in crate::telemetry::source_read) fn is_valid(&self) -> bool {
-        let Self { observation, request, observed_until, exchange_wait } = self;
-        valid_work_receipt(observation)
-            && request.is_valid()
-            && CurrentRequestWorkProfile::MssqlRequest.accepts_focus(request)
-            && request.database_writable.is_some()
-            && request.partition.native_epoch().is_some()
-            && Self::exchange(request) == *exchange_wait
-            && ObservationBounds::new(&request.original_observed_at, observed_until).is_some()
-    }
-}
 
 impl SourceReadFocus {
     pub fn current_execution_profile_answer(
