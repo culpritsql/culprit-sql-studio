@@ -1,8 +1,14 @@
 //! A last-failure clock is positive evidence only for the same counter generation.
+use crate::catalog_scan::{SEQUENCE_OBJECT, SEQUENCES_SOURCE};
+use crate::operational::{ARCHIVER_SOURCE, SESSIONS_SOURCE};
+use culprit_model::catalog::NativeCatalogCounters;
+#[cfg(test)]
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+use culprit_model::NativeIdentity;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
-use culprit_model::{Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, time::canonical_time};
+use culprit_model::{Counter, MeasurementScope, ObservationBounds, ResetMarker, time::canonical_time};
 
 pub enum FailurePopulation<'a> {
     Database(&'a str),
@@ -15,10 +21,14 @@ pub enum CounterFailure {
 }
 
 pub fn qualified_sequence(
-    identity: &NativeIdentity,
-    properties: &BTreeMap<String, String>,
+    source: &str,
+    point: &NativeCatalogCounters,
 ) -> Option<culprit_model::resources::SequenceCapacity> {
-    if !positive(&identity.id)
+    let identity = &point.catalog.identity;
+    let properties = &point.catalog.properties;
+    if source != SEQUENCES_SOURCE
+        || point.catalog.object_type != SEQUENCE_OBJECT
+        || !positive(&identity.id)
         || !positive(identity.qualifiers.get("database_oid")?)
         || !matches!(properties.get("cycle")?.as_str(), "f" | "false")
     {
@@ -38,14 +48,14 @@ pub fn recorded_failure(
     }
     let (counter, last_failure) = match population {
         FailurePopulation::Database(database)
-            if source == "pg_stat_database"
+            if source == SESSIONS_SOURCE
                 && counters.scope == MeasurementScope::Database
                 && counters.properties.get("datname")?.as_str() == database
                 && positive(counters.identity.qualifiers.get("dbid")?) =>
         {
             ("checksum_failures", "checksum_last_failure")
         }
-        FailurePopulation::Archiver if source == "pg_stat_archiver" && counters.scope == MeasurementScope::Server => {
+        FailurePopulation::Archiver if source == ARCHIVER_SOURCE && counters.scope == MeasurementScope::Server => {
             ("failed_count", "last_failed_time")
         }
         _ => return None,

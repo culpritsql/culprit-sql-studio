@@ -1,28 +1,47 @@
-use super::{WaitResourceKind, fixture};
+use super::{PageTaskHolderFocus, WaitResourceKind, fixture};
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{CollectionDescription, SnapshotDataset};
+use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition};
 
 const FIRST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 1 Task: 0x0000000000000098 AnyReleasor: 0)";
 const LAST: &str = "5:1:42 (LATCH 0x0000000000000044: Class: BUFFER KP: 0 SH: 0 UP: 0 EX: 1 DT: 0 Sublatch: 0 HasWaiters: 0 Task: 0x0000000000000099 AnyReleasor: 1)";
+
+// Keep the receipt bound to the exact raw resource so the coordinate checks
+// below cannot succeed merely because a different page key was rejected.
+fn original_with_resource(resource: &str) -> (PageTaskHolderFocus, PageWaitObservation) {
+    let (mut focus, _, value) = fixture();
+    focus.task.resource.native.id = resource.into();
+    let mut original = *value.page.unwrap();
+    original.resource = focus.task.resource.clone();
+    original.observed_from = focus.task.observed_at.clone();
+    original.observed_until = focus.original_observed_until.clone();
+    original.task_wait = Some(focus.task.clone());
+    original.before_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.3Z".into();
+    original.after_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.7Z".into();
+    let NativeRecordIdentity::Operational { key, .. } = &mut focus.page.native_key else { unreachable!() };
+    *key = original.key().unwrap();
+    (focus, original)
+}
 
 #[test]
 fn original_native_task_coordinates_must_match_the_declared_address_and_header() {
     let (original, _, _) = fixture();
     assert!(original.is_valid());
     for resource in ["5:1:43", "5:2:42", "6:1:42", "5:1:42 (unrecognized diagnostic text)"] {
-        let mut focus = original.clone();
-        focus.task.resource.native.id = resource.into();
+        let (focus, _) = original_with_resource(resource);
         assert!(focus.task.is_valid(), "native task structure alone does not bind a supported physical address");
         assert!(focus.address.matches_header(&focus.target.header));
         assert!(!focus.is_valid(), "{resource}");
         assert!(focus.key().is_err(), "a contradictory original cannot name an admitted question");
     }
-    let mut decorated = original;
-    decorated.task.resource.native.id = FIRST.into();
+    let mut substituted = original;
+    substituted.task.resource.native.id = FIRST.into();
+    assert!(!substituted.is_valid(), "the original receipt preserves the exact native text");
+    let (decorated, page) = original_with_resource(FIRST);
+    assert!(page.is_valid());
     assert!(decorated.is_valid(), "supported native diagnostics retain the exact same physical coordinates");
     assert_eq!(decorated.task.resource.native.id, FIRST, "the original native text remains unmodified");
 }
@@ -111,13 +130,7 @@ fn equivalent_resource_text_cannot_replace_generation_member_role_or_native_cloc
 #[test]
 fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_comparison_is_semantic() {
     let roster = culprit_portable_roster::builtin_roster();
-    let (mut focus, _, value) = fixture();
-    let mut original = *value.page.unwrap();
-    original.observed_from = focus.task.observed_at.clone();
-    original.observed_until = focus.original_observed_until.clone();
-    original.task_wait = Some(focus.task.clone());
-    original.before_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.3Z".into();
-    original.after_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.7Z".into();
+    let (mut focus, original) = original_with_resource("5:1:42");
     let source = CollectionDescription {
         target: focus.participant.target.clone(),
         partition: focus.participant.partition.clone(),

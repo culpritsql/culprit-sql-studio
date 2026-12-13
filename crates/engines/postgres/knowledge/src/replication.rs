@@ -24,6 +24,8 @@ pub const MIN_REPLICATION_VERSION: u32 = 100_000;
 const PRIMARY: &str = "pg_stat_replication";
 const STANDBY: &str = "pg_recovery";
 
+pub mod slot;
+
 pub fn slot_source() -> &'static str {
     crate::retention::read::Kind::Slot.source()
 }

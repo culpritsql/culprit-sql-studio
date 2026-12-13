@@ -1,6 +1,7 @@
 //! SQL Server native replica inventories and recovery gates.
 pub mod reads;
-use culprit_model::{i18n::Message, message};
+use culprit_model::{MeasurementScope, SharedResourceKind, i18n::Message, message};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod hyperscale;
 pub mod recovery;
 mod report;
@@ -250,6 +251,18 @@ pub fn database_conditions(
 pub fn geo_conditions(state: Option<u8>) -> Vec<culprit_check_kit::replication::ReplicationCondition> {
     use culprit_check_kit::replication::ReplicationCondition;
     if state == Some(4) { vec![ReplicationCondition::MovementSuspended] } else { Vec::new() }
+}
+
+pub fn incident_measurement(
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    source: &str,
+) -> Option<MeasurementScope> {
+    if source != MSSQL_REPLICATION_STATE_SOURCE || !target.database().is_some_and(|db| db.engine == crate::ID) {
+        return None;
+    }
+    partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance).ok()?;
+    Some(MeasurementScope::Database)
 }
 
 pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> Message {

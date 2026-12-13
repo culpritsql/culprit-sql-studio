@@ -25,7 +25,7 @@ pub(super) fn sources(recipe: Recipe, meta: &Metadata) -> Vec<String> {
         Recipe::Tables => vec!["pg_stat_user_tables".into()],
         Recipe::Indexes => vec!["pg_index".into()],
         Recipe::Replication => native::replication::sources(meta.standby),
-        Recipe::Sequences => vec!["pg_sequences".into()],
+        Recipe::Sequences => vec![crate::catalog_scan::SEQUENCES_SOURCE.into()],
         Recipe::Cleanup => crate::retention::read::sources(),
         Recipe::Catalog(kind) => vec![kind.source().into()],
     }
@@ -129,7 +129,9 @@ pub(super) fn decode(
             "pg_index",
             Box::new(native::indexes::decode(row.clone(), Some(&meta.database_oid_string()), grammar)?.native),
         ),
-        Recipe::Sequences => PageRow::CatalogCounters("pg_sequences", Box::new(native::sequences::decode(row)?)),
+        Recipe::Sequences => {
+            PageRow::CatalogCounters(crate::catalog_scan::SEQUENCES_SOURCE, Box::new(native::sequences::decode(row)?))
+        }
         Recipe::Cleanup => {
             if native::text(row, "native_source")? == RetentionCoverage::SOURCE {
                 PageRow::RetentionCoverage(retention::read::decode_coverage(row, meta.standby)?)

@@ -16,6 +16,7 @@ use culprit_protocol::{CollectionStop, NativeRow};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub const ARCHIVER_SOURCE: &str = "pg_stat_archiver";
 pub const SESSIONS_SOURCE: &str = "pg_stat_database";
 pub const CONFLICTS_SOURCE: &str = "pg_stat_database_conflicts";
 pub const SUBSCRIPTIONS_SOURCE: &str = "pg_stat_subscription_stats";
@@ -66,7 +67,7 @@ pub fn decode_session_outcomes(row: &impl NativeRow, database: &str) -> Result<C
 }
 
 pub fn sources(meta: &Metadata) -> Vec<&'static str> {
-    let mut sources = vec![SESSIONS_SOURCE, "pg_stat_archiver", "pg_stat_bgwriter", "pg_database", CONFLICTS_SOURCE];
+    let mut sources = vec![SESSIONS_SOURCE, ARCHIVER_SOURCE, "pg_stat_bgwriter", "pg_database", CONFLICTS_SOURCE];
     if meta.statements.as_ref().is_some_and(|catalog| catalog.info) {
         sources.push("pg_stat_statements_info");
     }
@@ -391,7 +392,7 @@ fn spec(source: &str, name: &str) -> Option<(CounterUnit, CounterNature)> {
                 | "parallel_workers_to_launch"
                 | "parallel_workers_launched"
         ),
-        "pg_stat_archiver" => matches!(name, "archived_count" | "failed_count"),
+        ARCHIVER_SOURCE => matches!(name, "archived_count" | "failed_count"),
         "pg_stat_wal" => matches!(name, "wal_records" | "wal_fpi" | "wal_buffers_full" | "wal_write" | "wal_sync"),
         "pg_stat_bgwriter" => matches!(
             name,

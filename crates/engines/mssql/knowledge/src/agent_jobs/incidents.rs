@@ -1,8 +1,17 @@
 //! SQL Agent retains separate history rows for a job outcome and each executed step.
 use super::MssqlAgentHistory;
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use culprit_model::JobExecutionStatus;
+use culprit_model::{JobExecutionStatus, MeasurementScope, SharedResourceKind};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use std::collections::BTreeMap;
+
+pub fn measurement(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> Option<MeasurementScope> {
+    if source != super::JOBS || !matches!(target, CollectionTarget::Shared(owner) if owner.engine == crate::ID) {
+        return None;
+    }
+    partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance).ok()?;
+    Some(MeasurementScope::Server)
+}
 
 pub struct FailedAgentRun<'a> {
     pub job: &'a str,
