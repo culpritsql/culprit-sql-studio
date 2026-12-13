@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::Session;
-use crate::activity::{ActivityWaitOwner, LockWait};
+use crate::activity::{ActivityWaitOwner, LockWait, TransactionWaitOwner};
+
+mod activity;
+pub use activity::from_activity;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -237,52 +240,112 @@ pub fn analyze_graph_in<Native: Clone, C: BlockingClassifier + ?Sized>(
             children.entry(blocker).or_default().insert(&s.id);
         }
     }
-    build_graph_in(classifier, &children, &contexts, &lock_of)
+    Graph { children, contexts, lock_of, owners: HashMap::new() }.render(classifier)
 }
 
-pub fn build_graph_in<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
-    classifier: &C,
-    children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
-    contexts: &HashMap<&str, &Session>,
-    lock_of: &HashMap<&str, &LockWait<Native>>,
-) -> Option<Blocking<Native>> {
-    let has_parent = children.values().flat_map(|children| children.iter().copied()).collect::<BTreeSet<_>>();
-    if children.is_empty() {
-        return None;
+struct Graph<'a, Native> {
+    children: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    contexts: HashMap<&'a str, &'a Session>,
+    lock_of: HashMap<&'a str, &'a LockWait<Native>>,
+    owners: HashMap<&'a str, &'a ActivityWaitOwner>,
+}
+
+impl<'a, Native: Clone> Graph<'a, Native> {
+    fn render<C: BlockingClassifier + ?Sized>(&self, classifier: &C) -> Option<Blocking<Native>> {
+        let children = &self.children;
+        let has_parent = children.values().flat_map(|children| children.iter().copied()).collect::<BTreeSet<_>>();
+        if children.is_empty() {
+            return None;
+        }
+
+        // Heads hold locks and wait on nobody. A cycle (a deadlock being resolved right now) has no such session, so the
+        // smallest id in it stands in as the head.
+        let mut heads: Vec<&str> = children.keys().copied().filter(|id| !has_parent.contains(id)).collect();
+        let mut placed: BTreeSet<&str> = BTreeSet::new();
+        for head in &heads {
+            collect(head, children, &mut placed);
+        }
+        for id in children.keys() {
+            if !placed.contains(id) {
+                heads.push(id);
+                collect(id, children, &mut placed);
+            }
+        }
+
+        let mut chains: Vec<BlockingChain<Native>> = heads
+            .into_iter()
+            .map(|head| {
+                let mut seen = BTreeSet::new();
+                let mut ancestors = BTreeSet::new();
+                let tree = self.node(classifier, head, &mut seen, &mut ancestors);
+                build_chain_in(classifier, tree)
+            })
+            .filter(|c| c.waiters > 0)
+            .collect();
+        chains.sort_by(|a, b| b.waiters.cmp(&a.waiters).then_with(|| a.tree.key.cmp(&b.tree.key)));
+        let waiting = chains
+            .iter()
+            .flat_map(|chain| descendants(&chain.tree))
+            .map(|node| node.key.as_str())
+            .collect::<BTreeSet<_>>()
+            .len() as u32;
+        Some(Blocking { chains, waiting })
     }
 
-    // Heads hold locks and wait on nobody. A cycle (a deadlock being resolved right now) has no such session, so the
-    // smallest id in it stands in as the head.
-    let mut heads: Vec<&str> = children.keys().copied().filter(|id| !has_parent.contains(id)).collect();
-    let mut placed: BTreeSet<&str> = BTreeSet::new();
-    for head in &heads {
-        collect(head, children, &mut placed);
-    }
-    for id in children.keys() {
-        if !placed.contains(id) {
-            heads.push(id);
-            collect(id, children, &mut placed);
+    fn node<C: BlockingClassifier + ?Sized>(
+        &self,
+        classifier: &C,
+        id: &'a str,
+        seen: &mut BTreeSet<&'a str>,
+        ancestors: &mut BTreeSet<&'a str>,
+    ) -> BlockNode<Native> {
+        let head = ancestors.is_empty();
+        let children_nodes = if seen.insert(id) {
+            ancestors.insert(id);
+            let kids = self
+                .children
+                .get(id)
+                .into_iter()
+                .flatten()
+                .filter(|c| !ancestors.contains(**c))
+                .copied()
+                .collect::<Vec<_>>();
+            let nodes = kids.into_iter().map(|c| self.node(classifier, c, seen, ancestors)).collect();
+            ancestors.remove(id);
+            nodes
+        } else {
+            Vec::new()
+        };
+        let context = self.contexts.get(id).map(|session| (*session).clone());
+        let lock = if head { None } else { self.lock_of.get(id).map(|l| (*l).clone()) };
+        let waits_for = if head {
+            None
+        } else {
+            let wait_type = if classifier.session_wait_reports_lock_type() {
+                context.as_ref().and_then(|s| s.wait.as_deref())
+            } else {
+                None
+            };
+            lock_phrase_in(classifier, wait_type, lock.as_ref())
+        };
+        let owner = self.owners.get(id).copied();
+        let session = match owner {
+            Some(ActivityWaitOwner::Session { id, .. }) => id.as_str(),
+            Some(ActivityWaitOwner::Transaction { native_id, .. } | ActivityWaitOwner::Unknown { native_id, .. }) => {
+                native_id.as_str()
+            }
+            None => id,
+        };
+        BlockNode {
+            key: id.to_string(),
+            session: session.to_owned(),
+            owner: owner.cloned(),
+            context,
+            lock,
+            waits_for,
+            children: children_nodes,
         }
     }
-
-    let mut chains: Vec<BlockingChain<Native>> = heads
-        .into_iter()
-        .map(|head| {
-            let mut seen = BTreeSet::new();
-            let mut ancestors = BTreeSet::new();
-            let tree = node(classifier, head, children, lock_of, contexts, &mut seen, &mut ancestors, true);
-            build_chain_in(classifier, head, tree)
-        })
-        .filter(|c| c.waiters > 0)
-        .collect();
-    chains.sort_by(|a, b| b.waiters.cmp(&a.waiters).then_with(|| a.tree.key.cmp(&b.tree.key)));
-    let waiting = chains
-        .iter()
-        .flat_map(|chain| descendants(&chain.tree))
-        .map(|node| node.key.as_str())
-        .collect::<BTreeSet<_>>()
-        .len() as u32;
-    Some(Blocking { chains, waiting })
 }
 
 fn unique_by_session<'a, Row>(rows: impl Iterator<Item = (&'a str, &'a Row)>) -> HashMap<&'a str, &'a Row> {
@@ -299,53 +362,6 @@ fn collect<'a>(id: &'a str, children: &BTreeMap<&'a str, BTreeSet<&'a str>>, pla
     }
     for child in children.get(id).into_iter().flatten() {
         collect(child, children, placed);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn node<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
-    classifier: &C,
-    id: &'a str,
-    children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
-    lock_of: &HashMap<&str, &LockWait<Native>>,
-    contexts: &HashMap<&str, &Session>,
-    seen: &mut BTreeSet<&'a str>,
-    ancestors: &mut BTreeSet<&'a str>,
-    head: bool,
-) -> BlockNode<Native> {
-    let children_nodes = if seen.insert(id) {
-        ancestors.insert(id);
-        let kids =
-            children.get(id).into_iter().flatten().filter(|c| !ancestors.contains(**c)).copied().collect::<Vec<_>>();
-        let nodes = kids
-            .into_iter()
-            .map(|c| node(classifier, c, children, lock_of, contexts, seen, ancestors, false))
-            .collect();
-        ancestors.remove(id);
-        nodes
-    } else {
-        Vec::new()
-    };
-    let context = contexts.get(id).map(|session| (*session).clone());
-    let lock = if head { None } else { lock_of.get(id).map(|l| (*l).clone()) };
-    let waits_for = if head {
-        None
-    } else {
-        let wait_type = if classifier.session_wait_reports_lock_type() {
-            context.as_ref().and_then(|s| s.wait.as_deref())
-        } else {
-            None
-        };
-        lock_phrase_in(classifier, wait_type, lock.as_ref())
-    };
-    BlockNode {
-        key: id.to_string(),
-        session: id.to_string(),
-        owner: None,
-        context,
-        lock,
-        waits_for,
-        children: children_nodes,
     }
 }
 
@@ -447,11 +463,11 @@ fn lock_witness<Native>(direct: &[BlockNode<Native>]) -> Option<&BlockNode<Nativ
     })
 }
 
-pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
+fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     classifier: &C,
-    head: &str,
     tree: BlockNode<Native>,
 ) -> BlockingChain<Native> {
+    let head = tree.session.as_str();
     let session = tree.context.as_ref();
     let kind = head_kind(classifier, session);
     let all = descendants(&tree);
@@ -481,7 +497,40 @@ pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         None => t!("core.blocking.behind", n = waiters, count = waiters.to_string()),
     };
     let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
-    let headline = match kind {
+    let (headline, advice) = if let Some(ActivityWaitOwner::Transaction { owner, .. }) = &tree.owner {
+        let headline = if *owner == TransactionWaitOwner::Prepared {
+            t!("core.blocking.headline.prepared", n = waiters, count = format::digits(waiters.to_string()))
+        } else {
+            t!("core.blocking.headline.transaction", n = waiters, count = format::digits(waiters.to_string()))
+        };
+        (headline, t!("core.blocking.advice.transaction"))
+    } else {
+        let headline = session_headline(kind, head, session, &behind);
+        let advice = if tree.owner.is_some() && session.is_some() {
+            t!("core.blocking.advice.native_session")
+        } else {
+            advice(classifier, kind, head, wait_type.as_deref())
+        };
+        (headline, advice)
+    };
+    BlockingChain {
+        head: head.to_string(),
+        head_kind: kind,
+        head_ms,
+        transaction_ms,
+        waiters,
+        longest_wait_ms,
+        wait_type,
+        lock,
+        headline,
+        advice,
+        tree,
+    }
+}
+
+fn session_headline(kind: HeadKind, head: &str, session: Option<&Session>, behind: &str) -> String {
+    let head_ms = session.and_then(|s| s.elapsed_ms);
+    match kind {
         HeadKind::IdleInTransaction => match head_ms {
             Some(ms) => t!(
                 "core.blocking.headline.idle_in_transaction_for",
@@ -512,20 +561,6 @@ pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         }
         HeadKind::Idle => t!("core.blocking.headline.idle", head = head, behind = behind),
         HeadKind::Unknown => t!("core.blocking.headline.unknown", head = head, behind = behind),
-    };
-    let advice = advice(classifier, kind, head, wait_type.as_deref());
-    BlockingChain {
-        head: head.to_string(),
-        head_kind: kind,
-        head_ms,
-        transaction_ms,
-        waiters,
-        longest_wait_ms,
-        wait_type,
-        lock,
-        headline,
-        advice,
-        tree,
     }
 }
 
