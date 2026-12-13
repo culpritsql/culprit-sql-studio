@@ -1,15 +1,13 @@
 //! Queries and original rows for each registered PostgreSQL stream.
+use super::native::{self, metadata::Metadata};
 use crate::{
-    native::{self, metadata::Metadata},
-    rows::Row,
-};
-use culprit_model::{GrammarProfile, Result};
-use culprit_postgres_knowledge::{
     family::catalog::DefinitionIdentity as _,
     paged_capture::{PageRead as Recipe, PageRow},
     retention::{self, RetentionCoverage},
 };
+use culprit_model::{GrammarProfile, Result};
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::text_query::Row;
 pub(super) fn sources(recipe: Recipe, meta: &Metadata) -> Vec<String> {
     match recipe {
         Recipe::Statements | Recipe::Definitions => vec!["pg_stat_statements".into()],
@@ -28,7 +26,7 @@ pub(super) fn sources(recipe: Recipe, meta: &Metadata) -> Vec<String> {
         Recipe::Indexes => vec!["pg_index".into()],
         Recipe::Replication => native::replication::sources(meta.standby),
         Recipe::Sequences => vec!["pg_sequences".into()],
-        Recipe::Cleanup => culprit_postgres_knowledge::retention::read::sources(),
+        Recipe::Cleanup => crate::retention::read::sources(),
         Recipe::Catalog(kind) => vec![kind.source().into()],
     }
 }
@@ -38,8 +36,8 @@ pub(super) fn query(
     budget: &CollectionBudget,
     memory_access: native::memory::Access,
     profile: &culprit_model::Profile,
+    limit: usize,
 ) -> Result<String> {
-    let limit = budget.max_snapshot_rows as usize + 1;
     match recipe {
         Recipe::Statements | Recipe::Definitions => native::statements::query(
             meta,
@@ -70,10 +68,8 @@ pub(super) fn query(
             limit,
         )
         .sql()),
-        Recipe::Sequences => Ok(culprit_postgres_knowledge::catalog_scan::sequence_query(Some(limit))),
-        Recipe::Cleanup => {
-            culprit_postgres_knowledge::retention::read::capture_query(meta.version, meta.standby, limit)
-        }
+        Recipe::Sequences => Ok(crate::catalog_scan::sequence_query(Some(limit))),
+        Recipe::Cleanup => crate::retention::read::capture_query(meta.version, meta.standby, limit),
         Recipe::Replication => native::replication::query(
             meta.version,
             meta.standby,
@@ -81,12 +77,10 @@ pub(super) fn query(
             meta.replay_pause_access,
             limit,
         ),
-        Recipe::Indexes => {
-            Ok(culprit_postgres_knowledge::catalog_scan::index_query(meta.version, false, false, Some(limit)))
-        }
-        Recipe::Tables => Ok(culprit_postgres_knowledge::catalog_scan::table_query(
+        Recipe::Indexes => Ok(crate::catalog_scan::index_query(meta.version, false, false, Some(limit))),
+        Recipe::Tables => Ok(crate::catalog_scan::table_query(
             meta.version,
-            culprit_postgres_knowledge::catalog_scan::SizeRead::CatalogEstimate,
+            crate::catalog_scan::SizeRead::CatalogEstimate,
             Some(limit),
         )),
     }
