@@ -90,7 +90,8 @@ pub fn analyze_portable_snapshot(
     )?;
     crate::analysis::jobs::bind_contribution(source, jobs.as_ref(), &mut contributions)?;
     let scan = inputs.scan(&contributions)?;
-    let mut bound_checks = snapshot_checks(&inputs, &scan)?;
+    let scans = checks::indexes::diagnosis::admitted_scans(source, &scan)?;
+    let mut bound_checks = snapshot_checks(&inputs, &scan, &scans)?;
     if let Some(check) = checks::config::kit_check(source)? {
         bound_checks.push(check);
     }
@@ -119,20 +120,24 @@ fn analyze_with_native_signals(
     analyze_builtins(scan, source.roster(), &checks)
 }
 
-fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
+fn snapshot_checks<'a>(
+    inputs: &'a ScanInputs<'a>,
+    scan: &Scan<'a>,
+    scans: &'a culprit_checks::indexes::filter_groups::PreparedScans<'a>,
+) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
     use checks::{index_health, indexes, maintenance};
-    let catalog = indexes::diagnosis::admitted_catalog(source, scan)?;
-    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(&catalog);
+    let catalog = scans.catalog();
+    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(catalog);
     let snapshot = source.wire();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
-        Box::new(indexes::bind_filtered(source, catalog.clone())),
-        Box::new(indexes::bind_unused(source, catalog.clone())?),
+        Box::new(indexes::bind_filtered(source, scans)),
+        Box::new(indexes::bind_unused(source, scans)?),
         Box::new(duplicate),
         Box::new(indexes::bind_foreign_keys(source, catalog.clone())),
         Box::new(overlap),
         Box::new(over_indexed),
-        Box::new(index_health::bind(source, catalog.clone())),
+        Box::new(index_health::bind(source, scans)),
         Box::new(maintenance::stale_stats::bind(source, scan, catalog.clone())),
         Box::new(checks::tuning::query_family::bind(source, inputs.base())),
         Box::new(checks::queries::temp_spill::bind()),
@@ -158,7 +163,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
-    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan, catalog)?);
+    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan, catalog.clone())?);
     Ok(result)
 }
 

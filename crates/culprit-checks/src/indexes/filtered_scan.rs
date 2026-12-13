@@ -6,37 +6,36 @@ use culprit_model::finding::{
 };
 use culprit_model::plan::{MEASURED_KEPT, NodeKind, PlanNode, PlanRelationName};
 use culprit_model::workload::QueryStat;
-use filter_groups::{ScanCatalog, ScanGroup, same_keys};
+use filter_groups::{PreparedScans, ScanCatalog, ScanGroup, same_keys};
 use wording::{BetweenScans, NewIndexAdvice};
 
 use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_check_kit::workload_finding::{QueryImpact, severity_for_time_of};
 
-pub trait Measurements<'a>: Send + Sync {
-    fn groups(&self) -> Vec<ScanGroup<'a>>;
+pub trait Measurements: Send + Sync {
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<Message>;
     fn restore(&self, position: usize, include: &[String]) -> Fix;
 }
 
 pub struct FilteredCheck<'a, M> {
-    catalog: AdmittedCatalog<'a>,
+    scans: &'a PreparedScans<'a>,
     policies: &'a AnalysisPolicies,
     host: M,
     declaration: CheckDecl,
 }
 
-impl<'a, M: Measurements<'a>> FilteredCheck<'a, M> {
+impl<'a, M: Measurements> FilteredCheck<'a, M> {
     pub fn bind(
-        catalog: AdmittedCatalog<'a>,
+        scans: &'a PreparedScans<'a>,
         policies: &'a AnalysisPolicies,
         host: M,
         id: culprit_model::CheckId,
     ) -> Self {
-        Self { catalog, policies, host, declaration: declaration(id) }
+        Self { scans, policies, host, declaration: declaration(id) }
     }
 }
 
-impl<'a, M: Measurements<'a>> Diagnosis for FilteredCheck<'a, M> {
+impl<'a, M: Measurements> Diagnosis for FilteredCheck<'a, M> {
     type Case<'s> = IndexCase<FilteredScan<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -44,12 +43,13 @@ impl<'a, M: Measurements<'a>> Diagnosis for FilteredCheck<'a, M> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        self.catalog.require_scan(scan)?;
+        let catalog = self.scans.catalog();
+        catalog.require_scan(scan)?;
         Ok(self
-            .host
+            .scans
             .groups()
-            .into_iter()
-            .filter_map(|group| qualify(&self.catalog, self.policies, &self.host, group))
+            .iter()
+            .filter_map(|group| qualify(catalog, self.policies, &self.host, group))
             .map(decision)
             .collect())
     }
@@ -61,7 +61,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for FilteredCheck<'a, M> {
         case.words(|value| word_filtered_scan(value, &self.host))
     }
 }
-impl<'a, M: Measurements<'a>> culprit_check_kit::Check for FilteredCheck<'a, M> {
+impl<'a, M: Measurements> culprit_check_kit::Check for FilteredCheck<'a, M> {
     fn declaration(&self) -> &CheckDecl {
         &self.declaration
     }
@@ -73,8 +73,8 @@ impl<'a, M: Measurements<'a>> culprit_check_kit::Check for FilteredCheck<'a, M> 
 fn qualify<'a>(
     catalog: &AdmittedCatalog<'a>,
     policies: &AnalysisPolicies,
-    host: &dyn Measurements<'a>,
-    group: ScanGroup<'a>,
+    host: &dyn Measurements,
+    group: &'a ScanGroup<'a>,
 ) -> Option<FilteredScan<'a>> {
     let base = catalog.base;
     let mut queries = Vec::with_capacity(group.queries.len());
@@ -99,7 +99,7 @@ fn qualify<'a>(
     let share = if total > 0.0 { (time_ms / total).min(impact.share) } else { impact.share };
     let severity = severity_for_time_of(fields.workload.as_ref(), &queries, time_ms, share);
     let history = queries.iter().all(|query| catalog.history(query));
-    let disabled = match disabled_leading_index(catalog, &group) {
+    let disabled = match disabled_leading_index(catalog, group) {
         Some(position) => {
             let index = fields.indexes.get(position).filter(|index| index.is_disabled)?;
             Some((position, index.name.as_str()))
@@ -226,7 +226,7 @@ pub struct FilteredScan<'s> {
     catalog_rows: Option<f64>,
     between_scans: BetweenScans,
     remedy: Remedy<'s>,
-    group: ScanGroup<'s>,
+    group: &'s ScanGroup<'s>,
     impact: QueryImpact,
     severity: Severity,
     confidence: Confidence,
@@ -256,7 +256,7 @@ pub fn declaration(id: culprit_model::CheckId) -> CheckDecl {
 }
 
 fn decision<'s>(s: FilteredScan<'s>) -> Decision<IndexCase<FilteredScan<'s>>> {
-    let g = &s.group;
+    let g = s.group;
     let table_name = format!("{}.{}", g.schema, g.table);
     let key = culprit_check_kit::index_columns_subject_key(&table_name, &g.keys);
     let mut decision = IndexDecision::new(key, subject(SubjectKind::Table, &table_name));
@@ -293,8 +293,8 @@ fn decision<'s>(s: FilteredScan<'s>) -> Decision<IndexCase<FilteredScan<'s>>> {
     decision.finish(s)
 }
 
-fn word_filtered_scan<'a>(s: &FilteredScan<'a>, host: &dyn Measurements<'a>) -> Words {
-    let g = &s.group;
+fn word_filtered_scan(s: &FilteredScan<'_>, host: &dyn Measurements) -> Words {
+    let g = s.group;
     let table_name = format!("{}.{}", g.schema, g.table);
     let key_text = format::list(&g.keys);
     let n = g.queries.len().to_string();
