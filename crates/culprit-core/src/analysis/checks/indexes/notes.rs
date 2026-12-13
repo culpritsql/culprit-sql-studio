@@ -6,11 +6,11 @@ use crate::SnapshotDraft as Snapshot;
 use culprit_checks::indexes::notes as portable;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote};
 #[cfg(test)]
-use culprit_model::{IndexState, t};
+use culprit_model::{IndexState, Severity, t};
 
-use super::{Finding, diagnosis, fk_is_indexed};
 #[cfg(test)]
-use super::{IndexStat, Severity};
+use super::IndexStat;
+use super::{Finding, diagnosis, fk_is_indexed};
 
 /// The notes for every index the scan read, in catalog order.
 pub(crate) fn index_notes(

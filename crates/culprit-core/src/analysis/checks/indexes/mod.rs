@@ -1,12 +1,11 @@
 #[cfg(test)]
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{
-    check_query_plan, counter_days_for_rate, counters_may_be_reset_in, counters_measure_a_day_in, large_includes_in,
-    query_impact, severity_for_impact, severity_for_time_of, since_phrase_in, writes_per_day,
+    check_query_plan, large_includes_in, query_impact, since_phrase_in, writes_per_day,
 };
 pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::{Capability, Fix, Severity, t};
+pub(crate) use culprit_model::{Capability, Fix, t};
 
 pub(crate) mod catalog;
 pub(crate) mod diagnosis;
@@ -203,27 +202,19 @@ pub(crate) fn index_write_cost(
     table: &str,
 ) -> Option<IndexWriteCost> {
     let (writes, days) = measured_writes(snapshot, schema, table)?;
-    let profile = access.profile();
     Some(IndexWriteCost::observed(
         format!("{schema}.{table}"),
-        crate::analysis::support::counter_period_in(snapshot, access),
+        diagnosis::counter_reading(snapshot, access),
+        diagnosis::usage(snapshot, access.profile()),
         writes,
         days,
-        watched_long_enough_in(snapshot, profile),
-        counters_may_be_reset_in(snapshot, profile),
-        counters_measure_a_day_in(snapshot, days, profile),
     ))
 }
 
-/// Prefer the first primary or clustered counter over the table's row totals.
 pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) -> Option<(f64, f64)> {
-    let base = snapshot.indexes_on(schema, table).find(|i| i.is_clustered || i.is_primary_key).and_then(|i| i.writes);
-    let row_writes = snapshot
-        .table(schema, table)
-        .and_then(|row| culprit_check_kit::index_findings::table_row_writes(row.inserts, row.updates, row.deletes));
     culprit_check_kit::index_findings::measured_table_writes(
-        base,
-        row_writes,
+        snapshot.table(schema, table).map(|row| &row.base),
+        snapshot.indexes_on(schema, table).map(|row| &row.base),
         snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
     )
 }

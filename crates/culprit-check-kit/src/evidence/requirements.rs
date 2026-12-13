@@ -857,12 +857,8 @@ impl ScanEvidenceSource for SnapshotBase {
         let uptime_hours = fields.pressure.as_ref().and_then(|p| p.uptime_hours);
         fields.tables.iter().all(|t| {
             table_is_measured(TableMeasureFacts::from(t), measure, || {
-                let primary_writes = self
-                    .indexes_on(&t.schema, &t.name)
-                    .find(|i| i.is_clustered || i.is_primary_key)
-                    .and_then(|i| i.writes);
-                let row_writes = crate::index_findings::table_row_writes(t.inserts, t.updates, t.deletes);
-                crate::index_findings::measured_table_writes(primary_writes, row_writes, uptime_hours).is_some()
+                crate::index_findings::measured_table_writes(Some(t), self.indexes_on(&t.schema, &t.name), uptime_hours)
+                    .is_some()
             })
         })
     }

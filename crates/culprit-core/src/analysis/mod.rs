@@ -72,7 +72,7 @@ pub use plan_advice::{
 };
 pub(crate) use portable::scan_origin;
 pub use portable::{analyze_portable_snapshot, grade_portable_dashboard};
-pub(crate) use refine::{all_stopped, query_is_history, query_stopped};
+pub(crate) use refine::{query_is_history, query_stopped};
 pub use registry::RegisteredCheck;
 pub use summary::summarize_in;
 use views::digest;

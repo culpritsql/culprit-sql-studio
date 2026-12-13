@@ -9,48 +9,39 @@ use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 use culprit_model::workload::QueryStat;
 use wording::{BetweenScans, IndexWriteCost};
 
-#[derive(Clone, Copy)]
-pub struct QueryTouch<'a> {
+use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
+
+/// A native plan can establish an access path for one position in the admitted workload.
+pub struct TableRead {
     pub position: usize,
-    pub query: &'a QueryStat,
     pub access: TableAccess,
 }
 
-pub struct QueryImpact {
-    pub share: f64,
-    pub per_day_ms: Option<f64>,
-    pub severity: Severity,
+#[derive(Clone, Copy)]
+struct QueryTouch<'a> {
+    query: &'a QueryStat,
+    access: TableAccess,
 }
 
-/// Only normalized statement and cost observations cross the host boundary.
-pub trait Measurements<'a>: Send + Sync {
-    fn touching(&self, table: &TableStat) -> Vec<QueryTouch<'a>>;
+pub trait Measurements: Send + Sync {
+    fn touching(&self, table: &TableStat) -> Vec<TableRead>;
     fn filtered_scan_covers(&self, table: &TableStat) -> bool;
-    fn impact(&self, queries: &[QueryTouch<'_>]) -> Option<QueryImpact>;
-    fn all_stopped(&self, queries: &[QueryTouch<'_>]) -> bool;
     fn handle(&self, query: &QueryStat) -> Handle;
-    fn write_cost(&self, table: &TableStat) -> Option<IndexWriteCost>;
 }
 
 pub struct ScanHeavyCheck<'a, M> {
-    base: &'a SnapshotBase,
-    reading: Contributed<CounterReading>,
+    catalog: AdmittedCatalog<'a>,
     measures: M,
     declaration: CheckDecl,
 }
 
-impl<'a, M: Measurements<'a>> ScanHeavyCheck<'a, M> {
-    pub fn bind(
-        base: &'a SnapshotBase,
-        reading: Contributed<CounterReading>,
-        measures: M,
-        id: culprit_model::CheckId,
-    ) -> Self {
-        Self { base, reading, measures, declaration: declaration(id) }
+impl<'a, M: Measurements> ScanHeavyCheck<'a, M> {
+    pub fn bind(catalog: AdmittedCatalog<'a>, measures: M, id: culprit_model::CheckId) -> Self {
+        Self { catalog, measures, declaration: declaration(id) }
     }
 }
 
-impl<'a, M: Measurements<'a>> Diagnosis for ScanHeavyCheck<'a, M> {
+impl<'a, M: Measurements> Diagnosis for ScanHeavyCheck<'a, M> {
     type Case<'s> = IndexCase<ScanHeavy<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -58,14 +49,8 @@ impl<'a, M: Measurements<'a>> Diagnosis for ScanHeavyCheck<'a, M> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        if !std::ptr::eq(scan.base(), self.base) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
-        let reading = *scan.contribution(&self.reading)?;
-        Ok(scan_heavy_tables(self.base, scan.engine().spec(), reading, &self.measures)
-            .into_iter()
-            .map(decide)
-            .collect())
+        let profile = self.catalog.require_scan(scan)?;
+        Ok(scan_heavy_tables(&self.catalog, profile, &self.measures)?.into_iter().map(decide).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -76,7 +61,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for ScanHeavyCheck<'a, M> {
         case.words(|value| word_scan_heavy(value, &self.measures))
     }
 }
-impl<'a, M: Measurements<'a>> culprit_check_kit::Check for ScanHeavyCheck<'a, M> {
+impl<'a, M: Measurements> culprit_check_kit::Check for ScanHeavyCheck<'a, M> {
     fn declaration(&self) -> &CheckDecl {
         &self.declaration
     }
@@ -135,7 +120,7 @@ fn examined_reads_whole(profile: &culprit_model::Profile, touch: QueryTouch<'_>,
 
 /// The sentence for statements with no WHERE that read the table in full: on purpose, and nothing an index on a
 /// filter changes. They aren't listed with the finding (its fix is about filters), so it names them.
-fn on_purpose<'a>(whole: &[&QueryStat], measures: &dyn Measurements<'a>) -> Option<String> {
+fn on_purpose(whole: &[&QueryStat], measures: &dyn Measurements) -> Option<String> {
     let ids: Vec<String> = whole.iter().map(|q| q.id.clone()).collect();
     match whole {
         [] => None,
@@ -199,11 +184,12 @@ enum Shown {
 }
 
 fn scan_heavy_tables<'s>(
-    base: &'s SnapshotBase,
+    catalog: &AdmittedCatalog<'s>,
     profile: &culprit_model::Profile,
-    reading: CounterReading,
-    measures: &dyn Measurements<'s>,
-) -> Vec<ScanHeavy<'s>> {
+    measures: &dyn Measurements,
+) -> Result<Vec<ScanHeavy<'s>>> {
+    let base = catalog.base;
+    let reading = catalog.reading;
     let mut out = Vec::new();
     // A statement that reads every partition reads each one in full: judged per partition it would be one finding per
     // partition for one cause.
@@ -223,7 +209,11 @@ fn scan_heavy_tables<'s>(
         if measures.filtered_scan_covers(t) {
             continue;
         }
-        let touching = measures.touching(t);
+        let touching = measures
+            .touching(t)
+            .into_iter()
+            .map(|read| Ok(QueryTouch { query: catalog.statement(read.position)?, access: read.access }))
+            .collect::<Result<Vec<_>>>()?;
         let (whole, scanning): (Vec<_>, Vec<_>) = touching
             .iter()
             .copied()
@@ -262,12 +252,14 @@ fn scan_heavy_tables<'s>(
             continue;
         }
         // Read in full by statements that all stopped running: told in the past, as the finding then is.
-        let listed: Vec<_> = proven.iter().chain(&unplanned).copied().take(5).collect();
+        let listed: Vec<_> = proven.iter().chain(&unplanned).map(|touch| touch.query).take(5).collect();
         // Only the statements whose plans read it in full are behind the scans, and their time is the cost.
-        let impact = measures.impact(&proven).filter(|i| i.share >= 0.005);
+        let queries: Vec<_> = proven.iter().map(|touch| touch.query).collect();
+        let workload = base.fields().workload.as_ref();
+        let impact = catalog.impact(&queries).filter(|i| i.share >= 0.005);
         let severity = match &impact {
             // Their share and the amount it comes to, on one basis (Culprit's scans where they measured them).
-            Some(i) => i.severity,
+            Some(i) => severity_for_impact(workload, &queries, i),
             None if rows_read >= 1e9 => Severity::Medium,
             None => Severity::Low,
         };
@@ -276,14 +268,14 @@ fn scan_heavy_tables<'s>(
             between_scans: BetweenScans::new(
                 base.fields().workload.as_ref().filter(|work| !work.is_windowed()).map(|work| work.source_message()),
             ),
-            write_cost: measures.write_cost(t),
+            write_cost: catalog.write_cost(&t.schema, &t.name),
             generic_plans: profile.plans_may_be_generic(),
             table: t,
             full_reads: scans_total,
             rows_read: read_total,
             days,
             measured,
-            stopped: measures.all_stopped(&listed),
+            stopped: workload.is_some_and(|w| culprit_check_kit::evidence::all_stopped(w, &listed, catalog.complete)),
             confidence: if proven.is_empty() { Confidence::Low } else { Confidence::Medium },
             shown,
             proven,
@@ -295,7 +287,7 @@ fn scan_heavy_tables<'s>(
             score: severity_score(severity) + (rows_read.log10() - 6.0).max(0.0) * 3.0,
         });
     }
-    out
+    Ok(out)
 }
 
 pub fn declaration(id: culprit_model::CheckId) -> CheckDecl {
@@ -353,7 +345,7 @@ fn decide<'s>(s: ScanHeavy<'s>) -> Decision<IndexCase<ScanHeavy<'s>>> {
     decision.finish(s)
 }
 
-fn word_scan_heavy<'a>(s: &ScanHeavy<'_>, measures: &dyn Measurements<'a>) -> Words {
+fn word_scan_heavy(s: &ScanHeavy<'_>, measures: &dyn Measurements) -> Words {
     let t = s.table;
     let table_name = t.qualified();
     let rows_read = s.rows_read / s.days;

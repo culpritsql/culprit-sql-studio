@@ -8,6 +8,7 @@ use culprit_model::{
 
 use crate::analysis::checks::indexes::*;
 use crate::analysis::evidence::Requirement as Evidence;
+use crate::analysis::support::counters_measure_a_day_in;
 use culprit_check_kit::{CheckDecl, Scan};
 use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::t;

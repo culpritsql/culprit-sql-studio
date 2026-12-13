@@ -6,7 +6,7 @@ use crate::{
     Decision, Evidence, ImpactEvidence, MetricEvidence, MetricValue, ScoreBasis, Tense, Verdict, Words,
     evidence::RateBasis,
 };
-use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey};
+use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey, IndexStat, TableStat};
 use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, Online};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::{FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, i18n::Message};
@@ -263,12 +263,19 @@ pub fn table_row_writes(inserts: Option<f64>, updates: Option<f64>, deletes: Opt
 }
 
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least an hour).
-pub fn measured_table_writes(
-    primary_index_writes: Option<f64>,
-    table_row_writes: Option<f64>,
+/// Prefer the first primary or clustered counter over the table's row totals.
+pub fn measured_table_writes<'a, Storage>(
+    table: Option<&TableStat<Storage>>,
+    mut indexes: impl Iterator<Item = &'a IndexStat>,
     uptime_hours: Option<f64>,
 ) -> Option<(f64, f64)> {
-    let writes = primary_index_writes.or(table_row_writes)?;
+    let writes = indexes
+        .find(|index| index.is_clustered || index.is_primary_key)
+        .and_then(|index| index.writes)
+        .or_else(|| {
+            let table = table?;
+            table_row_writes(table.inserts, table.updates, table.deletes)
+        })?;
     let days = crate::settings::counter_days_for_rate(uptime_hours)?;
     Some((writes, days))
 }

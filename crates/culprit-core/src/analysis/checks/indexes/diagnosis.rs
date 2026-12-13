@@ -61,12 +61,13 @@ pub(crate) fn catalog_review<'a>(
 }
 
 pub(crate) fn counter_reading(snapshot: &Snapshot, access: EngineAccess) -> culprit_checks::indexes::CounterReading {
-    let days = super::counter_days_for_rate(snapshot);
-    culprit_checks::indexes::CounterReading {
-        period: crate::analysis::support::counter_period_in(snapshot, access),
-        days,
-        say_per_day: days.is_some_and(|days| super::counters_measure_a_day_in(snapshot, days, access.profile())),
-    }
+    culprit_checks::indexes::CounterReading::observed(
+        &snapshot.server,
+        snapshot.workload.as_ref(),
+        snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
+        &snapshot.taken_at,
+        access.profile(),
+    )
 }
 
 pub(super) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
@@ -84,7 +85,6 @@ fn catalog_contribution(
 ) -> kit::Result<kit::Contributed<culprit_checks::indexes::CatalogFacts<'_>>> {
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
-    let reading = counter_reading(snapshot, access);
     let origin = catalog_origin(source)?;
     Ok(kit::Contributed::new(
         origin,
@@ -92,7 +92,6 @@ fn catalog_contribution(
             layouts: snapshot.indexes.iter().map(IndexStat::key_layout).collect(),
             catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
             usage: usage(snapshot, access.profile()),
-            reading,
         },
     ))
 }
@@ -315,10 +314,10 @@ mod tests {
         let incomplete = crate::ResolvedSnapshot::resolve(&incomplete, &roster).unwrap();
         assert!(admitted_catalog(incomplete, &scan).is_err());
         let [duplicate, overlap, over_indexed] = catalog_checks(&admitted);
-        let filtered = indexes::bind_filtered(resolved, inputs.base());
+        let filtered = indexes::bind_filtered(resolved, admitted.clone());
         let unused = indexes::bind_unused(resolved, admitted.clone()).unwrap();
-        let foreign_key = indexes::bind_foreign_keys(resolved, admitted);
-        let scans = index_health::bind(resolved, inputs.base()).unwrap();
+        let foreign_key = indexes::bind_foreign_keys(resolved, admitted.clone());
+        let scans = index_health::bind(resolved, admitted);
         let missing = crate::analysis::checks::mssql::missing_index::bind(resolved, inputs.base());
         let catalog: [&dyn kit::Check; 8] =
             [&duplicate, &overlap, &over_indexed, &scans, &unused, &filtered, &foreign_key, &missing];

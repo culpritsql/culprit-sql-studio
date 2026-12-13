@@ -1,10 +1,10 @@
 //! Decide foreign-key access and type advice over admitted catalog and workload measurements.
 use super::*;
 use culprit_check_kit::index_findings::enforced_foreign_keys;
+use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, IndexAdviceRole, QueryRef};
 use culprit_model::workload::QueryStat;
-use scan_heavy::QueryImpact;
 use wording::{BetweenScans, IndexWriteCost};
 
 #[derive(Clone, Copy)]
@@ -26,10 +26,6 @@ pub struct KeyRead {
 pub trait Measurements: Send + Sync {
     fn catalog_for_key(&self, key: &ForeignKey) -> bool;
     fn touching(&self, key: &ForeignKey) -> Vec<KeyRead>;
-    fn history(&self, position: usize) -> bool;
-    fn impact(&self, positions: &[usize]) -> Option<QueryImpact>;
-    fn create_sql(&self, key: &ForeignKey) -> Option<culprit_model::AdviceSql>;
-    fn write_cost(&self, key: &ForeignKey) -> Option<IndexWriteCost>;
 }
 
 pub struct ForeignKeyCheck<'a, M> {
@@ -63,14 +59,15 @@ impl<'a, M: Measurements> Diagnosis for ForeignKeyCheck<'a, M> {
             |key| host.catalog_for_key(key),
             |key| base.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
         );
-        let mut cases: Vec<UnindexedFk> = unindexed
-            .iter()
-            .filter_map(|key| {
-                key.large_table()
-                    .map(|rows| UnindexedFk::Key(Box::new(unindexed_key(&self.catalog, key, rows, profile, host))))
-            })
-            .collect();
-        cases.extend(unindexed_fk_pattern(base, host, &unindexed, enforced.len(), profile).map(UnindexedFk::Pattern));
+        let mut cases = Vec::new();
+        for key in &unindexed {
+            if let Some(rows) = key.large_table() {
+                let finding = unindexed_key(&self.catalog, key, rows, profile, host)?;
+                cases.push(UnindexedFk::Key(Box::new(finding)));
+            }
+        }
+        cases
+            .extend(unindexed_fk_pattern(&self.catalog, &unindexed, enforced.len(), profile).map(UnindexedFk::Pattern));
         if self.catalog.available {
             cases.extend(fk_type_mismatches(base, profile, &enforced).into_iter().map(UnindexedFk::TypeMismatch));
             cases.extend(uuid_text_indexed_columns(base, profile).into_iter().map(UnindexedFk::UuidText));
@@ -549,18 +546,17 @@ fn unindexed_key<'s>(
     rows: f64,
     profile: &'static culprit_model::Profile,
     host: &dyn Measurements,
-) -> UnindexedKey<'s> {
+) -> Result<UnindexedKey<'s>> {
     let base = catalog.base;
     let fk = missing.key;
     let counter = catalog.reading;
-    let touching: Vec<_> = host
-        .touching(fk)
-        .into_iter()
-        .filter_map(|read| {
-            let query = base.queries().get(read.position)?;
-            (!host.history(read.position)).then_some((read, query))
-        })
-        .collect();
+    let mut touching = Vec::new();
+    for read in host.touching(fk) {
+        let query = catalog.statement(read.position)?;
+        if !catalog.history(query) {
+            touching.push((read, query));
+        }
+    }
     let parent = base.table(&fk.ref_schema, &fk.ref_table);
     let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, catalog.usage().covers_week());
     let opt_in = profile.foreign_keys_opt_in_per_connection();
@@ -592,24 +588,23 @@ fn unindexed_key<'s>(
     // The statements the missing index slows are this finding's (refine folds their heavy-query findings into it), so
     // their database time is its weight too, graded by the same amount rule. Only those whose plan shows it: naming the
     // key in the text isn't enough, since another index can serve the statement or the column can be another table's.
-    let (positions, slowed): (Vec<_>, Vec<_>) =
-        touching.iter().filter(|(read, _)| read.plan_reads_child).map(|(read, query)| (read.position, *query)).unzip();
-    let impact = host.impact(&positions).filter(|i| i.share >= 0.01);
+    let slowed: Vec<_> = touching.iter().filter(|(read, _)| read.plan_reads_child).map(|(_, query)| *query).collect();
+    let impact = catalog.impact(&slowed).filter(|i| i.share >= 0.01);
     if let Some(impact) = &impact {
         score = (impact.share.clamp(0.0, 1.0).sqrt() * 100.0).max(score);
-        severity = severity.max(impact.severity);
+        severity = severity.max(severity_for_impact(base.fields().workload.as_ref(), &slowed, impact));
     }
     // The statements it claims: those the plans show slowed when there are any (the share and the headline count these),
     // otherwise the ones that name the key with no captured plan to say otherwise, as evidence of the relation in use.
     let listed =
         if slowed.is_empty() { touching.into_iter().map(|(_, query)| query).collect() } else { slowed.clone() };
-    UnindexedKey {
+    Ok(UnindexedKey {
         period: counter.period,
         between_scans: BetweenScans::new(
             base.fields().workload.as_ref().filter(|work| !work.is_windowed()).map(|work| work.source_message()),
         ),
-        create_sql: host.create_sql(fk),
-        write_cost: host.write_cost(fk),
+        create_sql: create_sql(catalog, fk),
+        write_cost: catalog.write_cost(&fk.schema, &fk.table),
         index_name: generated_index_name(fk, profile),
         deletes_per_day: counter.say_per_day,
         fk,
@@ -626,7 +621,11 @@ fn unindexed_key<'s>(
         opt_in,
         severity,
         score,
-    }
+    })
+}
+
+fn create_sql(catalog: &AdmittedCatalog<'_>, key: &ForeignKey) -> Option<culprit_model::AdviceSql> {
+    catalog.target(&key.schema, &key.table).create(catalog.server, &key.columns, &[], None)
 }
 
 fn unindexed_key_decision(k: &UnindexedKey<'_>) -> IndexDecision {
@@ -861,12 +860,12 @@ pub struct UnindexedPattern<'s> {
 /// finding of their own. A schema helper or ORM that declares keys without indexes is the usual cause, and fixing it
 /// there covers the keys still to come.
 fn unindexed_fk_pattern<'s>(
-    base: &'s SnapshotBase,
-    host: &dyn Measurements,
+    catalog: &AdmittedCatalog<'s>,
     unindexed: &[MissingLookup<'s>],
     total: usize,
     profile: &culprit_model::Profile,
 ) -> Option<UnindexedPattern<'s>> {
+    let base = catalog.base;
     let small: Vec<_> = unindexed.iter().filter_map(MissingLookup::small_table).collect();
     if small.len() < 3 || (unindexed.len() as f64) < total as f64 * 0.25 {
         return None;
@@ -874,7 +873,7 @@ fn unindexed_fk_pattern<'s>(
     Some(UnindexedPattern {
         database: &base.fields().server.database,
         scripts: profile.dialect().advice_syntax().and_then(|syntax| {
-            culprit_model::AdviceSql::join_batches(small.iter().filter_map(|(fk, _)| host.create_sql(fk)), syntax)
+            culprit_model::AdviceSql::join_batches(small.iter().filter_map(|(fk, _)| create_sql(catalog, fk)), syntax)
         }),
         opt_in: profile.foreign_keys_opt_in_per_connection(),
         concurrently: profile.online_index_ddl() == culprit_model::OnlineIndexDdlKind::Concurrently,
