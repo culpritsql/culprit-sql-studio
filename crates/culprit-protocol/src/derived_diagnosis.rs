@@ -14,6 +14,8 @@ mod description;
 mod evaluation;
 pub mod explanation;
 pub mod messages;
+mod queries;
+pub use queries::{CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 pub mod validation;
 pub use changes::DerivedChange;
 pub use description::DerivedDiagnosisDescription;

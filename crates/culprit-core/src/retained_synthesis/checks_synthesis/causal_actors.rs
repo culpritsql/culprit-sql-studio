@@ -1,7 +1,7 @@
 //! Project existing native causal roles. A relationship proves neither exclusive cause nor acquiring SQL.
 use super::{
     ActivityFrameEvidence, ActivityObservation, BlockingReport, DerivedCaller, DerivedIncidentQuery,
-    DerivedQueryIdentity, OriginalProjection, Result, invalid, queries,
+    DerivedQueryIdentity, OriginalProjection, Result, invalid,
 };
 use culprit_model::{ActivityKey, locate_error};
 use culprit_model::{
@@ -34,7 +34,7 @@ pub(super) fn blocking(
         let culprit = match participant {
             Participant::Gate { gate, waiter } => {
                 let (point, reference) = observed(frame, gate)?;
-                let mut query = queries::from_qualified_request(point, reference.clone());
+                let mut query = DerivedIncidentQuery::from_qualified_request(point, reference.clone());
                 if point.statement_identity.is_none() {
                     query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
                 }
@@ -90,7 +90,7 @@ impl Actors {
         reference: &DiagnosticEvidenceRef,
     ) -> Result<Option<DerivedCaller>> {
         if point.key.request.is_some() && point.statement.is_available() {
-            self.candidates.push(queries::from_qualified_request(point, reference.clone()));
+            self.candidates.push(DerivedIncidentQuery::from_qualified_request(point, reference.clone()));
         }
         DerivedCaller::from_activity(point, reference)
     }

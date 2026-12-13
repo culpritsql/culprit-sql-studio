@@ -28,6 +28,13 @@ impl culprit_postgres_knowledge::backend_activity::CapturedBackend for SessionNa
 }
 
 impl SessionNativeContext {
+    /// This client claim describes the reported application, independent of job execution authority.
+    pub fn reported_agent_step(
+        caller: &crate::DerivedCaller,
+    ) -> Option<culprit_mssql::agent_jobs::ReportedMssqlAgentStep> {
+        caller.client.as_ref().and_then(culprit_mssql::agent_jobs::ReportedMssqlAgentStep::from_client)
+    }
+
     pub fn client_database_oid(actor: &super::ActivityObservation) -> Option<&str> {
         use culprit_postgres_knowledge::backend_activity::CapturedBackend;
         actor.session_context.as_deref()?.native.as_deref()?.as_backend()?.client_database_oid()

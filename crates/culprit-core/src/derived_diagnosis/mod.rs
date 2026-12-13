@@ -15,10 +15,15 @@ mod records;
 mod redaction;
 mod validation;
 use culprit_model::derived_diagnosis::valid_derived_label as label;
+use culprit_mssql::plan_cache::runtime::CachedStatementContext;
+use culprit_protocol::derived_diagnosis as contract;
 use culprit_protocol::derived_diagnosis::valid_derived_utc as utc;
-pub use records::{
-    DerivedCaller, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery, DerivedQueryIdentity,
-};
+pub use records::{DerivedDiagnosis, DerivedFinding, DerivedIncident};
+
+/// Native session data and statement handles are the only host-specific query fields.
+pub type DerivedCaller = contract::DerivedCaller<SessionNativeContext>;
+pub type DerivedQueryIdentity = contract::DerivedQueryIdentity<CachedStatementContext>;
+pub type DerivedIncidentQuery = contract::DerivedIncidentQuery<SessionNativeContext, CachedStatementContext>;
 /// Bind the retained change contract to the native scheduler identity union.
 pub type DerivedChange = culprit_protocol::derived_diagnosis::DerivedChange<crate::JobExecutionIdentity>;
 

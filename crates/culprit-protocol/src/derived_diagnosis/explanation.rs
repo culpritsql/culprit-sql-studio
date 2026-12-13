@@ -1,9 +1,11 @@
 //! Compose the explanations supplied by the selected owners. A follow-up may add
 //! historical context, but cannot confer causality or claim a different original.
-use super::{DerivedDiagnosisDescription, messages::DerivedIncidentMessages};
+use super::{
+    CachedStatementEvidence, DerivedDiagnosisDescription, DerivedIncidentQuery, messages::DerivedIncidentMessages,
+};
 use crate::{
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryEvidence},
-    synthesis_output_budget::incident_queries::{QueryDetail, attribution, limit_details},
+    synthesis_output_budget::incident_queries::{attribution, limit_details},
 };
 use culprit_model::{
     Result,
@@ -129,13 +131,15 @@ pub struct ExplainedIncident<Q> {
     pub attribution_status: DerivedAttributionStatus,
 }
 
-impl<Q: QueryDetail> IncidentExplanation<Q> {
+impl<Session: serde::Serialize, Cached: CachedStatementEvidence>
+    IncidentExplanation<DerivedIncidentQuery<Session, Cached>>
+{
     pub fn finish(
         mut self,
         mut entry: IncidentHistoryEntry,
-        mut affected: Vec<Q>,
+        mut affected: Vec<DerivedIncidentQuery<Session, Cached>>,
         description: &DerivedDiagnosisDescription,
-    ) -> Result<ExplainedIncident<Q>> {
+    ) -> Result<ExplainedIncident<DerivedIncidentQuery<Session, Cached>>> {
         affected.append(&mut self.affected);
         if let Some(reason) = limit_details(&mut affected, &mut self.culprits, &mut self.candidates)? {
             self.add_limitation(reason);
