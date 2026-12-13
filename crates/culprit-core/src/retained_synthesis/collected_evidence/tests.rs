@@ -812,6 +812,32 @@ impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
 }
 
 #[tokio::test]
+async fn borrowed_query_analysis_distinguishes_unselected_runtime_from_an_empty_original_batch() {
+    let (source, rows) = captures::orders_history();
+    let definitions = ReadOnlyFixture::capture_selected(
+        source.clone(),
+        rows,
+        462,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::QueryDefinitions],
+    )
+    .await;
+    let empty =
+        ReadOnlyFixture::capture_selected(source, vec![], 463, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    assert!(definitions.is_read_complete() && empty.is_read_complete());
+    assert_eq!(definitions.captured_rows(TelemetryStream::QueryRuntime), None);
+    assert_eq!(empty.captured_rows(TelemetryStream::QueryRuntime), Some(0));
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
+    let roster = culprit_portable_roster::builtin_roster();
+    let measured = analyze_in(&empty, None, &pipeline, &roster).unwrap();
+    assert_eq!(measured.analyses[0].runtime_totals.as_ref().unwrap().executions, "0");
+    let unavailable = analyze_in(&definitions, None, &pipeline, &roster).unwrap();
+    assert!(unavailable.analyses[0].runtime_totals.is_none());
+    assert!(unavailable.analyses[0].workload.is_none());
+}
+
+#[tokio::test]
 async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_and_positions() {
     let (source, rows) = captures::orders_history();
     let capture = ReadOnlyFixture::capture_selected(
