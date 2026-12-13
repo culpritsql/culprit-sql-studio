@@ -300,7 +300,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         identity.engine = report.snapshot.server.engine.clone();
         identity.database.clone_from(&report.snapshot.server.database);
         report.rebind_section_provenance();
-        assert!(report.snapshot.jobs_fact().unwrap().is_valid_jobs_read());
+        assert!(report.snapshot.jobs_fact().unwrap().unwrap().is_valid_jobs_read());
         assert!(report.sections.job_history().is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
         let refusal = publish(&mut output, &report).unwrap_err();

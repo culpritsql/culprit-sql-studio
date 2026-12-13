@@ -39,15 +39,10 @@ pub(crate) fn snapshot_read<'a>(
     roster: &'a culprit_model::Roster,
 ) -> Result<Option<SnapshotJobsRead<'a>>> {
     engine.require_owner(&snapshot.server.engine)?;
-    let Some(read) = snapshot.jobs_fact() else {
+    let Some(read) = snapshot.jobs_fact()? else {
         return Ok(None);
     };
     engine.require_owner(read.engine())?;
-    if snapshot.observations.iter().filter(|row| row.body.engine_fact().is_some_and(EngineFact::is_jobs_fact)).count()
-        != 1
-    {
-        return Err(locate_error!(invalid()));
-    }
     let (source, _) = read.singleton_envelope().ok_or_else(|| locate_error!(invalid()))?;
     let context = read.jobs_context().ok_or_else(|| locate_error!(invalid()))?;
     let declaration =
@@ -171,7 +166,7 @@ pub fn recorded_executions_match(snapshot: &crate::SnapshotDraft, events: &[&cra
     if events.is_empty() {
         return Ok(true);
     }
-    let Some(read) = snapshot.jobs_fact() else { return Ok(false) };
+    let Ok(Some(read)) = snapshot.jobs_fact() else { return Ok(false) };
     let Some(context) = read.jobs_context() else { return Ok(false) };
     if !read.is_valid_jobs_read() || !snapshot.compare_target_namespace(&context.target).allows_comparison() {
         return Ok(false);
@@ -182,7 +177,7 @@ pub fn recorded_executions_match(snapshot: &crate::SnapshotDraft, events: &[&cra
 
 /// Timeline attachment requires actual original database-namespace agreement; unidentified positives remain in JobsReport.
 pub fn execution_events_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Vec<crate::ChangeEvent>> {
-    let Some(read) = snapshot.jobs_fact() else {
+    let Some(read) = snapshot.jobs_fact()? else {
         return Ok(vec![]);
     };
     let Some(context) = read.jobs_context() else {

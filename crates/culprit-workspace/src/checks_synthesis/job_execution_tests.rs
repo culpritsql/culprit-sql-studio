@@ -262,7 +262,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     let mut unknown = snapshot.clone();
     unknown.identity = None;
     assert!(culprit_core::analysis::jobs::execution_events_snapshot(&unknown).unwrap().is_empty());
-    let original_scope = serde_json::to_value(unknown.jobs_fact()).unwrap();
+    let original_scope = serde_json::to_value(unknown.jobs_fact().unwrap()).unwrap();
     assert!(
         culprit_core::analysis::jobs::explain_snapshot(&unknown, access, &roster)
             .unwrap()
@@ -271,7 +271,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
             .iter()
             .any(|line| line.source() == Some(&culprit_model::message!("view.observations.limit.namespace")))
     );
-    assert_eq!(serde_json::to_value(unknown.jobs_fact()).unwrap(), original_scope);
+    assert_eq!(serde_json::to_value(unknown.jobs_fact().unwrap()).unwrap(), original_scope);
     let shared = read_case(Case::AgentSummaryAndRetries).await;
     let original = shared.verified_original().unwrap();
     snapshot.set_jobs_fact(Some(crate::collected_resources::jobs::from_original(&original).unwrap()));
