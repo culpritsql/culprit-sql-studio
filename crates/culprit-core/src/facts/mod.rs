@@ -1174,16 +1174,24 @@ impl Snapshot {
 
     pub fn render_observation_messages(&mut self) {
         for obs in &mut self.observations {
-            if let ObservationBody::Engine(fact) = &mut obs.body {
-                fact.render_messages();
+            match &mut obs.body {
+                ObservationBody::Engine(fact) => fact.render_messages(),
+                ObservationBody::Posture(posture) => {
+                    posture.coverage_notes.iter_mut().for_each(culprit_model::LocalizedText::render)
+                }
+                _ => {}
             }
         }
     }
 
     pub fn clear_observation_recorded_text(&mut self) {
         for obs in &mut self.observations {
-            if let ObservationBody::Engine(fact) = &mut obs.body {
-                fact.clear_recorded_text();
+            match &mut obs.body {
+                ObservationBody::Engine(fact) => fact.clear_recorded_text(),
+                ObservationBody::Posture(posture) => {
+                    posture.coverage_notes.iter_mut().for_each(culprit_model::LocalizedText::clear_rendered)
+                }
+                _ => {}
             }
         }
     }

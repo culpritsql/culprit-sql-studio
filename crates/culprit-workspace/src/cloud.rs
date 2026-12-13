@@ -7,7 +7,13 @@ use culprit_cloud::{CloudConnection, CloudHostPolicy, CloudServices, MetricsCach
 use culprit_cloud::{CloudHttp, JsonReply};
 #[cfg(feature = "auth-azure")]
 use culprit_model::error::HttpFailure;
-use culprit_model::{ResolvedEngine, cloud::CloudSignals, error::Result};
+use culprit_model::{
+    ResolvedEngine,
+    cloud::CloudSignals,
+    error::{Error, ErrorCode, Result},
+    i18n::Message,
+    message,
+};
 use std::path::Path;
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use std::sync::Arc;
@@ -49,6 +55,27 @@ pub(crate) fn services() -> CloudServices {
     };
     services
 }
+
+/// Cloud providers can attach native diagnostics, CLI output or identifiers. Only a complete
+/// argument-free catalog sentence can be copied into an event or persisted coverage note.
+fn static_message(message: Message) -> Option<Message> {
+    let Message::Catalog { arguments, .. } = &message else { return None };
+    (arguments.is_empty() && message.is_catalog_message()).then_some(message)
+}
+
+pub(crate) fn unavailable(error: &Error) -> Message {
+    let reason = static_message(error.message_source()).unwrap_or_else(|| match error.code {
+        ErrorCode::PermissionDenied | ErrorCode::AuthFailed => message!("common.error.database.permission"),
+        ErrorCode::Timeout => message!("common.error.database.timeout"),
+        ErrorCode::NotFound => message!("common.error.database.missing_object"),
+        _ => message!("common.error.database.other"),
+    });
+    match error.hint_source().and_then(static_message) {
+        Some(hint) => message!("engine.events.cloud_unavailable_hint", error = reason, hint = hint),
+        None => message!("engine.events.cloud_unavailable", error = reason),
+    }
+}
+
 pub(crate) fn metadata(engine: ResolvedEngine, name: &str, host: &str, database: Option<&str>) -> CloudConnection {
     let profile = engine.spec();
     CloudConnection {

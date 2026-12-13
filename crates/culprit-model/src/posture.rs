@@ -3,6 +3,7 @@
 //! Unobserved fields remain `None` (never `false` or `0`) so checks lock cleanly as `Insufficient`
 //! rather than claiming an unverified database has zero posture risks.
 
+use crate::LocalizedText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -60,7 +61,7 @@ pub struct PostureSnapshot {
     pub last_integrity_check_days: Option<f64>,
     /// Non-secret coverage notes describing partial control-plane or catalog visibility.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub coverage_notes: Vec<String>,
+    pub coverage_notes: Vec<LocalizedText>,
 }
 
 impl PostureSnapshot {
@@ -77,6 +78,17 @@ impl PostureSnapshot {
             || self.last_full_backup_days.is_some()
             || self.last_integrity_check_days.is_some()
             || !self.coverage_notes.is_empty()
+    }
+
+    /// Compare the recorded source independently of the reader language and any cached rendering.
+    pub fn record_coverage_note(&mut self, note: LocalizedText) {
+        let known = self.coverage_notes.iter().any(|existing| match note.source() {
+            Some(source) => existing.source() == Some(source),
+            None => existing == &note,
+        });
+        if !known {
+            self.coverage_notes.push(note);
+        }
     }
 
     /// Merge complementary posture sources (e.g. database catalog/DMV facts + cloud control-plane settings)
@@ -116,9 +128,7 @@ impl PostureSnapshot {
             self.last_integrity_check_days = other.last_integrity_check_days;
         }
         for note in other.coverage_notes {
-            if !self.coverage_notes.contains(&note) {
-                self.coverage_notes.push(note);
-            }
+            self.record_coverage_note(note);
         }
     }
 }
@@ -126,6 +136,19 @@ impl PostureSnapshot {
 #[cfg(test)]
 mod tests {
     use super::PostureSnapshot;
+
+    #[test]
+    fn coverage_deduplicates_by_recipe_after_storage_and_preserves_distinct_raw_notes() {
+        let recipe = crate::message!("common.error.database.timeout");
+        let mut stored = crate::LocalizedText::new(recipe.clone());
+        stored.clear_rendered();
+        let mut posture = PostureSnapshot { coverage_notes: vec![stored], ..Default::default() };
+        posture.record_coverage_note(recipe.clone().into());
+        posture.record_coverage_note(crate::LocalizedText::raw(recipe.render()));
+        assert_eq!(posture.coverage_notes.len(), 2);
+        assert_eq!(posture.coverage_notes[0].source(), Some(&recipe));
+        assert!(posture.coverage_notes[1].source().is_none());
+    }
 
     #[test]
     fn merge_combines_db_and_cloud_posture_without_overwriting_existing_observations() {
@@ -146,6 +169,9 @@ mod tests {
         assert_eq!(db.public_network_access, Some(true));
         assert_eq!(db.backup_retention_days, Some(3));
         assert_eq!(db.last_integrity_check_days, Some(21.0));
-        assert_eq!(db.coverage_notes, vec!["db-note", "cloud-note"]);
+        assert_eq!(
+            db.coverage_notes.iter().map(crate::LocalizedText::text).collect::<Vec<_>>(),
+            ["db-note", "cloud-note"]
+        );
     }
 }
