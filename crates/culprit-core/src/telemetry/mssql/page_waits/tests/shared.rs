@@ -1,6 +1,6 @@
 use super::{
-    MappedPageTarget, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitResolution,
-    PageWaitTargetKind, SOURCE, observation, snapshot,
+    MappedPageTarget, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitTargetKind, SOURCE,
+    observation, snapshot,
 };
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
@@ -269,12 +269,10 @@ fn shared_scope_and_original_native_bounds_must_match_the_actual_capture_not_an_
 #[test]
 fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identities_idempotently() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original: crate::SnapshotDraft =
-        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
-            .unwrap();
+    let mut original = super::demo_snapshot();
     let mut pages = snapshot();
     pages.observations = vec![shared_observation()];
-    crate::facts::mssql::set_page_waits(&mut original, Some(pages.clone()));
+    super::attach_page_waits(&mut original, &mut pages);
     crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = crate::facts::mssql::page_waits(&shared).unwrap();
@@ -512,15 +510,13 @@ fn primary_file_database_epoch_qualifiers_cannot_be_substituted_without_rebindin
 #[test]
 fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_authority_idempotently() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original: crate::SnapshotDraft =
-        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
-            .unwrap();
+    let mut original = super::demo_snapshot();
     let mut pages = snapshot();
     pages.observations = [PageWaitTargetKind::Pfs, PageWaitTargetKind::Gam, PageWaitTargetKind::Sgam]
         .into_iter()
         .map(primary_file_observation)
         .collect();
-    crate::facts::mssql::set_page_waits(&mut original, Some(pages.clone()));
+    super::attach_page_waits(&mut original, &mut pages);
     crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = crate::facts::mssql::page_waits(&shared).unwrap();
@@ -556,21 +552,22 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
 fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
     let roster = culprit_portable_roster::builtin_roster();
     for basis in [PageTargetIdentityBasis::DatabaseIncarnation, PageTargetIdentityBasis::LocalDatabaseFileEpoch] {
-        let mut original: crate::SnapshotDraft =
-            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
-                .unwrap();
+        let mut original = super::demo_snapshot();
         let mut row = primary_file_observation(PageWaitTargetKind::Pfs);
+        row.request.database = Some(original.server.database.clone());
+        assert!(row.is_valid());
         row.target.as_mut().unwrap().identity_basis = basis;
         assert!(!row.target.as_ref().unwrap().is_valid());
         let mut pages = snapshot();
         pages.observations = vec![row];
         crate::facts::mssql::set_page_waits(&mut original, Some(pages));
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        let row = &crate::facts::mssql::page_waits(&shared).unwrap().observations[0];
-        assert!(row.target.is_none());
-        assert_eq!(row.resolution, PageWaitResolution::UnverifiedSource);
-        assert!(row.statement_identity.is_none());
-        assert!(row.plan_identity.is_none());
-        assert!(row.is_valid());
+        // An invalid original cannot be turned into a valid observation by removing the witness.
+        assert!(crate::facts::mssql::page_waits(&shared).is_none());
+        let unavailable = shared.sources.iter().find(|source| source.source.as_str() == SOURCE).unwrap();
+        assert_eq!(unavailable.state, culprit_model::coverage::SourceState::Unavailable);
+        assert_eq!(unavailable.reason_text(), Some(culprit_model::t!("view.page_waits.invalid_capture").as_str()));
+        assert!(shared.notes.iter().any(|note| note.collector == SOURCE));
+        assert!(!serde_json::to_string(&shared).unwrap().contains("native-tempdb-guid"));
     }
 }

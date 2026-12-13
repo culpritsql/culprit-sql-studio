@@ -69,6 +69,7 @@ fn tokenized_arguments(ws: &Workspace) -> Value {
         .agent_read("local-evidence")
         .unwrap()
         .identity_masker()
+        .unwrap()
         .mask(culprit_model::SensitiveKind::ObservationId, &"a".repeat(32));
     json!({"connection":"local-evidence", "observation_id":token, "analysis":"page_server_reads"})
 }
@@ -327,7 +328,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
             .unwrap(),
         ));
         let id = &fixture.manifest.capture.observation_id;
-        let masker = host.server.ws.agent_read(ALIAS).unwrap().identity_masker();
+        let masker = host.server.ws.agent_read(ALIAS).unwrap().identity_masker().unwrap();
         let token = masker.mask(culprit_model::SensitiveKind::ObservationId, id);
         let missing_token = masker.mask(culprit_model::SensitiveKind::ObservationId, &"f".repeat(32));
         let arguments = |id: &str| {
@@ -510,6 +511,7 @@ async fn analyze_capture_on_stats_redacts_blocking_sql_and_identities_and_refuse
         .agent_read("local-evidence")
         .unwrap()
         .identity_masker()
+        .unwrap()
         .mask(culprit_model::SensitiveKind::ObservationId, &blocking_fixture.manifest.capture.observation_id);
     let raw_args = json!({
         "connection": "local-evidence",
@@ -677,7 +679,7 @@ async fn analyze_capture_checks_grant_before_lookup_requires_token_on_stats_and_
     let admitted = host.server.ws.agent_read("local-evidence").unwrap();
     let saved = admitted.local_capture_route();
     let route = CaptureRoute { id: saved.id, generation: saved.generation };
-    let masker = admitted.identity_masker();
+    let masker = admitted.identity_masker().unwrap();
     let blocking_fixture = LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await;
     drop(admitted);
     let counting_reader = Arc::new(CountingOutboxReader {

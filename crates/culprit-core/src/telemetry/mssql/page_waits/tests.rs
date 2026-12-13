@@ -461,19 +461,28 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
     assert_eq!(json.pointer(fields[0].pointer.as_ref()).unwrap(), &serde_json::to_value(fields[0].payload).unwrap());
 }
 
+fn demo_snapshot() -> crate::SnapshotDraft {
+    serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json"))).unwrap()
+}
+
+fn attach_page_waits(original: &mut crate::SnapshotDraft, evidence: &mut PageWaitSnapshot) {
+    for row in &mut evidence.observations {
+        row.request.database = Some(original.server.database.clone());
+    }
+    assert!(evidence.is_valid_for_database(&original.server.database));
+    crate::facts::mssql::set_page_waits(original, Some(evidence.clone()));
+}
+
 #[test]
 fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_changing_collected_evidence() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut original: crate::SnapshotDraft =
-        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
-            .unwrap();
+    let mut original = demo_snapshot();
     let mut evidence = snapshot();
     evidence.source = "private-page-source-canary".into();
     for row in &mut evidence.observations {
         row.source.clone_from(&evidence.source);
     }
     let row = &mut evidence.observations[0];
-    row.request.database = Some(original.server.database.clone());
     let sql = "SELECT * FROM orders WHERE name=N'page-query-canary'";
     row.request.statement = DefinitionPayload::Available {
         text: sql.into(),
@@ -486,8 +495,7 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
         user: Some("page-user-canary".into()),
         host: Some("page-host-canary".into()),
     });
-    assert!(evidence.is_valid_for_database(&original.server.database));
-    crate::facts::mssql::set_page_waits(&mut original, Some(evidence.clone()));
+    attach_page_waits(&mut original, &mut evidence);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));

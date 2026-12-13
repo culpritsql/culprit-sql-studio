@@ -23,13 +23,14 @@ fn invalid() -> Error {
 pub(super) fn resolve_prior_ids(
     previous: &mut Digest,
     report: &Report,
+    published: &culprit_core::SnapshotDraft,
     keyed: Option<&IdentityMasker<'_>>,
 ) -> Result<()> {
     let Some(masker) = keyed else {
         previous.identity = None;
         return Ok(());
     };
-    if !previous.comparison(&report.snapshot).allows_comparison() {
+    if !previous.comparison(published).allows_comparison() {
         return Ok(());
     }
     let mut resolved = BTreeSet::new();

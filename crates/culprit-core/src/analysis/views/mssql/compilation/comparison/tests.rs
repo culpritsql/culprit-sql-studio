@@ -328,6 +328,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         taken_at: "2020-01-01T12:00:01Z".into(),
         database: previous.context.as_ref().and_then(|context| context.target.database().cloned()),
     });
+    snapshot.sources.push(source(SourceState::Collected));
     snapshot.compilations_before = Some(previous);
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
@@ -336,14 +337,19 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
     let json = serde_json::to_string(&shared).unwrap();
-    for secret in ["private-host.invalid", "native-logical-database", "private-prior-report"] {
+    for secret in
+        ["private-host.invalid", "native-logical-database", "private-prior-report", "query compilation fixture"]
+    {
         assert!(!json.contains(secret), "{secret}");
     }
     let current = crate::facts::mssql::query_compilation(&shared).unwrap();
     let previous = shared.compilations_before.as_ref().unwrap();
     assert!(current.is_valid() && previous.is_valid());
     let rows: Vec<_> = current.observations.iter().collect();
-    let report = compare(current.context.as_ref(), &rows, Some(&source(SourceState::Collected)), previous).unwrap();
+    let coverage = shared.sources.iter().find(|source| source.source.as_str() == current.source).unwrap();
+    assert_eq!(current.source, previous.source);
+    assert_eq!(coverage.state, SourceState::Collected);
+    let report = compare(current.context.as_ref(), &rows, Some(coverage), previous).unwrap();
     assert_eq!(report.entries[0].compilations, "1");
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),

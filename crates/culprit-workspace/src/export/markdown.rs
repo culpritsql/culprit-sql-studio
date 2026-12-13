@@ -1,6 +1,6 @@
-//! Finding/report/verification wording retains its Checks and report-reanalysis owners.
+//! Finding, report and verification wording projects the original decisions.
 use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
-use culprit_core::{Finding, Report, Verification, VerifyStatus};
+use culprit_core::{Finding, Verification, VerifyStatus};
 use culprit_model::plan::export::ExportOptions;
 use culprit_model::{Metric, format, t};
 use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section_for, redaction_note, text};
@@ -19,25 +19,25 @@ pub fn finding_detail_in(
 ) -> culprit_model::error::Result<culprit_core::DigestDetail> {
     let options = ExportOptions { redact: true, ..Default::default() };
     let export = ReportExport::new(report.wire(), *report.snapshot(), &options)?;
-    detail(report.wire(), export.finding(finding)?.into_owned(), report.snapshot())
+    detail(export.finding(finding)?.into_owned(), report.snapshot())
 }
 
-/// The digest already holds the rechecked finding from redacted input.
+/// Only the digest projection supplies display text. Query plans remain bound to
+/// the original snapshot, exactly as they are for a standalone finding.
 pub(crate) fn finding_detail_shared_in(
-    report: &Report,
-    finding: &Finding,
+    view: &culprit_core::analysis::DigestView<'_>,
+    id: &str,
     snapshot: &culprit_core::ResolvedSnapshot<'_>,
 ) -> culprit_model::error::Result<culprit_core::DigestDetail> {
-    let redacted = culprit_core::redact::redact_finding_in(finding, snapshot)?;
-    detail(report, super::keep_rechecked_fix(redacted, Some(finding)), snapshot)
+    let finding = view.findings().iter().find(|f| f.id == id).ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+    detail(finding.clone(), snapshot)
 }
 
 fn detail(
-    report: &Report,
     f: Finding,
     snapshot: &culprit_core::ResolvedSnapshot<'_>,
 ) -> culprit_model::error::Result<culprit_core::DigestDetail> {
-    let s = &report.snapshot;
+    let s = snapshot.wire();
     let grammar = snapshot.engine().grammar();
     let queries = s
         .workload
@@ -124,7 +124,6 @@ pub(super) fn finding_document(export: ReportExport<'_>, finding: &Finding) -> c
     Ok(out)
 }
 
-/// `shared` is the report checked from its redacted snapshot when the export redacts (see `shared_report`).
 fn finding_section(
     out: &mut String,
     export: &ReportExport<'_>,
@@ -135,6 +134,7 @@ fn finding_section(
     let s = &report.snapshot;
     let options = export.options;
     let public_id = export.finding_id(finding);
+    let verify_after_rescan = culprit_core::analysis::gone_after_rescan(report, finding);
     let finding = &*export.finding(finding)?;
     let _ = writeln!(out, "{level} {}\n", text(&finding.title));
     let impact = if finding.impact.label.is_empty() { String::new() } else { format!("**{}**", finding.impact.label) };
@@ -208,7 +208,7 @@ fn finding_section(
             let _ = writeln!(out, "{}. {step}", i + 1);
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
-        if culprit_core::analysis::gone_after_rescan(export.published_report(), finding) {
+        if verify_after_rescan {
             let command = format!("`culprit verify <connection> {public_id}`");
             let _ = writeln!(
                 out,

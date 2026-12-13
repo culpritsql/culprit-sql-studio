@@ -1,15 +1,13 @@
 use culprit_model::plan::export::ExportOptions;
-fn shared_report(report: &Report) -> Report {
-    let roster = crate::fixture_admission::fixture_roster();
-    let owner = roster.require(&report.analysis_input().server.engine).unwrap();
-    crate::analysis::shared_in(report.clone().into(), &[], roster, owner).unwrap()
+fn shared_report(report: &Report) -> culprit_core::analysis::DigestView<'_> {
+    culprit_core::analysis::DigestView::redacted(&crate::fixture_admission::admit_report(report)).unwrap()
 }
 
-fn shareable(report: &Report, shared: &Report, finding: &Finding) -> Finding {
+fn shareable(report: &Report, finding: &Finding) -> Finding {
     let snapshot = crate::fixture_admission::admit_snapshot(&report.snapshot);
-    let rechecked = shared.findings.iter().find(|f| f.id == finding.id);
-    let redacted = culprit_core::redact::redact_finding_in(rechecked.unwrap_or(finding), &snapshot).unwrap();
-    keep_rechecked_fix(redacted, rechecked)
+    let options = ExportOptions::default();
+    let export = ReportExport::new(report, snapshot, &options).unwrap();
+    export.finding(finding).unwrap().into_owned()
 }
 
 fn finding_detail(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
@@ -17,7 +15,12 @@ fn finding_detail(report: &Report, finding: &Finding) -> culprit_core::DigestDet
 }
 
 fn finding_detail_shared(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
-    finding_detail_shared_in(report, finding, &crate::fixture_admission::admit_snapshot(&report.snapshot)).unwrap()
+    finding_detail_shared_in(
+        &shared_report(report),
+        finding.id.as_str(),
+        &crate::fixture_admission::admit_snapshot(&report.snapshot),
+    )
+    .unwrap()
 }
 
 use super::*;
@@ -207,7 +210,7 @@ fn redacted_exports_and_digest_details_drop_values_quoted_in_prose() {
     for out in [&markdown, &html, &detail] {
         assert!(!out.contains("9b9143e3") && !out.contains("secret-ish"), "{out}");
     }
-    // The export renders the finding as checked from the redacted snapshot: text added to the original isn't in it.
+    // A typed summary is rendered from its masked arguments. Untrusted replacements cannot add prose.
     assert!(!markdown.contains("It was compiled for"), "{markdown}");
     // Asked for the raw text, an export keeps it.
     let raw = crate::export::finding_markdown_in(
@@ -224,18 +227,18 @@ fn redacted_exports_and_digest_details_drop_values_quoted_in_prose() {
 }
 
 #[test]
-fn shared_fixes_keep_generated_sql_constants_and_mask_unrechecked_plugin_values() {
+fn shared_fixes_keep_generated_sql_constants_and_mask_plugin_values() {
     let report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let finding = report.findings.iter().find(|f| f.id == "failing-query:246").unwrap();
     let shared = shared_report(&report);
-    let checked = shared.findings.iter().find(|f| f.id == finding.id).unwrap();
+    let checked = shared.findings().iter().find(|f| f.id == finding.id).unwrap();
     let expected = checked.fix.as_ref().unwrap().sql.as_ref().unwrap();
-    let text = crate::fixture_admission::granted_suggested(&shared.snapshot.server.engine, Some(expected)).unwrap();
+    let text = crate::fixture_admission::granted_suggested(&shared.snapshot().server.engine, Some(expected)).unwrap();
     assert!(text.contains("severity >= 11") && text.contains("SELECT 1"));
-    let exported = shareable(&report, &shared, finding);
+    let exported = shareable(&report, finding);
     assert_eq!(exported.fix.as_ref().unwrap().sql.as_ref(), Some(expected));
     assert_eq!(finding_detail(&report, finding).fix.unwrap().sql.as_ref(), Some(expected));
-    assert_eq!(finding_detail_shared(&shared, checked).fix.unwrap().sql.as_ref(), Some(expected));
+    assert_eq!(finding_detail_shared(&report, checked).fix.unwrap().sql.as_ref(), Some(expected));
     assert!(
         crate::export::finding_markdown_in(
             &crate::fixture_admission::admit_report(&report),
@@ -252,7 +255,7 @@ fn shared_fixes_keep_generated_sql_constants_and_mask_unrechecked_plugin_values(
     plugin.fix.as_mut().unwrap().sql =
         Some(culprit_model::SuggestedSql::user_statement("SELECT 'private-plugin-value', 424242"));
     for output in [
-        serde_json::to_string(&shareable(&report, &shared, &plugin)).unwrap(),
+        serde_json::to_string(&shareable(&report, &plugin)).unwrap(),
         serde_json::to_string(&finding_detail(&report, &plugin)).unwrap(),
         crate::export::finding_markdown_in(
             &crate::fixture_admission::admit_report(&report),
@@ -280,13 +283,13 @@ fn shared_findings_explain_deadlock_collection_limits_without_exposing_private_n
         let mut report: Report = serde_json::from_str(fixture).unwrap();
         report.snapshot.deadlocks.as_mut().unwrap().note = Some("private-collector-endpoint".into());
         let shared = shared_report(&report);
-        let note = shared.snapshot.deadlocks.as_ref().unwrap().note.as_deref().unwrap();
+        let note = shared.snapshot().deadlocks.as_ref().unwrap().note.as_deref().unwrap();
         assert!(note.contains(expected), "{note}");
         assert!(!note.contains("private-collector-endpoint"));
-        let finding = shared.findings.iter().find(|f| f.check == "deadlocks");
+        let finding = shared.findings().iter().find(|f| f.check == "deadlocks");
         if database_scoped {
             let markdown = crate::export::finding_markdown_in(
-                &crate::fixture_admission::admit_report(&shared),
+                &crate::fixture_admission::admit_report(&report),
                 finding.unwrap(),
                 &ExportOptions::default(),
             )
@@ -325,7 +328,7 @@ fn report_with_planted_values() -> Report {
 }
 
 #[test]
-fn shared_text_is_checked_from_a_redacted_snapshot() {
+fn shared_text_projects_the_original_finding_without_sensitive_values() {
     let report = report_with_planted_values();
     let options = ExportOptions { redact: true, ..Default::default() };
     let shared = shared_report(&report);
@@ -337,19 +340,18 @@ fn shared_text_is_checked_from_a_redacted_snapshot() {
         outputs.push(
             crate::export::finding_markdown_in(&crate::fixture_admission::admit_report(&report), f, &options).unwrap(),
         );
-        outputs.push(serde_json::to_string(&shareable(&report, &shared, f)).expect("json"));
+        outputs.push(serde_json::to_string(&shareable(&report, f)).expect("json"));
     }
-    for f in &shared.findings {
-        outputs.push(serde_json::to_string(&finding_detail(&shared, f)).expect("json"));
+    for f in shared.findings() {
+        outputs.push(serde_json::to_string(&finding_detail_shared(&report, f)).expect("json"));
     }
     for out in &outputs {
         for planted in ["PLANTED-1", "PLANTED-2", "PLANTED-3", "424242", "a`b", "x`y"] {
             assert!(!out.contains(planted), "{planted} left in:\n{out}");
         }
     }
-    // The re-check finds the same problems.
-    let ids = |r: &Report| r.findings.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
-    assert_eq!(ids(&shared), ids(&report));
+    let ids = |findings: &[Finding]| findings.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(shared.findings()), ids(&report.findings));
 }
 
 #[test]
@@ -463,11 +465,13 @@ fn sharing_uses_retained_input_and_never_copies_private_archived_evidence() {
         .detail(culprit_model::message!("core.events.when.at", time = "ARCHIVED_PRIVATE_DETAIL")),
     );
     report.snapshot.tables.clear();
-    let shared = shared_report(&report);
+    let roster = crate::fixture_admission::fixture_roster();
+    let owner = roster.require(&report.analysis_input().server.engine).unwrap();
+    let source = crate::analysis::digest_source(report.into(), &[], roster, owner).unwrap();
+    assert!(source.evidence.is_none());
+    let shared = crate::presentation::disclosure::report(&crate::fixture_admission::admit_report(&source)).unwrap();
     assert_eq!(shared.snapshot.tables.len(), tables);
-    let evidence = shared.evidence.as_ref().unwrap();
-    assert!(evidence.collected.is_none());
-    assert!(evidence.recorded_changes.is_empty());
+    assert!(shared.evidence.is_none());
     let json = serde_json::to_string(&shared).unwrap();
     for private in [
         "ARCHIVED_PRIVATE_VALUE",
