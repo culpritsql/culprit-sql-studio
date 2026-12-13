@@ -145,9 +145,7 @@ fn is_selected_metadata_wait(
     statement: &NativeIdentity,
     wait: Option<&str>,
 ) -> bool {
-    *owner == crate::ID
-        && source == crate::activity::SOURCE
-        && crate::read_request::accepts_blocking_statement(key, statement)
+    crate::read_request::accepts_blocking_statement(owner, source, key, statement)
         && wait.is_some_and(|native| native.eq_ignore_ascii_case("Waiting for table metadata lock"))
 }
 

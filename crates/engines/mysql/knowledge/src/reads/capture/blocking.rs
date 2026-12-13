@@ -72,9 +72,9 @@ pub async fn capture<R: QueryRead>(
     host: &impl CaptureHost,
     selection: &BlockingRequest,
     budget: &CollectionBudget,
-    detail: Detail,
 ) -> Result<BlockingCapture> {
-    let focus = selection.original.as_origin();
+    let focus = selection.origin();
+    let detail = selection.detail();
     host.check_profile()?;
     let opening = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, host.target())).await?);
@@ -135,22 +135,68 @@ pub async fn capture<R: QueryRead>(
     if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let limited = match detail {
-        Detail::Blocking => observed.status.is_limited(),
-        Detail::MetadataLocks => metadata_context::limited(&observed.frame),
-    };
-    Ok(BlockingCapture {
-        detail,
-        context,
-        at: observed.frame.at,
-        participants: observed.frame.rows,
-        binding: observed.binding,
-        membership: observed.membership,
-        request_end: observed.request_end,
-        status: observed.status,
-        limited,
-    })
+    observed.finish(detail, context, budget)
 }
+
+impl Observation {
+    /// Preserve the traversal limit and original process even when no
+    /// participant was returned. A focused read never asserts a full census.
+    fn finish(
+        self,
+        detail: Detail,
+        context: culprit_protocol::NativeReadContext,
+        budget: &CollectionBudget,
+    ) -> Result<BlockingCapture> {
+        use culprit_model::{MeasurementScope, StateSourceCoverage};
+        use culprit_protocol::{
+            ActivityPopulation, ActivitySnapshotDescription, MAX_BLOCKING_LOOKUPS,
+            activity::{ActivityFrame, BlockingClosureDescription},
+        };
+
+        let closure = BlockingClosureDescription {
+            status: self.status,
+            max_lookups: MAX_BLOCKING_LOOKUPS,
+            max_depth: crate::blocking_capture::MAX_NATIVE_DEPTH,
+            max_participants: budget.max_snapshot_rows,
+        };
+        let count = u32::try_from(self.frame.rows.len()).map_err(|_| native::invalid())?;
+        if !closure.is_valid() || count > closure.max_participants {
+            return Err(native::invalid());
+        }
+        let limited = match detail {
+            Detail::Blocking => self.status.is_limited(),
+            Detail::MetadataLocks => metadata_context::limited(&self.frame),
+        };
+        let mut coverage = StateSourceCoverage::observed(detail.source().into(), count, false);
+        if limited {
+            coverage.stopped = Some(CollectionStop::RowLimit);
+        }
+        let snapshot = ActivitySnapshotDescription {
+            epoch: Some(context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned()),
+            database_writable: context.database_writable,
+            observed_from: context.observed_from.clone(),
+            observed_until: context.observed_until.clone(),
+            at: self.frame.at,
+            scope: MeasurementScope::Database,
+            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+            native_rows: count,
+            observations: count,
+            coverage,
+        };
+        if !snapshot.is_valid() {
+            return Err(native::invalid());
+        }
+        Ok(BlockingCapture {
+            detail,
+            activity: ActivityFrame { context, snapshot, rows: self.frame.rows },
+            binding: self.binding,
+            membership: self.membership,
+            request_end: self.request_end,
+            closure,
+        })
+    }
+}
+
 async fn observe<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,

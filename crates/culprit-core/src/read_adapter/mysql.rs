@@ -12,9 +12,7 @@ use crate::{
         bind_event_acquisition, bind_mariadb_thread_group, check_mysql_event_wire_size,
     },
 };
-use culprit_model::{
-    coverage::StateSourceCoverage, error::Result, error_detail::CollectionStop, time::SourceContinuity,
-};
+use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail},
     frozen_capture::{FrozenCapture, instance::InstanceHeader},
@@ -103,7 +101,6 @@ fn mysql_capture_selection(request: &CollectionRequest, kind: ReadKind) -> Resul
 
 fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -> Result<BlockingRequest> {
     use crate::telemetry::{SourceReadExecutionScope, SourceReadQuestion};
-    use culprit_mysql_knowledge::read_request::accepts_blocking_origin;
     use culprit_mysql_knowledge::source_question::MysqlQuestion;
     let invalid = || CollectionStop::InvalidPage.error();
     let (focus, execution) = match (&request.selection, detail) {
@@ -120,14 +117,10 @@ fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -
         }
         _ => return Err(invalid()),
     };
-    let origin = focus.request_origin();
-    if focus.source != culprit_mysql_knowledge::activity::SOURCE
-        || !focus.is_blocking_focus()
-        || !accepts_blocking_origin(origin)
-    {
+    if !focus.is_blocking_focus() {
         return Err(invalid());
     }
-    Ok(BlockingRequest { original: origin.into_owned(), execution, detail })
+    BlockingRequest::from_origin(&focus.source, focus.request_origin(), execution)
 }
 
 fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protocol::request_work::NativeRequestOrigin> {
@@ -406,74 +399,49 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     use crate::telemetry::{
         ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, MetadataLockContextDescription,
     };
-    use culprit_mysql_knowledge::{blocking_capture, source_question::MYSQL_METADATA_LOCK_CONTEXT_SOURCE};
-    use culprit_protocol::{
-        ActivityPopulation, ActivitySnapshotDescription, MAX_BLOCKING_LOOKUPS, activity::BlockingClosureDescription,
-    };
-
-    let (focus, source, metadata_focus) = match (&request.selection, read.detail) {
-        (CollectionSelection::Activity { focus: Some(focus) }, BlockingDetail::Blocking) => {
-            (focus.as_ref(), blocking_capture::SOURCE, None)
+    let (focus, metadata_focus) = match (&request.selection, read.detail) {
+        (CollectionSelection::Activity { focus: Some(focus) }, BlockingDetail::Blocking) => (focus.as_ref(), None),
+        (CollectionSelection::SourceRead { focus, .. }, BlockingDetail::MetadataLocks) => {
+            (focus.metadata_lock_request().ok_or_else(culprit_read::invalid_source)?, Some(focus))
         }
-        (CollectionSelection::SourceRead { focus, .. }, BlockingDetail::MetadataLocks) => (
-            focus.metadata_lock_request().ok_or_else(culprit_read::invalid_source)?,
-            MYSQL_METADATA_LOCK_CONTEXT_SOURCE,
-            Some(focus),
-        ),
         _ => return Err(CollectionStop::SourceChanged.error()),
     };
-    let count = u32::try_from(read.participants.len()).map_err(|_| CollectionStop::InvalidPage.error())?;
-    let mut coverage = StateSourceCoverage::observed(source.into(), count, false);
-    if read.limited {
-        coverage.stopped = Some(CollectionStop::RowLimit);
+    let culprit_protocol::activity::ActivityFrame { context, snapshot, rows } = read.activity;
+    if request.budget.max_snapshot_rows != read.closure.max_participants
+        || snapshot.epoch.as_deref() != Some(focus.epoch.as_str())
+    {
+        return Err(CollectionStop::SourceChanged.error());
     }
-    let snapshot = ActivitySnapshotDescription {
-        epoch: Some(focus.epoch.clone()),
-        database_writable: read.context.database_writable,
-        observed_from: read.context.observed_from.clone(),
-        observed_until: read.context.observed_until.clone(),
-        at: read.at,
-        scope: culprit_model::MeasurementScope::Database,
-        population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-        native_rows: count,
-        observations: count,
-        coverage,
-    };
     let result = ActivityBlockingFocusResult {
         focus: focus.clone(),
         binding: read.binding,
         membership: read.membership,
         request_end: read.request_end,
-        closure: BlockingClosureDescription {
-            status: read.status,
-            max_lookups: MAX_BLOCKING_LOOKUPS,
-            max_depth: blocking_capture::MAX_NATIVE_DEPTH,
-            max_participants: request.budget.max_snapshot_rows,
-        },
+        closure: read.closure,
     };
     let observation = match metadata_focus {
         None => SourceObservation::focused_blocking(snapshot, Box::new(result), None),
         Some(focus) => crate::facts::mysql::metadata_lock_context_observation(
             snapshot,
             focus.key()?,
-            Box::new(read.context.clone()),
+            Box::new(context.clone()),
             Box::new(MetadataLockContextDescription {
                 request: result,
-                cohort: read.participants.iter().map(|row| row.key.clone()).collect(),
+                cohort: rows.iter().map(|row| row.key.clone()).collect(),
             }),
         ),
     };
     let description = CollectionDescription {
-        target: read.context.target,
-        partition: read.context.partition,
-        source: source.into(),
+        target: context.target,
+        partition: context.partition,
+        source: read.detail.source().into(),
         continuity: SourceContinuity::Unverified,
         observation,
     };
     description
         .matches_request(request)
         .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
-    let participants = read.participants.into_iter().map(bind_mysql_activity_point).collect::<Vec<_>>();
+    let participants = rows.into_iter().map(bind_mysql_activity_point).collect::<Vec<_>>();
     let rows =
         participants.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&description, &rows, true)?;

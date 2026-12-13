@@ -34,11 +34,12 @@ pub(super) fn native_source(
     focus: BlockingRequest,
     budget: &CollectionBudget,
 ) -> super::FrozenReader {
+    let budget = focus.bounded_budget(budget);
     Box::new(Reader {
         io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,
         focus,
-        budget: budget.clone(),
+        budget,
         verified: None,
         generation: None,
     })
@@ -59,11 +60,9 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     async fn observe(&mut self) -> Result<FrozenCapture> {
         self.verified = None;
         self.generation = None;
-        let captured =
-            Box::pin(capture(&mut self.io, self.connector.as_ref(), &self.focus, &self.budget, self.focus.detail))
-                .await?;
+        let captured = Box::pin(capture(&mut self.io, self.connector.as_ref(), &self.focus, &self.budget)).await?;
         self.generation = self.io.connection_generation();
-        self.verified = Some(captured.context.clone());
+        self.verified = Some(captured.activity.context.clone());
         Ok(FrozenCapture::Blocking(Box::new(captured)))
     }
 
