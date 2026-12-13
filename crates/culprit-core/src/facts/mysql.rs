@@ -9,7 +9,6 @@ use culprit_mysql_knowledge::{
     source_question::MysqlQuestion,
 };
 
-use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext, SourceReadHeader};
 
 use crate::facts::{
@@ -75,7 +74,6 @@ pub(super) trait MysqlRecords: Sized {
         context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
 }
 
 impl MysqlRecords for MysqlFact {
@@ -272,11 +270,6 @@ impl MysqlRecords for MysqlFact {
             Self::ScheduledEvents { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),
             _ => None,
         }
-    }
-
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
-        let Self::MysqlErrorLog(row) = self else { return None };
-        Some((row.position, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, None))
     }
 }
 

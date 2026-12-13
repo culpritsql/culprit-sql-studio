@@ -1,7 +1,7 @@
 use super::{
-    DefinitionPayload, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation,
-    LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, TelemetryRecord, invalid,
-    native_rows, operational_point, source,
+    DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation, LocalSnapshotReport,
+    OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, TelemetryRecord, invalid, native_rows,
+    operational_point, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
@@ -14,7 +14,6 @@ use crate::telemetry::{
     CollectionDescription, ExportedRecord, PageWaitObservation, SourceObservation, TaskSpaceObservation,
 };
 use culprit_model::locate_error;
-use culprit_model::plan::ActivityClient;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
@@ -145,9 +144,10 @@ impl NativeDataset {
         };
         match (family, fact) {
             (IncidentFamily::TaskSpace, MssqlFact::TaskSpace(task)) => Ok(IncidentSample::TaskSpace(task)),
-            (IncidentFamily::MemoryFailures, MssqlFact::MssqlOutOfMemory(failure)) => {
-                Ok(IncidentSample::MemoryFailure(failure.position))
-            }
+            (IncidentFamily::MemoryFailures, _) => fact
+                .memory_failure_point()
+                .map(|failure| IncidentSample::MemoryFailure(failure.position))
+                .ok_or_else(|| locate_error!(invalid())),
             _ => Err(locate_error!(invalid())),
         }
     }
@@ -166,24 +166,14 @@ impl IncidentSample<'_> {
                 let incident = task.retained_incident(*report)?;
                 super::super::causal_actors::mssql::bind(incident, original, position)
             }
-            Self::MemoryFailure(failure) => memory_failure_observation(original, failure),
+            Self::MemoryFailure(failure) => {
+                let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
+                let point = culprit_checks::views::retained_failures::FailurePoint::without_context(failure);
+                super::failure_observation(original, position, point, report)
+            }
             Self::NoExplanation => Ok(Explanation::default()),
         }
     }
-}
-
-fn memory_failure_observation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    failure_position: u32,
-) -> Result<Explanation> {
-    let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
-    let Some(entry) = report.entries.iter().find(|entry| entry.position == failure_position) else {
-        return Ok(Explanation::default());
-    };
-    let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-    explanation.victim_summary = Some(entry.title.message());
-    explanation.add_limits(report.limitations);
-    Ok(explanation)
 }
 
 pub(super) fn task_space_report(
@@ -220,7 +210,6 @@ pub(crate) trait MssqlRetainedExplanation {
         owner: ResolvedEngine,
         roster: &Roster,
     ) -> Result<Explanation>;
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)>;
 }
 
 impl MssqlRetainedExplanation for crate::facts::MssqlFact {
@@ -256,15 +245,6 @@ impl MssqlRetainedExplanation for crate::facts::MssqlFact {
             ) => holders(original, position),
             _ => Err(locate_error!(invalid())),
         }
-    }
-
-    fn failure_context(&self) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
-        Some(match self {
-            crate::facts::MssqlFact::MssqlExtendedEvent(row) => {
-                (row.position, row.statement.clone(), row.client.clone())
-            }
-            _ => return None,
-        })
     }
 }
 

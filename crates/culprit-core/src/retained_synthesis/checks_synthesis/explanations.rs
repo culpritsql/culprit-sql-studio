@@ -274,7 +274,7 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
                     .record
                     .operational()
                     .and_then(|point| point.body.engine_fact())
-                    .and_then(EngineFact::retained_failure_context)
+                    .and_then(EngineFact::retained_failure_point)
                     .is_some()
             }),
             SnapshotDataset::Operational => {
@@ -351,34 +351,35 @@ fn native_failure_observation(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
 ) -> Result<Explanation> {
-    let (row_position, candidate_sql, candidate_client) = original
+    let point = original
         .records()
         .get(position)
         .and_then(|row| row.row().record.operational())
         .and_then(|point| point.body.engine_fact())
-        .and_then(EngineFact::retained_failure_context)
+        .and_then(EngineFact::retained_failure_point)
         .ok_or_else(|| locate_error!(invalid()))?;
     let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
-    let Some(entry) = report.entries.iter().find(|entry| entry.position == row_position) else {
-        return Ok(Explanation::default());
-    };
-    let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-    explanation.victim_summary = Some(entry.title.message());
-    explanation.add_limits(report.limitations);
-    if candidate_sql.is_available() || candidate_client.is_some() {
+    failure_observation(original, position, point, report)
+}
+
+fn failure_observation(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+    point: culprit_checks::views::retained_failures::FailurePoint<'_>,
+    report: crate::RetainedFailureReport,
+) -> Result<Explanation> {
+    point.incident(report).try_map_queries(|action| {
         let reference = original.reference(position)?;
-        let caller = candidate_client
-            .filter(|client| client.application.is_some() || client.user.is_some() || client.host.is_some())
-            .map(|client| DerivedCaller { client: Some(client), session_context: None, evidence: reference.clone() });
-        if candidate_sql.is_available() || caller.is_some() {
-            explanation.candidates.push(DerivedIncidentQuery {
-                causal_role: None,
-                identity: None,
-                sql: candidate_sql,
-                caller,
-                evidence: vec![reference],
-            });
-        }
-    }
-    Ok(explanation)
+        Ok(DerivedIncidentQuery {
+            causal_role: None,
+            identity: None,
+            sql: action.statement.clone(),
+            caller: action.client.map(|client| DerivedCaller {
+                client: Some(client.clone()),
+                session_context: None,
+                evidence: reference.clone(),
+            }),
+            evidence: vec![reference],
+        })
+    })
 }
