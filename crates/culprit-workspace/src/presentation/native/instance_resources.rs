@@ -1,10 +1,10 @@
 use super::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, native_work_summary, render_summary, statement};
 use crate::reports::mssql::{InstanceResourceReport, SchedulerReport};
 use culprit_model::{format, t};
+use culprit_mssql_portable::reports::instance::SchedulerEntry;
 use culprit_mssql_portable::reports::instance::SchedulerFieldAvailability;
 
 const NUMA_FIELD_LIMIT: usize = 13;
-const MAX_SCHEDULER_FIELDS: usize = culprit_core::telemetry::MSSQL_SCHEDULER_FIELDS.len() - 1;
 const MAX_SCHEDULER_LIMITATIONS: usize = 8;
 
 pub fn instance_resources(report: &InstanceResourceReport) -> String {
@@ -149,7 +149,7 @@ fn scheduler_text(report: &SchedulerReport) -> String {
             let fields = entry
                 .fields
                 .iter()
-                .take(MAX_SCHEDULER_FIELDS)
+                .take(SchedulerEntry::MAX_FIELDS)
                 .map(|field| {
                     let value = match field.availability {
                         SchedulerFieldAvailability::Observed => field

@@ -1,12 +1,12 @@
 use culprit_core::Report;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_mssql_portable::reports::instance::SchedulerEntry;
 use serde_json::{Value, json};
 
 use crate::presentation::mask::{IdentityMasker, is_exact_measurement, is_timestamp};
 
 const ENTRY_LIMIT: usize = 5;
 const NUMA_FIELD_LIMIT: usize = 13;
-const SCHEDULER_FIELD_LIMIT: usize = culprit_core::telemetry::MSSQL_SCHEDULER_FIELDS.len() - 1;
 const NATIVE_TEXT_LIMIT: usize = 512;
 const LIMITATION_LIMIT: usize = 8;
 
@@ -129,15 +129,15 @@ fn scheduler_value(
             "observation_key":disclosed_observation(&entry.observation_key, policy, masker),
             "scheduler_id":disclosed_id(&entry.scheduler_id, SensitiveKind::NativeIdentity, policy, masker),
             "title":bounded(&entry.title),
-            "fields":entry.fields.iter().take(SCHEDULER_FIELD_LIMIT).map(|field| json!({
+            "fields":entry.fields.iter().take(SchedulerEntry::MAX_FIELDS).map(|field| json!({
                 "native_name":bounded(&field.native_name), "label":bounded(&field.label),
                 "value":field.value.as_deref().map(|v| disclosed_value(v, policy)),
                 "unqualified":field.unqualified.as_ref().map(|raw|json!({"native_value":disclosed_value(&raw.native_value, policy),"required_global_trace_flag":raw.required_global_trace_flag})),
                 "availability":field.availability, "unit":field.unit, "nature":field.nature, "reset":field.reset,
                 "explanation":field.explanation.as_deref().filter(|_| allow_free_text).map(bounded),
             })).collect::<Vec<_>>(),
-            "fields_available":entry.fields.len(), "fields_presented":entry.fields.len().min(SCHEDULER_FIELD_LIMIT),
-            "fields_omitted":entry.fields.len().saturating_sub(SCHEDULER_FIELD_LIMIT),
+            "fields_available":entry.fields.len(), "fields_presented":entry.fields.len().min(SchedulerEntry::MAX_FIELDS),
+            "fields_omitted":entry.fields.len().saturating_sub(SchedulerEntry::MAX_FIELDS),
         })).collect::<Vec<_>>(),
         "entries_available":report.entries.len(), "entries_presented":report.entries.len().min(ENTRY_LIMIT),
         "entries_omitted":report.entries.len().saturating_sub(ENTRY_LIMIT),

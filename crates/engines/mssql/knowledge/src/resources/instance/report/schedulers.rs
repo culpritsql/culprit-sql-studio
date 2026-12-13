@@ -136,7 +136,8 @@ fn empty(state: SourceState) -> SchedulerReport {
 }
 
 fn entry(point: &MssqlSchedulerPoint<'_>, observation_key: String) -> Result<SchedulerEntry> {
-    let mut fields = Vec::with_capacity(MSSQL_SCHEDULER_FIELDS.len() - 1);
+    const _: () = assert!(MSSQL_SCHEDULER_FIELDS.len() == SchedulerEntry::MAX_FIELDS + 1);
+    let mut fields = Vec::with_capacity(SchedulerEntry::MAX_FIELDS);
     for field in MSSQL_SCHEDULER_FIELDS.iter().filter(|field| !matches!(field.kind, MssqlNativeFieldKind::Identity)) {
         let (value, unqualified, availability) = match point.field(field)? {
             MssqlNativeFieldValue::Observed(value) => (Some(value.into()), None, SchedulerFieldAvailability::Observed),
@@ -357,7 +358,7 @@ mod tests {
         assert_eq!(field(&report, "total_cpu_usage_ms").nature, Some(CounterNature::Cumulative));
         assert_eq!(field(&report, "total_cpu_usage_ms").reset, Some(ResetMarker::Unknown));
         assert_eq!(field(&report, "yield_count").unit, Some(CounterUnit::Unknown));
-        assert_eq!(report.entries[0].fields.len(), MSSQL_SCHEDULER_FIELDS.len() - 1);
+        assert_eq!(report.entries[0].fields.len(), SchedulerEntry::MAX_FIELDS);
         assert!(report.limitations.contains(&t!("view.schedulers.limit.scope")));
         assert!(!report.entries[0].fields.iter().any(|field| field.native_name.contains("percent")));
     }
