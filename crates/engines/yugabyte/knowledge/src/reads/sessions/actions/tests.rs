@@ -1,57 +1,9 @@
 use super::*;
+use crate::reads::fixture::{BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, context, row};
 use crate::reads::fixture_owner;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::text_query::Row;
-use std::collections::VecDeque;
 
-const NODE: &str = "3d2d9e10555b4ae2a683a8402505e416";
-const OTHER_NODE: &str = "3d2d9e10555b4ae2a683a8402505e417";
-const BACKEND: &str = "2020-01-01T05:30:00.000001Z";
-const REQUEST: &str = "2020-01-01T05:59:00.000002Z";
-const NOW: &str = "2020-01-01T06:00:00.000003Z";
-
-#[derive(Default)]
-struct Reader {
-    replies: VecDeque<Result<Vec<Row>>>,
-    calls: Vec<String>,
-}
-#[async_trait::async_trait]
-impl QueryRead for Reader {
-    async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
-        self.calls.push(sql.into());
-        self.replies.pop_front().expect("no native work outside the observed action")
-    }
-
-    async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, _: usize) -> Result<Vec<Row>> {
-        self.calls.push(sql.into());
-        self.replies.pop_front().expect("no native work outside the observed action")
-    }
-}
-fn row(fields: &[(&str, Option<&str>)]) -> Row {
-    Row::from_fields(fields.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))))
-}
-fn context(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {
-    vec![
-        Ok(vec![row(&[
-            ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0-b0")),
-            ("compatibility", Some("150002")),
-            ("database", Some("shop")),
-            ("oid", Some("42")),
-            ("now", Some(NOW)),
-            ("started", Some(started)),
-            ("global_views", Some("f")),
-            ("statement_schema", None),
-            ("statement_info", Some("f")),
-            ("cluster_statements", Some("f")),
-            ("metrics", Some("f")),
-            ("rpc_metrics", Some("f")),
-            ("role_oid", Some("10")),
-            ("all_stats", Some("t")),
-        ])]),
-        Ok(vec![row(&[("node", Some(node))])]),
-        Ok(vec![row(&[("backend", Some("777"))])]),
-    ]
-}
 fn point(backend: &str, request: &str, application: &str) -> Row {
     row(&[
         ("observed_at", Some(NOW)),
