@@ -75,7 +75,9 @@ impl ProviderIncident {
                 message!("incident.native.archive", at = MessageValue::Timestamp(at.clone()), wal = wal)
             }
             Self::Replication { problem } => problem.title(),
-            Self::ReplicationPressure { trigger } => trigger.title(),
+            Self::ReplicationPressure { trigger } => {
+                trigger.gauge.change(&trigger.subject, trigger.baseline.value.get(), trigger.confirmation.value.get())
+            }
             Self::PostgresCleanupHorizon { pin } => pin.title(),
             Self::InnodbWaits { interval } => interval.title(),
             Self::MysqlDigestRegression { regression } => regression.title(),

@@ -6,69 +6,29 @@ use culprit_postgres_knowledge::{
 };
 
 use crate::{MaintenanceProgressEntry, MaintenanceProgressReport, telemetry::*};
-use culprit_model::{
-    ActivityKey,
-    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
-};
+use culprit_model::{ActivityKey, identity::NativeIdentity};
 use culprit_model::{Error, Metric, Result, locate_error, t};
 use culprit_model::{i18n::ReportText, message};
 use culprit_postgres_knowledge::maintenance_progress as postgres;
 
-pub(crate) const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
-    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.maintenance_progress.title"));
+use culprit_protocol::request_work::FocusedRequestRead;
 
 pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> Result<MaintenanceProgressReport> {
     if !snapshot.is_valid_read(read_complete) {
         return Err(locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))));
     }
-    let mut limitations = vec![
-        t!("view.maintenance_progress.limit.point"),
-        t!("view.maintenance_progress.limit.cause"),
-        t!("view.maintenance_progress.limit.objects"),
-        t!("view.maintenance_progress.limit.disappearance"),
-        t!("view.maintenance_progress.limit.background"),
-    ];
-    if !snapshot.context.has_qualified_local_owner() {
-        limitations.push(t!("view.maintenance_progress.limit.current_scope"));
-    }
-    if !read_complete || snapshot.observations.len() != snapshot.coverage.records as usize {
-        limitations.push(t!("view.maintenance_progress.limit.read"));
-    }
-    if !snapshot.coverage.complete_scope {
-        limitations.push(t!("view.maintenance_progress.limit.sampled"));
-    }
-    crate::facts::maintenance_native_limitations(snapshot, &mut limitations);
-    Ok(MaintenanceProgressReport {
-        source: snapshot.source.clone(),
-        context: snapshot.context.clone(),
-        source_state: snapshot.coverage.state,
-        source_reason: None,
-        read_complete,
-        native_rows: snapshot.coverage.records,
-        observed_rows: snapshot.observations.len() as u32,
-        binding: snapshot.result.binding,
-        membership: snapshot.result.membership,
-        title: REPORT_TITLE.display(),
-        summary: summary(snapshot),
-        limitations,
-        entries: snapshot.observations.iter().map(entry).collect::<Result<_>>()?,
-    })
-}
-
-fn summary(snapshot: &MaintenanceProgressSnapshot) -> String {
-    match snapshot.result.binding {
-        FocusedRequestBinding::ParticipantMissing => t!("view.maintenance_progress.summary.missing"),
-        FocusedRequestBinding::ParticipantChanged => t!("view.maintenance_progress.summary.changed"),
-        _ => match snapshot.result.membership {
-            FocusedRequestMembership::Unavailable => t!("view.maintenance_progress.summary.unavailable"),
-            FocusedRequestMembership::NotObserved => t!("view.maintenance_progress.summary.not_observed"),
-            FocusedRequestMembership::Observed => match snapshot.result.binding {
-                FocusedRequestBinding::Matched => t!("view.maintenance_progress.summary.matched"),
-                FocusedRequestBinding::UnverifiedOriginalScope => t!("view.maintenance_progress.summary.unverified"),
-                _ => t!("view.maintenance_progress.summary.independent"),
-            },
+    let mut native_limits = Vec::new();
+    crate::facts::maintenance_native_limitations(snapshot, &mut native_limits);
+    Ok(culprit_checks::views::maintenance_progress::report(
+        FocusedRequestRead {
+            context: snapshot.context.clone(),
+            coverage: snapshot.coverage.clone(),
+            outcome: snapshot.result.outcome(),
+            observations: snapshot.observations.iter().map(entry).collect::<Result<_>>()?,
         },
-    }
+        read_complete,
+        native_limits,
+    ))
 }
 
 pub(crate) fn entry(row: &crate::Observation) -> Result<MaintenanceProgressEntry> {

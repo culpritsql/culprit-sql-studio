@@ -8,7 +8,7 @@ use super::{
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
     ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus,
     ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
-    TelemetryRecord, exact_counter, replication_scope_complete,
+    TelemetryRecord, replication_scope_complete,
 };
 use crate::telemetry::RequestFocusPolicy;
 use culprit_model::coverage::SourceState;
@@ -245,7 +245,7 @@ impl DiagnosticRecoveryProof {
                         &header.observed_until == observed_at
                             && ObservationBounds::new(&episode.last_seen_at, &header.observed_from).is_some()
                     })
-                    && trigger.gauge.accepts_identity(&point.reference.native_key)
+                    && trigger.accepts_recovery(point)
             }
             Self::CompleteScope { .. } if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) => {
                 episode.signal.generation_bound_subject().is_none()
@@ -309,7 +309,6 @@ impl DiagnosticRecoveryProof {
                 Self::ReplicationGaugeReturned { capture, observed_at, point } => {
                     capture.source_scope_id == original.source_scope_id
                         && canonical_time(observed_at).is_ok()
-                        && exact_counter(&point.value)
                         && point.reference.is_valid()
                         && point.reference.capture_ref() == *capture
                 }
@@ -400,10 +399,11 @@ impl DiagnosticSignal {
                 &trigger.binding,
                 trigger.database_writable,
             )),
-            Self::OriginalObservation {
-                condition: condition @ DiagnosticOriginalCondition::MssqlQueryHistory { .. },
-                ..
-            } => digest_value(&("diagnostic-original-history-population-v1", condition)),
+            Self::OriginalObservation { condition: condition @ DiagnosticOriginalCondition::Mssql(_), .. }
+                if condition.groups_originals() =>
+            {
+                digest_value(&("diagnostic-original-history-population-v1", condition))
+            }
             Self::OriginalObservation {
                 condition:
                     condition @ DiagnosticOriginalCondition::Provider {

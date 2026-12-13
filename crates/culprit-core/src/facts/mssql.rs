@@ -6,7 +6,6 @@ use culprit_mssql::{
 };
 
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
-use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 
 use culprit_model::{ActivityKey, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
@@ -302,13 +301,6 @@ pub use telemetry::{
     page_task_holders_selection, page_wait_tasks_selection, page_wait_writers_selection,
     resource_pool_settings_selection, resource_pool_settings_selector, table_memory_selection,
 };
-
-impl EngineFact {
-    pub(super) fn mssql_failure_point(&self) -> Option<&MssqlExtendedEventObservation> {
-        let Self::Mssql(MssqlFact::MssqlExtendedEvent(row)) = self else { return None };
-        Some(row.as_ref())
-    }
-}
 
 impl From<MssqlExtendedEventsSnapshot> for EngineFact {
     fn from(snapshot: MssqlExtendedEventsSnapshot) -> Self {

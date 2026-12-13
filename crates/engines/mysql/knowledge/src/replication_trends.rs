@@ -22,8 +22,22 @@ pub fn owns_channel_capture(owner: &EngineId, source: &str) -> bool {
     *owner == crate::ID && source == CHANNEL_CAPTURE
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Gauge {
+#[derive(
+    serde::Serialize,
+    serde::Deserialize,
+    ts_rs::TS,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Debug,
+    culprit_model::EngineOwners,
+)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MysqlReplicationGauge {
     ChannelLag,
     CertificationQueue,
     ApplierQueue,
@@ -31,7 +45,12 @@ pub enum Gauge {
     GaleraSendQueue,
 }
 
-impl Gauge {
+impl MysqlReplicationGauge {
+    /// The default channel has an explicitly empty name.
+    pub fn accepts_empty_subject(self) -> bool {
+        self == Self::ChannelLag
+    }
+
     pub fn minimum_growth(self) -> u64 {
         match self {
             Self::ChannelLag => 30,
@@ -99,13 +118,13 @@ impl Gauge {
 
 pub struct GaugeSample {
     pub binding: NativeIdentity,
-    pub gauge: Gauge,
+    pub gauge: MysqlReplicationGauge,
     pub subject: String,
     pub value: u64,
 }
 
 impl GaugeSample {
-    fn new(gauge: Gauge, binding: &NativeIdentity, subject: &str, value: u64) -> Self {
+    fn new(gauge: MysqlReplicationGauge, binding: &NativeIdentity, subject: &str, value: u64) -> Self {
         Self { gauge, binding: binding.clone(), subject: subject.into(), value }
     }
 }
@@ -119,7 +138,10 @@ fn group_gauges(stats: &MysqlGroupStatistics) -> Vec<GaugeSample> {
     gauges(
         &binding,
         &stats.member_id,
-        [(Gauge::CertificationQueue, &stats.certification_queue), (Gauge::ApplierQueue, &stats.applier_queue)],
+        [
+            (MysqlReplicationGauge::CertificationQueue, &stats.certification_queue),
+            (MysqlReplicationGauge::ApplierQueue, &stats.applier_queue),
+        ],
     )
 }
 
@@ -129,11 +151,18 @@ fn galera_gauges(point: &MariadbGaleraPoint) -> Vec<GaugeSample> {
     gauges(
         &binding,
         node,
-        [(Gauge::GaleraReceiveQueue, &point.receive_queue), (Gauge::GaleraSendQueue, &point.send_queue)],
+        [
+            (MysqlReplicationGauge::GaleraReceiveQueue, &point.receive_queue),
+            (MysqlReplicationGauge::GaleraSendQueue, &point.send_queue),
+        ],
     )
 }
 
-fn gauges(binding: &NativeIdentity, subject: &str, counters: [(Gauge, &Option<String>); 2]) -> Vec<GaugeSample> {
+fn gauges(
+    binding: &NativeIdentity,
+    subject: &str,
+    counters: [(MysqlReplicationGauge, &Option<String>); 2],
+) -> Vec<GaugeSample> {
     counters
         .into_iter()
         .filter_map(|(gauge, text)| {
@@ -390,7 +419,7 @@ pub fn channel_lag(data: &impl ChannelMeasurements) -> Option<GaugeSample> {
         binding = binding.qualified("uuid", uuid);
     }
     let lag = data.gauge("lag-seconds", ChannelUnit::Seconds, &["seconds_behind_source", "seconds_behind_master"])?;
-    Some(GaugeSample::new(Gauge::ChannelLag, &binding, channel, lag))
+    Some(GaugeSample::new(MysqlReplicationGauge::ChannelLag, &binding, channel, lag))
 }
 
 #[cfg(test)]

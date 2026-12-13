@@ -1,6 +1,7 @@
 //! Composed SQL Server task-space snapshot and temporary-space-contributors tests driven through the installed binding.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -225,7 +226,7 @@ async fn question_request(writable: bool) -> CollectionRequest {
         target: description.target.clone(),
         question: SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
         prerequisite: match DiagnosticOriginalCondition::from_record(&description, &row.record).unwrap() {
-            DiagnosticOriginalCondition::MssqlCleanupBoundary { session, transaction } => {
+            DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::CleanupBoundary { session, transaction }) => {
                 SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { session, transaction })
             }
             _ => panic!("expected cleanup boundary condition"),

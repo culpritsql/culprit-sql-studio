@@ -123,7 +123,6 @@ Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationFact.ts
 ReplicationGauge.ts ReplicationIncident.ts
 ReplicationObservation.ts
-ReplicationPressurePoint.ts ReplicationPressureTrigger.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceDiscoveryRequest.ts
 ResourceSampleRecord.ts

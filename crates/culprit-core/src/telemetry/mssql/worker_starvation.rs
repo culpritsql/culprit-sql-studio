@@ -7,6 +7,7 @@ use crate::telemetry::{
     TelemetryRecord,
 };
 use culprit_model::ActivityScopeBasis;
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::operations::queues::QueueKind;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_protocol::ActivityWaitClass;
@@ -65,7 +66,7 @@ pub(in crate::telemetry) fn original_worker_queue_matches(
         }
         TelemetryRecord::Operational(_) => matches!(
             DiagnosticOriginalCondition::from_record(source, row),
-            Some(DiagnosticOriginalCondition::MssqlWorkerQueue)
+            Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue))
         ),
         _ => false,
     }

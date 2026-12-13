@@ -57,7 +57,10 @@ impl ReplicationHistoryFrame {
     }
 
     fn point(&self, reading: &ReplicationGaugeReading) -> ReplicationPressurePoint {
-        ReplicationPressurePoint { value: reading.value.to_string(), reference: self.references[reading.row].clone() }
+        ReplicationPressurePoint {
+            value: culprit_model::Counter::new(reading.value),
+            reference: self.references[reading.row].clone(),
+        }
     }
 
     pub fn confirmed(&self, predecessors: &[Self]) -> Result<Vec<ReplicationPressureTrigger>> {
@@ -150,14 +153,12 @@ impl ReplicationHistoryFrame {
 
     pub fn persisting(&self, trigger: &ReplicationPressureTrigger) -> Option<&DiagnosticEvidenceRef> {
         let reading = self.reading(trigger)?;
-        trigger
-            .gauge
-            .observed_growth(trigger.baseline.value.parse().ok()?, reading.value)
-            .then(|| &self.references[reading.row])
+        trigger.elevated(reading.value).then(|| &self.references[reading.row])
     }
 
     pub fn recovery(&self, trigger: &ReplicationPressureTrigger) -> Option<ReplicationPressurePoint> {
         let reading = self.reading(trigger)?;
-        (reading.value <= trigger.baseline.value.parse::<u64>().ok()?).then(|| self.point(reading))
+        let point = self.point(reading);
+        trigger.accepts_recovery(&point).then_some(point)
     }
 }

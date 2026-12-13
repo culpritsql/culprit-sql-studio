@@ -34,8 +34,10 @@ impl RequestWorkDeclaration {
         basis == self.scope && clickhouse_running_statement(actor).as_ref() == Some(statement)
     }
 
-    pub fn not_observed_summary(&self) -> String {
-        culprit_model::t!("view.current_request_work.clickhouse.absent")
+    pub fn guidance(&self) -> culprit_check_kit::request_work::RequestWorkGuidance {
+        culprit_check_kit::request_work::RequestWorkGuidance::new(culprit_model::message!(
+            "view.current_request_work.clickhouse.absent"
+        ))
     }
 }
 

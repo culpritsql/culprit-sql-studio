@@ -297,6 +297,8 @@ pub fn owns_database_replication(engine: &culprit_model::EngineId) -> bool {
     engine == &crate::ID
 }
 
+mod gauge;
+pub use gauge::PostgresReplicationGauge;
 mod trend;
 pub use trend::CHANNEL_TREND;
 

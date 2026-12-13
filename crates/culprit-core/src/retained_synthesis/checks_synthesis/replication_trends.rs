@@ -8,6 +8,7 @@ use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
 use culprit_model::t;
 use culprit_model::{plan::digest, time::canonical_time};
+use culprit_protocol::replication_pressure::ReplicationMeasurement;
 use culprit_protocol::{
     NativeReadContext,
     derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription},

@@ -4,16 +4,21 @@ use super::{
     TelemetryRecord,
 };
 use culprit_model::identity::NativeIdentity;
-use culprit_protocol::{NativeReadContext, TelemetryStream};
+pub use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
+pub use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
+use culprit_protocol::{
+    NativeReadContext, NativeRecordIdentity, TelemetryStream, replication_pressure::ReplicationMeasurement,
+};
 mod channels;
 mod member_history;
 pub(in crate::telemetry) use member_history::{ReplicationMemberReceipt, member_reading_in_capture};
 mod history;
-mod mysql;
 mod pressure;
 mod readings;
+pub use culprit_protocol::replication_pressure::ReplicationPressurePoint;
 pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationHistory, ReplicationHistoryBoundary};
-pub use pressure::{ReplicationPressurePoint, ReplicationPressureTrigger};
+pub type ReplicationPressureTrigger =
+    culprit_protocol::replication_pressure::ReplicationPressureTrigger<ReplicationGauge>;
 pub use readings::{
     ReplicationGaugeKey, ReplicationGaugeReading, ReplicationPressureConfirmation, ReplicationReadings,
     replication_scope_complete,
@@ -47,73 +52,58 @@ pub fn replication_trend_context(source: &CollectionDescription) -> Option<Nativ
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
-#[serde(rename_all = "kebab-case")]
+#[serde(untagged)]
 #[derive(culprit_model::EngineOwners)]
 pub enum ReplicationGauge {
-    RetainedWal,
-    SenderReplayBytes,
-    ChannelLag,
-    CertificationQueue,
-    ApplierQueue,
-    GaleraReceiveQueue,
-    GaleraSendQueue,
+    Postgres(PostgresReplicationGauge),
+    Mysql(MysqlReplicationGauge),
 }
+impl ReplicationMeasurement for ReplicationGauge {
+    fn accepts_identity(self, identity: &NativeRecordIdentity) -> bool {
+        match self {
+            Self::Postgres(gauge) => gauge.accepts_identity(identity),
+            Self::Mysql(gauge) => gauge.accepts_identity(identity),
+        }
+    }
+    fn accepts_empty_subject(self) -> bool {
+        matches!(self, Self::Mysql(gauge) if gauge.accepts_empty_subject())
+    }
+    fn minimum_growth(self) -> u64 {
+        match self {
+            Self::Postgres(gauge) => gauge.minimum_growth(),
+            Self::Mysql(gauge) => gauge.minimum_growth(),
+        }
+    }
+}
+
 impl ReplicationGauge {
-    fn mysql_gauge(self) -> Option<mysql::Gauge> {
-        Some(match self {
-            Self::ChannelLag => mysql::Gauge::ChannelLag,
-            Self::CertificationQueue => mysql::Gauge::CertificationQueue,
-            Self::ApplierQueue => mysql::Gauge::ApplierQueue,
-            Self::GaleraReceiveQueue => mysql::Gauge::GaleraReceiveQueue,
-            Self::GaleraSendQueue => mysql::Gauge::GaleraSendQueue,
-            Self::RetainedWal | Self::SenderReplayBytes => return None,
-        })
-    }
-
-    pub fn observed_growth(self, earlier: u64, later: u64) -> bool {
-        const SIGNIFICANT_BYTES: u64 = 64 * 1024 * 1024;
-        let threshold = self.mysql_gauge().map_or(SIGNIFICANT_BYTES, mysql::Gauge::minimum_growth);
-        later.checked_sub(earlier).is_some_and(|growth| growth >= threshold)
-    }
-
     pub fn verification(self) -> culprit_model::i18n::Message {
         match self {
-            Self::RetainedWal => culprit_model::message!("incident.trend.slot.verify"),
-            Self::SenderReplayBytes => culprit_model::message!("incident.trend.sender.verify"),
-            Self::ChannelLag => mysql::Gauge::ChannelLag.verification(),
-            Self::CertificationQueue => mysql::Gauge::CertificationQueue.verification(),
-            Self::ApplierQueue => mysql::Gauge::ApplierQueue.verification(),
-            Self::GaleraReceiveQueue => mysql::Gauge::GaleraReceiveQueue.verification(),
-            Self::GaleraSendQueue => mysql::Gauge::GaleraSendQueue.verification(),
+            Self::Postgres(gauge) => gauge.verification(),
+            Self::Mysql(gauge) => gauge.verification(),
         }
     }
-
     pub fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
         match self {
-            Self::RetainedWal => culprit_model::message!(
-                "incident.trend.slot",
-                name = subject,
-                before = self.typed_value(before),
-                after = self.typed_value(after)
-            ),
-            Self::SenderReplayBytes => culprit_model::message!(
-                "incident.trend.sender",
-                name = subject,
-                before = self.typed_value(before),
-                after = self.typed_value(after)
-            ),
-            Self::ChannelLag => mysql::Gauge::ChannelLag.change(subject, before, after),
-            Self::CertificationQueue => mysql::Gauge::CertificationQueue.change(subject, before, after),
-            Self::ApplierQueue => mysql::Gauge::ApplierQueue.change(subject, before, after),
-            Self::GaleraReceiveQueue => mysql::Gauge::GaleraReceiveQueue.change(subject, before, after),
-            Self::GaleraSendQueue => mysql::Gauge::GaleraSendQueue.change(subject, before, after),
+            Self::Postgres(gauge) => gauge.change(subject, before, after),
+            Self::Mysql(gauge) => gauge.change(subject, before, after),
         }
     }
-
     pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
-        match self.mysql_gauge() {
-            Some(gauge) => gauge.typed_value(value),
-            None => culprit_model::i18n::MessageValue::Bytes(value as f64),
+        match self {
+            Self::Postgres(gauge) => gauge.typed_value(value),
+            Self::Mysql(gauge) => gauge.typed_value(value),
+        }
+    }
+}
+
+impl From<culprit_mysql_knowledge::replication_trends::GaugeSample> for ReplicationGaugeSample {
+    fn from(sample: culprit_mysql_knowledge::replication_trends::GaugeSample) -> Self {
+        Self {
+            binding: sample.binding,
+            gauge: ReplicationGauge::Mysql(sample.gauge),
+            subject: sample.subject,
+            value: sample.value,
         }
     }
 }

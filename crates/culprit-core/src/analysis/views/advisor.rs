@@ -3,14 +3,13 @@
 
 use std::collections::HashSet;
 
-use crate::{QueryStat, Report, SnapshotDraft as Snapshot};
+use crate::{Report, SnapshotDraft as Snapshot};
 use culprit_checks::views::advisor::{
-    self as portable, AdvisorNotesInput, EngineBuiltCandidateInput, EngineBuiltGroup, ForeignKeyCandidateInput,
-    PlanScanCandidateInput, PruneCandidatesContext, tables::TableActivity,
+    self as portable, Advisor, CandidateSources, EngineBuiltCandidateInput, EngineBuiltGroup, ForeignKeyCandidateInput,
+    PlanScanCandidateInput, tables::TableActivity,
 };
-use culprit_model::finding::SubjectKind;
+use culprit_model::Profile;
 use culprit_model::reports::advice::IndexAdvice;
-use culprit_model::{Capability, Profile};
 use culprit_model::{FindingId, engine_access::EngineAccess};
 
 use crate::analysis::indexes::{
@@ -95,79 +94,56 @@ fn index_advice_with(
         return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
     let scope = AdvisorScope::new(report, profile, engine);
-    let mut candidates = crate::native_spec(engine.resolved()).optimizer_candidates(s, engine, plans, &scope.ids);
-    let plans = Some(plans);
-
-    let plan_scans = collect_plan_scan_inputs(&scope, plans);
-    portable::merge_plan_scan_candidates(&mut candidates, plan_scans);
-
-    let engine_built_inputs = collect_engine_built_inputs(&scope, plans);
-    portable::merge_engine_built_candidates(&mut candidates, engine_built_inputs, scope.profile.label());
-
-    let fk_inputs = collect_foreign_key_inputs(&scope, plans);
-    let is_query_history = |id: &str| {
-        s.workload.as_ref().and_then(|w| w.query(id)).is_some_and(|q| crate::analysis::query_is_history(s, q))
+    let candidates = CandidateSources {
+        optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(s, engine, plans, &scope.ids),
+        scans: collect_plan_scan_inputs(&scope, Some(plans)),
+        engine_built: collect_engine_built_inputs(&scope, Some(plans)),
+        foreign_keys: collect_foreign_key_inputs(&scope, Some(plans)),
     };
-    let recompute_share = |ids: &[&str]| {
-        let all: Vec<&QueryStat> = ids.iter().filter_map(|id| s.workload.as_ref()?.query(id)).collect();
-        query_impact(s, &all).map(|i| i.share)
-    };
-    portable::merge_foreign_key_candidates(&mut candidates, fk_inputs, &is_query_history, &recompute_share);
-
-    let tables: Vec<(&str, &str)> = s.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect();
-    let inactive: HashSet<&str> = report.findings.iter().filter(|f| f.inactive).map(|f| f.id.as_str()).collect();
-    let is_finding_actionable = |id: &str| report.findings.iter().find(|f| f.id == id).map(|f| f.is_actionable());
-    let work_is_material = |ids: &[&str]| {
-        let measured: Vec<_> = ids.iter().filter_map(|id| s.workload.as_ref()?.query(id)).collect();
-        index_work_is_material(s, &measured)
-    };
-    let skipped = portable::prune_and_rank_candidates(
-        &PruneCandidatesContext {
-            profile: scope.profile,
-            database: &s.server.database,
-            tables: &tables,
-            inactive_findings: &inactive,
-            is_finding_actionable: &is_finding_actionable,
-            is_query_stopped: &is_query_history,
-            share_of_queries: &recompute_share,
-            work_is_material: &work_is_material,
-        },
-        &mut candidates,
-    );
-
     let catalog = diagnosis::catalog_review(s, profile);
-    let reading = diagnosis::counter_reading(s, engine);
-    let since = reading.period.say();
-    let cleanups = portable::cleanup::index_cleanups(
-        &catalog,
-        &s.server,
-        &since,
-        &candidates,
-        |schema, table| scope.catalog.table(schema, table).and_then(|row| row.kind.as_deref()),
-        |position, kind| scope.link(diagnosis::catalog_finding_id(&s.indexes[position], kind)),
-    );
-    let tables = s.tables.iter().filter(|t| t.partition_of.is_none()).map(|table| TableActivity {
-        table,
-        seq_scans: table.seq_scans,
-        seq_rows_read: table.seq_rows_read,
-        is_heap: table.is_heap,
-        forwarded_fetches: table.forwarded_fetches,
-        row_writes: culprit_check_kit::index_findings::table_row_writes(table.inserts, table.updates, table.deletes),
-    });
-    let table_advice =
-        portable::tables::table_advice(&catalog, tables, &report.findings, s.workload.as_ref(), reading, &since);
-    let notes = collect_advisor_notes(&scope, &catalog, skipped, plans);
-
-    IndexAdvice {
-        connection: s.connection.clone(),
-        engine: Some(s.server.engine.clone()),
-        taken_at: s.taken_at.clone(),
-        counters: if s.server.has(Capability::IndexUsage) { since } else { String::new() },
-        candidates,
-        cleanups,
-        tables: table_advice,
-        notes,
+    let tables = s
+        .tables
+        .iter()
+        .map(|table| TableActivity {
+            table,
+            partition: table.partition_of.is_some(),
+            kind: table.kind.as_deref(),
+            seq_scans: table.seq_scans,
+            seq_rows_read: table.seq_rows_read,
+            is_heap: table.is_heap,
+            forwarded_fetches: table.forwarded_fetches,
+            row_writes: culprit_check_kit::index_findings::table_row_writes(
+                table.inserts,
+                table.updates,
+                table.deletes,
+            ),
+        })
+        .collect();
+    Advisor {
+        catalog: &catalog,
+        connection: &s.connection,
+        server: &s.server,
+        findings: &report.findings,
+        workload: s.workload.as_ref(),
+        sources: &s.sources,
+        reading: diagnosis::counter_reading(s, engine),
+        counters_may_be_reset: crate::analysis::support::counters_may_be_reset_in(s, profile),
+        rewrite_query_ids: rewrite_query_ids(s, engine, plans),
     }
+    .compose(
+        candidates,
+        tables,
+        |position, kind| scope.link(diagnosis::catalog_finding_id(&s.indexes[position], kind)),
+        || {
+            catalog.small_unindexed_key_count(
+                culprit_check_kit::index_findings::enforced_foreign_keys(&s.foreign_keys, &s.constraints),
+                |key| {
+                    crate::analysis::evidence::index_catalog_for_table_in(s, &key.schema, &key.table, engine).is_none()
+                },
+                |key| s.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
+            )
+        },
+    )
 }
 
 fn collect_plan_scan_inputs(
@@ -299,59 +275,18 @@ fn collect_foreign_key_inputs(
         .collect()
 }
 
-fn collect_advisor_notes(
-    scope: &AdvisorScope<'_>,
-    catalog: &culprit_checks::indexes::catalog::CatalogReview<'_>,
-    skipped: usize,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Vec<String> {
-    let s = scope.snapshot;
-    let report = scope.report;
-    let profile = scope.profile;
-    let source_notes: Vec<String> = profile
-        .server_policy(&s.server)
-        .ok()
-        .and_then(|policy| profile.index_advice_sources(policy, s.workload.is_some()))
-        .into_iter()
-        .collect();
-    let mut rewrite_query_ids = Vec::new();
-    for q in app_queries_with_profile(s, scope.profile).filter(|q| !crate::analysis::query_is_history(s, q)) {
-        let Some(input) = check_query_plan(q, plans) else { continue };
-        if crate::analysis::queries::late_filter_rewrite_in(s, q, input, Some(scope.engine)).is_some() {
-            rewrite_query_ids.push(q.id.as_str());
-        }
-    }
-    let small_foreign_keys = report
-        .findings
-        .iter()
-        .find(|f| {
-            f.facts.refine_role == Some(culprit_model::finding::FindingRole::UnindexedForeignKey)
-                && f.subject.kind == SubjectKind::Database
+fn rewrite_query_ids<'a>(
+    s: &'a Snapshot,
+    engine: EngineAccess,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
+) -> Vec<&'a str> {
+    app_queries_with_profile(s, engine.profile())
+        .filter(|q| !crate::analysis::query_is_history(s, q))
+        .filter_map(|q| {
+            let input = check_query_plan(q, Some(plans))?;
+            crate::analysis::queries::late_filter_rewrite_in(s, q, input, Some(engine)).map(|_| q.id.as_str())
         })
-        .map(|f| {
-            let threshold = crate::analysis::indexes::FK_OWN_FINDING_ROWS;
-            let small = catalog.small_unindexed_key_count(
-                culprit_check_kit::index_findings::enforced_foreign_keys(&s.foreign_keys, &s.constraints),
-                |key| {
-                    crate::analysis::evidence::index_catalog_for_table_in(s, &key.schema, &key.table, scope.engine)
-                        .is_none()
-                },
-                |key| s.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
-            );
-            (small, threshold, f.title.as_str())
-        });
-    portable::collect_notes(
-        catalog,
-        AdvisorNotesInput {
-            source_notes,
-            rewrite_query_ids,
-            has_index_usage: s.server.has(Capability::IndexUsage),
-            counters_may_be_reset: crate::analysis::support::counters_may_be_reset_in(s, scope.profile),
-            has_query_plans: s.server.has(Capability::QueryPlans),
-            small_foreign_keys,
-            skipped,
-        },
-    )
+        .collect()
 }
 
 /// Whether a statement on the child table goes through the foreign key.
@@ -583,6 +518,27 @@ mod tests {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         index_advice_in(report, EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans()).unwrap()
+    }
+
+    #[test]
+    fn ambiguous_table_observations_cannot_authorize_advisor_changes_in_either_order() {
+        let mut r = report("mssql-demo.report.json");
+        let before = advice_for(&r);
+        let target = before.candidates.first().expect("a candidate");
+        let matches = |schema: &str, table: &str| schema == target.schema && table == target.table;
+        let mut duplicate = r.snapshot.tables.iter().find(|row| matches(&row.schema, &row.name)).unwrap().clone();
+        duplicate.rows = Some(1.0);
+        r.snapshot.tables.push(duplicate);
+        for _ in 0..2 {
+            let after = advice_for(&r);
+            assert!(after.candidates.iter().all(|c| !matches(&c.schema, &c.table)));
+            assert!(after.tables.iter().all(|row| !matches(&row.schema, &row.table)));
+            assert!(after.cleanups.iter().all(|row| !matches(&row.schema, &row.table)));
+            for other in before.candidates.iter().filter(|c| !matches(&c.schema, &c.table)) {
+                assert!(after.candidates.iter().any(|c| c.schema == other.schema && c.table == other.table));
+            }
+            r.snapshot.tables.reverse();
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::telemetry::SourceObservation;
 use culprit_clickhouse_knowledge::health::original::{owns_operational_source, qualifies_diagnostic_target};
 use culprit_model::{EngineId, MeasurementScope, SharedResourceKind, t};
 use culprit_mssql::dataset::IncidentFamily;
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::query_store::identity::{qualify_query_history_namespace, qualify_query_history_owner};
 use culprit_protocol::DiagnosticInputIneligibility;
 
@@ -163,14 +164,19 @@ fn failure_scope(target: &CollectionTarget, partition: &SourcePartition, source:
     Ok((DiagnosticSourceKind::NativeFailures, measurement))
 }
 
+impl From<IncidentFamily> for DiagnosticSourceKind {
+    fn from(family: IncidentFamily) -> Self {
+        match family {
+            IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
+            IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
+            IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
+            IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
+        }
+    }
+}
+
 fn resource_scope(family: IncidentFamily, target: &CollectionTarget, partition: &SourcePartition) -> QualifiedInput {
-    let kind = match family {
-        IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
-        IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
-        IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
-        IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
-    };
-    Ok((kind, family.qualify(target, partition)?))
+    Ok((family.into(), family.qualify(target, partition)?))
 }
 
 impl DiagnosticOriginalCondition {
@@ -195,17 +201,19 @@ impl DiagnosticOriginalCondition {
                 return *source == DiagnosticSourceKind::ClickHouseOperational
                     && condition.fits_scope(target, partition, &scope.source, scope.measurement_scope);
             }
-            Self::MssqlOutOfMemory => resource_scope(IncidentFamily::MemoryFailures, target, partition),
-            Self::MssqlWorkerQueue => resource_scope(IncidentFamily::WorkerQueues, target, partition),
-            Self::MssqlCleanupBoundary { .. } => resource_scope(IncidentFamily::Cleanup, target, partition),
-            Self::MssqlTemporarySpace { .. } => resource_scope(IncidentFamily::TaskSpace, target, partition),
-            Self::MysqlError | Self::PostgresFailure | Self::MssqlExtendedEvent => {
+            Self::Mssql(MssqlOriginalCondition::QueryHistory { .. }) => {
+                qualify_query_history_namespace(&scope.source, target, partition)
+                    .map(|()| (DiagnosticSourceKind::QueryHistory, MeasurementScope::Database))
+            }
+            Self::MysqlError | Self::PostgresFailure | Self::Mssql(MssqlOriginalCondition::ExtendedEvent) => {
                 failure_scope(target, partition, &scope.source)
             }
+            Self::Mssql(condition) => condition
+                .resource_family()
+                .ok_or(DiagnosticInputIneligibility::UnsupportedSource)
+                .and_then(|family| resource_scope(family, target, partition)),
             Self::DeadlockEvent if owns_failure_history(&engine) => deadlock_scope(target, partition),
             Self::DeadlockEvent => return false,
-            Self::MssqlQueryHistory { .. } => qualify_query_history_namespace(&scope.source, target, partition)
-                .map(|()| (DiagnosticSourceKind::QueryHistory, MeasurementScope::Database)),
         };
         qualified == Ok((*source, scope.measurement_scope))
     }

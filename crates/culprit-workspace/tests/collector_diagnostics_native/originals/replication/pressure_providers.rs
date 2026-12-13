@@ -3,6 +3,7 @@ use crate::capture_fixtures::galera::GaleraCase;
 use crate::capture_fixtures::galera::galera_evidence;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
 use crate::capture_fixtures::group_replication::group_replication_evidence;
+use culprit_core::telemetry::{MysqlReplicationGauge, PostgresReplicationGauge};
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity,
     identity::NativeIdentity,
@@ -153,12 +154,38 @@ async fn verify_lifecycle(frame: impl Fn(u32, u64) -> Frame, threshold: u64, exp
 
 #[tokio::test]
 async fn postgres_consumer_generation_qualifies_advancing_slot_and_sender_positions() {
-    verify_lifecycle(|i, n| postgres(i, n, true), 64 << 20, &[ReplicationGauge::RetainedWal]).await;
-    verify_lifecycle(|i, n| postgres(i, n, false), 64 << 20, &[ReplicationGauge::SenderReplayBytes]).await;
+    verify_lifecycle(
+        |i, n| postgres(i, n, true),
+        64 << 20,
+        &[ReplicationGauge::Postgres(PostgresReplicationGauge::RetainedWal)],
+    )
+    .await;
+    verify_lifecycle(
+        |i, n| postgres(i, n, false),
+        64 << 20,
+        &[ReplicationGauge::Postgres(PostgresReplicationGauge::SenderReplayBytes)],
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn shared_queue_pairs_have_independent_incidents_on_the_original_member() {
-    verify_lifecycle(group, 100, &[ReplicationGauge::ApplierQueue, ReplicationGauge::CertificationQueue]).await;
-    verify_lifecycle(galera, 100, &[ReplicationGauge::GaleraReceiveQueue, ReplicationGauge::GaleraSendQueue]).await;
+    verify_lifecycle(
+        group,
+        100,
+        &[
+            ReplicationGauge::Mysql(MysqlReplicationGauge::ApplierQueue),
+            ReplicationGauge::Mysql(MysqlReplicationGauge::CertificationQueue),
+        ],
+    )
+    .await;
+    verify_lifecycle(
+        galera,
+        100,
+        &[
+            ReplicationGauge::Mysql(MysqlReplicationGauge::GaleraReceiveQueue),
+            ReplicationGauge::Mysql(MysqlReplicationGauge::GaleraSendQueue),
+        ],
+    )
+    .await;
 }

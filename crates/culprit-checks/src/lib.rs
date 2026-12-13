@@ -48,5 +48,6 @@ pub mod untrusted_constraint;
 pub mod views;
 pub mod waits;
 pub mod worker_pressure;
+mod workload_evidence;
 
 pub use plugin_scan::{analyze, open_scan, rank_by, rank_findings};
