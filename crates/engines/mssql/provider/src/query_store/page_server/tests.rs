@@ -14,10 +14,8 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_model::runtime_measurement::StatementReferences;
-use culprit_mssql_knowledge::query_store::{
-    fragment::QueryStoreFragment,
-    page_server_reads::{PageServerReadSummary, decode},
-};
+use culprit_mssql_knowledge::query_store::{fragment::QueryStoreFragment, page_server_reads::decode};
+use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 use culprit_protocol::{CollectionStop, SourceShutdown, TelemetryStream};
 
 fn native(row: &Rec) -> Rec {

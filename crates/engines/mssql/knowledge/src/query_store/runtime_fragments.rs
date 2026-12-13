@@ -7,15 +7,13 @@ use culprit_model::{
     runtime_measurement::{NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
     t,
 };
+use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::query_store::{
     RuntimeMeasurement,
-    page_server_reads::{
-        PageServerReadStatistics,
-        report::{PageServerReadExplanation, explain_statistics},
-    },
+    page_server_reads::report::{PageServerReadExplanation, explain_statistics},
 };
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =

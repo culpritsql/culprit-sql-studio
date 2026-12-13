@@ -47,7 +47,7 @@ struct PlanAgg {
     last_seen: Option<String>,
     forced: Option<bool>,
     runtime_costs: Option<crate::query_store::reads::runtime::ExecutionCosts>,
-    page_server_reads: Option<Box<crate::query_store::page_server_reads::PageServerReadSummary>>,
+    page_server_reads: Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>>,
 }
 
 impl PlanAgg {
@@ -131,7 +131,7 @@ impl QueryAgg {
         let usage_pages_total = self.plans.iter().map(|plan| plan.tempdb_pages).sum::<Option<f64>>()?;
         Some(StatementTemporaryWork::SpaceUsage {
             source: "sys.query_store_runtime_stats.avg_tempdb_space_used".into(),
-            bytes_per_page: crate::query_store::page_server_reads::PageServerReadStatistics::BYTES_PER_PAGE,
+            bytes_per_page: culprit_mssql_portable::reports::page_reads::PageServerReadStatistics::BYTES_PER_PAGE,
             usage_pages_total,
         })
     }

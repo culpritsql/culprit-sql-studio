@@ -1,6 +1,6 @@
 //! Bind Query Store archive receipts and workload plans to the owner's pure page-server-reads interpreter.
 
-use culprit_mssql::query_store::page_server_reads::PageServerProperty;
+use culprit_mssql::query_store::page_server_reads::declared_availability;
 use std::collections::BTreeSet;
 
 use super::query_store_definitions::{QueryStoreDefinitionEvidence, runtime_query_identity};
@@ -12,7 +12,6 @@ use crate::{
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::definitions::binding::DefinitionIndex;
-use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
 use culprit_mssql::query_store::page_server_reads::report::{
     self as owner, ArchiveEntryInput, ArchiveRenderInput, MAX_DETAIL_ENTRIES, MAX_RETAINED_ROWS,
     PageServerReadEntryData, PageServerReadEntryIdentityData, PageServerReadReportData, WorkloadPlanInput, invalid,
@@ -54,11 +53,7 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
     {
         return Err(locate_error!(invalid()));
     }
-    let availability = source
-        .query_history()
-        .and_then(|history| history.native_properties.get(PageServerReadAvailability::PROPERTY))
-        .map(|value| PageServerReadAvailability::from_native_property(value).ok_or_else(|| locate_error!(invalid())))
-        .transpose()?;
+    let availability = declared_availability(source.query_history())?;
     let definitions = definitions.map(|input| input.for_history(source, read)).transpose()?;
     let mut physical_rows = BTreeSet::new();
     let mut entries = Vec::with_capacity(rows.len().min(MAX_DETAIL_ENTRIES));

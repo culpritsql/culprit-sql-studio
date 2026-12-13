@@ -14,7 +14,7 @@ use culprit_model::{
 };
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::page_server_reads::report::explain_statistics;
-use culprit_mssql::query_store::page_server_reads::{
+use culprit_mssql_portable::reports::page_reads::{
     PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;

@@ -3,7 +3,7 @@
 #[cfg(test)]
 export_bindings!(QueryRuntimeFragmentEntry, QueryRuntimeFragmentReport,);
 
-use culprit_mssql::query_store::page_server_reads::PageServerReadStatistics;
+use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;

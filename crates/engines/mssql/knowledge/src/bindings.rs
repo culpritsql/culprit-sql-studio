@@ -41,8 +41,6 @@ fn export_engine_declarations() {
     crate::activity::session_context::MssqlSessionContext::export(&config).unwrap();
     crate::activity::session_context::MssqlSessionTimeTokens::export(&config).unwrap();
     crate::activity::session_context::MssqlIdleSessionConnection::export(&config).unwrap();
-    crate::query_store::page_server_reads::PageServerReadStatistics::export(&config).unwrap();
-    crate::query_store::page_server_reads::PageServerReadSummary::export(&config).unwrap();
     crate::operations::change_capture::ChangeCaptureReports::export(&config).unwrap();
     crate::plan_cache::retained::RetainedPlanProvenance::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedDefinition::export(&config).unwrap();

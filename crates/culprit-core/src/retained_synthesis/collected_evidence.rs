@@ -14,7 +14,7 @@ use culprit_model::{
     plan::{JsonSizeError, json_size},
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
-use culprit_mssql::query_store::page_server_reads::PageServerReadSummary;
+use culprit_mssql::query_store::page_server_reads::retained_summary;
 
 pub mod catalog_findings;
 pub mod catalogs;
@@ -151,7 +151,7 @@ fn analyze_original_with_limit(
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let mut results = Vec::new();
     let mut retained = 0usize;
-    for prepared in history.prepare(|text| engine.parse(text), PageServerReadSummary::retained) {
+    for prepared in history.prepare(|text| engine.parse(text), retained_summary) {
         let result = finish_population(capture, history.database(), prepared?, policy, engine, inspect)?;
         let comma = usize::from(!results.is_empty());
         let remaining = limit

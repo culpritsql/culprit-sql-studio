@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources;
 use culprit_mssql::query_store::compilation::CompileHistory;
-use culprit_mssql::query_store::page_server_reads::PageServerReadSummary;
+use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
 use culprit_portable_roster::AnyNativePlan;
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
 use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;

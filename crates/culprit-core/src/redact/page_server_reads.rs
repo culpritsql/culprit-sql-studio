@@ -19,7 +19,7 @@ pub(super) fn redact(snapshot: &mut SnapshotDraft) -> culprit_model::error::Resu
 mod tests {
     use crate::SnapshotDraft;
     use culprit_model::identity::NativeIdentity;
-    use culprit_mssql::query_store::page_server_reads::{
+    use culprit_mssql_portable::reports::page_reads::{
         PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
     };
 

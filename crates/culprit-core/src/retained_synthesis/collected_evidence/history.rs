@@ -9,7 +9,7 @@ use culprit_evidence::original_projection::window::{
     scope::QuerySource,
 };
 use culprit_model::locate_error;
-use culprit_mssql::query_store::page_server_reads::PageServerReadStatistics;
+use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 
 impl HistoryDomain for NativeRange {
     type Pages = PageServerReadStatistics;

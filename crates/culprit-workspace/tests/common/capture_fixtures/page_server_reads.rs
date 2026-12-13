@@ -2,7 +2,6 @@
 
 use super::{CollectionDescription, RuntimeMeasurement, SourceObservation, TelemetryRecord};
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::telemetry::RuntimeMeasurementExt;
 use culprit_model::{
     identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
     plan::{DefinitionPayload, PayloadUnavailable},
@@ -13,7 +12,8 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
-use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_mssql::query_store::page_server_reads::matches_declaration;
+use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, TelemetryStream,
@@ -249,7 +249,7 @@ pub fn assert_page_server_read_capture(
     assert_eq!(capture.metrics().recovery_objects, 0);
     for row in capture.records() {
         let TelemetryRecord::QueryRuntime(runtime) = &row.row().record else { panic!("runtime fragment") };
-        assert!(runtime.page_server_reads_match_source(source));
+        assert!(matches_declaration(runtime, source.query_history()));
         assert!(runtime.page_server_reads.as_ref().unwrap().is_valid());
     }
 }
