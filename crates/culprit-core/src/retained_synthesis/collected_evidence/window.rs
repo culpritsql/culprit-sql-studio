@@ -3,11 +3,17 @@
 
 use super::{
     AnalysisPolicy, EvidenceCapture, PreparedPopulation, Result, RetainedAccess, Roster, catalogs, finish_population,
-    invalid, output_size_error, populations, prepare_population, validation,
+    history, invalid, output_size_error, validation,
 };
 use crate::evidence::NativeProjection;
-use crate::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection, telemetry::*};
-use culprit_evidence::original_projection::{OriginalProjection, window::WindowRequest};
+use crate::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
+use culprit_evidence::original_projection::{
+    OriginalProjection,
+    window::{
+        WindowRequest,
+        sections::{PopulationWindows, WindowPart},
+    },
+};
 use culprit_model::derived_diagnosis::CollectedQueryPopulation;
 use culprit_model::locate_error;
 use culprit_model::{
@@ -15,9 +21,9 @@ use culprit_model::{
     plan::digest,
     time::canonical_time,
 };
-use culprit_protocol::{CollectedWindowGap, CollectedWindowInput, PublishedResourceWindow};
-use culprit_protocol::{MAX_DERIVED_OUTPUT_BYTES, TelemetryStream, derived_diagnosis::DerivedInputReference};
-use std::{collections::BTreeMap, sync::Arc};
+use culprit_protocol::{CollectedWindowGap, PublishedResourceWindow};
+use culprit_protocol::{MAX_DERIVED_OUTPUT_BYTES, derived_diagnosis::DerivedInputReference};
+use std::sync::Arc;
 mod comparison;
 mod merge;
 mod selection;
@@ -85,12 +91,11 @@ fn analyze_admitted(
         check()?;
         roster.require(&original.source().target.engine())?;
     }
-    let mut populations = BTreeMap::<Vec<u8>, Vec<Part<'_>>>::new();
+    let mut populations = PopulationWindows::default();
     for index in selection.selected {
         check()?;
         let original = originals[index];
         let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-        let history = original.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
         let catalog = Arc::new(catalogs::CatalogContext::from_originals_with(original, originals, engine)?);
         let catalog_inputs = catalog
             .inputs()
@@ -98,46 +103,21 @@ fn analyze_admitted(
             .map(|index| catalog_input(originals[usize::from(*index)]))
             .collect::<Result<Vec<_>>>()?;
         let definitions = validation::Definitions::new(original)?;
-        let native = populations::PopulationIndex::new(original, None)?;
-        for population in native.selected() {
-            let qualified = selection::qualified(original) && *population != CollectedQueryPopulation::Unknown;
-            if *population == CollectedQueryPopulation::Unknown {
-                output.gaps.push(CollectedWindowGap::UnknownPopulation { original: original.original().clone() });
-            }
-            let key = serde_json::to_vec(&(
-                original.source().captured_range()?.scope_id,
-                population,
-                &history.waits,
-                &history.population_binding,
-                &history.dimensions,
-                &catalog_inputs,
-                (!qualified).then_some(original.original()),
-            ))
-            .map_err(|_| locate_error!(invalid()))?;
-            let prepared =
-                prepare_population(original, &definitions, population.clone(), native.rows(population)?, engine)?;
-            let input = CollectedWindowInput {
-                original: original.original().clone(),
-                interval: history.interval.clone(),
-                runtime_rows: original.captured_rows(TelemetryStream::QueryRuntime),
-                wait_rows: original.captured_rows(TelemetryStream::QueryWaits),
-                read_complete: original.is_read_complete(),
-                queries: prepared.query_inputs.clone(),
-            };
-            populations.entry(key).or_default().push(Part {
+        let native = history::index(original, None)?;
+        for rows in native.populations() {
+            let prepared = history::prepare(original, &definitions, rows, engine)?;
+            populations.include(
                 original,
+                native.source(),
                 prepared,
-                input,
-                catalog_inputs: catalog_inputs.clone(),
-                catalog: catalog.clone(),
-                from: validation::time(&history.interval.from)?,
-            });
+                &catalog_inputs,
+                catalog.clone(),
+                &mut output.gaps,
+            )?;
         }
     }
-    for parts in populations.into_values() {
-        let mut parts = parts;
-        parts.sort_by_key(|part| part.from);
-        for chain in selection::chains(parts, &mut output)? {
+    for parts in populations.groups() {
+        for chain in Part::chains(parts, selection::available_definition, &mut output.gaps) {
             check()?;
             let section = section(chain, pipeline, roster, check)?;
             check()?;
@@ -152,14 +132,8 @@ fn analyze_admitted(
     culprit_model::plan::json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(output_size_error)?;
     Ok(output)
 }
-struct Part<'a> {
-    original: &'a dyn OriginalProjection<NativeProjection>,
-    prepared: PreparedPopulation,
-    input: CollectedWindowInput,
-    catalog_inputs: Vec<DerivedInputReference>,
-    catalog: Arc<catalogs::CatalogContext>,
-    from: chrono::DateTime<chrono::FixedOffset>,
-}
+type Part<'a> = WindowPart<'a, NativeProjection, crate::Workload, Arc<catalogs::CatalogContext>>;
+
 fn section(
     parts: Vec<Part<'_>>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
@@ -171,6 +145,7 @@ fn section(
     let original = first.original;
     let scope_id = original.source().captured_range()?.scope_id;
     let population = first.prepared.population.clone();
+    let native_scope_qualified = first.source.qualified() && population != CollectedQueryPopulation::Unknown;
     let observed = PublishedResourceWindow {
         from: canonical_time(&first.input.interval.from)?,
         until: canonical_time(&last.input.interval.until)?,
@@ -189,10 +164,9 @@ fn section(
         ))
         .map_err(|_| locate_error!(invalid()))?,
     );
-    let originals = parts.iter().map(|part| part.original).collect::<Vec<_>>();
     let catalog = parts[0].catalog.clone();
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-    let (prepared, comparison) = comparison::prepare(parts, &originals, &observed, engine, check)?;
+    let (prepared, comparison) = comparison::prepare(parts, &observed, engine, check)?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
@@ -215,7 +189,7 @@ fn section(
     Ok(CollectedWindowSection {
         analysis_id,
         scope_id,
-        native_scope_qualified: selection::qualified(original) && population != CollectedQueryPopulation::Unknown,
+        native_scope_qualified,
         population,
         observed,
         inputs,

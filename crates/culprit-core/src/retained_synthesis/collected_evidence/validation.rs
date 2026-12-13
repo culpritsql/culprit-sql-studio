@@ -3,7 +3,7 @@ use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::*;
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{OriginalProjection, window::hours};
 use culprit_model::{identity::DatabaseIdentity, locate_error};
 use culprit_model::{runtime_measurement::StatementReferences, time::ObservationBounds, valid_digest};
 use culprit_protocol::CollectionTarget;
@@ -59,16 +59,6 @@ pub(super) fn capture(capture: &dyn OriginalProjection<NativeProjection>) -> Res
         return Err(locate_error!(invalid()));
     }
     Ok(database.clone())
-}
-
-pub(super) fn hours(from: &str, until: &str) -> Result<f64> {
-    let elapsed = time(until)?.signed_duration_since(time(from)?);
-    let elapsed = elapsed.to_std().map_err(|_| locate_error!(invalid()))?;
-    let hours = elapsed.as_secs_f64() / 3600.0;
-    if hours <= 0.0 {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(hours)
 }
 
 pub(super) fn time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {

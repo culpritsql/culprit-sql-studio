@@ -4,7 +4,7 @@ use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryPopulation};
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::{
     CollectorNote, Environment,
     analysis_provenance::AnalysisOrigin,
@@ -19,10 +19,9 @@ use culprit_model::{
 
 pub mod catalog_findings;
 pub mod catalogs;
-mod groups;
+mod history;
 pub mod native_operations;
 mod operational;
-mod populations;
 pub mod settings;
 pub mod statement_counters;
 mod validation;
@@ -154,15 +153,14 @@ fn analyze_original_with_limit(
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     let database = validation::capture(capture)?;
-    let selected = populations::PopulationIndex::new(capture, population)?;
+    let selected = history::index(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let mut results = Vec::new();
     let mut retained = 0usize;
-    for population in selected.selected() {
-        let prepared =
-            prepare_population(capture, &definitions, population.clone(), selected.rows(population)?, engine)?;
+    for rows in selected.populations() {
+        let prepared = history::prepare(capture, &definitions, rows, engine)?;
         let result = finish_population(capture, &database, prepared, policy, engine, inspect)?;
         let comma = usize::from(!results.is_empty());
         let remaining = limit
@@ -187,46 +185,6 @@ fn output_size_error(error: JsonSizeError) -> culprit_model::error::Error {
 
 type PreparedPopulation = culprit_evidence::original_projection::window::PreparedPopulation<Workload>;
 
-fn prepare_population(
-    capture: &dyn OriginalProjection<NativeProjection>,
-    definitions: &validation::Definitions<'_>,
-    population: CollectedQueryPopulation,
-    rows: &populations::NativeRows<'_>,
-    engine: RetainedAccess<'_>,
-) -> Result<PreparedPopulation> {
-    let mut limitations = vec![
-        limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
-        limit(None, CollectedAnalysisLimit::MissingSchema),
-        limit(None, CollectedAnalysisLimit::MissingSettings),
-        limit(None, CollectedAnalysisLimit::MissingResourceMeasurements),
-    ];
-    let totals = if population == CollectedQueryPopulation::Unknown {
-        None
-    } else {
-        groups::captured_totals(capture, definitions, rows)?
-    };
-    let (workload, query_inputs, partial) = if population == CollectedQueryPopulation::Unknown {
-        limitations.push(limit(None, CollectedAnalysisLimit::ExecutionPopulationUnknown));
-        (None, vec![], true)
-    } else {
-        let (queries, inputs, partial) =
-            groups::project(capture, definitions, &population, rows, engine, &mut limitations)?;
-        (workload(capture, &population, totals.as_ref(), queries, &mut limitations)?, inputs, partial)
-    };
-    let membership_incomplete = capture
-        .source()
-        .query_history()
-        .and_then(|history| history.population_catalog.as_ref())
-        .is_some_and(|catalog| !catalog.has_complete_membership());
-    Ok(PreparedPopulation {
-        population,
-        totals,
-        query_inputs,
-        workload,
-        partial: partial || membership_incomplete,
-        limitations,
-    })
-}
 fn finish_population(
     capture: &dyn OriginalProjection<NativeProjection>,
     database: &culprit_model::identity::DatabaseIdentity,
@@ -255,50 +213,6 @@ fn finish_population(
         limitations,
         provenance: report.provenance,
     })
-}
-
-fn workload(
-    capture: &dyn OriginalProjection<NativeProjection>,
-    population: &CollectedQueryPopulation,
-    totals: Option<&CapturedTotals>,
-    queries: Vec<crate::QueryStat>,
-    limitations: &mut Vec<CollectedAnalysisLimitation>,
-) -> Result<Option<Workload>> {
-    if queries.is_empty() {
-        return Ok(None);
-    }
-    let history = capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
-    let Some(total) = totals.and_then(CapturedTotals::denominator) else {
-        limitations.push(limit(None, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
-        return Ok(None);
-    };
-    let hours = validation::hours(&history.interval.from, &history.interval.until)?;
-    Ok(Some(Workload {
-        population: match population {
-            CollectedQueryPopulation::Population { identity } => Some(identity.clone()),
-            _ => None,
-        },
-        population_catalog: None,
-        source: capture.source().source.clone(),
-        kind: None,
-        windowed: true,
-        log: None,
-        window_start: Some(history.interval.from.clone()),
-        window_end: Some(history.interval.until.clone()),
-        window_hours: Some(hours),
-        total_time_ms: total.time_ms,
-        total_cpu_ms: total.cpu_ms,
-        total_executions: total.executions,
-        query_count: total.query_count,
-        queries,
-        timeline: None,
-        untracked_time_ms: None,
-        hourly_time_ms: None,
-        min_logged_ms: None,
-        history_inputs: vec![],
-        counter_set: None,
-        source_label: None,
-    }))
 }
 
 fn snapshot(

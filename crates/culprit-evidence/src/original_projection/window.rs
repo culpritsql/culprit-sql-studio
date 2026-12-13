@@ -5,6 +5,7 @@ use chrono::{DateTime, FixedOffset};
 use culprit_model::derived_diagnosis::{
     CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation, runtime::CapturedTotals,
 };
+use culprit_model::workload::{PlanVariant, QueryStat, Workload};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::JsonSizeError};
 use culprit_protocol::{
     CapturedRange, MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_INPUTS, MAX_COLLECTED_WINDOW_ROWS,
@@ -14,7 +15,12 @@ use serde::Serialize;
 use std::ops::Range;
 
 pub mod comparison;
+pub mod history;
+pub mod merge;
+pub mod populations;
 mod revisions;
+pub mod scope;
+pub mod sections;
 pub use revisions::WindowSelection;
 
 #[cfg(test)]
@@ -29,6 +35,23 @@ pub struct PreparedPopulation<W> {
     pub workload: Option<W>,
     pub partial: bool,
     pub limitations: Vec<CollectedAnalysisLimitation>,
+}
+
+type Population<P, C, R, W> = PreparedPopulation<Workload<P, C, PlanVariant<R>, W>>;
+type Query<P, C, R, W> = QueryStat<P, C, PlanVariant<R>, W>;
+
+fn time(value: &str) -> Result<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
+}
+
+pub fn hours(from: &str, until: &str) -> Result<f64> {
+    let elapsed = time(until)?.signed_duration_since(time(from)?);
+    let elapsed = elapsed.to_std().map_err(|_| locate_error!(invalid()))?;
+    let hours = elapsed.as_secs_f64() / 3600.0;
+    if hours <= 0.0 {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(hours)
 }
 
 pub struct WindowRequest<'a> {

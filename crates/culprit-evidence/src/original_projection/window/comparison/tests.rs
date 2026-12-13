@@ -1,9 +1,9 @@
 use super::super::tests::receipt;
 use super::{
     CapturedTotals, CollectedComparisonGap as Gap, CollectedQueryPopulation as Population, CollectedWindowInput,
-    MAX_EXACT_COUNT, PeriodSelection, PreparedPopulation, PublishedResourceWindow, Workload, stats,
+    MAX_EXACT_COUNT, PeriodSelection, PreparedPopulation, PublishedResourceWindow, stats,
 };
-use culprit_model::{TelemetryInterval, error_detail::DeliveryProblem};
+use culprit_model::{TelemetryInterval, error_detail::DeliveryProblem, workload::Workload};
 
 const START: &str = "2020-01-01T06:00:00Z";
 const END: &str = "2020-01-01T12:00:00Z";

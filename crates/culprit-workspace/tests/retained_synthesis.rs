@@ -238,6 +238,72 @@ async fn a_long_native_interval_keeps_every_overlapping_receipt_out_of_the_conti
     assert_eq!(tail.analysis.workload.as_ref().unwrap().window_hours, Some(2.0));
 }
 
+async fn space_usage_capture(hour: u32, restricted: bool) -> EvidenceCapture {
+    use crate::capture_fixtures::query_cohorts::{QueryCohortCase, query_cohort_evidence};
+    use culprit_model::{plan::PayloadUnavailable, runtime_measurement::RuntimeMetric};
+
+    let (mut source, mut rows) = query_cohort_evidence(QueryCohortCase::OtherContext);
+    let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+    database.incarnation = Some("controlled-native-database-epoch".into());
+    move_interval(&mut source, &mut rows, hour, hour + 1);
+    rebind(&source, &mut rows);
+    for row in &mut rows {
+        match row {
+            TelemetryRecord::QueryDefinition(query)
+                if restricted && query.identity.qualifiers["context_settings_id"] == "5" =>
+            {
+                query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
+            }
+            TelemetryRecord::QueryRuntime(runtime) => runtime.metrics.push(RuntimeMetric::average(
+                RuntimeMetricKey::TemporaryStorage,
+                RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
+                if restricted { 60.0 } else { 2.0 },
+            )),
+            _ => (),
+        }
+    }
+    capture(source, rows, u64::from(hour)).await
+}
+
+#[tokio::test]
+async fn window_space_usage_keeps_the_same_receipts_as_the_projected_execution_count() {
+    use culprit_model::workload::StatementTemporaryWork;
+
+    for restricted_first in [true, false] {
+        let first = space_usage_capture(6, restricted_first).await;
+        let next = space_usage_capture(7, !restricted_first).await;
+        let result = analyze_window(&[&next, &first], &window(6, 8)).unwrap();
+        let [section] = result.sections.as_slice() else { panic!() };
+        let workload = section.analysis.workload.as_ref().unwrap();
+        // The total includes all known cost. The restricted ten executions lack the
+        // statement body and cannot be attached to the visible query in the other hour.
+        assert_eq!(workload.total_executions, 100.0);
+        assert_eq!(section.inputs[usize::from(!restricted_first)].queries.len(), 1);
+        assert_eq!(section.inputs[usize::from(restricted_first)].queries.len(), 2);
+        assert!(
+            section
+                .analysis
+                .limitations
+                .iter()
+                .any(|limit| limit.reason == CollectedAnalysisLimit::QueryTextUnavailable)
+        );
+        assert_eq!(workload.queries.len(), 2);
+        for query in &workload.queries {
+            let context = &query.native_identity.as_ref().unwrap().qualifiers["context_settings_id"];
+            let (executions, pages) = match context.as_str() {
+                "5" => (10.0, 10.0 * 2.0),
+                "6" => (80.0, 40.0 * (60.0 + 2.0)),
+                _ => panic!("unexpected native statement"),
+            };
+            assert_eq!(query.executions, executions);
+            let Some(StatementTemporaryWork::SpaceUsage { usage_pages_total, .. }) = &query.temporary_work else {
+                panic!()
+            };
+            assert_eq!(*usage_pages_total, pages, "context {context}, restricted first {restricted_first}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn missing_native_mean_withholds_the_joint_denominator_but_preserves_exact_executions_and_original_fragments() {
     let first = standard(6, 1).await;

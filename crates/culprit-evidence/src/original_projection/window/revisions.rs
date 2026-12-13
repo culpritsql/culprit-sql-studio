@@ -49,8 +49,8 @@ impl<'a> Candidates<'a> {
         let TelemetryRange::NativeInterval { interval } = captured.range else {
             return Err(locate_error!(invalid()));
         };
-        let from = DateTime::parse_from_rfc3339(&interval.from).map_err(|_| locate_error!(invalid()))?;
-        let until = DateTime::parse_from_rfc3339(&interval.until).map_err(|_| locate_error!(invalid()))?;
+        let from = super::time(&interval.from)?;
+        let until = super::time(&interval.until)?;
         if from >= until || interval.native_id.is_empty() {
             return Err(locate_error!(invalid()));
         }
