@@ -199,6 +199,18 @@ def sql_source_exports(text, owner):
         yield name, (sources[original], line)
 
 
+def shared_owner_value(owner, path):
+    modules, name = path[:-1], path[-1]
+    constants = string_constants(read_module(owner, *modules))
+    declared = constants.get(name, "")
+    if parent := re.fullmatch(r"super::(\w+)\.name", declared):
+        sources = {key: value for key, value, _ in constant_values(read_module(owner, *modules[:-1]), SOURCE)}
+        if parent[1] not in sources:
+            raise ValueError(f"{name} refers to missing parent source {parent[1]}")
+        return literal_id(descriptor_id(sources[parent[1]], {}), {})
+    return literal_id(name, constants)
+
+
 def shared_source_values(root, core_coverage, core_ids, descriptors):
     source_ids = item_body(core_coverage, r"\bmod\s+source_id\s*\{")
     constants = {core_path(f"source_id::{name}"): value for name, value in string_constants(source_ids).items()}
@@ -214,7 +226,8 @@ def shared_source_values(root, core_coverage, core_ids, descriptors):
                       for name, value in descriptors.items()})
     values = set()
     for reference in core_ids:
-        value = constants.get(reference, "")
+        # Core can register an owner constant directly or through a named import.
+        value = constants.get(reference, reference)
         if value.startswith("culprit_mssql::"):
             owner = root / "crates/engines/mssql/knowledge/src"
             expression = value.removeprefix("culprit_mssql::")
@@ -225,7 +238,7 @@ def shared_source_values(root, core_coverage, core_ids, descriptors):
         parts = value.split("::")
         if len(parts) >= 3 and parts[0] in SHARED_ID_OWNERS and all(part.isidentifier() for part in parts[1:]):
             owner = root / SHARED_ID_OWNERS[parts[0]]
-            value = literal_id(parts[-1], string_constants(read_module(owner, *parts[1:-1])))
+            value = shared_owner_value(owner, parts[1:])
         value = constants.get(value, value)
         if ID_LITERAL.fullmatch(value):
             values.add(value)
