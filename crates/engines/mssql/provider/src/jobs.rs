@@ -6,7 +6,7 @@ use crate::{
 use culprit_model::Result;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::agent_jobs::reads::bounded_budget;
-use culprit_mssql_knowledge::agent_jobs::{capture::AgentInventory, reads::Capture};
+use culprit_mssql_knowledge::agent_jobs::{capture::AgentInventory, reads::inventory::Capture};
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;

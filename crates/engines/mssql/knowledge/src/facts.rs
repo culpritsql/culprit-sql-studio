@@ -16,6 +16,7 @@ use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::request_work::compiler::CompilerWaiterObservation;
 use crate::request_work::execution_profile::{ExecutionFocusRedaction, MssqlCurrentExecutionProfilePoint};
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
+use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
 use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
 use crate::request_work::workers::MssqlWorkerStarvationPoint;
@@ -101,8 +102,6 @@ pub enum MssqlFact<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     SessionQualification,
-    PageTaskHolderFocus,
-    PageWaitWriterFocus,
 > {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
@@ -257,11 +256,11 @@ pub enum MssqlFact<
         result: Box<ActivityWaitFocusResult<Request>>,
     },
     PageTaskHoldersScope {
-        focus: Box<PageTaskHolderFocus>,
+        focus: Box<PageTaskHolderFocus<Request>>,
         database_writable: Option<bool>,
     },
     PageWaitWritersScope {
-        focus: Box<PageWaitWriterFocus>,
+        focus: Box<PageWaitWriterFocus<Request>>,
         database_writable: Option<bool>,
     },
     FocusedCompilationAdmissionScope {
@@ -278,17 +277,8 @@ pub enum MssqlFact<
         original_context: Box<NativeReadContext>,
         original_requests: Vec<ActivityRequestSelector>,
     },
-    PageWaitWritersSelection(Box<PageWaitWriterFocus>),
-    PageTaskHoldersSelection(Box<PageTaskHolderFocus>),
-}
-
-/// A page follow-up also has to agree with its participant's original writability.
-pub trait PageRole {
-    fn matches_snapshot<D>(
-        &self,
-        snapshot: &culprit_protocol::StateSnapshotDescription<D>,
-        database_writable: Option<bool>,
-    ) -> bool;
+    PageWaitWritersSelection(Box<PageWaitWriterFocus<Request>>),
+    PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
 }
 
 impl<
@@ -308,8 +298,6 @@ impl<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     SessionQualification,
-    PageTaskHolderFocus,
-    PageWaitWriterFocus,
 >
     MssqlFact<
         RequestPoint<NativeSession, Lock>,
@@ -327,8 +315,6 @@ impl<
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
         SessionQualification,
-        PageTaskHolderFocus,
-        PageWaitWriterFocus,
     >
 {
     pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
@@ -377,11 +363,7 @@ impl<
     pub fn snapshot_scope_covers_request<D: From<crate::dataset::MssqlDataset> + PartialEq>(
         &self,
         snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
-    ) -> bool
-    where
-        PageTaskHolderFocus: PageRole,
-        PageWaitWriterFocus: PageRole,
-    {
+    ) -> bool {
         use crate::columnstore_rowgroups::ColumnstoreSelection;
         use crate::operations::{
             full_text_populations::{FullTextSelection, MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE},

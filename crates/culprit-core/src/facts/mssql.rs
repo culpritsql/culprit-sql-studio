@@ -11,7 +11,6 @@ use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 use culprit_model::{ActivityKey, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
-mod focus;
 mod logical_capture;
 pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
@@ -186,8 +185,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlQualificationReadWork,
-    PageTaskHolderFocus,
-    PageWaitWriterFocus,
 >;
 
 pub(crate) trait MssqlHostFact {
