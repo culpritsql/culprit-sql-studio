@@ -4,7 +4,7 @@ use super::evidence::{
     TimescaleJobTimestamp, TimescaleReportedJobState,
 };
 use culprit_model::{
-    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus, LocalizedText, Metric, SectionEntry, key, message,
+    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus, Metric, SectionEntry, i18n::Message, key, message,
     t,
 };
 
@@ -37,14 +37,13 @@ impl TimescaleJobPoint<'_> {
 impl TimescaleJobState {
     pub(super) fn section_entry(&self, duplicate: bool) -> (SectionEntry, Vec<Metric>) {
         let mut explanation = match self.statistics.as_ref().and_then(|stats| stats.reported_job_state.as_ref()) {
-            Some(TimescaleReportedJobState::Running) => t!("view.jobs.state.running"),
-            Some(TimescaleReportedJobState::Scheduled) => t!("view.jobs.state.scheduled"),
-            Some(TimescaleReportedJobState::Paused) => t!("view.jobs.state.paused"),
-            _ => t!("view.jobs.state.unknown"),
+            Some(TimescaleReportedJobState::Running) => message!("view.jobs.state.running"),
+            Some(TimescaleReportedJobState::Scheduled) => message!("view.jobs.state.scheduled"),
+            Some(TimescaleReportedJobState::Paused) => message!("view.jobs.state.paused"),
+            _ => message!("view.jobs.state.unknown"),
         };
         if duplicate {
-            explanation.push(' ');
-            explanation.push_str(&t!("view.jobs.limit.duplicates"));
+            explanation = Message::append_paragraph(explanation, message!("view.jobs.limit.duplicates"));
         }
         let mut metrics = vec![
             Metric::said_text(key!("view.jobs.metric.observed_at"), &self.observed_at),
@@ -64,8 +63,7 @@ impl TimescaleJobState {
                 key!("view.jobs.metric.configuration_check"),
                 format!("{}.{}", check.schema, check.name),
             ));
-            explanation.push(' ');
-            explanation.push_str(&t!("view.jobs.configuration_check.recorded"));
+            explanation = Message::append_paragraph(explanation, message!("view.jobs.configuration_check.recorded"));
         }
         if let Some(fixed) = self.fixed_schedule {
             metrics.push(Metric::said_text(key!("view.jobs.metric.fixed_schedule"), fixed.to_string()));
@@ -116,10 +114,9 @@ impl TimescaleJobState {
                 }
             }
         } else {
-            explanation.push(' ');
-            explanation.push_str(&t!("view.jobs.state.no_statistics"));
+            explanation = Message::append_paragraph(explanation, message!("view.jobs.state.no_statistics"));
         }
-        (schedule_entry(t!("view.jobs.state.title", job = &self.job_id), explanation), metrics)
+        (schedule_entry(message!("view.jobs.state.title", job = &self.job_id), explanation), metrics)
     }
 }
 
@@ -146,16 +143,17 @@ impl TimescaleJobRun {
     pub(super) fn section_entry(&self) -> (SectionEntry, Vec<Metric>) {
         let (title, mut explanation) = match self.completed_successfully() {
             Some(false) => {
-                let mut explanation = t!("view.jobs.run.failed");
+                let mut explanation = message!("view.jobs.run.failed");
                 if let Some(kind) = self.failure_kind() {
                     let (_, native, _) = crate::native_failures::explanation(kind, None);
-                    explanation.push(' ');
-                    explanation.push_str(&native);
+                    explanation = Message::append_paragraph(explanation, native.into_message());
                 }
-                (t!("view.jobs.run.failed_title", job = &self.job_id), explanation)
+                (message!("view.jobs.run.failed_title", job = &self.job_id), explanation)
             }
-            Some(true) => (t!("view.jobs.run.success_title", job = &self.job_id), t!("view.jobs.run.success")),
-            _ => (t!("view.jobs.run.unverified_title", job = &self.job_id), t!("view.jobs.run.unverified")),
+            Some(true) => {
+                (message!("view.jobs.run.success_title", job = &self.job_id), message!("view.jobs.run.success"))
+            }
+            _ => (message!("view.jobs.run.unverified_title", job = &self.job_id), message!("view.jobs.run.unverified")),
         };
         let mut metrics = vec![
             Metric::said_text(key!("view.jobs.metric.observed_at"), &self.observed_at),
@@ -179,21 +177,23 @@ impl TimescaleJobRun {
                 key!("view.jobs.metric.reported_procedure"),
                 format!("{}.{}", procedure.label.schema, procedure.label.name),
             ));
-            explanation.push(' ');
-            explanation.push_str(&if procedure.origin == TimescaleJobProcedureOrigin::Stored {
-                t!("view.jobs.limit.stored_label")
-            } else {
-                t!("view.jobs.limit.labels")
-            });
+            explanation = Message::append_paragraph(
+                explanation,
+                if procedure.origin == TimescaleJobProcedureOrigin::Stored {
+                    message!("view.jobs.limit.stored_label")
+                } else {
+                    message!("view.jobs.limit.labels")
+                },
+            );
         }
         (schedule_entry(title, explanation), metrics)
     }
 }
 
-fn schedule_entry(title: String, explanation: String) -> SectionEntry {
+fn schedule_entry(title: Message, explanation: Message) -> SectionEntry {
     SectionEntry {
-        title: LocalizedText::raw(title),
-        explanation: LocalizedText::raw(explanation),
+        title: title.into(),
+        explanation: explanation.into(),
         investigation: vec![message!("view.jobs.investigate").into()],
         verification: vec![message!("view.jobs.verify").into()],
         values: Vec::new(),
