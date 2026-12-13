@@ -196,7 +196,7 @@ impl Coverage {
     }
 
     /// Start from what a probe already found: the capabilities the login and server settings allow, and what they
-    /// don't. Sources then confirm them, or [`Coverage::lost`] one they couldn't read after all.
+    /// don't. Sources then confirm them, or [`Coverage::lost_capability`] one they couldn't read after all.
     pub fn with(have: Vec<Capability>, missing: Vec<MissingCapability>) -> Self {
         Coverage { have, missing, ..Self::default() }
     }
@@ -303,14 +303,6 @@ impl Coverage {
     /// A capability the probe expected that a source then couldn't deliver: no longer available, and missing with why.
     /// Unlike [`Coverage::lacking`], this overrides an earlier `delivered`, and its reason replaces one the probe gave:
     /// the source knows more about why.
-    pub fn lost(&mut self, capability: Capability, reason: impl Into<crate::i18n::Message>, fix: Option<String>) {
-        let mut missing = MissingCapability::new(capability, reason);
-        if let Some(fix) = fix {
-            missing = missing.with_fix(fix);
-        }
-        self.lost_capability(missing);
-    }
-
     pub fn lost_capability(&mut self, missing: MissingCapability) {
         self.have.retain(|c| *c != missing.capability);
         self.missing.retain(|m| m.capability != missing.capability);
