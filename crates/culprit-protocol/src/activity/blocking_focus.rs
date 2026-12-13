@@ -130,3 +130,17 @@ impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoin
         }
     }
 }
+
+impl<N: RequestSession, L: ActivityLock> crate::source_observation::BlockingReceipt
+    for ActivityBlockingFocusResult<RequestPoint<N, L>>
+where
+    ActivityRequestFocus<RequestPoint<N, L>>: Serialize,
+{
+    fn focus_key(&self) -> culprit_model::Result<String> {
+        self.focus.key()
+    }
+
+    fn accepts_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
+        self.is_valid_header(snapshot)
+    }
+}
