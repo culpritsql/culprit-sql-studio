@@ -129,44 +129,16 @@ fn dashboard_with(
 
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
 pub fn now(profile: &Profile, live: &LiveState) -> Tile {
-    let sessions: Vec<portable_now::LiveSessionInput<'_>> = live
-        .sessions
-        .iter()
-        .map(|s| portable_now::LiveSessionInput {
-            id: &s.id,
-            state: &s.state,
-            activity: s.activity_in(profile),
-            command: s.command.as_deref(),
-            sql: s.sql.as_deref(),
-            elapsed_ms: s.elapsed_ms,
-            transaction_ms: s.transaction_ms,
-            blocked_by: s.blocked_by.as_deref(),
-            wait_ms: s.wait_ms,
-        })
-        .collect();
-    let chains: Vec<portable_now::BlockingChainInput<'_>> = live
-        .blocking
-        .as_ref()
-        .map(|b| {
-            b.chains
-                .iter()
-                .map(|c| portable_now::BlockingChainInput {
-                    head: &c.head,
-                    waiters: c.waiters as usize,
-                    longest_wait_ms: c.longest_wait_ms,
-                    headline: &c.headline,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let input = portable_now::LiveStateInput {
-        taken_at: &live.taken_at,
-        notes: &live.notes,
-        sessions: &sessions,
-        chains: &chains,
-        blocking_incomplete: live.blocking_incomplete(),
-    };
-    portable_now::now(&input)
+    portable_now::now(
+        profile,
+        portable_now::LiveStateInput {
+            taken_at: &live.taken_at,
+            notes: &live.notes,
+            sessions: &live.sessions,
+            chains: live.blocking.as_ref().map_or(&[], |blocking| blocking.chains.as_slice()),
+            blocking_incomplete: live.blocking_incomplete(),
+        },
+    )
 }
 
 /// Put a live read into the dashboard and re-rank what needs a look.
