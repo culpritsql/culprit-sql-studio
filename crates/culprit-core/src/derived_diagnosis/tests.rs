@@ -496,6 +496,23 @@ fn missing_context_selection_changes_analysis_identity_without_turning_a_retry_i
 }
 
 #[test]
+fn retained_candidate_queries_require_the_same_attribution_as_the_projection() {
+    let mut row = incident();
+    assert!(row.is_valid());
+    row.candidate_queries.push(DerivedIncidentQuery {
+        causal_role: None,
+        identity: None,
+        sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        caller: None,
+        evidence: vec![reference("original")],
+    });
+    row.attribution_status = DerivedAttributionStatus::CandidatesOnly;
+    assert!(row.is_valid());
+    row.attribution_status = DerivedAttributionStatus::Unestablished;
+    assert!(!row.is_valid(), "a saved status must not hide a retained candidate");
+}
+
+#[test]
 fn established_actor_roles_require_their_typed_native_identity_and_never_promote_observed_sql() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = ActivityWaitOwner::Session { id: "43".into(), generation: Some("native-owner-generation".into()) };
