@@ -17,7 +17,7 @@ use culprit_model::locate_error;
 use culprit_model::message;
 use culprit_model::plan::ActivityClient;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
-use culprit_mssql::request_work::{memory::ExecutionGrantState, page_waits::report::incident};
+use culprit_mssql::request_work::{memory, page_waits::report::incident};
 use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
@@ -30,7 +30,9 @@ pub fn request_memory(
     roster: &Roster,
 ) -> Result<Explanation> {
     let read = native_rows(original)?;
-    let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
+    let TelemetryRecord::Operational(point) =
+        &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record
+    else {
         return Err(locate_error!(invalid()));
     };
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(report)) =
@@ -44,47 +46,14 @@ pub fn request_memory(
     else {
         return Err(locate_error!(invalid()));
     };
-    let mut explanation = report
-        .entries
-        .iter()
-        .find(|entry| entry.observation_key == point.key)
-        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
-        .unwrap_or_default();
-    explanation.add_limits(report.limitations.clone());
-    let peers = report
-        .admission_resources
-        .iter()
-        .filter(|resource| resource.participants.iter().any(|entry| entry.observation_key == point.key))
-        .flat_map(|resource| &resource.participants)
-        .filter(|entry| entry.observation_key != point.key)
-        .collect::<Vec<_>>();
-    for (candidate_position, row) in original.records().iter().enumerate() {
-        let TelemetryRecord::Operational(candidate) = &row.row().record else { continue };
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(
-            grant,
-        ))) = &candidate.body
-        else {
-            continue;
-        };
-        if grant.state != ExecutionGrantState::Granted
-            || !peers.iter().any(|peer| peer.observation_key == candidate.key)
-        {
-            continue;
-        }
-        let Some(entry) = report.entries.iter().find(|entry| entry.observation_key == candidate.key) else { continue };
-        let Some(request) =
-            grant.request.as_ref().filter(|request| entry.qualified_request.as_ref() == Some(&request.key))
-        else {
-            continue;
-        };
-        let evidence = original.reference(candidate_position)?;
-        if let Some(contributor) =
-            super::super::causal_actors::reservation(original, candidate_position, entry, request)?
-        {
-            explanation.culprits.push(contributor);
-        }
-        explanation.candidates.push(queries::from_qualified_request(request, evidence));
-    }
+    let rows = original.records().iter().enumerate().filter_map(|(index, record)| {
+        let TelemetryRecord::Operational(point) = &record.row().record else { return None };
+        Some((index, point.body.execution_grant()?))
+    });
+    let incident = memory::incident::reservations(*report, &point.key, rows)?;
+    let mut explanation = incident.try_map_queries(|(index, participant)| {
+        super::super::causal_actors::mssql::bind_request(original, index, participant)
+    })?;
     deduplicate(&mut explanation.candidates)?;
     deduplicate(&mut explanation.culprits)?;
     Ok(explanation)

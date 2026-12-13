@@ -13,7 +13,18 @@ pub(in crate::retained_synthesis::checks_synthesis) fn bind(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
 ) -> Result<IncidentExplanation<DerivedIncidentQuery>> {
-    let mut resolved = incident.try_map_queries(|participant| match participant {
+    let mut resolved = incident.try_map_queries(|participant| bind_request(original, position, participant))?;
+    deduplicate(&mut resolved.candidates)?;
+    deduplicate(&mut resolved.culprits)?;
+    Ok(resolved)
+}
+
+pub(in crate::retained_synthesis::checks_synthesis) fn bind_request(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+    participant: RequestParticipant<'_, ActivityObservation>,
+) -> Result<DerivedIncidentQuery> {
+    match participant {
         RequestParticipant::Statement { request, sql } => {
             Ok(queries::from_qualified_statement(request, sql, original.reference(position)?))
         }
@@ -24,8 +35,5 @@ pub(in crate::retained_synthesis::checks_synthesis) fn bind(
             role,
             queries::qualified_caller(request, &original.reference(position)?),
         ),
-    })?;
-    deduplicate(&mut resolved.candidates)?;
-    deduplicate(&mut resolved.culprits)?;
-    Ok(resolved)
+    }
 }

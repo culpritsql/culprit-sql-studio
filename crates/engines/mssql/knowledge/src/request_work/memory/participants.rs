@@ -13,9 +13,7 @@ use culprit_protocol::{
     activity::{ActivityFrameEntry, ActivityIndex},
 };
 
-use super::{
-    ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, MAX_REQUEST_MEMORY_OBSERVATIONS,
-};
+use super::{ExecutionGrantObservation, ExecutionGrantState, MAX_REQUEST_MEMORY_OBSERVATIONS};
 use crate::request_work::participant::RequestObservation;
 
 /// Observed mechanism pairing a positive reservation with a coordinator client-output wait.
@@ -63,10 +61,8 @@ impl<'a, Request> Participant<'a, Request> {
     where
         Request: RequestObservation,
     {
-        if self.observation.statement_relationship != GrantStatementRelationship::ObservedCurrentStatement {
-            return None;
-        }
-        Some(self.request()?.statement())
+        self.qualified_request?;
+        self.observation.observed_statement()
     }
 
     pub fn mechanism(&self) -> Option<ReservationMechanism> {
@@ -200,6 +196,6 @@ fn observed_mechanism<Request>(
         .then_some(ReservationMechanism::DuringClientOutputWait)
 }
 
-fn invalid() -> Error {
+pub(super) fn invalid() -> Error {
     Error::invalid(t!("view.request_memory.invalid_capture"))
 }

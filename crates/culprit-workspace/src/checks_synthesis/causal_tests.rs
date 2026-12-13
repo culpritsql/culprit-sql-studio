@@ -163,7 +163,7 @@ async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_
         let receipt = original.reference(0).unwrap();
         assert_eq!(explanation.culprits.len(), 1);
         let contributor = &explanation.culprits[0];
-        assert_eq!(contributor.evidence, [receipt.clone()]);
+        assert_eq!(contributor.evidence.as_slice(), std::slice::from_ref(&receipt));
         assert_eq!(
             contributor.causal_role.as_ref().unwrap().kind,
             DerivedCausalRoleKind::AdmissionReservationContributor
