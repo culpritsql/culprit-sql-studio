@@ -1,6 +1,7 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub mod mssql;
@@ -159,9 +160,6 @@ fn from_report(
             .retained_focused_explanation(report, original, position, engine.owner(), engine.roster()),
     }
 }
-pub fn native_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<CapturedOperationalRead> {
-    crate::retained_synthesis::original_projection::operational_read(original)
-}
 fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
     let coverage = read.source_coverage(name).ok_or_else(|| locate_error!(invalid()))?;
     let rows = read.observations.iter().filter(|row| row.source == name).count();
@@ -184,7 +182,7 @@ pub fn current_work(
     owner: ResolvedEngine,
     roster: &Roster,
 ) -> Result<Explanation> {
-    let read = native_rows(original)?;
+    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let point = operational_point(original, position)?;
     let LocalSnapshotReport::CurrentRequestWork(report) = crate::retained_synthesis::operational_reports::explain_in(
         Kind::CurrentRequestWork,

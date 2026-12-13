@@ -6,7 +6,6 @@ pub mod collected_evidence;
 pub mod collected_resources;
 pub mod incident_history;
 pub mod operational_reports;
-mod original_projection;
 pub mod report_parts;
 mod retained_access;
 mod retained_plan;
@@ -17,8 +16,6 @@ pub(crate) fn remap_integrity(cause: &Error, locate: impl FnOnce(Error) -> Error
     let error = DeliveryProblem::Integrity.error();
     if cause.diagnostic().is_some() { error.with_diagnostic_from(cause) } else { locate(error) }
 }
-
-pub use original_projection::operational_read as operational_read_from_original;
 
 #[cfg(test)]
 mod tests {

@@ -35,5 +35,5 @@ pub fn analysis_reference(
 pub(super) fn operational_read(capture: &EvidenceCapture, dataset: SnapshotDataset) -> Result<CapturedOperationalRead> {
     validate_capture(capture)?;
     CapturedState::sources(capture, dataset)?;
-    crate::retained_synthesis::original_projection::operational_read(&capture.verified_original()?)
+    CapturedState::reconstruct(&capture.verified_original()?)
 }

@@ -8,6 +8,7 @@ use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_model::EngineId;
 use culprit_model::{
@@ -1364,7 +1365,6 @@ async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_an
 
 #[tokio::test]
 async fn a_missing_operational_row_does_not_change_the_original_stream_or_population() {
-    use crate::retained_synthesis::original_projection::operational_read;
     let (source, rows) = captures::backup_history();
     let capture = ReadOnlyFixture::capture_selected(
         source,
@@ -1385,7 +1385,7 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
         row_ordinal: Some(omitted.row_ordinal() + 1),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
     });
-    let accepted = operational_read(&partial).unwrap();
+    let accepted = CapturedRows::<crate::Observation>::reconstruct(&partial).unwrap();
     assert!(!accepted.read_complete);
     assert_eq!(accepted.description.observation.snapshot().unwrap().records, count);
     assert_eq!(accepted.observations.len() + 1, count as usize);
@@ -1397,7 +1397,7 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
         ("unrelated", vec![(stream, count), (TelemetryStream::QueryRuntime, 0)]),
     ] {
         partial.streams = Some(streams);
-        if operational_read(&partial).is_ok() {
+        if CapturedRows::<crate::Observation>::reconstruct(&partial).is_ok() {
             wrong.push(case);
         }
     }
