@@ -145,6 +145,7 @@
   "ui.beyond_time.storage.about": "native timing and accounting · each row states its scope and replica context",
   "ui.beyond_time.storage.untimed": "The server counts reads and writes but doesn't time them.",
   "ui.health.empty_hint": "Re-scan with a login that can read the server's statistics views to see compiles, memory grants, cache hits and connections.",
+  "ui.schema_model.generated_column_missing": "The definition of a generated column is missing. Export the original table schema from the database before recreating the table.",
   "ui.schema_model.index_definition_missing": "The native definition of {index} was unavailable; export it before recreating this index.",
   "view.dashboard.connections.none": "This scan has no connection counters.",
   "view.dashboard.connections.serverless": "{engine} has no server, so no connections to count.",

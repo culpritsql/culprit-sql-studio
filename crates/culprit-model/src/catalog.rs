@@ -390,13 +390,21 @@ impl TableStorage {
 pub const REPLICA_SETTING: &str = "replica";
 
 /// The selected engine determines which definition the table catalog can support.
+#[cfg(not(culprit_browser_catalog))]
 pub enum TableDdlSource {
     /// Prefer the original and allow reconstruction from the captured schema.
-    Catalog,
+    Catalog { missing_generated: crate::i18n::CatalogKey<'static> },
     /// Use the original alone, or explain why no definition is available.
     CapturedOnly(Message),
     /// The catalog entry cannot describe the complete table, even with its native text.
     Unavailable(Message),
+}
+
+#[cfg(not(culprit_browser_catalog))]
+impl TableDdlSource {
+    pub const fn catalog() -> Self {
+        Self::Catalog { missing_generated: crate::catalog_key!("ui.schema_model.generated_column_missing") }
+    }
 }
 
 /// One SQL block or localized comment note in a rebuilt table DDL script.

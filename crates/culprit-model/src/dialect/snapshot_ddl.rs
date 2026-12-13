@@ -61,8 +61,8 @@ pub fn table_ddl_for(
     let has_original = table.definition.is_some();
     let single = |item: TableDdlItem| TableDdl::from_items(table.schema, table.name, has_original, vec![item]);
 
-    match hooks.source() {
-        TableDdlSource::Catalog => {}
+    let missing_generated = match hooks.source() {
+        TableDdlSource::Catalog { missing_generated } => missing_generated,
         TableDdlSource::CapturedOnly(missing) => {
             return single(match original_sql {
                 Some(sql) => TableDdlItem::sql(SuggestedSql::engine_statement(sql)),
@@ -70,14 +70,7 @@ pub fn table_ddl_for(
             });
         }
         TableDdlSource::Unavailable(reason) => return single(TableDdlItem::note(reason)),
-    }
-    if original_sql.is_none()
-        && columns
-            .iter()
-            .any(|c| c.generated && spec.table_ddl_generated_column_clauses(false, c.default.as_deref()).is_none())
-    {
-        return single(TableDdlItem::note(crate::message!("ui.schema_model.generated_missing")));
-    }
+    };
 
     let grammar = spec.grammar();
     let q = |n: &str| grammar.quote_strict(n).unwrap_or_else(|_| "…".to_owned());
@@ -90,7 +83,11 @@ pub fn table_ddl_for(
         Some(sql) => SuggestedSql::engine_statement(sql),
         None => {
             let (Some(syntax), Some(ddl)) = (syntax, ddl) else {
-                return single(TableDdlItem::note(crate::message!("ui.schema_model.generated_missing")));
+                return single(TableDdlItem::note(if columns.iter().any(|column| column.generated) {
+                    Message::catalog(missing_generated, &[])
+                } else {
+                    crate::message!("common.error.database.unavailable")
+                }));
             };
             let mut b = AdviceSql::builder();
             b.fragment(ddl.create_table)
@@ -113,13 +110,15 @@ pub fn table_ddl_for(
                     .fragment(syntax.space)
                     .expression(&c.data_type)
                     .fragment(syntax.space);
-                if c.generated
-                    && let Some(clauses) = spec.table_ddl_generated_column_clauses(c.nullable, c.default.as_deref())
-                {
+                if c.generated {
+                    let Some(clauses) = spec.table_ddl_generated_column_clauses(c.nullable, c.default.as_deref())
+                    else {
+                        return single(TableDdlItem::note(Message::catalog(missing_generated, &[])));
+                    };
                     b.push_advice(clauses);
                 } else {
                     b.fragment(if c.nullable { ddl.null_kw } else { ddl.not_null });
-                    if let Some(def) = c.default.as_deref().filter(|_| !c.generated) {
+                    if let Some(def) = c.default.as_deref() {
                         b.fragment(ddl.default_kw).expression(def);
                     }
                 }

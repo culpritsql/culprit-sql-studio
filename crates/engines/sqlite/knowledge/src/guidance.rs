@@ -10,7 +10,7 @@ pub fn table_ddl_source(is_virtual: bool) -> culprit_model::catalog::TableDdlSou
     if is_virtual {
         TableDdlSource::CapturedOnly(culprit_model::message!("ui.schema_model.virtual_missing"))
     } else {
-        TableDdlSource::Catalog
+        TableDdlSource::catalog()
     }
 }
 

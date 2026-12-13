@@ -22,7 +22,7 @@ pub fn index_catalog_problem(outcomes: &[SourceOutcome], missing_sharding: bool)
 /// Without table sharding only the engine's original definition can be used.
 pub fn table_ddl_source(sharding: Option<&DocdbTable>) -> TableDdlSource {
     if sharding.is_some() {
-        TableDdlSource::Catalog
+        TableDdlSource::Catalog { missing_generated: culprit_model::catalog_key!("ui.schema_model.generated_missing") }
     } else {
         TableDdlSource::CapturedOnly(message!("ui.schema_model.docdb_missing"))
     }

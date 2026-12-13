@@ -425,7 +425,7 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Choose the source for this table's definition using the selected owner's catalog.
     fn table_ddl_source(&self, _table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
-        culprit_model::catalog::TableDdlSource::Catalog
+        culprit_model::catalog::TableDdlSource::catalog()
     }
 
     /// The target catalog must support the source index's definition before drift can offer SQL.

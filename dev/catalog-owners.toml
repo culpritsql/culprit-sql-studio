@@ -3252,6 +3252,7 @@ keys = [
   "ui.beyond_time.storage.about",
   "ui.beyond_time.storage.untimed",
   "ui.health.empty_hint",
+  "ui.schema_model.generated_column_missing",
   "ui.schema_model.index_definition_missing",
   "view.dashboard.connections.none",
   "view.dashboard.connections.serverless",

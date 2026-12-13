@@ -23,7 +23,7 @@ pub fn table_ddl_source(kind: Option<&str>) -> TableDdlSource {
     if managed_table(kind) {
         TableDdlSource::Unavailable(culprit_model::message!("ui.schema_model.timescale"))
     } else {
-        TableDdlSource::Catalog
+        TableDdlSource::catalog()
     }
 }
 

@@ -98,8 +98,7 @@ fn an_unavailable_sqlite_generated_column_cannot_recommend_exporting_ysql() {
     let ddl = table_ddl_refs(engine, &table, &[&generated], &[], &[]);
     let [item] = ddl.items.as_slice() else { panic!("one missing-definition note") };
     assert!(item.sql.is_none());
-    assert!(item.note.is_some());
-    assert_ne!(item.note, Some(culprit_model::message!("ui.schema_model.generated_missing")));
+    assert_eq!(item.note, Some(culprit_model::message!("ui.schema_model.generated_column_missing")));
 
     let original = "CREATE TABLE orders (amount INTEGER, total INTEGER AS (amount * 2));";
     table.definition = Some(original.to_owned());
