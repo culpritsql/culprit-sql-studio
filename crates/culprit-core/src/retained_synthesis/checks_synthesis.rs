@@ -3,16 +3,11 @@
 
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::retained_access::RetainedAccess;
-use crate::{BlockingReport, ChangeEvent, Finding, ResolvedSnapshot, telemetry::*};
+use crate::{BlockingReport, Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{
-    ComponentVersion, LocalizedText, ResolvedEngine,
-    coverage::SourceOutcome,
-    engine_access::EngineAccess,
-    error::Error,
-    events::{EventKind, EventSource},
-    finding::SubjectKind,
-    locate_error,
+    ComponentVersion, ResolvedEngine, coverage::SourceOutcome, engine_access::EngineAccess, error::Error,
+    finding::SubjectKind, locate_error,
 };
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
@@ -22,7 +17,7 @@ use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
     catalog::{CatalogSource, selection::CatalogInputs},
-    changes::{ChangeRows, JobChanges},
+    changes::{ChangeRows, JobChanges, ReplicationComparison},
     finding::FindingRows,
     settings::ComparisonPlan,
 };
@@ -36,7 +31,6 @@ pub mod explanations;
 #[cfg(test)]
 mod finding_rows;
 mod operational;
-mod replication_trends;
 mod settings;
 mod statement_counters;
 use crate::retained_synthesis::{
@@ -132,7 +126,7 @@ impl ChecksSynthesizer {
         let changes = catalog.changes.compare(&engine.id());
         let primary_settings = catalog.primary_settings.map(SettingsProjection::prepare).transpose()?.map(Box::new);
         let job_executions = changes::jobs(primary)?;
-        let replication = replication_trends::ReplicationComparison::select(originals)?;
+        let replication = ReplicationComparison::select(&selection)?;
         Ok(NativeReplay {
             selection,
             revisions,
@@ -174,7 +168,7 @@ pub struct NativeReplay<'a> {
     catalogs: CatalogContext,
     changes: ComparisonPlan<'a, NativeProjection>,
     job_executions: Option<JobChanges<'a, TelemetryRecord, crate::JobExecutionIdentity>>,
-    replication: Option<replication_trends::ReplicationComparison<'a>>,
+    replication: Option<ReplicationComparison<'a, TelemetryRecord>>,
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
@@ -198,7 +192,7 @@ impl SynthesisProjection for NativeReplay<'_> {
         let mut evaluations = Vec::new();
         evaluations.extend(self.changes.comparison.as_ref().map(|settings| settings.evaluation()));
         if let Some(comparison) = &self.replication {
-            evaluations.push(comparison.evaluation()?);
+            evaluations.push(comparison.evaluation());
         }
         if let Some(plan) = &self.job_executions {
             evaluations.push(plan.evaluation());
@@ -262,7 +256,4 @@ impl SynthesisProjection for NativeReplay<'_> {
 
 fn invalid() -> Error {
     DeliveryProblem::Integrity.error()
-}
-fn capacity() -> Error {
-    DeliveryProblem::Capacity.error()
 }

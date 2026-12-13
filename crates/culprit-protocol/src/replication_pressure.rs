@@ -57,10 +57,12 @@ pub fn qualified_context(source: &impl ReplicationSource) -> Option<crate::Nativ
 }
 
 /// Only the recording source decides which rows and units qualify.
-pub trait ReplicationMeasurement: Copy {
+pub trait ReplicationMeasurement: Copy + Serialize {
     fn accepts_identity(self, identity: &NativeRecordIdentity) -> bool;
     fn accepts_empty_subject(self) -> bool;
     fn minimum_growth(self) -> u64;
+    fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message;
+    fn verification(self) -> culprit_model::i18n::Message;
 
     fn observed_growth(self, earlier: u64, later: u64) -> bool {
         later.checked_sub(earlier).is_some_and(|increase| increase >= self.minimum_growth())

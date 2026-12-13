@@ -41,21 +41,20 @@ impl ReplicationMeasurement for ReplicationGauge {
             Self::Mysql(gauge) => gauge.minimum_growth(),
         }
     }
-}
-
-impl ReplicationGauge {
-    pub fn verification(self) -> culprit_model::i18n::Message {
+    fn verification(self) -> culprit_model::i18n::Message {
         match self {
             Self::Postgres(gauge) => gauge.verification(),
             Self::Mysql(gauge) => gauge.verification(),
         }
     }
-    pub fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
+    fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
         match self {
             Self::Postgres(gauge) => gauge.change(subject, before, after),
             Self::Mysql(gauge) => gauge.change(subject, before, after),
         }
     }
+}
+impl ReplicationGauge {
     pub fn typed_value(self, value: u64) -> culprit_model::i18n::MessageValue {
         match self {
             Self::Postgres(gauge) => gauge.typed_value(value),
