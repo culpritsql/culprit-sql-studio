@@ -12,7 +12,7 @@ pub(crate) enum CleanupObservation<'a> {
     Holder(&'a RetentionObservation),
     Coverage(&'a RetentionCoverage),
     Horizon(&'a MssqlCleanupHorizon),
-    VersionStore,
+    VersionStore(&'a culprit_mssql::operations::persistent_versions::MssqlPersistentVersionStore),
 }
 
 impl CleanupObservation<'_> {
