@@ -333,7 +333,7 @@ async fn exact_total_includes_setup_and_stricter_caller_cannot_receive_a_verifie
 fn local_operational_admits_only_its_native_families_within_the_caller_budget() {
     let admitted = point::families()
         .into_iter()
-        .filter(|family| super::super::allows(*family))
+        .filter(|family| point::Family::allowed_locally(*family))
         .map(|family| family.source().name)
         .collect::<Vec<_>>();
     assert_eq!(admitted, OPERATIONAL_SOURCES);
