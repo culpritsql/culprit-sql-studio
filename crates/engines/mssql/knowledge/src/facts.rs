@@ -1095,6 +1095,26 @@ impl<
         }))
     }
 
+    pub fn change_capture_family(&self) -> Option<culprit_mssql_portable::capture::MssqlChangeCaptureFamily> {
+        use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+        match self {
+            Self::MssqlCdc(_) => Some(MssqlChangeCaptureFamily::Cdc),
+            Self::MssqlChangeFeed(_) => Some(MssqlChangeCaptureFamily::ChangeFeed),
+            _ => None,
+        }
+    }
+
+    pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>
+    where
+        Row: AgentObservation,
+    {
+        let Self::MssqlAgentJobsScope { metadata } = self else {
+            return None;
+        };
+        let snapshot = rows.with_metadata(metadata.as_ref().clone(), read_complete)?;
+        Some(Self::AgentJobs { snapshot, read_complete })
+    }
+
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::MssqlAgentJobsScope { .. })
     }

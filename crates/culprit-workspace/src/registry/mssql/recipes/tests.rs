@@ -882,11 +882,12 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
 
 #[test]
 fn durable_catalogs_share_one_truthful_setup_inclusive_envelope_without_cost_approval() {
+    use culprit_mssql::dataset::LocalResourceRead;
     let catalogs = REGISTRATIONS
         .iter()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
-            if culprit_core::telemetry::is_mssql_database_catalog(dataset))
+            if dataset.try_map_native(NativeDataset::mssql).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
         })
         .collect::<Vec<_>>();
     assert_eq!(catalogs.len(), 11);

@@ -3,10 +3,10 @@
 use culprit_check_kit::statement_handle::{query_handle, query_handle_of};
 use culprit_model::{
     catalog_key, format, t,
-    workload::{QueryStat, Workload},
+    workload::{PlanVariant, QueryStat, Workload},
 };
 
-use super::no_workload;
+use super::{evidence::DashboardQueries, no_workload};
 use culprit_model::reports::dashboard::{
     ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus, last, span,
 };
@@ -96,49 +96,53 @@ pub fn trend_spans(t: &Trend) -> (String, String) {
 }
 
 /// A query that started using another plan inside the window: its share of database time and when.
-pub struct PlanChange<'a, P, C, V, W> {
-    pub query: &'a QueryStat<P, C, V, W>,
-    pub plan: String,
-    pub at: String,
-    pub share: f64,
+struct PlanChange<'a, P, C, R, W> {
+    query: &'a QueryStat<P, C, PlanVariant<R>, W>,
+    plan: &'a str,
+    at: &'a str,
+    share: f64,
 }
 
 /// New plans of queries that matter (2% of database time or more), newest plan per query, biggest share first.
-pub fn plan_changes<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
-    w: &Workload<P, C, V, W>,
-    active_app_queries: impl Iterator<Item = &'a QueryStat<P, C, V, W>>,
-    variant_info: impl Fn(&V) -> (&str, Option<&str>),
-) -> Vec<PlanChange<'a, P, C, V, W>> {
-    let from = w.window_start.as_deref().and_then(format::epoch_seconds);
-    let mut out: Vec<PlanChange<'a, P, C, V, W>> = active_app_queries
-        .filter(|q| q.workload_plans().len() >= 2 && w.statement_share(q) >= 0.02)
-        .filter_map(|q| {
-            let seen = |p: &V| variant_info(p).1.and_then(format::epoch_seconds);
-            let first = q.plans.iter().filter_map(seen).fold(f64::INFINITY, f64::min);
-            let newest = q
-                .plans
+fn plan_changes<'a, P, C, R, W>(
+    workload: &Workload<P, C, PlanVariant<R>, W>,
+    queries: &DashboardQueries<'a, P, C, PlanVariant<R>, W>,
+) -> Vec<PlanChange<'a, P, C, R, W>> {
+    const MIN_SHARE: f64 = 0.02;
+    let from = workload.window_start.as_deref().and_then(format::epoch_seconds);
+    let mut changes: Vec<_> = queries
+        .rows
+        .iter()
+        .filter(|row| !row.is_history && row.share >= MIN_SHARE)
+        .filter_map(|row| {
+            let plans = row.query.workload_plans();
+            if plans.len() < 2 {
+                return None;
+            }
+            let mut first = f64::INFINITY;
+            let (latest, newest, at) = plans
                 .iter()
-                .filter(|p| seen(p).is_some_and(|t| t > first && from.is_none_or(|f| t >= f)))
-                .max_by(|a, b| seen(a).unwrap_or(0.0).total_cmp(&seen(b).unwrap_or(0.0)))?;
-            let (id, first_seen) = variant_info(newest);
-            Some(PlanChange {
-                query: q,
-                plan: id.to_string(),
-                at: first_seen.unwrap_or_default().to_string(),
-                share: w.statement_share(q),
+                .filter_map(|plan| {
+                    let at = plan.first_seen.as_deref()?;
+                    let seen = format::epoch_seconds(at)?;
+                    first = first.min(seen);
+                    Some((seen, plan, at))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))?;
+            (latest > first && from.is_none_or(|start| latest >= start)).then_some(PlanChange {
+                query: row.query,
+                plan: &newest.id,
+                at,
+                share: row.share,
             })
         })
         .collect();
-    out.sort_by(|a, b| b.share.total_cmp(&a.share));
-    out
+    changes.sort_by(|a, b| b.share.total_cmp(&a.share));
+    changes
 }
 
-pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
-    workload: Option<&Workload<P, C, V, W>>,
-    active_app_queries: impl Iterator<Item = &'a QueryStat<P, C, V, W>>,
-    variant_info: impl Fn(&V) -> (&str, Option<&str>),
-) -> Tile {
-    let Some(w) = workload else {
+pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, W>) -> Tile {
+    let Some(w) = queries.workload else {
         return no_workload(TileKey::DbTime, t!("view.dashboard.no_workload.db_time"));
     };
     let daily = culprit_model::workload::assessment::DailyWorkload::measured(w);
@@ -187,7 +191,7 @@ pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
         MetricFormat::Hours,
     ));
 
-    let changes = plan_changes(w, active_app_queries, variant_info);
+    let changes = plan_changes(w, queries);
     let total = format::duration(w.total_time_ms);
     let factor = |t: &Trend| t!("common.factor", n = format::digits(format!("{:.1}", t.ratio)));
     let (status, takeaway) = match (trend(w), daily) {
@@ -254,11 +258,11 @@ pub fn db_time<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
         .iter()
         .take(5)
         .map(|c| {
-            let mut item = TileItem::new(ItemKind::PlanChange, c.plan.clone(), query_handle(c.query));
+            let mut item = TileItem::new(ItemKind::PlanChange, c.plan, query_handle(c.query));
             item.value = Some(format::percent(c.share));
             item.share = Some(c.share);
             item.query_id = Some(c.query.id.clone());
-            item.at = Some(c.at.clone());
+            item.at = Some(c.at.to_owned());
             item
         })
         .collect();

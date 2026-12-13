@@ -77,7 +77,6 @@ pub(crate) trait MssqlCaptureFact {
         dataset: SnapshotDataset,
         execution: &NativeReadContext,
     ) -> bool;
-    fn is_change_capture_sample(&self) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
 }
 
@@ -681,10 +680,6 @@ impl MssqlCaptureFact for MssqlFact {
             ) => crate::telemetry::execution_profile_fits_source(point, source),
             _ => false,
         }
-    }
-
-    fn is_change_capture_sample(&self) -> bool {
-        matches!(self, Self::MssqlCdc(_) | Self::MssqlChangeFeed(_))
     }
 
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {

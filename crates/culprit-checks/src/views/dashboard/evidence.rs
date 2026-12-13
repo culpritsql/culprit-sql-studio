@@ -4,10 +4,12 @@
 use std::collections::HashMap;
 
 use crate::refine::PortableFacts;
+use culprit_check_kit::{evidence::query_is_history, statement_handle::app_queries_with_profile};
 use culprit_model::{
-    Severity, SuggestedSql,
+    Profile, Severity, SuggestedSql,
     finding::{DashboardSignalSlot, Finding, FindingCause},
     resources::FileReference,
+    workload::{QueryStat, Workload},
 };
 
 #[derive(Clone, Copy)]
@@ -89,5 +91,37 @@ impl<'a> DashboardFindings<'a> {
 
     pub(super) fn failure(&self, query: &str) -> Option<TileFindingRef<'a>> {
         self.queries.get(query).copied()
+    }
+}
+
+/// Database time, plans, failures and the busiest statements use one selection of
+/// application queries. Preserve workload order for tied shares and plan rules.
+pub struct DashboardQueries<'a, P, C, V, W> {
+    pub(super) workload: Option<&'a Workload<P, C, V, W>>,
+    pub(super) rows: Vec<Statement<'a, P, C, V, W>>,
+}
+
+pub(super) struct Statement<'a, P, C, V, W> {
+    pub(super) query: &'a QueryStat<P, C, V, W>,
+    pub(super) is_history: bool,
+    pub(super) share: f64,
+}
+
+impl<'a, P, C, V, W> DashboardQueries<'a, P, C, V, W> {
+    pub fn from_workload(
+        workload: Option<&'a Workload<P, C, V, W>>,
+        profile: &Profile,
+        complete: bool,
+        monitoring: fn(&str) -> bool,
+    ) -> Self {
+        let Some(w) = workload else { return Self { workload, rows: Vec::new() } };
+        let rows = app_queries_with_profile(&w.queries, profile, monitoring)
+            .map(|query| Statement {
+                query,
+                is_history: query_is_history(w, query, complete),
+                share: w.statement_share(query),
+            })
+            .collect();
+        Self { workload, rows }
     }
 }

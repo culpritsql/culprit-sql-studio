@@ -1,5 +1,4 @@
 //! Projections of already authenticated native read inputs. These hooks grant no source or store access.
-use crate::WindowNativeClock;
 
 /// Bind a native replay service to already configured, authenticated read infrastructure.
 pub trait WarehouseReplay<Reader, Recovery, Contract>: Send + Sync {
@@ -40,14 +39,12 @@ pub enum OperationalWindowRead {
     CompletedSpills,
 }
 
-/// The native owner decides how a captured row or clock contributes to a portable window.
+/// The native owner decides how a captured row contributes to a portable window.
 pub trait WarehouseProjection: Send + Sync {
-    type Source;
     type Row;
     type Dataset;
     type Schema;
 
-    fn native_clock(&self, source: &Self::Source) -> WindowNativeClock;
     fn operational_read(&self, dataset: Self::Dataset) -> Option<OperationalWindowRead>;
     fn spill_definitions(&self, dataset: Self::Dataset) -> bool;
     fn append_schema(&self, schema: &mut Self::Schema, dataset: Self::Dataset, row: &Self::Row);

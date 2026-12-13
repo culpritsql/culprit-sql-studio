@@ -278,6 +278,26 @@ impl EngineFact {
         }
     }
 
+    pub(crate) fn bind_jobs(
+        &self,
+        rows: culprit_protocol::scheduler::SchedulerRows<crate::Observation>,
+        read_complete: bool,
+    ) -> Option<Self> {
+        match self {
+            Self::Mssql(fact) => fact.bind_jobs(rows, read_complete).map(Self::Mssql),
+            Self::Postgres(fact) => fact.bind_jobs(rows, read_complete).map(Self::Postgres),
+            Self::Mysql(fact) => fact.bind_jobs(rows, read_complete).map(Self::Mysql),
+            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
+    pub(crate) fn change_capture_family(&self) -> Option<culprit_mssql_portable::capture::MssqlChangeCaptureFamily> {
+        match self {
+            Self::Mssql(fact) => fact.change_capture_family(),
+            _ => None,
+        }
+    }
+
     pub fn is_valid_jobs_read(&self) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_jobs_read(),
@@ -686,13 +706,6 @@ impl EngineFact {
             Self::Mssql(fact) => fact.fits_restricted_source_read(source, dataset, execution),
             Self::Postgres(fact) => fact.fits_restricted_source_read(source, dataset, execution),
             Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn is_change_capture_sample(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_change_capture_sample(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 

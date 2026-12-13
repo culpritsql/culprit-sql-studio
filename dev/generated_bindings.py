@@ -247,6 +247,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     BlockNode BlockingChain Blocking
     ActivityBlockingFocusResult
     FocusedRequestResult
+    SnapshotSelectionFocus SchedulerSnapshot
     HeadKind
 """.split())
 
@@ -338,7 +339,7 @@ def binding_owners():
             PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
-            PostgresSubtransactionCache PostgresTransactionMetadata TimescaleJobsSnapshot
+            PostgresSubtransactionCache PostgresTransactionMetadata
             TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
             TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
@@ -385,7 +386,7 @@ def binding_owners():
             MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
-            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata MssqlAgentJobsSnapshot
+            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             AgentHistoryIdentity AgentActiveIdentity AgentActiveTime AgentHistoryTime AgentExecutionDiagnostics
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
             StatementGrantStatistics
@@ -448,7 +449,7 @@ def binding_owners():
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
             MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
-            MysqlFact MysqlEventsMetadata MysqlEventsSnapshot
+            MysqlFact MysqlEventsMetadata
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             EventStartIdentity EventLocalTime
             MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint MysqlGroupStatistics

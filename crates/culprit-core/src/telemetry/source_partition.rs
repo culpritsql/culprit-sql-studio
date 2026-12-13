@@ -5,7 +5,6 @@ use super::{
     PagedCaptureHeader, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope,
     TelemetryCollection, same_time,
 };
-use crate::telemetry::NativeDataset;
 use culprit_model::{coverage::StateSourceCoverage, identity::SharedResourceKind, valid_digest};
 use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
@@ -107,16 +106,9 @@ impl CollectionDescription {
         if self.requires_operational_scope() {
             return false;
         }
-        let dataset_verdict = match self.observation.collection() {
-            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(dataset))) => {
-                super::state::mssql::partition_verdict(dataset, self)
-            }
-            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(dataset))) => {
-                dataset.partition_verdict()
-            }
-            _ => None,
-        };
-        if let Some(valid) = dataset_verdict {
+        if let TelemetryCollection::Snapshot(SnapshotDataset::Native(dataset)) = self.observation.collection()
+            && let Some(valid) = dataset.partition_verdict(self)
+        {
             return valid;
         }
         if let SourceObservation::Snapshot {
@@ -125,14 +117,8 @@ impl CollectionDescription {
             scope: None,
         } = &self.observation
         {
-            return super::state::local_resource_read(snapshot).is_some_and(|read| match read {
-                super::state::LocalResourceRead::Catalog => {
-                    culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &self.partition)
-                }
-                super::state::LocalResourceRead::Measurement => true,
-            }) && self.target.database().is_some()
-                && matches!(&self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-                && self.partition.is_qualified();
+            return super::state::local_resource_read(snapshot)
+                .is_some_and(|read| read.accepts_partition(&self.target, &self.partition));
         }
         if let SourceObservation::Activity {
             snapshot,

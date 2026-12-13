@@ -1,5 +1,4 @@
 //! Native interpretation for analytical publication. The evidence reader authenticates originals before calling these projections.
-mod capture;
 mod columns;
 mod context;
 mod decode;
@@ -17,7 +16,6 @@ pub(crate) enum SelectedContext<'a> {
     Mssql(culprit_mssql::publication::LocalPoint<'a, super::SnapshotDataset>),
 }
 
-pub use capture::describe_capture;
 pub(crate) use columns::project_into;
 pub use columns::project_record;
 pub use context::observation;

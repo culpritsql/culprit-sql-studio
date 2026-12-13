@@ -76,6 +76,17 @@ impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
         })
     }
 
+    pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>
+    where
+        Row: ScheduledEventRecord,
+    {
+        let Self::MysqlEventsScope { metadata } = self else {
+            return None;
+        };
+        let snapshot = rows.with_metadata(metadata.as_ref().clone(), read_complete)?;
+        Some(Self::ScheduledEvents { snapshot, read_complete })
+    }
+
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::MysqlEventsScope { .. })
     }

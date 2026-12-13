@@ -1,4 +1,4 @@
-use super::{cpu_profile_header_is_valid, cpu_profile_observation_fits};
+use super::cpu_profile_header_is_valid;
 use crate::source_id;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
@@ -188,14 +188,14 @@ fn only_three_declared_cpu_populations_and_exact_instance_scope_accept_original_
     assert!(cpu_profile_header_is_valid(&source));
     assert!(source.partition_is_consistent());
     let row = crate::Observation::from_counters(MSSQL_CPU_POOLS_SOURCE, pool()).unwrap();
-    assert!(cpu_profile_observation_fits(&row, &source));
+    assert!(source.accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, &row));
     let mut wrong = source.clone();
     let CollectionTarget::Shared(target) = &mut wrong.target else { panic!() };
     target.engine = culprit_portable_roster::engine_ids::POSTGRES;
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut wrong.partition else { panic!() };
     member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!cpu_profile_header_is_valid(&wrong));
-    assert!(!cpu_profile_observation_fits(&row, &wrong));
+    assert!(!wrong.accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, &row));
     let mut unknown = source.clone();
     unknown.partition = SourcePartition::Target;
     assert!(!cpu_profile_header_is_valid(&unknown));

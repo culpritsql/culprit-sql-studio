@@ -24,6 +24,25 @@ impl ProcessorRead {
             Self::NumaNodes => MssqlDataset::NumaNodes,
         }
     }
+    /// Only a process sample is tied to a process generation. A NUMA point must identify its native node read.
+    pub fn accepts_row(
+        self,
+        row: &super::processor::CpuProfileRow<'_>,
+        context: impl FnOnce() -> culprit_model::Result<NativeReadContext>,
+    ) -> bool {
+        use super::counter_samples::{CounterReadBinding, counter_read_binding, counter_set_matches_source};
+        use super::processor::CpuSample;
+        match self {
+            Self::ProcessCpu => context().is_ok_and(|context| row.fits(&context)),
+            Self::NumaNodes => matches!(row.sample, CpuSample::Counters(sample)
+                if matches!(counter_read_binding(sample),CounterReadBinding::NumaNode) && counter_set_matches_source(sample,row.source)),
+        }
+    }
+
+    pub fn accepts_header(self, has_additional_context: bool) -> bool {
+        self == Self::ProcessCpu || !has_additional_context
+    }
+
     pub fn source(self) -> &'static str {
         match self {
             Self::ProcessCpu => MSSQL_CPU_PROFILE_SOURCE,

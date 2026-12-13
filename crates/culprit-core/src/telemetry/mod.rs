@@ -208,17 +208,16 @@ pub use counter_history::{
     counter_history_depth, counter_history_namespace, counter_history_predecessor, counter_history_predecessors,
     counter_history_series_key, counter_history_source,
 };
-pub use counters::{cpu_profile_header_is_valid, cpu_profile_observation_fits, numa_node_header_is_valid};
+pub use counters::{cpu_profile_header_is_valid, numa_node_header_is_valid};
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
+use culprit_protocol::CollectionSubject;
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::QueryHistoryDescription;
-use culprit_protocol::SourcePartition;
 use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
-use culprit_protocol::{CollectionSubject, CollectionTarget};
 pub(crate) use current_request_work::request_work_fits_source;
 pub use current_request_work::{
     CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_mysql_request_work, bind_postgres_copy,
@@ -311,10 +310,7 @@ pub use settings::{
     CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, PostgresSettingsRead,
     RecordedPoolSettingsRead, mssql_pool_settings_membership, validate_mssql_pool_settings_read,
 };
-pub use state::{
-    NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription, is_cached_runtime,
-    is_mssql_database_catalog,
-};
+pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
@@ -431,7 +427,9 @@ impl CollectionRequest {
                         }
                     }
                     (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), None, Some(focus), None, partition) => {
-                        state::mssql::validate_focused_request(*dataset, self, focus, partition.as_ref())?;
+                        culprit_mssql::dataset::FocusedSelection::from_parts(*dataset, focus, partition.as_ref())
+                            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
+                            .validate(&self.subject)?;
                     }
                     (dataset, None, None, Some(target), None) => {
                         if !target.is_valid_snapshot_selection(&self.subject, *dataset) {
@@ -461,20 +459,6 @@ impl CollectionRequest {
             | CollectionSelection::DeadlockHistory { .. } => {
                 self.bounds()?;
             }
-        }
-        Ok(())
-    }
-
-    fn validate_shared_participant(&self, focus: &ActivityRequestFocus, partition: &SourcePartition) -> Result<()> {
-        let CollectionSubject::Shared { resource } = &self.subject else {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        };
-        if !focus.is_valid_for(&self.subject)
-            || !partition.is_valid_for(&CollectionTarget::Shared(resource.clone()))
-            || !matches!(partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
-                if member == resource)
-        {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(())
     }

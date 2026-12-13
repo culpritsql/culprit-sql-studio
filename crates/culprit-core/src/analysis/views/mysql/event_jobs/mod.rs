@@ -15,7 +15,7 @@ impl crate::analysis::views::jobs::NativeSchedule for MysqlEventsSnapshot {
             &self.sources,
             &self.observations,
             read_complete,
-            &self.execution_namespace()?,
+            &self.metadata.execution_namespace()?,
             |binding| {
                 let Some((_, _, point)) = binding.row.scheduled_event() else { return Ok(None) };
                 Ok(point.recorded_execution(self.metadata.session_time_zone.as_deref()).map(|record| {

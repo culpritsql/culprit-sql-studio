@@ -817,9 +817,43 @@ fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_wi
     assert!(bind(crate::fixture_admission::fixture_engine(engine_ids::SQLITE)).is_err());
     let replay = bind(owner).unwrap();
     let TelemetryRecord::Deadlock(mut event) = sample_deadlock_record() else { unreachable!() };
-    assert!(replay.report([Ok(&event), Ok(&event)].into_iter(), true).is_err());
+    let mut measured = culprit_evidence::original_projection::finding::OperationalEvidence::bind(&buffer.projection());
+    assert!(replay.report([Ok(&event), Ok(&event)].into_iter(), true, &mut measured).is_err());
     event.at.clone_from(&history.until);
     assert!(replay.graph(&event).is_err());
+}
+
+#[test]
+fn retained_deadlock_groups_do_not_borrow_other_objects_event_receipts() {
+    let source = complete_deadlock_history("2020-01-01T11:56:00Z").source;
+    let TelemetryRecord::Deadlock(mut other) = sample_deadlock_record() else { unreachable!() };
+    let mut repeat = other.clone();
+    other.graph_ordinal = 1;
+    repeat.graph_ordinal = 2;
+    for resource in &mut other.resources {
+        resource.object = Some("dbo.Invoices".into());
+    }
+    other.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
+    let capture = DeadlockCaptureBuffer::new(
+        source,
+        "distinct-deadlock-groups",
+        vec![sample_deadlock_record(), TelemetryRecord::Deadlock(other), TelemetryRecord::Deadlock(repeat)],
+    );
+    let original = capture.projection();
+    let gold = policy().analyze_originals(&[&original], RECORDED_AT, &display(), vec![]).unwrap();
+    gold.validate().unwrap();
+    let links = gold
+        .findings
+        .iter()
+        .filter(|row| row.finding.check == "deadlocks")
+        .map(|row| row.inputs.as_slice())
+        .collect::<Vec<_>>();
+    assert_eq!(links.len(), 2);
+    assert!(gold.findings.iter().all(|row| row.finding.facts.deadlock_group.is_none()));
+    let invoices = [original.reference(1).unwrap()];
+    let orders = [original.reference(0).unwrap(), original.reference(2).unwrap()];
+    assert!(links.contains(&invoices.as_slice()));
+    assert!(links.contains(&orders.as_slice()));
 }
 
 #[test]
@@ -1069,10 +1103,7 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
 }
 
-#[tokio::test]
-async fn backup_history_and_database_properties_captures_synthesize_posture_findings_while_withholding_hyperscale_and_azure_checkdb()
- {
-    // 1. Stale full backup on Azure SQL Database (non-Hyperscale) synthesizes `backup-retention-short`.
+fn azure_backup_input(records: u32) -> (DatabaseIdentity, CollectionDescription, MssqlBackupHistoryObservation) {
     let mut azure_db = DatabaseIdentity::server(engine_ids::MSSQL, "AppDb", "sql.database.windows.net", 1433, None);
     azure_db.incarnation = Some("11111111-2222-3333-4444-555555555555".into());
     let scope = MssqlBackupHistoryScope {
@@ -1093,11 +1124,11 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory)),
                 observed_from: "2026-03-25T12:00:00Z".into(),
                 observed_until: "2026-03-25T12:00:01Z".into(),
-                records: 1,
+                records,
                 sources: vec![StateSourceCoverage {
                     source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
                     state: SourceState::Partial,
-                    records: 1,
+                    records,
                     complete_scope: false,
                     error_code: None,
                     stopped: None,
@@ -1127,13 +1158,55 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
             in_retention: true,
         })),
     };
-    let backup_row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+    (azure_db, backup_source, backup_obs)
+}
+
+fn backup_history_row(backup_obs: MssqlBackupHistoryObservation) -> TelemetryRecord {
+    TelemetryRecord::Operational(culprit_core::Observation::sample(
         MSSQL_BACKUP_HISTORY_SOURCE,
         backup_obs.key().unwrap(),
         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlBackupHistory(Box::new(backup_obs)),
         )),
-    ));
+    ))
+}
+
+#[test]
+fn retained_backup_age_links_only_the_latest_eligible_full_backup() {
+    let (_, source, full) = azure_backup_input(3);
+    let dated = |position: u32, kind, day: &str| {
+        let mut sample = full.clone();
+        sample.position = position;
+        let MssqlBackupRecord::AzureSqlDatabase(record) = &mut sample.record else { unreachable!() };
+        record.backup_type = kind;
+        record.backup_file_id = format!("20000000-0000-0000-0000-{position:012}");
+        record.started_without_offset = format!("{day}T01:00:00.0000000");
+        record.finished_without_offset = format!("{day}T01:15:00.0000000");
+        backup_history_row(sample)
+    };
+    let mut records = vec![
+        dated(2, MssqlBackupType::Database, "2026-03-01"),
+        dated(3, MssqlBackupType::Database, "2026-02-26"),
+        dated(1, MssqlBackupType::DifferentialDatabase, "2026-03-24"),
+    ];
+    for position in [0, 2] {
+        let retained = DeadlockCaptureBuffer::new(source.clone(), "azure-mixed-backup", records.clone());
+        let original = retained.projection();
+        let gold = policy().analyze_originals(&[&original], "2026-03-25T12:02:00Z", &display(), vec![]).unwrap();
+        gold.validate().unwrap();
+        let stale = gold.findings.iter().find(|row| row.finding.check == "backup-retention-short").unwrap();
+        assert_eq!(stale.finding.facts.cause, Some(culprit_model::finding::FindingCause::FullBackupAge));
+        assert_eq!(stale.inputs, [original.reference(position).unwrap()]);
+        records.reverse();
+    }
+}
+
+#[tokio::test]
+async fn backup_history_and_database_properties_captures_synthesize_posture_findings_while_withholding_hyperscale_and_azure_checkdb()
+ {
+    // 1. Stale full backup on Azure SQL Database (non-Hyperscale) synthesizes `backup-retention-short`.
+    let (azure_db, backup_source, backup_obs) = azure_backup_input(1);
+    let backup_row = backup_history_row(backup_obs);
     let backup_buf = DeadlockCaptureBuffer::new(backup_source, "azure-stale-backup-1", vec![backup_row]);
     let backup_proj = backup_buf.projection();
     let backup_gold = policy()
@@ -1267,6 +1340,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         .find(|row| row.finding.check == "integrity-check-overdue")
         .expect("integrity-check-overdue synthesized on local SQL Server");
     assert_eq!(overdue.finding.severity, Severity::High);
+    assert_eq!(overdue.finding.facts.cause, Some(culprit_model::finding::FindingCause::IntegrityCheckAge));
     assert_eq!(overdue.inputs, vec![local_capture.verified_original().unwrap().reference(0).unwrap()]);
 
     let mut azure_props_source = local_source;

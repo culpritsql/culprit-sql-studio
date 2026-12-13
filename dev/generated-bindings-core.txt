@@ -153,7 +153,7 @@ SessionActionRoute.ts
 SessionNativeContext.ts
 SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
-SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
+SourceAcquisitionSeal.ts
 SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts

@@ -14,6 +14,33 @@ use culprit_checks::views::dashboard::family_in;
 use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
 #[test]
+fn live_tile_orders_equal_timers_stably_and_keeps_counts_for_hidden_sessions() {
+    let owner = culprit_portable_roster::engine_ids::POSTGRES;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
+    let profile = roster.require(&owner).unwrap().spec();
+    let live: crate::LiveState = serde_json::from_value(serde_json::json!({
+        "taken_at": "2026-10-11T12:00:00Z", "notes": [], "waits": [], "session_actions": [],
+        "session_actions_note": null, "blocking": null,
+        "sessions": [
+            {"id": "1", "state": "active", "elapsed_ms": 2000},
+            {"id": "2", "state": "active", "elapsed_ms": 2000},
+            {"id": "3", "state": "active", "elapsed_ms": 2000},
+            {"id": "4", "state": "active", "elapsed_ms": 3000},
+            {"id": "5", "state": "idle in transaction", "transaction_ms": 600000},
+            {"id": "6", "state": "active", "blocked_by": "1", "wait_ms": 31000},
+            {"id": "7", "state": "active", "waiting_on_lock": true}
+        ]
+    }))
+    .unwrap();
+    let tile = super::now(profile, &live);
+    assert_eq!(tile.status, TileStatus::Bad);
+    assert_eq!(tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["4", "1", "2"]);
+    assert_eq!(tile.metric("active").unwrap().value, Some(6.0));
+    assert_eq!(tile.metric("long-idle-in-transaction").unwrap().value, Some(1.0));
+    assert_eq!(tile.metric("blocked").unwrap().value, None, "the native wait has no named blocker");
+}
+
+#[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
     use culprit_model::deadlock::{Deadlock, DeadlockPattern, DeadlockReport};
     use culprit_model::i18n;
@@ -392,14 +419,14 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
     snapshot.server.missing =
         vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, None);
+    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, 0);
     assert_eq!(tile.status, TileStatus::Bad);
     assert_eq!(tile.items.len(), 1);
     assert_eq!(tile.items[0].label, "ClickHouse query log");
     assert_eq!(report.summary.no_workload_capability, Some(Capability::TerminalQueryLog));
 
     report.snapshot.server.missing[0].capability = Capability::QueryLog;
-    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, None);
+    let tile = signal_tiles::statistics(&report, &finding_evidence(&report), owner, 0);
     assert_eq!(tile.status, TileStatus::Unavailable);
     assert!(tile.items.is_empty());
 }
@@ -440,6 +467,8 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     let tile = |r: &Report| {
         let d = dashboard_in(r, access, plans).unwrap();
         let plans = d.tiles.iter().find(|tile| tile.key == TileKey::Plans).unwrap();
+        let stats = d.tile(TileKey::Statistics).unwrap();
+        assert_eq!(stats.metric("plans").unwrap().value, Some(1.0));
         serde_json::to_value(plans).unwrap()
     };
     let refused = tile(&r);
@@ -447,4 +476,10 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     let absent = tile(&r);
     assert_eq!(absent["metrics"][0]["value"], 1.0);
     assert_eq!(refused, absent);
+
+    // One run is historical. The plan is still captured even though no current advice may cite it.
+    r.snapshot.workload.as_mut().unwrap().queries[0].executions = 1.0;
+    let historical = tile(&r);
+    assert_eq!(historical["metrics"][0]["value"], 0.0);
+    assert_eq!(historical["metrics"][1]["value"], 1.0);
 }

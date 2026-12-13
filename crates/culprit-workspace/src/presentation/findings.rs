@@ -168,6 +168,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
         histogram_columns,
         index_keys,
         lock_wait: _,
+        deadlock_group,
         plan_change: _,
         plan_timeline,
         recommended_plan: _,
@@ -201,6 +202,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
         return;
     }
     *plan_timeline = None;
+    *deadlock_group = None;
     if let Some(name) = table {
         *name = masker.mask(SensitiveKind::NativeIdentity, name);
     }

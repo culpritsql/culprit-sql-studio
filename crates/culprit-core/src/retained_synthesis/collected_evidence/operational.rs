@@ -8,12 +8,15 @@ use super::{
     catalogs, finish_retained_report, invalid, limit, source_id,
 };
 use crate::{Pressure, Report, telemetry::*};
+use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
     pub limitations: Vec<CollectedAnalysisLimitation>,
+    /// Original positions retain the evidence selected while deriving the measured inputs.
+    pub(crate) measured: OperationalEvidence,
 }
 
 pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>) -> bool {
@@ -97,6 +100,7 @@ pub(crate) fn analyze_operational_original_registered(
     }
 
     let mut contributions = culprit_check_kit::Contributions::default();
+    let mut measured = OperationalEvidence::bind(original);
     if let Some(projection) = meaning {
         let read = crate::retained_synthesis::original_projection::operational_read(original)?;
         let identity = snapshot.database_identity();
@@ -116,15 +120,17 @@ pub(crate) fn analyze_operational_original_registered(
         contributions = projection.contributions(&read)?;
     } else if let Some(header) = source.observation.snapshot() {
         match header.dataset {
-            SnapshotDataset::Operational => populate_operational(original, &mut snapshot)?,
+            SnapshotDataset::Operational => populate_operational(original, &mut snapshot, &mut measured)?,
             SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
-            SnapshotDataset::Native(dataset) => {
-                dataset.operational_projection().ok_or_else(|| locate_error!(invalid()))?(original, &mut snapshot)?
-            }
+            SnapshotDataset::Native(dataset) => dataset
+                .operational_projection()
+                .ok_or_else(|| locate_error!(invalid()))?(
+                original, &mut snapshot, &mut measured
+            )?,
             _ => return Err(locate_error!(invalid())),
         }
     } else if source.observation.events().is_some() {
-        populate_deadlocks(original, &mut snapshot, engine)?;
+        populate_deadlocks(original, &mut snapshot, engine, &mut measured)?;
     } else {
         return Err(locate_error!(invalid()));
     }
@@ -134,10 +140,14 @@ pub(crate) fn analyze_operational_original_registered(
         AnalysisOrigin::RetainedInput,
         &mut limitations,
     );
-    Ok(RetainedOperationalAnalysis { report, limitations })
+    Ok(RetainedOperationalAnalysis { report, limitations, measured })
 }
 
-fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
+fn populate_operational(
+    original: &dyn OriginalProjection<NativeProjection>,
+    snapshot: &mut Snapshot,
+    measured: &mut OperationalEvidence,
+) -> Result<()> {
     let read = crate::retained_synthesis::original_projection::operational_read(original)?;
     if read
         .description
@@ -151,7 +161,7 @@ fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, sna
         }
         storage.install_retained_storage(snapshot);
     }
-    read.apply_retained_posture(original, snapshot)
+    read.apply_retained_posture(original, snapshot, measured)
 }
 
 fn record_posture_collected(snapshot: &mut Snapshot) {
@@ -184,6 +194,7 @@ fn populate_deadlocks(
     original: &dyn OriginalProjection<NativeProjection>,
     snapshot: &mut Snapshot,
     engine: RetainedAccess<'_>,
+    measured: &mut OperationalEvidence,
 ) -> Result<()> {
     let history = crate::deadlock::retained(original.source(), engine.owner())?;
     let events = original.records().iter().map(|row| match &row.row().record {
@@ -191,7 +202,7 @@ fn populate_deadlocks(
         _ => Err(locate_error!(invalid())),
     });
     let complete = original.is_read_complete();
-    snapshot.deadlocks = history.report(events, complete)?;
+    snapshot.deadlocks = history.report(events, complete, measured)?;
     let state = match &snapshot.deadlocks {
         None => SourceState::Unavailable,
         Some(report) if report.deadlocks.is_empty() => SourceState::Empty,

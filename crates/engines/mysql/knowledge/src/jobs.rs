@@ -29,6 +29,7 @@ mod evidence;
 pub mod recorded;
 pub use evidence::{
     EventAcquisition, MysqlEventsMetadata, MysqlEventsSnapshot, ScheduledEventRecord, acquire_events, capture_events,
+    declared_event_read,
 };
 
 mod sql;

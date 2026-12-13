@@ -92,6 +92,7 @@ pub mod connection_control;
 pub mod recipes;
 mod request;
 pub mod request_work;
+pub mod scheduler;
 pub mod secondary_recovery;
 mod session;
 pub mod settings;

@@ -10,23 +10,9 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingFacts, StatementQuote, Subject, SubjectKind,
 };
 use culprit_model::format::friendly_date;
-use culprit_model::plan::deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockReport};
+use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport};
 use culprit_model::workload::RATE_MIN_HOURS;
 use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, SourceState, Unit, UtcInstant, format, t};
-
-/// The tables a deadlock finding is about, read back from the subject key the check emits
-/// (`<check>:<pattern>:<table>+<table>`): every one, where the subject names only the first. Empty for any other
-/// finding, and for a deadlock whose tables weren't named.
-pub fn deadlock_tables<Facts: crate::refine::PortableFacts>(f: &culprit_model::finding::Finding<Facts>) -> Vec<String> {
-    if f.facts.portable().signal_slot != Some(DashboardSignalSlot::Deadlocks) {
-        return Vec::new();
-    }
-    let Some((_, rest)) = f.id.as_str().split_once(':') else { return Vec::new() };
-    match rest.split_once(':') {
-        Some((_, objects)) if objects != "unknown" => objects.split('+').map(str::to_string).collect(),
-        _ => Vec::new(),
-    }
-}
 
 /// What the deadlock report establishes about this database.
 pub enum DeadlockCase<'s> {
@@ -38,8 +24,7 @@ pub enum DeadlockCase<'s> {
 
 /// Deadlocks of one pattern on the same tables.
 pub struct Pattern<'s> {
-    pattern: DeadlockPattern,
-    objects: Vec<String>,
+    group: DeadlockGroup,
     /// The most recent one: its story, fixes, victim and time are the finding's.
     latest: &'s Deadlock,
     /// Those dated (which count toward the report's window), and those whose time is unknown.
@@ -95,11 +80,11 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
     // Retention belongs to the original source, independently of the engine or the note's language.
     let only_latest_kept = report.note.as_deref().filter(|_| report.recent_only);
 
-    let mut groups: BTreeMap<(DeadlockPattern, Vec<String>), Vec<&Deadlock>> = BTreeMap::new();
+    let mut groups: BTreeMap<DeadlockGroup, Vec<&Deadlock>> = BTreeMap::new();
     for d in &report.deadlocks {
-        groups.entry((d.pattern, d.objects.clone())).or_default().push(d);
+        groups.entry(d.group()).or_default().push(d);
     }
-    for ((pattern, objects), list) in groups {
+    for (group, list) in groups {
         // Only a dated deadlock counts toward "in the last day": InnoDB keeps its latest one however old it is, and
         // one whose time couldn't be read may be from long ago.
         let n = list.iter().filter(|d| d.at.is_some()).count();
@@ -115,8 +100,7 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
             Participants::Transactions(latest.processes.len().max(2))
         };
         out.push(DeadlockCase::Pattern(Pattern {
-            pattern,
-            objects,
+            group,
             latest,
             dated: n,
             undated: list.len() - n,
@@ -235,7 +219,7 @@ fn decision<'s>(case: DeadlockCase<'s>, database: &str) -> Decision<DeadlockCase
     let mut facts = FindingFacts::default();
     let (key, subject) = match &case {
         DeadlockCase::Pattern(p) => {
-            let objects = if p.objects.is_empty() { "unknown".into() } else { p.objects.join("+") };
+            facts.deadlock_group = Some(p.group.clone());
             evidence.impact = ImpactEvidence {
                 score: ScoreBasis::Explicit(culprit_check_kit::severity_score(p.severity) + (p.dated as f64).min(20.0)),
                 ..Default::default()
@@ -258,10 +242,11 @@ fn decision<'s>(case: DeadlockCase<'s>, database: &str) -> Decision<DeadlockCase
             }
             facts.advice.statement_quote = Some(StatementQuote::Summary);
             let subject = p
+                .group
                 .objects
                 .first()
                 .map_or_else(|| subject(SubjectKind::Database, database), |name| subject(SubjectKind::Table, name));
-            (format!("{}:{objects}", serde_key(p.pattern)), subject)
+            (group_key(&p.group), subject)
         }
         DeadlockCase::Counted(_) => ("counter".into(), subject(SubjectKind::Database, database)),
     };
@@ -284,7 +269,8 @@ fn words(case: &DeadlockCase<'_>, taken_at: &str) -> Words {
 }
 
 fn pattern_words(p: &Pattern<'_>) -> Words {
-    let Pattern { pattern, ref objects, latest, dated, undated, latest_only, .. } = *p;
+    let Pattern { ref group, latest, dated, undated, latest_only, .. } = *p;
+    let DeadlockGroup { pattern, ref objects } = *group;
     let all = dated + undated;
     let who = match p.who {
         Participants::TwoQueries => t!("check.deadlocks.who.two_queries"),
@@ -432,6 +418,17 @@ fn victim_text(victim: &DeadlockProcess) -> Option<String> {
     }
 }
 
+/// Preserve ordinary identifiers while separating a literal plus from a group delimiter.
+/// The reserved unnamed group and a single object named "unknown" also need different keys.
+fn group_key(group: &DeadlockGroup) -> String {
+    let objects = match group.objects.as_slice() {
+        [] => "unknown".to_owned(),
+        [name] if name == "unknown" => r"\unknown".to_owned(),
+        names => names.iter().map(|name| name.replace('\\', r"\\").replace('+', r"\+")).collect::<Vec<_>>().join("+"),
+    };
+    format!("{}:{objects}", serde_key(group.pattern))
+}
+
 fn serde_key(pattern: DeadlockPattern) -> &'static str {
     match pattern {
         DeadlockPattern::KeyLookup => "key-lookup",
@@ -440,5 +437,39 @@ fn serde_key(pattern: DeadlockPattern) -> &'static str {
         DeadlockPattern::LockEscalation => "lock-escalation",
         DeadlockPattern::Parallelism => "parallelism",
         DeadlockPattern::Cycle => "cycle",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Deadlock, DeadlockReport, cases, decision};
+    use culprit_model::MeasurementScope;
+
+    #[test]
+    fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
+        let graph = |names: &[&str]| {
+            let mut graph = Deadlock::new("source", None, vec![], vec![]);
+            graph.objects = names.iter().map(|name| (*name).to_owned()).collect();
+            graph
+        };
+        let report = DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            deadlocks: vec![
+                graph(&["shop.a+shop.b"]),
+                graph(&["shop.a", "shop.b"]),
+                graph(&[]),
+                graph(&["unknown"]),
+                graph(&[r"\unknown"]),
+                graph(&[r"shop.a\", "shop.b"]),
+            ],
+            ..Default::default()
+        };
+        let keys = cases(Some(&report), "2026-03-25T12:00:00Z", false)
+            .into_iter()
+            .map(|case| decision(case, "shop").subject_key)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys.len(), 6);
+        assert!(keys.contains("cycle:unknown"));
+        assert!(keys.contains("cycle:shop.a+shop.b"));
     }
 }

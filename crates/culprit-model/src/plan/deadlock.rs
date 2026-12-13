@@ -72,6 +72,21 @@ pub enum DeadlockPattern {
     Cycle,
 }
 
+/// The graph pattern and its exact, ordered object names identify one diagnosed group.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct DeadlockGroup {
+    pub pattern: DeadlockPattern,
+    pub objects: Vec<String>,
+}
+
+impl DeadlockGroup {
+    pub fn contains(&self, graph: &Deadlock) -> bool {
+        self.pattern == graph.pattern && self.objects == graph.objects
+    }
+}
+
 impl DeadlockPattern {
     pub fn label(self) -> String {
         self.label_at(crate::i18n::LabelPosition::Inline)
@@ -445,6 +460,10 @@ impl DeadlockReport {
 }
 
 impl Deadlock {
+    pub fn group(&self) -> DeadlockGroup {
+        DeadlockGroup { pattern: self.pattern, objects: self.objects.clone() }
+    }
+
     /// A deadlock as an engine parsed it, before `classify` names it.
     pub fn new(
         source: &str,

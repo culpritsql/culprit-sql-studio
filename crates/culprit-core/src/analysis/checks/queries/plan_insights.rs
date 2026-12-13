@@ -11,9 +11,6 @@ use culprit_model::{Capability, CheckId, SnapshotBase, engine_access::EngineAcce
 
 const ID: &str = "plan-insights";
 
-/// Queries below this share of database time aren't worth a finding, however odd their plan.
-pub(crate) use culprit_checks::plan_insights::MIN_SHARE;
-
 pub fn plan_insights_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: CheckId::parse(ID).expect("declared check ID"),

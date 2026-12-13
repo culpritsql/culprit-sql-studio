@@ -162,15 +162,19 @@ impl MssqlAgentJob {
     }
 }
 
-impl<Row: AgentObservation> MssqlAgentJobsSnapshot<Row> {
-    pub fn qualified_active_bounds(&self, read_complete: bool) -> Option<QualifiedAgentWindow> {
-        let contexts = self.observations.iter().filter_map(|row| match row.agent_sample()?.row {
-            AgentRowRef::Context(context) => Some(context),
-            _ => None,
-        });
-        report::qualified_active_bounds(&self.metadata, contexts, read_complete)
-    }
+pub fn qualified_active_bounds<Row: AgentObservation>(
+    snapshot: &MssqlAgentJobsSnapshot<Row>,
+    read_complete: bool,
+) -> Option<QualifiedAgentWindow> {
+    let contexts = snapshot.observations.iter().filter_map(|row| match row.agent_sample()?.row {
+        AgentRowRef::Context(context) => Some(context),
+        _ => None,
+    });
+    report::qualified_active_bounds(&snapshot.metadata, contexts, read_complete)
+}
+
+impl super::MssqlAgentJobsMetadata {
     pub fn execution_namespace(&self) -> Result<Vec<u8>> {
-        serde_json::to_vec(&(JOBS, self.metadata.capability(MssqlAgentObject::History))).map_err(|_| report::invalid())
+        serde_json::to_vec(&(JOBS, self.capability(MssqlAgentObject::History))).map_err(|_| report::invalid())
     }
 }

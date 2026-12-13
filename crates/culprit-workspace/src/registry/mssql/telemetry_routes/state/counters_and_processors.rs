@@ -196,7 +196,10 @@ async fn process_cpu_header_and_observation_fit_verify_through_installed_binding
     assert_eq!(rows.len(), 7);
     for row in &rows {
         let TelemetryRecord::Operational(point) = row else { panic!("CPU profile operational rows") };
-        assert!(cpu_profile_observation_fits(point, &description));
+        assert!(
+            description
+                .accepts_processor_row(culprit_mssql::resources::processor_capture::ProcessorRead::ProcessCpu, point)
+        );
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 9);

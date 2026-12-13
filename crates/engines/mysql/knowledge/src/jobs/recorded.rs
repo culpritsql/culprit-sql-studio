@@ -25,7 +25,7 @@ pub struct EventLocalTime {
     pub catalog_time_zone: Option<String>,
 }
 
-use super::{MysqlEventsSnapshot, MysqlScheduledEvent, SOURCE};
+use super::{MysqlEventsMetadata, MysqlScheduledEvent, SOURCE};
 use culprit_model::{JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus, Result};
 
 impl EventStartIdentity {
@@ -69,8 +69,8 @@ impl MysqlScheduledEvent {
     }
 }
 
-impl<Row> MysqlEventsSnapshot<Row> {
+impl MysqlEventsMetadata {
     pub fn execution_namespace(&self) -> Result<Vec<u8>> {
-        serde_json::to_vec(&(SOURCE, self.metadata.layout)).map_err(|_| super::invalid())
+        serde_json::to_vec(&(SOURCE, self.layout)).map_err(|_| super::invalid())
     }
 }

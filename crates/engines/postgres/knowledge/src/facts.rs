@@ -132,6 +132,17 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         matches!(self, Self::BlockingMaintenanceProgress(_))
     }
 
+    pub fn bind_jobs(&self, rows: culprit_protocol::scheduler::SchedulerRows<Row>, read_complete: bool) -> Option<Self>
+    where
+        Row: SchedulerRow,
+    {
+        let Self::TimescaleJobsScope { metadata } = self else {
+            return None;
+        };
+        let snapshot = rows.with_metadata(metadata.as_ref().clone(), read_complete)?;
+        Some(Self::TimescaleJobs { snapshot, read_complete })
+    }
+
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::TimescaleJobsScope { .. })
     }
