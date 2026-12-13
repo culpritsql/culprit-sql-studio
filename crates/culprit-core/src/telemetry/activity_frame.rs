@@ -107,6 +107,10 @@ impl<'a> ActivityFrameEvidence<'a> {
         &self.index
     }
 
+    pub(crate) fn references(&self) -> &BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef> {
+        &self.references
+    }
+
     fn wrap(&self, observation: &'a ActivityObservation) -> ActivityFrameRow<'a> {
         ActivityFrameRow { observation, reference: self.references.get(&observation.key).copied() }
     }

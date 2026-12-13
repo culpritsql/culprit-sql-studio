@@ -1,5 +1,6 @@
 //! Portable report views built over findings and snapshots without adding new findings.
 
+pub mod activity;
 pub mod advisor;
 pub mod brief;
 pub mod cleanup;
@@ -8,5 +9,6 @@ pub mod dashboard;
 pub mod digest;
 pub mod drift;
 pub mod history_diff;
+pub mod maintenance;
 pub mod wait_counters;
 pub mod waits;
