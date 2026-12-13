@@ -165,12 +165,12 @@ pub(super) fn with_context<R>(
             let q = snapshot.queries().get(position)?;
             crate::analysis::queries::title_with_cost(snapshot, q, share, cost, engine, plans)
         };
-    let cx = RefineContext {
-        snapshot: core_snapshot(snapshot, snapshot.sizes_before.as_ref()),
+    let cx = RefineContext::new(
+        core_snapshot(snapshot, snapshot.sizes_before.as_ref()),
         profile,
         plans,
-        inputs: &inputs,
-        host: RefineHost {
+        &inputs,
+        RefineHost {
             dead_explains_bloat: culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT,
             is_monitoring_text: support::is_monitoring_text,
             statement_handle: support::statement_handle_of,
@@ -182,7 +182,7 @@ pub(super) fn with_context<R>(
                 .sql_lint_contribution()
                 .fix_refreshes_statistics,
         },
-    };
+    );
     f(&cx)
 }
 
