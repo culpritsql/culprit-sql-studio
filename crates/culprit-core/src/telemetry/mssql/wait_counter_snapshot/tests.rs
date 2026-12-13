@@ -159,3 +159,18 @@ fn named_population_and_source_bounds_fail_closed_without_discarding_a_declared_
     assert!(read.is_valid());
     assert_eq!(read.sources[0].records, 1);
 }
+
+#[test]
+fn a_foreign_database_cannot_supply_a_sql_server_wait_counter_snapshot() {
+    let mut source = source();
+    assert!(WaitCounterSnapshot::from_source(&source, vec![row()], true).is_ok());
+    source.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "db", "owned.invalid", 5432, None)
+            .into();
+    assert!(source.partition.is_valid_for(&source.target));
+    assert!(WaitCounterSnapshot::from_source(&source, vec![row()], true).is_err());
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = 0;
+    snapshot.sources = vec![StateSourceCoverage::collected(crate::source_id::WAITS.into(), 0)];
+    assert!(WaitCounterSnapshot::from_source(&source, Vec::new(), true).is_err());
+}
