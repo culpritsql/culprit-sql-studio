@@ -30,7 +30,10 @@ pub(in crate::activity::page_targets::native_tests) async fn start<K: Send + 'st
             barrier.wait().await;
             let rows =
                 client.simple_query(sql).await.map_err(map_error)?.into_first_result().await.map_err(map_error)?;
-            let row = rows.first().map(Rec::from_row).ok_or_else(|| invalid("owned worker returned no completion"))?;
+            let row = rows
+                .first()
+                .map(crate::value::from_tds)
+                .ok_or_else(|| invalid("owned worker returned no completion"))?;
             completed(key, &row)
         })));
     }

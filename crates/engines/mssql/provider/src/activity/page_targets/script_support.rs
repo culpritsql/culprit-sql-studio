@@ -3,7 +3,7 @@ use super::{fields, rows::PageAddress, task_waits};
 use crate::{
     activity::{database_context, fixture_metadata::metadata as activity_metadata},
     read::{ReadError, scripted_input::replace as replace_native},
-    value::{Rec, Val},
+    value::Val,
 };
 use culprit_mssql_knowledge::row::NativeRow;
 use std::collections::BTreeSet;
@@ -13,15 +13,11 @@ pub type Reply = std::result::Result<Vec<NativeRow>, ReadError>;
 pub const TASK_CHECK_AFTER: usize = 9;
 pub const HOLDER_FINAL_HEADER: usize = 13;
 
-fn native<'a>(row: &'a Rec, name: &str) -> &'a Val {
+fn native<'a>(row: &'a NativeRow, name: &str) -> &'a Val {
     row.columns().find(|(key, _)| *key == name).map(|(_, value)| value).unwrap()
 }
 
-fn replace_rec(row: &Rec, edits: &[(&str, Val)]) -> Rec {
-    Rec::from_native(replace_native(&row.clone().into_native(), edits))
-}
-
-fn merge_rec(row: &Rec, extra: &Rec, additional: &[(&str, Val)]) -> Rec {
+fn merge_rec(row: &NativeRow, extra: &NativeRow, additional: &[(&str, Val)]) -> NativeRow {
     let mut values = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     for (name, value) in extra.columns().map(|(name, value)| (name, value.clone())).chain(additional.iter().cloned()) {
         if let Some((_, prior)) = values.iter_mut().find(|(key, _)| *key == name) {
@@ -30,18 +26,14 @@ fn merge_rec(row: &Rec, extra: &Rec, additional: &[(&str, Val)]) -> Rec {
             values.push((name, value));
         }
     }
-    Rec::of(&values)
+    NativeRow::of(&values)
 }
 
 pub fn platform_azure() -> NativeRow {
-    replace_native(&crate::instance::test_support::metadata().into_native(), &[("edition", Val::Int(5))])
+    replace_native(&crate::instance::test_support::metadata(), &[("edition", Val::Int(5))])
 }
 
 pub fn context() -> NativeRow {
-    context_rec().into_native()
-}
-
-fn context_rec() -> Rec {
     let base = database_context::fixture::row(5);
     let mut values = base.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     values.extend([
@@ -49,19 +41,15 @@ fn context_rec() -> Rec {
         ("page_permission", Val::Int(1)),
         ("task_visibility", Val::Bool(true)),
     ]);
-    replace_rec(&Rec::of(&values), &[("session_id", Val::Null)])
+    replace_native(&NativeRow::of(&values), &[("session_id", Val::Null)])
 }
 
 pub fn metadata(session: i64) -> NativeRow {
-    activity_metadata(session).into_native()
+    activity_metadata(session)
 }
 
 pub fn details(id: i64, sql: &str) -> NativeRow {
-    details_rec(id, sql).into_native()
-}
-
-fn details_rec(id: i64, sql: &str) -> Rec {
-    Rec::of(&[
+    NativeRow::of(&[
         ("session_id", Val::Int(id)),
         ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
         ("request_id", Val::Int(0)),
@@ -73,8 +61,8 @@ fn details_rec(id: i64, sql: &str) -> Rec {
     ])
 }
 
-fn healthy_resources_rec() -> Rec {
-    replace_rec(
+fn healthy_resources_rec() -> NativeRow {
+    replace_native(
         &crate::resources::test_support::latest_row("2020-01-01T05:59:59Z"),
         &[
             ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
@@ -88,11 +76,7 @@ fn healthy_resources_rec() -> Rec {
 }
 
 pub fn page_wait(session: i64, wait_type: &str, address: &str) -> NativeRow {
-    page_wait_rec(session, wait_type, address).into_native()
-}
-
-fn page_wait_rec(session: i64, wait_type: &str, address: &str) -> Rec {
-    task_waits::no_task(&replace_rec(
+    task_waits::no_task(&replace_native(
         &activity_metadata(session),
         &[
             ("wait_type", Val::Text(wait_type.into())),
@@ -106,12 +90,8 @@ fn page_wait_rec(session: i64, wait_type: &str, address: &str) -> Rec {
 }
 
 pub fn task_row(address: &str, context: i64) -> NativeRow {
-    task_row_rec(address, context).into_native()
-}
-
-fn task_row_rec(address: &str, context: i64) -> Rec {
-    replace_rec(
-        &page_wait_rec(42, "CXCONSUMER", ""),
+    replace_native(
+        &page_wait(42, "CXCONSUMER", ""),
         &[
             ("task_address", Val::Text(address.into())),
             ("task_session_id", Val::Int(42)),
@@ -134,7 +114,7 @@ pub fn buffer_resource(page: u32, task: &str) -> String {
     )
 }
 
-fn participant_rec(ordinal: usize, row: &Rec) -> Rec {
+fn participant_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
     let mut values = vec![
         ("ordinal", Val::Int(ordinal as i64)),
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
@@ -156,10 +136,10 @@ fn participant_rec(ordinal: usize, row: &Rec) -> Rec {
     ] {
         values.push((output, native(row, input).clone()));
     }
-    Rec::of(&values)
+    NativeRow::of(&values)
 }
 
-fn checked_task_rec(ordinal: usize, row: &Rec) -> Rec {
+fn checked_task_rec(ordinal: usize, row: &NativeRow) -> NativeRow {
     let participant = participant_rec(ordinal, row);
     let mut fields = participant.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
     for (output, input) in [
@@ -172,14 +152,10 @@ fn checked_task_rec(ordinal: usize, row: &Rec) -> Rec {
     ] {
         fields.push((output, native(row, input).clone()));
     }
-    Rec::of(&fields)
+    NativeRow::of(&fields)
 }
 
 pub fn header(ordinal: usize, page: i64) -> NativeRow {
-    header_rec(ordinal, page).into_native()
-}
-
-fn header_rec(ordinal: usize, page: i64) -> Rec {
     let mut values = fields::NATIVE_FIELDS.iter().map(|name| (*name, Val::Null)).collect::<Vec<_>>();
     values.extend([
         ("ordinal", Val::Int(ordinal as i64)),
@@ -203,8 +179,8 @@ fn header_rec(ordinal: usize, page: i64) -> Rec {
         ("catalog_partition_number", Val::Null),
         ("catalog_hobt_id", Val::Int(9007199254740994)),
     ]);
-    replace_rec(
-        &Rec::of(&values),
+    replace_native(
+        &NativeRow::of(&values),
         &[
             ("database_id", Val::Int(7)),
             ("file_id", Val::Int(1)),
@@ -223,7 +199,7 @@ fn header_rec(ordinal: usize, page: i64) -> Rec {
     )
 }
 
-fn successful_rec_replies(rows: Vec<Rec>) -> Vec<Vec<Rec>> {
+fn successful_rec_replies(rows: Vec<NativeRow>) -> Vec<Vec<NativeRow>> {
     let participants = rows.iter().enumerate().map(|(index, row)| participant_rec(index, row)).collect::<Vec<_>>();
     let addresses = rows
         .iter()
@@ -234,17 +210,17 @@ fn successful_rec_replies(rows: Vec<Rec>) -> Vec<Vec<Rec>> {
     let headers = addresses
         .iter()
         .enumerate()
-        .map(|(ordinal, address)| header_rec(ordinal, i64::from(address.page)))
+        .map(|(ordinal, address)| header(ordinal, i64::from(address.page)))
         .collect::<Vec<_>>();
     let texts = rows
         .iter()
         .map(|row| {
             let Val::Int(id) = native(row, "session_id") else { panic!() };
-            details_rec(*id, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")
+            details(*id, "SELECT * FROM dbo.orders WHERE value=N'private-page-canary'")
         })
         .collect();
     vec![
-        vec![context_rec()],
+        vec![context()],
         rows,
         participants.clone(),
         vec![healthy_resources_rec()],
@@ -253,37 +229,36 @@ fn successful_rec_replies(rows: Vec<Rec>) -> Vec<Vec<Rec>> {
         vec![healthy_resources_rec()],
         headers,
         participants,
-        vec![context_rec()],
+        vec![context()],
     ]
 }
 
-fn wrap_azure_source(mut core: Vec<Vec<Rec>>) -> Vec<Reply> {
+fn wrap_azure_source(mut core: Vec<Vec<NativeRow>>) -> Vec<Reply> {
     let mut replies = Vec::with_capacity(core.len() + 2);
     replies.push(Ok(vec![platform_azure()]));
     for rows in core.drain(..) {
-        replies.push(Ok(rows.into_iter().map(Rec::into_native).collect()));
+        replies.push(Ok(rows));
     }
     replies.push(Ok(vec![context()]));
     replies
 }
 
 pub fn coordinator_replies(rows: Vec<NativeRow>) -> Vec<Reply> {
-    wrap_azure_source(successful_rec_replies(rows.into_iter().map(Rec::from_native).collect()))
+    wrap_azure_source(successful_rec_replies(rows))
 }
 
 pub fn task_replies(rows: Vec<NativeRow>) -> Vec<Reply> {
-    let rows = rows.into_iter().map(Rec::from_native).collect::<Vec<_>>();
     let checks = rows.iter().enumerate().map(|(index, row)| checked_task_rec(index, row)).collect::<Vec<_>>();
     let mut core = successful_rec_replies(rows);
     core[2] = checks.clone();
-    core[4] = vec![header_rec(0, 4144)];
-    core[7] = vec![header_rec(0, 4144)];
-    core[5] = vec![details_rec(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
+    core[4] = vec![header(0, 4144)];
+    core[7] = vec![header(0, 4144)];
+    core[5] = vec![details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
     core[8] = checks;
     wrap_azure_source(core)
 }
 
-fn holder_point(task: &Rec, owners: &[Rec]) -> Vec<Rec> {
+fn holder_point(task: &NativeRow, owners: &[NativeRow]) -> Vec<NativeRow> {
     let mut rows = vec![merge_rec(task, &checked_task_rec(0, task), &[("actor_user_process", Val::Bool(true))])];
     rows.extend(owners.iter().map(|owner| {
         merge_rec(
@@ -310,23 +285,23 @@ pub fn holder_task_row() -> NativeRow {
 }
 
 pub fn holder_replies() -> Vec<Reply> {
-    let task = Rec::from_native(holder_task_row());
+    let task = holder_task_row();
     let owner = activity_metadata(43);
     let checks = vec![checked_task_rec(0, &task)];
     let mut core = successful_rec_replies(vec![task.clone()]);
     core[2] = checks.clone();
-    core[4] = vec![header_rec(0, 4144)];
-    core[7] = vec![header_rec(0, 4144)];
-    core[5] = vec![details_rec(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
+    core[4] = vec![header(0, 4144)];
+    core[7] = vec![header(0, 4144)];
+    core[5] = vec![details(42, "SELECT * FROM dbo.orders WHERE value=N'private-task-canary'")];
     core[8] = checks;
     let healthy = core[3].clone();
     core[1] = holder_point(&task, std::slice::from_ref(&owner));
     core.extend([
-        vec![details_rec(43, "INSERT dbo.orders(id) VALUES(7)")],
+        vec![details(43, "INSERT dbo.orders(id) VALUES(7)")],
         healthy,
-        vec![header_rec(0, 4144)],
+        vec![header(0, 4144)],
         holder_point(&task, &[owner]),
-        vec![context_rec()],
+        vec![context()],
     ]);
     wrap_azure_source(core)
 }
@@ -336,11 +311,11 @@ pub fn writer_replies() -> Vec<Reply> {
     let plan = format!(
         "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText=\"{STATEMENT}\" StatementType=\"INSERT\"><QueryPlan><RelOp NodeId=\"1\" PhysicalOp=\"Clustered Index Insert\" LogicalOp=\"Insert\" EstimateRows=\"1\" EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimateCPU=\"0.001\" EstimateIO=\"0.01\" EstimatedTotalSubtreeCost=\"0.1\" Parallel=\"false\"><Update><Object Database=\"[shop]\" Schema=\"[dbo]\" Table=\"[orders]\" Index=\"[PK_orders]\"/></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"
     );
-    let wait = page_wait_rec(42, "PAGELATCH_EX", "7:1:4144");
+    let wait = page_wait(42, "PAGELATCH_EX", "7:1:4144");
     let writer = activity_metadata(43);
     let mut core = successful_rec_replies(vec![wait.clone()]);
     let healthy = core[3].clone();
-    let payload = Rec::of(&[
+    let payload = NativeRow::of(&[
         ("ordinal", Val::Int(0)),
         ("statement_bytes", Val::Int((STATEMENT.encode_utf16().count() * 2) as i64)),
         ("statement", Val::Text(STATEMENT.into())),
@@ -354,8 +329,8 @@ pub fn writer_replies() -> Vec<Reply> {
         vec![payload],
         vec![participant_rec(0, &writer), participant_rec(1, &wait)],
         healthy,
-        vec![header_rec(0, 4144)],
-        vec![context_rec()],
+        vec![header(0, 4144)],
+        vec![context()],
     ]);
     wrap_azure_source(core)
 }

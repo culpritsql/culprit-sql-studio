@@ -3,15 +3,15 @@
 
 use std::collections::HashMap;
 
-use crate::reads::session::Value;
-use culprit_model::{
-    Coverage, GrammarProfile, MeasurementScope, Result, plan::deadlock::DeadlockReport,
-    wait_resources::ObservedWaitResource, workload::StatementOrigin,
-};
 pub use crate::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use crate::lock_capture::{
     CONVERT_TZ_UTC_SQL, CUTOFF_SQL, LAST_STATEMENTS_SQLS, METADATA_INSTRUMENT_SQL, VERSION_SQL, cutoff_seconds,
     direct_blockers, metadata_instrument_off, needs_process_privilege, only_the_latest,
+};
+use crate::reads::session::Value;
+use culprit_model::{
+    Coverage, GrammarProfile, MeasurementScope, Result, plan::deadlock::DeadlockReport,
+    wait_resources::ObservedWaitResource, workload::StatementOrigin,
 };
 
 use crate::reads::acquire::native_plan::deadlocks::{local_time, parse_at};
@@ -25,9 +25,17 @@ pub struct BlockingEvidence {
     pub notes: Vec<String>,
 }
 
-pub async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead, flavor: Flavor) -> BlockingEvidence {
+pub(super) async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead) -> BlockingEvidence {
+    let version = query_one(conn, VERSION_SQL).await;
+    blocking_for_version(conn, version).await
+}
+async fn blocking_for_version(
+    conn: &mut impl crate::reads::session::QueryRead,
+    version: Result<Option<crate::reads::session::Rec>>,
+) -> BlockingEvidence {
     let mut coverage = Coverage::default();
-    let mut rows = coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, flavor).await).unwrap_or_default();
+    let mut rows =
+        coverage.read(&crate::reads::sources::LIVE_LOCKS, wait_pairs(conn, version).await).unwrap_or_default();
     rows.extend(
         coverage
             .read(
@@ -62,17 +70,18 @@ pub async fn blocking_evidence(conn: &mut impl crate::reads::session::QueryRead,
 }
 
 /// Every (waiting, blocking) pair with what the waiter asked for, from whichever lock views this server has.
-async fn wait_pairs(conn: &mut impl crate::reads::session::QueryRead, flavor: Flavor) -> Result<Vec<locks::LockPair>> {
-    let version = query_one(conn, VERSION_SQL).await?.ok_or_else(crate::reads::native::invalid)?;
+async fn wait_pairs(
+    conn: &mut impl crate::reads::session::QueryRead,
+    version: Result<Option<crate::reads::session::Rec>>,
+) -> Result<Vec<locks::LockPair>> {
+    let version = version?.ok_or_else(crate::reads::native::invalid)?;
     let version = crate::reads::native::text(&version, "version")?;
-    locks::decode(query(conn, locks::row_waits(flavor, &version).sql).await?)
+    locks::decode(query(conn, locks::row_waits(Flavor::of_version(&version), &version).sql).await?)
 }
 
-pub async fn lock_waits(
-    conn: &mut impl crate::reads::session::QueryRead,
-    flavor: Flavor,
-) -> Result<Vec<locks::LiveLockWait>> {
-    Ok(blocking_evidence(conn, flavor).await.locks)
+pub async fn lock_waits(conn: &mut impl crate::reads::session::QueryRead) -> Result<Vec<locks::LiveLockWait>> {
+    let version = query_one(conn, VERSION_SQL).await?;
+    Ok(blocking_for_version(conn, Ok(version)).await.locks)
 }
 
 /// The most recent statement of each sleeping connection (performance_schema keeps it after it finished). MariaDB
@@ -145,51 +154,51 @@ mod tests {
     #[test]
     fn failed_or_missing_native_status_has_no_measurement_scope_or_followup_read() {
         crate::reads::testing::complete(async {
-        use crate::reads::testing::Read;
-        for reply in [
-            Err(culprit_model::Error::invalid("native status is unavailable")),
-            Ok(vec![]),
-            Ok(vec![Rec::from_values(vec![("Status", Value::Null)])]),
-            Ok(vec![Rec::from_values(vec![("Status", Value::from(" "))])]),
-        ] {
-            let mut io = Read::with(vec![reply]);
-            let report = recent(&mut io, 24.0).await.unwrap();
-            assert_eq!(report.scope, None);
-            assert!(report.deadlocks.is_empty());
-            assert!(report.note.is_some());
-            assert_eq!(io.queries.len(), 1);
-            assert_eq!(io.closed, 0, "the caller retains lifecycle ownership");
-        }
-    });
+            use crate::reads::testing::Read;
+            for reply in [
+                Err(culprit_model::Error::invalid("native status is unavailable")),
+                Ok(vec![]),
+                Ok(vec![Rec::from_values(vec![("Status", Value::Null)])]),
+                Ok(vec![Rec::from_values(vec![("Status", Value::from(" "))])]),
+            ] {
+                let mut io = Read::with(vec![reply]);
+                let report = recent(&mut io, 24.0).await.unwrap();
+                assert_eq!(report.scope, None);
+                assert!(report.deadlocks.is_empty());
+                assert!(report.note.is_some());
+                assert_eq!(io.queries.len(), 1);
+                assert_eq!(io.closed, 0, "the caller retains lifecycle ownership");
+            }
+        });
     }
 
     #[test]
     fn successful_native_status_keeps_server_scope_even_without_a_retained_graph() {
         crate::reads::testing::complete(async {
-        use crate::reads::testing::Read;
-        let mut io = Read::with(vec![
-            Ok(vec![Rec::from_values(vec![("Status", Value::from("INNODB MONITOR OUTPUT"))])]),
-            Ok(vec![]),
-        ]);
-        let report = recent(&mut io, 24.0).await.unwrap();
-        assert_eq!(report.scope, Some(MeasurementScope::Server));
-        assert!(!report.has_database_scope());
-        assert!(report.deadlocks.is_empty());
-        assert!(report.recent_only);
-        assert_eq!(io.queries.len(), 2);
-        assert_eq!(io.closed, 0);
-    });
+            use crate::reads::testing::Read;
+            let mut io = Read::with(vec![
+                Ok(vec![Rec::from_values(vec![("Status", Value::from("INNODB MONITOR OUTPUT"))])]),
+                Ok(vec![]),
+            ]);
+            let report = recent(&mut io, 24.0).await.unwrap();
+            assert_eq!(report.scope, Some(MeasurementScope::Server));
+            assert!(!report.has_database_scope());
+            assert!(report.deadlocks.is_empty());
+            assert!(report.recent_only);
+            assert_eq!(io.queries.len(), 2);
+            assert_eq!(io.closed, 0);
+        });
     }
 
     #[test]
     fn non_finite_or_negative_deadlock_window_is_rejected() {
         crate::reads::testing::complete(async {
-        use crate::reads::testing::Read;
-        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
-            let mut io = Read::with(vec![]);
-            assert!(recent(&mut io, invalid).await.is_err());
-            assert!(io.queries.is_empty());
-        }
-    });
+            use crate::reads::testing::Read;
+            for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+                let mut io = Read::with(vec![]);
+                assert!(recent(&mut io, invalid).await.is_err());
+                assert!(io.queries.is_empty());
+            }
+        });
     }
 }

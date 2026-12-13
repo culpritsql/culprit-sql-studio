@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicU32, Ordering},
@@ -72,7 +73,7 @@ impl ScriptedSession {
     }
 }
 #[async_trait::async_trait]
-impl NativeRead for ScriptedSession {
+impl SqlServerSession for ScriptedSession {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.io.engine()
     }
@@ -92,12 +93,6 @@ impl NativeRead for ScriptedSession {
     fn connection_generation(&self) -> Option<u64> {
         Some(self.generation)
     }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        Some(crate::SourceReadMetrics::unqualified(self.metrics.snapshot()?, self.work.snapshot()))
-    }
-    fn observe_session_work(&mut self, observation: session_work::Observation) {
-        self.work.observe(observation);
-    }
     async fn close(&mut self) -> SourceShutdown {
         self.closed.fetch_add(1, Ordering::Relaxed);
         self.trace.lock().unwrap().push(format!("{}:close", self.label));
@@ -105,6 +100,15 @@ impl NativeRead for ScriptedSession {
         let shutdown = self.io.close().await;
         self.work.close(shutdown, self.generation);
         shutdown
+    }
+}
+
+impl NativeRead for ScriptedSession {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        Some(crate::SourceReadMetrics::unqualified(self.metrics.snapshot()?, self.work.snapshot()))
+    }
+    fn observe_session_work(&mut self, observation: session_work::Observation) {
+        self.work.observe(observation);
     }
 }
 #[async_trait::async_trait]

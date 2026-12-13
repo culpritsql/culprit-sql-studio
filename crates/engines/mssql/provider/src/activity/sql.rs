@@ -11,10 +11,7 @@ pub(crate) fn frame_query(rows: &str, identity: IdentityDetail, policy: QueryPol
     format!("{FRAME_CLOCK}{}", frame_select(rows, identity, policy))
 }
 
-pub(super) const FRAME_CLOCK: &str = concat!(
-    include_str!("../database_identity/catalog_binding.sql"),
-    "\nDECLARE /* culprit */ @at datetime2=SYSUTCDATETIME(), @native_now datetime2=SYSDATETIME();\n"
-);
+pub(super) use culprit_mssql_knowledge::activity::FRAME_CLOCK;
 
 /// Conditional projections share one native point clock without redeclaring batch-scoped SQL variables.
 pub(super) fn frame_select(rows: &str, identity: IdentityDetail, policy: QueryPolicy) -> String {

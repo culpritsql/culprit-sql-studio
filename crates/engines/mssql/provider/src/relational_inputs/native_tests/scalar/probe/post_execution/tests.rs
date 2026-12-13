@@ -7,6 +7,7 @@ use crate::{
     test_support::owned_case,
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 fn original() -> (CachedStatementContext, i64) {
     let row = metadata::tests::row();
@@ -118,7 +119,10 @@ async fn cancellation_after_witnessed_exact_absence_starts_no_current_module_que
         cancellation: CollectionCancellation,
     }
     #[async_trait::async_trait]
-    impl NativeRead for CancellingExactRead {
+    impl SqlServerSession for CancellingExactRead {
+        fn engine(&self) -> culprit_model::ResolvedEngine {
+            crate::conn::standalone_owner()
+        }
         async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
             let result = self.reader.query(sql, parameters, limit).await;
             self.cancellation.cancel();
@@ -131,6 +135,8 @@ async fn cancellation_after_witnessed_exact_absence_starts_no_current_module_que
             self.reader.close().await
         }
     }
+
+    impl NativeRead for CancellingExactRead {}
     let (original, object) = original();
     for before_execution in [false, true] {
         let cancellation = CollectionCancellation::default();

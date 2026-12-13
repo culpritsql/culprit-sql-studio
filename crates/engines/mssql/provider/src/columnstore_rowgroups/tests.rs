@@ -1,16 +1,7 @@
-pub(crate) use super::fixture::selection;
+pub(crate) use super::fixture::{row, selection, target_row};
 use super::*;
-use crate::{
-    resources::test_support::replace,
-    value::{Rec, Val},
-};
+use crate::{resources::test_support::replace, value::Val};
 use culprit_model::time::canonical_time;
-pub(crate) fn target_row() -> Rec {
-    Rec::from_native(super::fixture::target_row())
-}
-pub(crate) fn row() -> Rec {
-    Rec::from_native(super::fixture::row())
-}
 #[test]
 fn catalog_query_selects_only_the_exact_target_with_lookahead_and_no_physical_or_user_data_work() {
     assert!(ROWGROUPS.contains("TOP(@P1)"));

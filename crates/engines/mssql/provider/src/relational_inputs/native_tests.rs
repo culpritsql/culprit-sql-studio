@@ -1,5 +1,7 @@
 //! Native declaration/binding qualification is confined to a nonce-named disposable loopback database.
 use super::*;
+#[cfg(test)]
+use crate::read::SqlServerSession;
 use crate::{
     cached_definitions,
     conn::{MsClient, Pool, SessionKind},
@@ -201,7 +203,10 @@ struct AlterAfterPayload {
 }
 #[cfg(test)]
 #[async_trait::async_trait]
-impl NativeRead for AlterAfterPayload {
+impl SqlServerSession for AlterAfterPayload {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, query: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         let rows = self.io.query(query, parameters, limit).await?;
         if query.contains("sys.dm_exec_text_query_plan") && !self.changed {
@@ -221,6 +226,9 @@ impl NativeRead for AlterAfterPayload {
         self.io.close().await
     }
 }
+
+#[cfg(test)]
+impl NativeRead for AlterAfterPayload {}
 
 #[cfg(test)]
 fn qualified_input(plan: &MssqlPlan) -> bool {

@@ -1,45 +1,11 @@
 use tiberius::time::{Date, DateTime, DateTime2, DateTimeOffset, SmallDateTime, Time};
 use tiberius::{ColumnData, Row};
 
-use culprit_mssql_knowledge::row::NativeRow;
-pub(crate) use culprit_mssql_knowledge::row::{Val, hex};
+pub(crate) use culprit_mssql_knowledge::row::{NativeRow as Rec, Val, hex};
 
-/// Converts TDS values to the engine's driver-independent record.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Rec(NativeRow);
-
-impl Rec {
-    pub(crate) fn from_row(row: &Row) -> Self {
-        Self(NativeRow::new(row.cells().map(|(column, data)| (column.name(), to_val(data)))))
-    }
-
-    #[cfg(any(test, feature = "native-test-support"))]
-    pub(crate) fn from_native(row: NativeRow) -> Self {
-        Self(row)
-    }
-
-    pub(crate) fn into_native(self) -> NativeRow {
-        self.0
-    }
-
-    #[cfg(any(test, feature = "native-test-support"))]
-    pub(crate) fn of(columns: &[(&str, Val)]) -> Self {
-        Self(NativeRow::of(columns))
-    }
-}
-
-impl std::ops::Deref for Rec {
-    type Target = NativeRow;
-
-    fn deref(&self) -> &NativeRow {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Rec {
-    fn deref_mut(&mut self) -> &mut NativeRow {
-        &mut self.0
-    }
+/// Convert once at the TDS boundary. Readers and fixtures share the engine's driver-independent record.
+pub(crate) fn from_tds(row: &Row) -> Rec {
+    Rec::new(row.cells().map(|(column, data)| (column.name(), to_val(data))))
 }
 
 fn to_val(data: &ColumnData<'_>) -> Val {

@@ -59,7 +59,13 @@ impl ReadDeclaration {
                         self.budget.max_snapshot_rows.checked_add(1).ok_or_else(crate::invalid)?,
                     ));
                 } else {
-                    add_lock_templates(statements, flavor, version, matches!(self.kind, ReadKind::MetadataLocks))?;
+                    add_lock_templates(
+                        &self.budget,
+                        statements,
+                        flavor,
+                        version,
+                        matches!(self.kind, ReadKind::MetadataLocks),
+                    )?;
                 }
             }
             _ => return Err(crate::invalid()),
@@ -68,7 +74,13 @@ impl ReadDeclaration {
     }
 }
 
-fn add_lock_templates(statements: &mut Vec<String>, flavor: Flavor, version: &str, tickets: bool) -> Result<()> {
+fn add_lock_templates(
+    budget: &culprit_protocol::CollectionBudget,
+    statements: &mut Vec<String>,
+    flavor: Flavor,
+    version: &str,
+    tickets: bool,
+) -> Result<()> {
     use native::activity::payload;
     let participants = MAX_BLOCKING_PARTICIPANTS as usize;
     let lookahead = participants + 1;
@@ -79,7 +91,7 @@ fn add_lock_templates(statements: &mut Vec<String>, flavor: Flavor, version: &st
     }
     statements.push(activity::selected_participants_query("NULL AS info", participants, lookahead)?);
     if tickets {
-        statements.push(metadata_locks::ticket_query(MAX_BLOCKING_PARTICIPANTS - 1));
+        statements.push(metadata_locks::ticket_query(super::capture::blocking::ticket_limit(budget)));
         statements.push(activity::selected_participants_query(
             &payload::current_participant_columns(),
             participants,

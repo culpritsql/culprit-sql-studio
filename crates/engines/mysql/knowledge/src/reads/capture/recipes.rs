@@ -1,0 +1,201 @@
+//! One source-owned catalog selects existing native readers and declares their bounded construction envelopes.
+use super::{
+    activity, blocking, events, galera, group_replication, paged::Recipe, progress, runtime_distributions,
+    settings_profile, thread_pool,
+};
+use crate::read_request::{ReadDeclaration, ReadKind, ReadPurpose};
+use crate::reads::{
+    acquire::{native_failures, session_memory},
+    native,
+};
+use crate::resource_discovery::InstanceRead;
+use culprit_protocol::CollectionBudget;
+
+#[derive(Clone, Copy)]
+enum Acquisition {
+    Activity,
+    Blocking,
+    MetadataLocks,
+    Deadlocks,
+    RuntimeDistributions,
+    NativeFailures,
+    Jobs,
+    SessionMemory,
+    GroupReplication,
+    Galera,
+    ThreadPool,
+    CurrentRequestWork,
+    Snapshot(Recipe),
+}
+impl Acquisition {
+    fn kind(self) -> ReadKind {
+        match self {
+            Self::Activity => ReadKind::Activity,
+            Self::Blocking => ReadKind::Blocking,
+            Self::MetadataLocks => ReadKind::MetadataLocks,
+            Self::Deadlocks => ReadKind::DeadlockHistory,
+            Self::RuntimeDistributions => ReadKind::RuntimeDistributions,
+            Self::NativeFailures => ReadKind::NativeFailures,
+            Self::Jobs => ReadKind::Jobs,
+            Self::SessionMemory => ReadKind::SessionMemory,
+            Self::GroupReplication => ReadKind::GroupReplication,
+            Self::Galera => ReadKind::Galera,
+            Self::ThreadPool => ReadKind::ThreadPool,
+            Self::CurrentRequestWork => ReadKind::CurrentRequestWork,
+            Self::Snapshot(recipe) => ReadKind::Snapshot(recipe.snapshot_kind()),
+        }
+    }
+
+    fn clamp(self) -> fn(&CollectionBudget) -> CollectionBudget {
+        match self {
+            Self::Activity => activity::bounded_budget,
+            Self::Blocking => blocking::bounded_budget,
+            Self::MetadataLocks => blocking::metadata_budget,
+            Self::RuntimeDistributions => runtime_distributions::bounded_budget,
+            Self::NativeFailures => native_failures::bounded_budget,
+            Self::Jobs => crate::jobs::event_budget,
+            Self::SessionMemory => session_memory::bounded_budget,
+            Self::Snapshot(Recipe::Settings) => settings_profile::bounded_budget,
+            Self::GroupReplication => group_replication::bounded_budget,
+            Self::ThreadPool => thread_pool::bounded_budget,
+            Self::Galera => galera::bounded_budget,
+            Self::CurrentRequestWork => progress::bounded_budget,
+            Self::Deadlocks => events::bounded_budget,
+            Self::Snapshot(_) => CollectionBudget::clone,
+        }
+    }
+    fn read_on_instance(self, platform: &native::instance::Platform) -> Option<InstanceRead> {
+        match self {
+            Self::NativeFailures => {
+                (native::error_log::availability(platform.flavor, &platform.version, platform.performance_schema)
+                    == native::error_log::Availability::Available)
+                    .then_some(InstanceRead::NativeFailures)
+            }
+            Self::GroupReplication => {
+                native::group_replication::supported(platform.flavor, &platform.version, platform.performance_schema)
+                    .then_some(InstanceRead::GroupReplication)
+            }
+            Self::ThreadPool => thread_pool::supported(platform).then_some(InstanceRead::ThreadPool),
+            Self::Galera => {
+                native::galera::supported(platform.flavor, &platform.version).then_some(InstanceRead::Galera)
+            }
+            Self::SessionMemory => {
+                (native::session_memory::availability(platform.flavor, &platform.version, platform.performance_schema)
+                    == native::session_memory::Availability::Available)
+                    .then_some(InstanceRead::SessionMemory)
+            }
+            _ => None,
+        }
+    }
+}
+
+struct Registration {
+    id: &'static str,
+    version: u32,
+    purpose: ReadPurpose,
+    acquisition: Acquisition,
+}
+impl Registration {
+    const fn baseline(id: &'static str, acquisition: Acquisition) -> Self {
+        Self { id, version: 1, purpose: ReadPurpose::Baseline, acquisition }
+    }
+    const fn investigation(id: &'static str, acquisition: Acquisition) -> Self {
+        Self { id, version: 1, purpose: ReadPurpose::Investigation, acquisition }
+    }
+    fn declaration(&self) -> ReadDeclaration {
+        ReadDeclaration {
+            id: self.id,
+            version: self.version,
+            purpose: self.purpose,
+            kind: self.acquisition.kind(),
+            budget: self.acquisition.clamp()(&CollectionBudget::upper_limits()),
+            clamp: self.acquisition.clamp(),
+        }
+    }
+}
+
+const REGISTRATIONS: &[Registration] = &[
+    Registration { version: 3, ..Registration::baseline("mysql.activity", Acquisition::Activity) },
+    Registration::investigation("mysql.blocking", Acquisition::Blocking),
+    Registration::investigation("mysql.metadata-lock-context", Acquisition::MetadataLocks),
+    Registration { version: 2, ..Registration::baseline("mysql.deadlock-history", Acquisition::Deadlocks) },
+    Registration {
+        version: 2,
+        ..Registration::baseline("mysql.statement-counters", Acquisition::Snapshot(Recipe::Statements))
+    },
+    Registration {
+        version: 5,
+        ..Registration::baseline(
+            "mysql.operational",
+            Acquisition::Snapshot(Recipe::Operational(native::operational::Kind::Status)),
+        )
+    },
+    Registration {
+        version: 2,
+        ..Registration::baseline("mysql.replication", Acquisition::Snapshot(Recipe::Replication))
+    },
+    Registration { version: 2, ..Registration::baseline("mysql.settings", Acquisition::Snapshot(Recipe::Settings)) },
+    Registration::baseline("mysql.native-failures", Acquisition::NativeFailures),
+    Registration::investigation("mysql.runtime-distributions", Acquisition::RuntimeDistributions),
+    Registration::investigation("mysql.session-memory", Acquisition::SessionMemory),
+    Registration::investigation("mysql.group-replication", Acquisition::GroupReplication),
+    Registration::investigation("mariadb.galera", Acquisition::Galera),
+    Registration::investigation("mariadb.thread-pool", Acquisition::ThreadPool),
+    Registration::investigation("mysql.jobs", Acquisition::Jobs),
+    Registration {
+        version: 2,
+        ..Registration::investigation("mysql.current-request-work", Acquisition::CurrentRequestWork)
+    },
+    Registration {
+        version: 2,
+        ..Registration::investigation("mysql.statement-definitions", Acquisition::Snapshot(Recipe::Definitions))
+    },
+    Registration::investigation(
+        "mysql.cleanup",
+        Acquisition::Snapshot(Recipe::Operational(native::operational::Kind::Transactions)),
+    ),
+    Registration::investigation("mysql.tables", Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Tables))),
+    Registration::investigation(
+        "mysql.indexes",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Indexes)),
+    ),
+    Registration::investigation(
+        "mysql.columns",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Columns)),
+    ),
+    Registration::investigation(
+        "mysql.foreign-keys",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::ForeignKeys)),
+    ),
+    Registration::investigation(
+        "mysql.check-constraints",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Checks)),
+    ),
+    Registration::investigation(
+        "mysql.objects",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Objects)),
+    ),
+    Registration::investigation(
+        "mysql.triggers",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Triggers)),
+    ),
+    Registration::investigation(
+        "mysql.partitions",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Partitions)),
+    ),
+    Registration::investigation(
+        "mysql.statistics",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Statistics)),
+    ),
+    Registration::investigation(
+        "mysql.sequences",
+        Acquisition::Snapshot(Recipe::Catalog(native::catalog::Kind::Sequences)),
+    ),
+];
+
+pub fn read_declarations() -> Vec<ReadDeclaration> {
+    REGISTRATIONS.iter().map(Registration::declaration).collect()
+}
+pub fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead> {
+    REGISTRATIONS.iter().filter_map(|registration| registration.acquisition.read_on_instance(platform)).collect()
+}

@@ -55,7 +55,7 @@ pub async fn current_statistics(probe: &mut Probe) -> MssqlStatisticsSnapshot {
     assert!(rows.len() <= MAX_FIXTURE_STATISTICS, "the exact statistic must be inside the complete owned roster");
     let matching = rows
         .iter()
-        .map(crate::value::Rec::from_row)
+        .map(crate::value::from_tds)
         .map(|row| culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot::decode(&row).unwrap())
         .filter(|row| row.schema == "dbo" && row.table_name == "scalar_rows" && row.name == "ix_scalar_bucket")
         .collect::<Vec<_>>();

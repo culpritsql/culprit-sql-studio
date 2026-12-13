@@ -2,7 +2,7 @@
 use super::OwnedSourceFixture;
 use crate::SourceReadMetrics;
 use crate::{
-    read::{NativeRead, Parameter, ReadError, ReadSession, invalid_data, text},
+    read::{Parameter, ReadError, ReadSession, SqlServerSession, invalid_data, text},
     test_support::owned_case::{require_active, until_cancelled},
     value::Rec,
 };

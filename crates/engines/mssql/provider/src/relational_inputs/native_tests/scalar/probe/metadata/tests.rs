@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     relational_inputs::tests::binding_row,
     resources::test_support::{FakeRead, replace},

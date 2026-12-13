@@ -19,6 +19,18 @@ fn grant(permission: culprit_model::AdviceFragment, role: &str) -> AdviceSql {
     statement.build()
 }
 
+pub fn generic_plan(version: u32) -> culprit_model::Result<culprit_protocol::GenericExplain> {
+    use culprit_model::{Error, ErrorCode, t};
+    crate::family::generic_explain_mode(version).ok_or_else(|| {
+        Error::new(ErrorCode::Unsupported, t!("provider.postgres.error.generic_old_version"))
+            .with_hint(t!("provider.pgwire.error.generic_old_version_hint"))
+    })
+}
+
+pub fn actual_plan(statement: &str) -> String {
+    crate::family::session::planner::actual(statement, "BUFFERS")
+}
+
 pub const VERSION_SQL: &str = "SELECT version() AS build";
 pub const DATABASE_FROZEN_XID_AGE_SQL: &str =
     "SELECT age(datfrozenxid) AS age FROM pg_database WHERE datname = current_database()";

@@ -15,7 +15,13 @@ use output::Output;
 pub(crate) use output::{ReadBatch, value_bytes};
 use std::{sync::Arc, time::Duration};
 
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+#[cfg(test)]
+use culprit_model::ErrorCode;
+use culprit_model::{Error, Result};
+pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
+pub(crate) use culprit_mssql_knowledge::session::{
+    ReadError, ReadResult, one, rows, source_failure, stops_remaining_reads,
+};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
@@ -39,58 +45,7 @@ pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter
     }
 }
 
-#[derive(Debug)]
-pub enum ReadError {
-    Source(Error),
-    Stopped(CollectionStop),
-}
-
-impl From<Error> for ReadError {
-    fn from(error: Error) -> Self {
-        Self::Source(error)
-    }
-}
-
-impl ReadError {
-    pub(crate) fn into_error(self) -> Error {
-        match self {
-            Self::Source(error) => error,
-            Self::Stopped(reason) => reason.error(),
-        }
-    }
-}
-
-pub(crate) type ReadResult<T> = std::result::Result<T, ReadError>;
 type OwnedRead = tokio::task::JoinHandle<ReadResult<(MsClient, Vec<Rec>)>>;
-
-/// Safety, ownership and whole-read budget failures forbid follow-up SQL. A completed source-specific error
-/// remains an independent coverage gap. RowLimit can be a per-source overflow witness; the enclosing owner must
-/// separately stop when its total snapshot row budget is exhausted.
-pub(crate) fn stops_remaining_reads(error: &Error) -> bool {
-    matches!(error.code, ErrorCode::Timeout | ErrorCode::ConnectionFailed | ErrorCode::AuthFailed)
-        || matches!(
-            error.detail,
-            Some(ErrorDetail::CollectionStopped(
-                CollectionStop::Cancelled
-                    | CollectionStop::CancellationUnconfirmed
-                    | CollectionStop::TimedOut
-                    | CollectionStop::QueryLimit
-                    | CollectionStop::ByteLimit
-                    | CollectionStop::PageLimit
-                    | CollectionStop::Pressure
-                    | CollectionStop::PressureUnavailable
-                    | CollectionStop::SourceChanged
-            ))
-        )
-}
-
-pub(crate) fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
-    let stopped = CollectionStop::from_error(&error);
-    if stops_remaining_reads(&error) {
-        return Err(error);
-    }
-    Ok(culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
-}
 
 // These observational handles follow one dispatched read; their existing finish/drop owners stay unchanged.
 struct ReadObservations {
@@ -132,23 +87,9 @@ impl ReadQuery {
     }
 }
 
+/// The transport owner also accounts for client work and captures the final native observation.
 #[async_trait::async_trait]
-pub(crate) trait NativeRead: Send {
-    #[cfg(not(test))]
-    fn engine(&self) -> culprit_model::ResolvedEngine;
-    #[cfg(test)]
-    fn engine(&self) -> culprit_model::ResolvedEngine {
-        crate::conn::standalone_owner()
-    }
-
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>>;
-    fn queries(&self) -> u32;
-    /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
-    /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
-    /// callers must still await that task and source completion. This is no native server/counter identity.
-    fn connection_generation(&self) -> Option<u64> {
-        None
-    }
+pub(crate) trait NativeRead: SqlServerSession {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         None
     }
@@ -157,7 +98,6 @@ pub(crate) trait NativeRead: Send {
     async fn finish_measurement(&mut self) -> ReadResult<()> {
         Ok(())
     }
-    async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }
 
 /// Adapt the provider's existing close fence to the lower read contract.
@@ -180,23 +120,7 @@ pub(crate) trait NativeStreamRead: NativeRead {
     async fn next_batch(&mut self) -> ReadResult<ReadBatch>;
 }
 
-const APPLICATION_ROWS: usize = 10_000;
 const APPLICATION_PAGE_BYTES: u32 = 8 * 1024 * 1024;
-
-pub(crate) async fn rows<R: NativeRead>(reader: &mut R, sql: &str) -> Result<Vec<Rec>> {
-    let rows = reader.query(sql, vec![], APPLICATION_ROWS + 1).await.map_err(ReadError::into_error)?;
-    if rows.len() > APPLICATION_ROWS {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    Ok(rows)
-}
-pub(crate) async fn one<R: NativeRead>(reader: &mut R, sql: &str) -> Result<Rec> {
-    let mut rows = reader.query(sql, vec![], 2).await.map_err(ReadError::into_error)?;
-    if rows.len() != 1 {
-        return Err(invalid_data());
-    }
-    Ok(rows.remove(0))
-}
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub(crate) mod scripted;
@@ -614,7 +538,7 @@ impl Drop for ReadSession {
 }
 
 #[async_trait::async_trait]
-impl NativeRead for ReadSession {
+impl SqlServerSession for ReadSession {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.pool.engine()
     }
@@ -628,14 +552,17 @@ impl NativeRead for ReadSession {
     fn connection_generation(&self) -> Option<u64> {
         self.owned_connection_generation()
     }
+    async fn close(&mut self) -> culprit_protocol::SourceShutdown {
+        ReadSession::close(self).await
+    }
+}
+
+impl NativeRead for ReadSession {
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.native_work.observe(observation);
     }
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         ReadSession::source_metrics(self)
-    }
-    async fn close(&mut self) -> culprit_protocol::SourceShutdown {
-        ReadSession::close(self).await
     }
 }
 
@@ -785,7 +712,7 @@ async fn read(
                     continue;
                 }
                 budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
-                let mut row = Rec::from_row(&row);
+                let mut row = crate::value::from_tds(&row);
                 if let Some(decoder) = &plan_decoder {
                     decoder.decode(&mut row)?;
                 }

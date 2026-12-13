@@ -8,6 +8,7 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, SourceState};
 use culprit_mssql_knowledge::request_work::mssql_request_statement_identity;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionTarget, SourceShutdown, request_work::NativeRequestOrigin};
 use std::sync::{
     Arc, Mutex,
@@ -39,7 +40,10 @@ pub(crate) struct Io {
     pub change_at: Option<u32>,
 }
 #[async_trait::async_trait]
-impl NativeRead for Io {
+impl SqlServerSession for Io {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.trace.calls.lock().unwrap().push(sql.into());
         // ReadSession retires its held client on a Source error. Record any later invocation that
@@ -64,6 +68,8 @@ impl NativeRead for Io {
         self.inner.close().await
     }
 }
+
+impl NativeRead for Io {}
 pub(crate) fn io(replies: Vec<ReadResult<Vec<Rec>>>) -> Io {
     Io { inner: FakeRead::new(replies), trace: Arc::default(), generation: Some(1), change_at: None }
 }

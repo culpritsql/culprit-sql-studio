@@ -242,7 +242,7 @@ fn present(session: &str, reading: Reading) -> Result<MssqlProgress> {
     if let Some(plan) = &progress.plan {
         let ids = plan.nodes().into_iter().map(|node| node.id).collect::<std::collections::BTreeSet<_>>();
         if profiles.iter().all(|row| row.f64("node_id").is_some_and(|id| ids.contains(&(id as u32)))) {
-            progress.nodes = node_progress(profiles.iter().map(|row| &**row), Some(plan.portable()))?;
+            progress.nodes = node_progress(profiles.iter(), Some(plan.portable()))?;
         }
     }
     progress.command_completion = CommandCompletion::from_row(row);

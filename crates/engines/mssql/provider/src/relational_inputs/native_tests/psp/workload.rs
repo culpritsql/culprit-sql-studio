@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     query_store::runtime::PlanSummary,
-    read::{NativeRead, ReadSession},
+    read::{ReadSession, SqlServerSession},
     test_support::recorded_runtime::{RecordedRuntime, same_duration},
 };
 use culprit_model::{

@@ -1,6 +1,7 @@
 //! Cancellation is observed from another session on an owned loopback SQL Server, never a production endpoint.
 use super::*;
 use crate::{conn::SessionKind, test_support::config};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 mod protocol;
 
@@ -20,9 +21,12 @@ pub(super) async fn fixture() -> (ReadSession, MsClient, ObservedSession) {
     let pool = Arc::new(Pool::new(config(port, "master", &password, "culprit"), None));
     let observer = pool.connect(SessionKind::User).await.unwrap();
     let mut reader = ReadSession::new(pool, CollectionBudget::default());
-    assert_eq!(NativeRead::connection_generation(&reader), None, "no original connection has yet been acquired");
+    assert_eq!(SqlServerSession::connection_generation(&reader), None, "no original connection has yet been acquired");
     let identity = identity(&mut reader).await;
-    assert!(NativeRead::connection_generation(&reader).is_some(), "a successful first read retains its native client");
+    assert!(
+        SqlServerSession::connection_generation(&reader).is_some(),
+        "a successful first read retains its native client"
+    );
     reader.budget.statement_timeout_ms = 1500;
     (reader, observer, identity)
 }
@@ -229,10 +233,10 @@ async fn backpressured_stream_cancellation_stops_native_work_and_preserves_uncer
 #[ignore = "requires the existing owned loopback SQL Server fixture"]
 async fn current_owned_generation_refuses_the_retired_native_error_without_erasing_its_acquisition_counter() {
     let (mut reader, mut observer, session) = fixture().await;
-    let original_generation = NativeRead::connection_generation(&reader).unwrap();
+    let original_generation = SqlServerSession::connection_generation(&reader).unwrap();
     let result =
         reader.query("SELECT /* culprit */ * FROM sys.culprit_missing_optional_epoch_fixture", vec![], 1).await;
-    let after_error = NativeRead::connection_generation(&reader);
+    let after_error = SqlServerSession::connection_generation(&reader);
     let counter = reader.connection_generation;
     let queries = reader.queries();
     let shutdown = reader.close().await;
@@ -247,7 +251,7 @@ async fn current_owned_generation_refuses_the_retired_native_error_without_erasi
         "the private acquisition counter remains available for original work receipts"
     );
     assert_eq!(queries, 2, "one fixture identity +one native error; no replacement query");
-    assert_eq!(NativeRead::connection_generation(&reader), None);
+    assert_eq!(SqlServerSession::connection_generation(&reader), None);
     assert_eq!(shutdown, SourceShutdown::Quiescent);
 }
 
@@ -257,7 +261,10 @@ struct LostEpoch<'a> {
     original_error: Option<Error>,
 }
 #[async_trait::async_trait]
-impl NativeRead for LostEpoch<'_> {
+impl SqlServerSession for LostEpoch<'_> {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.calls += 1;
         assert!(self.calls <= 2, "no database projection or replacement is authorized after epoch failure");
@@ -278,12 +285,14 @@ impl NativeRead for LostEpoch<'_> {
         self.reader.queries()
     }
     fn connection_generation(&self) -> Option<u64> {
-        NativeRead::connection_generation(&*self.reader)
+        SqlServerSession::connection_generation(&*self.reader)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await
     }
 }
+
+impl NativeRead for LostEpoch<'_> {}
 #[tokio::test]
 #[ignore = "requires the existing owned loopback SQL Server fixture"]
 async fn actual_retired_epoch_error_stops_local_authority_before_any_database_projection_or_replacement() {
@@ -310,8 +319,8 @@ async fn actual_retired_epoch_error_stops_local_authority_before_any_database_pr
 fn an_unacquired_session_or_an_old_counter_without_a_client_has_no_current_owned_generation() {
     let pool = Arc::new(Pool::new(config(1, "master", "controlled-unused", "culprit"), None));
     let mut reader = ReadSession::new(pool, CollectionBudget::default());
-    assert_eq!(NativeRead::connection_generation(&reader), None);
+    assert_eq!(SqlServerSession::connection_generation(&reader), None);
     // The counter is deliberately kept for original work receipts, independently of current ownership.
     reader.connection_generation = 7;
-    assert_eq!(NativeRead::connection_generation(&reader), None);
+    assert_eq!(SqlServerSession::connection_generation(&reader), None);
 }

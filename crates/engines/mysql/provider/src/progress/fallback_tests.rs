@@ -91,13 +91,12 @@ async fn hidden_optional_context_uses_the_same_metadata_acquisition_without_weak
     assert_eq!(io.query_count(), 19);
     assert_eq!(process_reads(&io), 1);
     let mut io = phase_reader(context(BEFORE));
-    let error = capture_from(
+    let error = current_request(
         &mut io,
-        &connector(),
+        connector().as_ref(),
         7,
         Some(original_focus().as_origin()),
         &bounded_budget(&CollectionBudget::default()),
-        PlanRead::None,
     )
     .await
     .err()

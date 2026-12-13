@@ -14,8 +14,8 @@ use culprit_model::{
     workload::{QueryStat, QueryTrend, Spread, Timeline, TimelineSource, Workload},
 };
 
-use crate::reads::session::TAG;
 use crate::reads::acquire::fingerprint::{self, fingerprint};
+use crate::reads::session::TAG;
 use crate::reads::session::query_with;
 
 /// Bounds returned runs, newest first. The native table has no index, so scanning/sorting still needs the read timeout.
@@ -35,6 +35,22 @@ pub struct Run {
     pub rows_sent: f64,
     pub rows_examined: f64,
     pub sql: String,
+}
+
+/// Only servers using the native slow log can supply both comparison periods.
+pub async fn period_stats(
+    conn: &mut impl crate::reads::session::QueryRead,
+    host: &impl crate::reads::session::SessionHost,
+    baseline: &Period,
+    recent: &Period,
+) -> Result<Option<PeriodData>> {
+    let probe = super::probe::probe(conn, host.target()).await?;
+    if probe.performance_schema || !probe.slow_log_table() {
+        return Ok(None);
+    }
+    let runs = read(conn, &probe.database, &sql_time(&baseline.start), Some(&sql_time(&recent.end))).await?;
+    let logged_since = runs.iter().map(|r| r.at).reduce(f64::min);
+    Ok(Some(periods(&runs, baseline, recent, logged_since, host.owner().grammar())))
 }
 
 /// TIME(6) columns as milliseconds, whatever protocol the server answers with.
@@ -67,8 +83,8 @@ pub async fn read_runs(
 }
 
 fn decode_run(row: &crate::reads::session::Rec, database: &str) -> Result<Option<Run>> {
-    use culprit_model::{Counter, UtcInstant};
     use crate::workload::SlowLogRow;
+    use culprit_model::{Counter, UtcInstant};
 
     let Some(sql) = row.text("sql_text").filter(|sql| !ignored(sql)) else { return Ok(None) };
     // This bounded reader binds the database before fetching native log entries.
@@ -589,7 +605,12 @@ mod tests {
     }
 
     impl crate::reads::session::QueryRead for LoggedRead {
-        async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<crate::reads::session::Rec>> {
+        async fn read(
+            &mut self,
+            sql: &str,
+            parameters: Vec<Value>,
+            row_limit: usize,
+        ) -> Result<Vec<crate::reads::session::Rec>> {
             assert!(sql.ends_with(&format!("LIMIT {row_limit}")), "the SQL limit must fit its owned reader budget");
             self.sql = sql.into();
             self.parameters = parameters;
@@ -603,34 +624,34 @@ mod tests {
     #[test]
     fn logged_runs_bind_the_database_and_both_requested_native_bounds() {
         crate::reads::testing::complete(async {
-        let mut reader = LoggedRead { rows: vec![native_run(Value::Null)], parameters: vec![], sql: String::new() };
-        let (runs, truncated) =
-            read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
-        assert_eq!(
-            reader.parameters,
-            [Value::from("shop"), Value::from("2026-11-13 07:00:00"), Value::from("2026-11-13 09:00:00")]
-        );
-        assert!(reader.sql.contains("start_time >= ? AND start_time < ?"));
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].ms, 12.345);
-        assert_eq!(runs[0].lock_ms, None);
-        assert!(!truncated);
-    });
+            let mut reader = LoggedRead { rows: vec![native_run(Value::Null)], parameters: vec![], sql: String::new() };
+            let (runs, truncated) =
+                read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
+            assert_eq!(
+                reader.parameters,
+                [Value::from("shop"), Value::from("2026-11-13 07:00:00"), Value::from("2026-11-13 09:00:00")]
+            );
+            assert!(reader.sql.contains("start_time >= ? AND start_time < ?"));
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].ms, 12.345);
+            assert_eq!(runs[0].lock_ms, None);
+            assert!(!truncated);
+        });
     }
 
     #[test]
     fn reaching_the_owned_row_limit_retains_a_truncated_population() {
         crate::reads::testing::complete(async {
-        let mut reader = LoggedRead {
-            rows: (0..MAX_ROWS).map(|_| native_run(Value::UInt(0))).collect(),
-            parameters: vec![],
-            sql: String::new(),
-        };
-        let (runs, truncated) =
-            read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
-        assert_eq!(runs.len(), culprit_model::limits::MAX_RESULT_ROWS);
-        assert!(truncated, "reaching the native LIMIT cannot prove the entire requested range was read");
-    });
+            let mut reader = LoggedRead {
+                rows: (0..MAX_ROWS).map(|_| native_run(Value::UInt(0))).collect(),
+                parameters: vec![],
+                sql: String::new(),
+            };
+            let (runs, truncated) =
+                read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
+            assert_eq!(runs.len(), culprit_model::limits::MAX_RESULT_ROWS);
+            assert!(truncated, "reaching the native LIMIT cannot prove the entire requested range was read");
+        });
     }
 
     fn run(at: f64, ms: f64, sql: &str) -> Run {
@@ -655,7 +676,8 @@ mod tests {
         runs.push(run(t0 + 90.0, 1.0, "/* culprit */ SELECT 1"));
         runs.retain(|r| !ignored(&r.sql));
         runs.reverse();
-        let c = workload(&runs, &iso(t0), &iso(t0 + 3600.0), Some(0.1), 10, false, culprit_mysql_portable::PROFILE.grammar);
+        let c =
+            workload(&runs, &iso(t0), &iso(t0 + 3600.0), Some(0.1), 10, false, culprit_mysql_portable::PROFILE.grammar);
         let w = &c.workload;
         assert_eq!((w.source.as_str(), w.windowed, w.queries.len()), ("slow query log", true, 2));
         assert_eq!(w.total_executions, 41.0);

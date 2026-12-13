@@ -4,6 +4,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadResult},
     value::Rec,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 use std::sync::{Arc, Mutex};
 
@@ -20,7 +21,7 @@ impl<R> RecordedRuntime<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: NativeRead> NativeRead for RecordedRuntime<R> {
+impl<R: NativeRead> SqlServerSession for RecordedRuntime<R> {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.io.engine()
     }
@@ -39,14 +40,17 @@ impl<R: NativeRead> NativeRead for RecordedRuntime<R> {
     fn connection_generation(&self) -> Option<u64> {
         self.io.connection_generation()
     }
+    async fn close(&mut self) -> SourceShutdown {
+        self.io.close().await
+    }
+}
+
+impl<R: NativeRead> NativeRead for RecordedRuntime<R> {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.io.source_metrics()
     }
     fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
         self.io.observe_session_work(observation)
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
     }
 }
 

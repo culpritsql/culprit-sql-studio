@@ -94,26 +94,21 @@ impl SqlExecutor {
         decoder: DecodePlan<F>,
     ) -> Result<(PlanWire<F>, Option<AdmittedSession>)> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
-        let analyze_option = self.connector.policy().plan.analyze_option;
+        let policy = &self.connector.policy().plan;
         match mode {
             ExplainMode::Estimated => {
                 let session = self.connector.connect_settled(INTERACTIVE).await?;
                 let outcome = async {
                     let client = session.client();
                     let parameters = parameter_count(client, statement).await?;
-                    let elevated = trust::elevated(client).await?;
+                    let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
                     if parameters == 0 {
-                        trust::begin(
-                            &mut crate::BorrowedQuery(client),
-                            elevated,
-                            self.connector.policy().plan.withheld,
-                        )
-                        .await?;
+                        trust::begin(&mut crate::BorrowedQuery(client), elevated, policy).await?;
                         let explained = explain_text(
                             client,
                             &self.connector,
                             decoder,
-                            &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
+                            &(policy.estimated)(statement),
                             PlanKind::Estimated,
                             statement,
                         )
@@ -124,9 +119,9 @@ impl SqlExecutor {
                         let json = generic::plan_json(
                             &mut crate::BorrowedQuery(client),
                             statement,
-                            server_version(client).await?,
+                            (policy.server_version)(&mut crate::BorrowedQuery(client)).await?,
                             elevated,
-                            &self.connector.policy().plan,
+                            policy,
                         )
                         .await?;
                         decode(&self.connector, decoder, &json, PlanKind::Generic, statement)
@@ -152,7 +147,7 @@ impl SqlExecutor {
                             client,
                             &self.connector,
                             decoder,
-                            &format!("EXPLAIN (ANALYZE, {analyze_option}, VERBOSE, FORMAT JSON) {statement}"),
+                            &(policy.actual)(statement),
                             PlanKind::Actual,
                             statement,
                         )
@@ -181,14 +176,15 @@ impl SqlExecutor {
         decoder: DecodePlan<F>,
     ) -> Result<PlanWire<F>> {
         let client = session.client_for(self.connector.policy())?;
+        let policy = &self.connector.policy().plan;
         let grammar = self.connector.owner().grammar();
         let statement = culprit_model::sql::single_statement_for_grammar(sql, grammar)?;
         let namespace = query_one(client, experiment.namespace_sql).await?.and_then(|row| row.text("schema"));
         let (reset_sql, create_sql) = (experiment.statements)(namespace.as_deref())?;
         let mut cleanup_needed = false;
         let result = async {
-            let elevated = trust::elevated(client).await?;
-            trust::begin(&mut crate::BorrowedQuery(client), elevated, self.connector.policy().plan.withheld).await?;
+            let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
+            trust::begin(&mut crate::BorrowedQuery(client), elevated, policy).await?;
             cleanup_needed = true;
             let registered: Result<Vec<String>> = async {
                 client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
@@ -212,13 +208,12 @@ impl SqlExecutor {
             let virtual_names = registered?;
             let parameters = parameter_count(client, statement).await?;
             let mut plan = if parameters == 0 {
-                trust::begin(&mut crate::BorrowedQuery(client), elevated, self.connector.policy().plan.withheld)
-                    .await?;
+                trust::begin(&mut crate::BorrowedQuery(client), elevated, policy).await?;
                 let explained = explain_text(
                     client,
                     &self.connector,
                     decoder,
-                    &format!("EXPLAIN (FORMAT JSON, VERBOSE) {statement}"),
+                    &(policy.estimated)(statement),
                     PlanKind::Estimated,
                     statement,
                 )
@@ -229,9 +224,9 @@ impl SqlExecutor {
                 let json = generic::plan_json(
                     &mut crate::BorrowedQuery(client),
                     statement,
-                    server_version(client).await?,
+                    (policy.server_version)(&mut crate::BorrowedQuery(client)).await?,
                     elevated,
-                    &self.connector.policy().plan,
+                    policy,
                 )
                 .await?;
                 decode(&self.connector, decoder, &json, PlanKind::Generic, statement)?
@@ -270,11 +265,6 @@ pub fn single_statement_error(error: tokio_postgres::Error) -> Error {
             .with_hint(t!("provider.pgwire.error.one_statement_hint"));
     }
     map_error(error)
-}
-
-pub async fn server_version(client: &WireClient) -> Result<u32> {
-    let row = query_one(client, "SELECT current_setting('server_version_num') AS v").await?;
-    Ok(row.and_then(|r| r.number("v")).unwrap_or(0.0) as u32)
 }
 
 pub struct VirtualIndexes {

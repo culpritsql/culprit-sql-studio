@@ -1,5 +1,6 @@
 use super::super::test_support::{settings_layout, settings_member, settings_point};
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     read::{ReadError, ReadResult},
     resources::test_support::{FakeRead, replace},

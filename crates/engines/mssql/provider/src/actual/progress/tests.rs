@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 mod session_authority;
 
@@ -335,7 +336,10 @@ struct Reconnected {
     change_at: usize,
 }
 #[async_trait::async_trait]
-impl NativeRead for Reconnected {
+impl SqlServerSession for Reconnected {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         let result = self.inner.query(sql, parameters, limit).await;
         if self.inner.calls.len() == self.change_at {
@@ -353,6 +357,8 @@ impl NativeRead for Reconnected {
         self.inner.close().await
     }
 }
+
+impl NativeRead for Reconnected {}
 
 #[tokio::test]
 async fn a_replaced_native_reader_is_not_a_request_or_compute_generation() {

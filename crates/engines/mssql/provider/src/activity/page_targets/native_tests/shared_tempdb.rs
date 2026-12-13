@@ -101,7 +101,7 @@ async fn start_actor(fixture: &mut Fixture) -> Result<Actor> {
             client.simple_query(ACTOR_SETUP_SQL).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
         let mut rows = setup.iter().flatten();
         let original = rows.next().ok_or_else(|| invalid("native fixture setup returned no identity"))?;
-        let actor = Actor::decode(&Rec::from_row(original))?;
+        let actor = Actor::decode(&crate::value::from_tds(original))?;
         if rows.next().is_some() {
             return Err(invalid("native fixture setup returned more than its one identity row"));
         }
@@ -110,7 +110,7 @@ async fn start_actor(fixture: &mut Fixture) -> Result<Actor> {
             client.simple_query(ACTOR_WAIT_SQL).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
         let mut rows = waited.iter().flatten();
         let completed = rows.next().ok_or_else(|| invalid("native fixture returned no completion"))?;
-        let completed = integer(&Rec::from_row(completed), "completed")?;
+        let completed = integer(&crate::value::from_tds(completed), "completed")?;
         if rows.next().is_some() {
             return Err(invalid("native fixture returned more than one completion row"));
         }

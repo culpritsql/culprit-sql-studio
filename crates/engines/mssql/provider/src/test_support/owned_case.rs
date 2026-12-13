@@ -1,6 +1,7 @@
 //! A case deadline signals cancellation, then awaits the same body. Only a borrowed query future may be
 //! interrupted: its caller retains the native reader and must close it before returning.
 use culprit_model::Result;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::CollectionStop;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_protocol::SourceShutdown;
@@ -62,16 +63,9 @@ impl<'a, R> AdmittedRead<'a, R> {
 }
 #[cfg(any(test, feature = "native-test-support"))]
 #[async_trait::async_trait]
-impl<R: crate::read::NativeRead> crate::read::NativeRead for AdmittedRead<'_, R> {
+impl<R: crate::read::NativeRead> SqlServerSession for AdmittedRead<'_, R> {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.reader.engine()
-    }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        self.reader.source_metrics()
-    }
-    async fn finish_measurement(&mut self) -> crate::read::ReadResult<()> {
-        require_active(self.cancellation).map_err(crate::read::ReadError::Source)?;
-        self.reader.finish_measurement().await
     }
     async fn query(
         &mut self,
@@ -88,11 +82,23 @@ impl<R: crate::read::NativeRead> crate::read::NativeRead for AdmittedRead<'_, R>
     fn connection_generation(&self) -> Option<u64> {
         self.reader.connection_generation()
     }
-    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
-        self.reader.observe_session_work(observation);
-    }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await
+    }
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+#[async_trait::async_trait]
+impl<R: crate::read::NativeRead> crate::read::NativeRead for AdmittedRead<'_, R> {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.reader.source_metrics()
+    }
+    async fn finish_measurement(&mut self) -> crate::read::ReadResult<()> {
+        require_active(self.cancellation).map_err(crate::read::ReadError::Source)?;
+        self.reader.finish_measurement().await
+    }
+    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
+        self.reader.observe_session_work(observation);
     }
 }
 
@@ -374,7 +380,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_borrowed_read_stops_each_followup_dispatch_and_preserves_original_unconfirmed_close() {
-        use crate::read::NativeRead;
         let cancellation = CollectionCancellation::default();
         let mut native = crate::resources::test_support::FakeRead::new(vec![Ok(vec![])]);
         native.shutdown = SourceShutdown::Unconfirmed;

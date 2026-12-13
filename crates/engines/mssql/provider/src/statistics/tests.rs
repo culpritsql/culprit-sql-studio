@@ -1,9 +1,12 @@
 pub(crate) use super::fixture::row;
 use super::*;
+use crate::read::ReadError;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot;
+use culprit_protocol::CollectionStop;
 fn unavailable() -> Rec {
     replace(
         &row(),

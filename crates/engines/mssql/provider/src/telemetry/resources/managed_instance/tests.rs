@@ -9,6 +9,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Default)]
@@ -33,7 +34,10 @@ impl ObservedRead {
     }
 }
 #[async_trait]
-impl NativeRead for ObservedRead {
+impl SqlServerSession for ObservedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.calls.queries.fetch_add(1, Ordering::SeqCst);
         self.native.query(sql, parameters, limit).await
@@ -53,6 +57,8 @@ impl NativeRead for ObservedRead {
         self.native.close().await
     }
 }
+
+impl NativeRead for ObservedRead {}
 #[async_trait]
 impl NativeStreamRead for ObservedRead {
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {

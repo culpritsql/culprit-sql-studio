@@ -104,7 +104,7 @@ pub(crate) async fn read(reader: &mut impl NativeRead, owner: &Context, limit: u
         .query(SETTINGS_LAYOUT_SQL, vec![], MSSQL_POOL_SETTING_NAMES.len() + 1)
         .await
         .map_err(crate::read::ReadError::into_error)?;
-    if !supports_pool_settings_layout(rows.iter().map(|row| &**row))? {
+    if !supports_pool_settings_layout(rows.iter())? {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let row = one(reader, &pool_current_settings_query()).await?;

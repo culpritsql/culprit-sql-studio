@@ -5,6 +5,7 @@ use crate::{
     value::Val,
 };
 use culprit_model::ErrorCode;
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 fn ready() -> FakeRead {
     FakeRead::new(vec![
@@ -211,7 +212,10 @@ struct ChangedConnection {
     generation: u64,
 }
 #[async_trait::async_trait]
-impl NativeRead for ChangedConnection {
+impl SqlServerSession for ChangedConnection {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(
         &mut self,
         sql: &str,
@@ -233,6 +237,8 @@ impl NativeRead for ChangedConnection {
         self.inner.close().await
     }
 }
+
+impl NativeRead for ChangedConnection {}
 
 #[tokio::test]
 async fn an_equal_native_tuple_on_a_replaced_control_connection_cannot_authorize_kill() {

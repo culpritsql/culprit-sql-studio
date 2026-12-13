@@ -1,6 +1,7 @@
 //! App writes run only in a nonce database on the disposable loopback fixture. The observer reads metadata.
 use super::TaskSpaceObservation;
 use culprit_model::plan::DefinitionPayload;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 #[cfg(feature = "native-test-support")]
 pub(crate) mod qualification;
@@ -34,7 +35,7 @@ struct RecordedRead {
     calls: Vec<RecordedCall>,
 }
 #[async_trait::async_trait]
-impl NativeRead for RecordedRead {
+impl SqlServerSession for RecordedRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.owner.engine()
     }
@@ -48,11 +49,14 @@ impl NativeRead for RecordedRead {
     fn connection_generation(&self) -> Option<u64> {
         self.owner.connection_generation()
     }
-    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
-        self.owner.source_metrics()
-    }
     async fn close(&mut self) -> SourceShutdown {
         self.owner.close().await
+    }
+}
+
+impl NativeRead for RecordedRead {
+    fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
+        self.owner.source_metrics()
     }
 }
 

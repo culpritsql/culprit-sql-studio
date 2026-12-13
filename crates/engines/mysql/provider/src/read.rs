@@ -5,7 +5,6 @@ pub(crate) mod native_acceptance;
 #[cfg(test)]
 mod native_tests;
 mod owned;
-pub(crate) use culprit_mysql_knowledge::reads::session::SameConnection;
 pub(crate) use owned::{AUTOCOMMIT, VERSION};
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;

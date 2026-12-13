@@ -1,5 +1,6 @@
 use super::*;
 use crate::{cached_statements, relational_inputs::tests::binding_row, resources::test_support::FakeRead, value::Val};
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 fn original() -> (CachedStatementContext, i64) {
     let row = metadata::tests::row();
@@ -126,7 +127,10 @@ async fn cancellation_during_baseline_never_admits_the_first_original_source_dis
         cancellation: CollectionCancellation,
     }
     #[async_trait::async_trait]
-    impl NativeRead for CancellingObserver {
+    impl SqlServerSession for CancellingObserver {
+        fn engine(&self) -> culprit_model::ResolvedEngine {
+            crate::conn::standalone_owner()
+        }
         async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
             let result = self.reader.query(sql, parameters, limit).await;
             if self.reader.queries() == 2 {
@@ -141,6 +145,8 @@ async fn cancellation_during_baseline_never_admits_the_first_original_source_dis
             self.reader.close().await
         }
     }
+
+    impl NativeRead for CancellingObserver {}
     let (original, object) = original();
     let cancellation = CollectionCancellation::default();
     let mut source = FakeRead::new(vec![]);

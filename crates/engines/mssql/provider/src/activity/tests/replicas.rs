@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::SourceState;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::activity::ActivityFrame as NativeActivityFrame;
 
 const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
@@ -100,7 +101,10 @@ struct Reconnecting {
     after: usize,
 }
 #[async_trait::async_trait]
-impl NativeRead for Reconnecting {
+impl SqlServerSession for Reconnecting {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.inner.query(sql, parameters, limit).await
     }
@@ -114,6 +118,8 @@ impl NativeRead for Reconnecting {
         self.inner.close().await
     }
 }
+
+impl NativeRead for Reconnecting {}
 
 #[tokio::test]
 async fn reconnecting_to_the_same_native_member_and_process_cannot_reuse_an_earlier_reader_authority() {

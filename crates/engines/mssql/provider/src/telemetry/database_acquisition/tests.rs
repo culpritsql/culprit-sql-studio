@@ -5,6 +5,7 @@ use crate::{
     telemetry::history_tests::{authority, native_platform, pressure},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,
@@ -106,7 +107,10 @@ struct FencedRead {
     generation: Arc<AtomicU64>,
 }
 #[async_trait::async_trait]
-impl NativeRead for FencedRead {
+impl SqlServerSession for FencedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.inner.query(sql, parameters, limit).await
     }
@@ -120,6 +124,8 @@ impl NativeRead for FencedRead {
         self.inner.close().await
     }
 }
+
+impl NativeRead for FencedRead {}
 #[tokio::test]
 async fn fencing_and_native_lifecycle_stops_do_not_reenter_with_a_replacement_reader() {
     for edition in [3, 8] {
