@@ -2,11 +2,11 @@
 //! replica role and observation clocks never supply member identity or a native process/counter generation.
 use super::{
     ActivityCaptureHeader, COLLECTOR_CONNECTION_SOURCE, CollectionDescription, FocusedSnapshotHeader,
-    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, PagedCaptureHeader,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, TelemetryCollection,
-    same_time,
+    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadExecutionScope, TelemetryCollection, same_time,
 };
 use culprit_model::{coverage::StateSourceCoverage, identity::SharedResourceKind, valid_digest};
+use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use culprit_protocol::{ActivityPopulation, CollectionTarget, SampleHistoryHeader, SourcePartition};
 
 impl CollectionDescription {

@@ -1,13 +1,13 @@
 //! A controlled source/row contract for canonical publication tests; no native readiness/qualification is issued.
-use super::{
-    CollectionDescription, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory,
-    MssqlResourceReplicaRole, NativeResourceReplicaRole, SourceObservation, TelemetryRecord,
-};
+use super::{CollectionDescription, NativeResourceReplicaRole, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::resource_io::resource_io_evidence;
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     resources::DataIoAccounting,
     time::SourceContinuity,
+};
+use culprit_mssql::resources::readable_history::{
+    MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory, MssqlResourceReplicaRole,
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, SampleHistoryHeader, SourcePartition};
 pub fn readable_resource_history_case(member: Option<&str>) -> (CollectionDescription, Vec<TelemetryRecord>) {

@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TaskRequestCheck,
-    TaskRequestState, TaskSpaceObservation, TelemetryRecord,
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TaskSpaceObservation,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::{activity_sample, assert_operational_capture, fixture};
 use culprit_model::{
@@ -8,6 +8,7 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::request_work::task_space::{TaskRequestCheck, TaskRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 

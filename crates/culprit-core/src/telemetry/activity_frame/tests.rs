@@ -1,14 +1,15 @@
 mod instance;
 use super::{ActivityFrameEvidence, ActivityFrameRow};
 use crate::telemetry::{
-    ActivityObservation, CollectionDescription, ExportedRecord, MssqlIdleSessionConnection, SessionNativeContext,
-    SourceObservation, TelemetryRecord,
+    ActivityObservation, CollectionDescription, ExportedRecord, SessionNativeContext, SourceObservation,
+    TelemetryRecord,
 };
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest,
     time::SourceContinuity,
 };
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, SourcePartition};
 pub(crate) use instance::instance_source;
 

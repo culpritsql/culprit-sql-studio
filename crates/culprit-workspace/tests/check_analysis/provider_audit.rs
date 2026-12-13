@@ -7,6 +7,8 @@ use culprit_model::{
     measurement::CounterReading,
     resources::{OperationalCounter, OperationalCounterKind, SequenceCapacity},
 };
+use culprit_mysql_knowledge::galera::ClusterHealth;
+use culprit_postgres_knowledge::maintenance::FreezeAge;
 
 fn snapshot(engine: EngineId) -> Snapshot {
     let name = match engine.as_str() {
@@ -377,10 +379,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
 #[test]
 fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::SQLITE);
-    culprit_core::facts::sqlite::set_file_health(
-        &mut s,
-        Some(SqliteFileHealth { wal_bytes: Some(512.0 * 1024.0 * 1024.0), before: None }),
-    );
+    super::sqlite::set_wal_sizes(&mut s, 512.0, None);
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

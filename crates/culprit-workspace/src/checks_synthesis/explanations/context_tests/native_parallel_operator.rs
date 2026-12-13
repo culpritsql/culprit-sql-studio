@@ -9,6 +9,8 @@
 //!    reopen -> active & resolved Gold `DerivedDiagnosis` (`CandidatesOnly`, zero `culprit_queries`, table + predicate +
 //!    conditional lock remedy, and explicit non-skew / independent-endpoint caveats).
 
+use culprit_mssql::request_work::execution_profile::{ExecutionTaskWaitKind, ParallelOperatorContextGap};
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},

@@ -1,7 +1,10 @@
 //! Recorded native profile semantics, independent of the engine selected for a view.
-use crate::telemetry::*;
+
 use culprit_model::reports::source_overhead::SourceNativeIntervalExplanation;
 use culprit_model::{format, t};
+use culprit_mssql::resources::session_read::{
+    NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState, NativeSessionReadSummary,
+};
 
 pub(super) fn explain(observation: &NativeSessionReadSummary) -> SourceNativeIntervalExplanation {
     let NativeSessionReadSummary { reference, settlement, issue, binding, state, interval } = observation;

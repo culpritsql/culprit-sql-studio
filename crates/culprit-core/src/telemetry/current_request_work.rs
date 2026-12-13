@@ -15,15 +15,8 @@ use culprit_protocol::{MAX_FOCUSED_REQUEST_OBSERVATIONS, NativeReadContext};
 mod mssql;
 mod mysql;
 mod native;
-pub use mssql::{
-    MAX_CURRENT_REQUEST_WORK_PLAN_BYTES, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-    MssqlCurrentRequestWorkObservation, mssql_request_statement_identity, mssql_request_work_fits_source,
-    mssql_request_work_observation,
-};
-pub use mysql::{
-    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
-    MysqlStageUnavailable, bind_mysql_request_work, mysql_request_work_fits_source,
-};
+pub use mssql::{mssql_request_work_fits_source, mssql_request_work_observation};
+pub use mysql::{bind_mysql_request_work, mysql_request_work_fits_source};
 mod postgres;
 pub use native::CurrentRequestWorkProfile;
 pub use postgres::bind_postgres_copy;

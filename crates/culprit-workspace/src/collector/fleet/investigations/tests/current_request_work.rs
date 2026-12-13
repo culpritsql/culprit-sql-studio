@@ -1,5 +1,9 @@
 //! The actual adaptive owner runs on sealed synthetic native events, never on qualified production cost.
 
+use culprit_mysql_knowledge::request_work::{
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageObservation,
+};
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
@@ -64,11 +68,10 @@ fn activity() -> Frame {
     row.blocking_status = ActivityBlockingStatus::Known;
     row.elapsed_ms = Some("120000".into());
     row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-    row.statement_identity = row
-        .key
-        .request
-        .as_ref()
-        .and_then(|request| culprit_core::engines::mysql_activity_statement_identity(&row.key.session, request));
+    row.statement_identity =
+        row.key.request.as_ref().and_then(|request| {
+            culprit_mysql_knowledge::activity::activity_statement_identity(&row.key.session, request)
+        });
     assert!(row.is_valid());
     Frame { source, records: vec![record] }
 }

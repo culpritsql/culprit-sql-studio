@@ -1,6 +1,6 @@
 use super::{SnapshotDraft, redact_snapshot_in, stamp_snapshot_for_test};
 use crate::facts::clickhouse;
-use crate::telemetry::ClickHouseObservation;
+use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 
 fn shared(input: &SnapshotDraft) -> SnapshotDraft {
     let roster = culprit_portable_roster::builtin_roster();

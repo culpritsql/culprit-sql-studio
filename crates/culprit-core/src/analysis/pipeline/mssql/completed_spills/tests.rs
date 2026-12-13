@@ -1,6 +1,7 @@
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::completed_spills::tests::fixture;
-use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::coverage::SourceState;
+use culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE;
 use culprit_protocol::CollectionTarget;
 
 fn snapshot() -> Snapshot {

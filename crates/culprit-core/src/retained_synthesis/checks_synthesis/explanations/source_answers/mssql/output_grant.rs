@@ -4,9 +4,10 @@ use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::source;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::OutputGrantRetentionAnswer;
-use crate::telemetry::{ExecutionGrantState, OutputGrantRetentionStatus};
+use crate::telemetry::OutputGrantRetentionStatus;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
+use culprit_mssql::request_work::memory::ExecutionGrantState;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &OutputGrantRetentionAnswer,

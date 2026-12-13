@@ -17,12 +17,11 @@ pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
     plan.output_row_bytes()
 }
 
-pub use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
-
 mod telemetry_signals {
-    use super::{BTreeMap, Deserialize, DocdbTable, Serialize, Snapshot, TS};
+    use super::{BTreeMap, Deserialize, Serialize, Snapshot, TS};
+    use culprit_yugabyte_knowledge::catalog_scan::DocdbTable;
 
-    pub use culprit_mssql::query_store::compilation::CompileHistory;
+    use culprit_mssql::query_store::compilation::CompileHistory;
 
     /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -37,7 +36,7 @@ mod telemetry_signals {
         pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
     }
 
-    pub use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
+    use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
     /// What a statement's runs cost besides elapsed time, as far as the engine keeps it. Totals cover all its runs in the
     /// workload's window (or since its statistics began, for sources that keep running totals).
@@ -53,7 +52,7 @@ mod telemetry_signals {
         pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub clickhouse: Option<Box<crate::telemetry::ClickHouseQueryResources>>,
+        pub clickhouse: Option<Box<culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources>>,
         /// Runs that ended in an error (SQL Server Query Store "exception"; MySQL/MariaDB statements that raised errors).
         pub failed: Option<f64>,
         /// Runs the client cancelled, almost always a command timeout (SQL Server Query Store "aborted").
@@ -101,9 +100,7 @@ mod telemetry_signals {
         }
     }
 
-    pub use culprit_mssql::catalog::index_operations::contention::{
-        IndexContention, IndexEscalationCounts, IndexLockCounts,
-    };
+    use culprit_mssql::catalog::index_operations::contention::{IndexEscalationCounts, IndexLockCounts};
     use culprit_mssql::catalog::index_operations::contention::{
         index_reset_at_or_before, same_index_counter_generation, valid_counter_delta,
     };
@@ -504,7 +501,7 @@ mod telemetry_signals {
         out
     }
 
-    pub use culprit_postgres_knowledge::timescale::{HypertableChunk, HypertableStorage};
+    use culprit_postgres_knowledge::timescale::HypertableStorage;
 
     /// Physical table storage, including PostgreSQL page counters and TimescaleDB's managed hypertable metadata.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
@@ -640,9 +637,8 @@ mod telemetry_signals {
 }
 
 pub use telemetry_signals::{
-    CompileHistory, ContentionBaseline, CountBaseline, DocdbStatementMetrics, EscalationBaseline, HypertableChunk,
-    HypertableStorage, IndexContention, IndexEscalationCounts, IndexLockCounts, QueryCosts, SizeBaseline,
-    StatementWorkBaseline, TableStorage, escalations_by_table, rows_bytes,
+    ContentionBaseline, CountBaseline, EscalationBaseline, QueryCosts, SizeBaseline, StatementWorkBaseline,
+    TableStorage, escalations_by_table, rows_bytes,
 };
 
 #[cfg(test)]

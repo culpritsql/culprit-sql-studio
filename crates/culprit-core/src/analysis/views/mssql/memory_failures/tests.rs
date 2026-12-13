@@ -1,9 +1,9 @@
 use super::{MemoryFailureSnapshot, SourceOutcome, explain};
-use crate::telemetry::MemoryFailureJsonDocument;
-use crate::telemetry::MssqlOutOfMemoryObservation;
 use culprit_model::MeasurementScope;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
+use culprit_mssql::memory_failures::MemoryFailureJsonDocument;
+use culprit_mssql::memory_failures::MssqlOutOfMemoryObservation;
 
 fn observation(position: u32, cause: u8) -> MssqlOutOfMemoryObservation {
     MssqlOutOfMemoryObservation {

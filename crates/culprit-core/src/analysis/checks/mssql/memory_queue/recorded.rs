@@ -1,5 +1,7 @@
 //! Admit a native memory queue acquisition before supplying it to the owner.
 
+use culprit_mssql::request_work::memory::ExecutionGrantState;
+
 use culprit_model::plan::digest;
 
 use crate::SnapshotDraft as Snapshot;

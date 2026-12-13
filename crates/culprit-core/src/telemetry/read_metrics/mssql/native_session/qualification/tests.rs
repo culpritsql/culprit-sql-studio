@@ -1,7 +1,8 @@
 use super::{MssqlQualificationReadWork, NativeReadSettlement, ReadPhaseAccounting, tasks};
+use crate::telemetry::NativeSessionReadWork;
 use crate::telemetry::ReadWorkMetrics;
-use crate::telemetry::{NativeSessionReadSummary, NativeSessionReadWork};
 use culprit_model::plan::{DefinitionPayload, digest};
+use culprit_mssql::resources::session_read::NativeSessionReadSummary;
 use culprit_protocol::{CollectionBudget, SourcePartition};
 use culprit_read::ReadMetricsRecorder;
 use culprit_read::{ReadProgress, ReadTaskOutcome};

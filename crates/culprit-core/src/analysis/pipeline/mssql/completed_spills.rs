@@ -12,7 +12,7 @@ pub(crate) fn explain(
     });
     admit_explanation(
         snapshot,
-        crate::telemetry::CACHED_RUNTIME_READ_SOURCE.into(),
+        culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE.into(),
         culprit_model::message!("view.completed_spills.invalid"),
         result,
     )

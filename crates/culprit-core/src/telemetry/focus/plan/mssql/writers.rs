@@ -6,11 +6,14 @@ use super::{
 };
 use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWaitRelation,
-    PageWaitRequestState, PageWaitResolution, PageWaitWriterFocus, PageWaitWriterRequest, SourceObservation,
+    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, PageWaitWriterFocus, PageWaitWriterRequest,
+    SourceObservation,
 };
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
+};
 use culprit_protocol::ActivityWaitOwner;
 
 /// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every

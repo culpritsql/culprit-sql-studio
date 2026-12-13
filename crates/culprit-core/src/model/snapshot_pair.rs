@@ -11,15 +11,24 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
     Observation, SNAPSHOT_FORMAT, WorkloadNative, WorkloadPlanSlot,
-    advice::{PlanCacheUse, TuningAdvice},
-    model::{MssqlIndexExt, MssqlTableExt},
-    signals::{ContentionBaseline, DocdbIndex, DocdbTable, EscalationBaseline, HypertableStorage, IndexContention},
-    telemetry::{CompilationBaseline, ResourceMeasurement},
+    signals::{ContentionBaseline, EscalationBaseline},
+    telemetry::ResourceMeasurement,
     waits::PressureNative,
 };
 use culprit_model::error::Result;
+use culprit_mssql::{
+    catalog::{
+        index_operations::contention::IndexContention,
+        projection::{MssqlIndexExt, MssqlTableExt},
+    },
+    plan_cache::PlanCacheUse,
+    query_store::compilation::baseline::CompilationBaseline,
+    workload_advice::TuningAdvice,
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_postgres_knowledge::timescale::HypertableStorage;
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
+use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 
 use super::{SnapshotDraft, scan_request::RecordedScanRequest};
 

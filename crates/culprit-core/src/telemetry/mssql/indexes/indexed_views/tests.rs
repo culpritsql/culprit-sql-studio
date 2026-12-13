@@ -1,4 +1,4 @@
-use crate::telemetry::*;
+use culprit_mssql::catalog::indexes::{MssqlIndexSnapshot, MssqlIndexedViewCatalog, mssql_index_rows_are_consistent};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 fn view() -> MssqlIndexSnapshot {

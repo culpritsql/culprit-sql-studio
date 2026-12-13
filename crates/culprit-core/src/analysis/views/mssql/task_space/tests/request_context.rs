@@ -1,11 +1,12 @@
 use super::{
-    ActivitySessionContext, SourceState, TaskAllocationActivity, TaskRequestState, TaskSpaceExplanation,
-    TaskSpaceObservation, checked_context, entry, explain, measured_zero, source, t,
+    ActivitySessionContext, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceObservation,
+    checked_context, entry, explain, measured_zero, source, t,
 };
 use culprit_model::{
     identity::{NativeIdentity, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
 };
+use culprit_mssql::request_work::task_space::TaskRequestState;
 
 fn current() -> TaskSpaceObservation {
     let mut row = measured_zero();

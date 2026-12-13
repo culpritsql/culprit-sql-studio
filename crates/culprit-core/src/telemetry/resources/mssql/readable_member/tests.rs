@@ -1,15 +1,14 @@
-use super::{
-    MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
-    SourceObservation, readable_resource_accepts, readable_resource_observation,
-};
+use super::{SourceObservation, readable_resource_accepts, readable_resource_observation};
 use crate::telemetry::CollectionDescription;
-use crate::telemetry::{
-    ExportedRecord, MssqlResourceReplicaRole, NativeResourceReplicaRole, ResourceMeasurement, TelemetryRecord,
-};
+use crate::telemetry::{ExportedRecord, NativeResourceReplicaRole, ResourceMeasurement, TelemetryRecord};
 use culprit_model::resources::{
     DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit,
 };
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
+use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
+use culprit_mssql::resources::readable_history::{
+    MSSQL_READABLE_RESOURCE_HISTORY_SOURCE, MssqlReadableResourceHistory, MssqlReadableResourceLimitation,
+};
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, NativeReadContext, SampleHistoryDescription, SourcePartition,

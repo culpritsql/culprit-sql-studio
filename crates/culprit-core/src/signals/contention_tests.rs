@@ -1,10 +1,11 @@
-use super::{ContentionBaseline, EscalationBaseline, IndexContention};
+use super::{ContentionBaseline, EscalationBaseline};
 use crate::SnapshotDraft as Snapshot;
 use crate::SnapshotDraft;
 use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     time::ResetMarker,
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 
 fn owner(member: &str) -> SharedResourceIdentity {
     SharedResourceIdentity {

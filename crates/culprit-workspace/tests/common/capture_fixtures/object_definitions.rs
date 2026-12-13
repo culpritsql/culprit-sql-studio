@@ -1,8 +1,7 @@
 //! One source-owned definition population shared by warehouse and SDK tests, without native work.
 use super::{
-    CachedStatementContext, CollectionDescription, MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters,
-    MssqlRetainedPlanDefinition, NativePlanIdentityExt, NativeQueryIdentityExt, NativeRetainedPlan,
-    ObjectDefinitionFact, ObjectDefinitionRecord, PlanDefinition, QueryDefinition, SnapshotDataset, SourceObservation,
+    CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, NativeRetainedPlan, ObjectDefinitionFact,
+    ObjectDefinitionRecord, PlanDefinition, QueryDefinition, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{assert_operational_capture, fixture};
@@ -15,6 +14,10 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
     workload::StatementOrigin,
+};
+use culprit_mssql::plan_cache::{
+    definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition},
+    runtime::CachedStatementContext,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;

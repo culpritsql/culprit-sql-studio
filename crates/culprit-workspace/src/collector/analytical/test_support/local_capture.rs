@@ -1,5 +1,7 @@
 //! One real capture owner for local-original consumer conformance. It does not contact a database.
 
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
+
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::collector::capture;

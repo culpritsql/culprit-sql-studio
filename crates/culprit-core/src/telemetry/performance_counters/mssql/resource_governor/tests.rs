@@ -1,10 +1,5 @@
 use super::resource_governor_fits_source;
-use crate::telemetry::{
-    CollectionDescription, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
-    MssqlResourceGovernorCounterSet, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PERFORMANCE_COUNTER_WITHHELD_PROPERTY, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription,
-};
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -12,6 +7,11 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::performance::{
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MssqlResourceGovernorCounterSet,
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+    PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};

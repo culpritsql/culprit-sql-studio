@@ -1,5 +1,7 @@
 //! Compare two original table-memory observations across the nonce-owned table's recreation.
 
+use culprit_mssql::operations::table_memory::MssqlTableMemory;
+
 use super::{Captured, OwnedCaptures};
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};

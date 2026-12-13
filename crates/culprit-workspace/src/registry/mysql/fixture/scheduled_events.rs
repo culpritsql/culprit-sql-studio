@@ -1,5 +1,7 @@
 //! Nonce-owned event catalog acceptance. No scheduler setting change or event execution; no run-outcome proof.
 
+use culprit_mysql_knowledge::jobs::{MysqlEventCatalogLayout, MysqlEventStatus};
+
 use super::{
     channel_replication::required,
     retained::{self as capture, Factory},

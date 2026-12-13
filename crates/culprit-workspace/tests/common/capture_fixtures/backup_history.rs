@@ -1,10 +1,9 @@
 //! One synthetic original native-backup corpus for SDK and both offline destinations. No native cost proof.
 use super::{
-    CollectionDescription, MssqlBackupHistoryObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord, backup_history_context,
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    backup_history_context,
 };
 use crate::capture_fixtures::assert_operational_capture;
-use culprit_core::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_model::{DatabaseIdentity, ErrorCode};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -13,6 +12,8 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mssql::backup_history::MssqlBackupHistoryObservation;
+use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::backup::{
     MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns,

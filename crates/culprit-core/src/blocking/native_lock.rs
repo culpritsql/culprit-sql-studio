@@ -5,18 +5,9 @@ use culprit_model::{ActivityKey, identity::NativeIdentity, time::ObservationBoun
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-mod mysql;
-
-pub use culprit_mssql::activity::locks::{
-    MssqlBlockingSessionPoint, MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker,
-    MssqlObjectLockMode, MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
-};
+use culprit_mssql::activity::locks::{MssqlBlockingSessionPoint, MssqlObjectLockPoint};
+use culprit_mysql_knowledge::metadata_locks::MysqlMetadataLockPoint;
 use culprit_postgres_knowledge::relation_locks::PostgresLockPoint;
-pub use culprit_postgres_knowledge::secondary_recovery::{PostgresRelationLockMode, PostgresRelationLockTag};
-pub use mysql::{
-    MysqlMetadataLockAvailability, MysqlMetadataLockOrigin, MysqlMetadataLockPoint, MysqlMetadataLockResource,
-    MysqlMetadataLockTicket, MysqlMetadataTransactionEvent,
-};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]

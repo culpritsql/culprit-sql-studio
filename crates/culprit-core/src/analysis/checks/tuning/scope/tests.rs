@@ -1,11 +1,11 @@
 use super::{WorkloadKind, plan_workload};
 use crate::SnapshotDraft as Snapshot;
-use crate::{ForcedPlan, QueryHint, TuningAdvice, TuningRecommendation};
 use culprit_model::{
     i18n::Message,
     identity::NativeIdentity,
     workload::{RuntimePopulation, RuntimePopulationCatalog},
 };
+use culprit_mssql::workload_advice::{ForcedPlan, QueryHint, TuningAdvice, TuningRecommendation};
 use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 
 fn snapshot() -> Snapshot {
@@ -222,7 +222,7 @@ fn index_recommendation(kind: &str) -> TuningRecommendation {
         state: Some("Active".into()),
         score: Some(64.0),
         script: Some("EXEC raw_native_index_script".into()),
-        index: Some(crate::RecommendedIndex {
+        index: Some(culprit_mssql::workload_advice::RecommendedIndex {
             schema: "shop".into(),
             table: "orders".into(),
             name: Some(if kind == "DropIndex" { "ix_orders_channel" } else { "native_script_canary" }.into()),

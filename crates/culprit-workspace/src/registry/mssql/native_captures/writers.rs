@@ -1,5 +1,10 @@
 //! Capture the exact native page writer requests and reject ended or foreign targets.
 
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRequestState,
+    writers::{PageWriteOperation, PageWriterRelation, PageWriterTargetState},
+};
+
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 
 use culprit_mssql_portable::capture::MssqlDataset;

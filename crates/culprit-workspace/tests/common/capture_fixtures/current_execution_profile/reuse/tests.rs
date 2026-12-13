@@ -2,12 +2,13 @@ use super::{
     ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope, SourceReadQuestion, SourceReadStageState,
     TelemetryRecord, current_execution_profile_context_reuse_fixture, current_execution_profile_fixture, finish,
 };
-use culprit_core::telemetry::{
-    DiagnosticEpisode, DiagnosticFocus, ExecutionProfileAvailability, MssqlCurrentRequestPlan, MssqlExecutionOperators,
-    MssqlExecutionProfiles, SourceReadStage,
-};
+use culprit_core::telemetry::{DiagnosticEpisode, DiagnosticFocus, SourceReadStage};
 use culprit_core::telemetry::{DiagnosticFocusPlan, SourceReadStages};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql::request_work::{
+    execution_profile::{ExecutionProfileAvailability, MssqlExecutionOperators, MssqlExecutionProfiles},
+    original::MssqlCurrentRequestPlan,
+};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 

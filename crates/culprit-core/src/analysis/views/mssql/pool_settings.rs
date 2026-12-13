@@ -4,9 +4,6 @@ use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::pool::settings::report::PoolSettingsReport;
 use culprit_mssql::resources::pool::settings::report::{self as owner, PoolSettingInput};
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::unavailable;
-
 pub struct PoolSettingsEvidence<'a> {
     pub source: &'a CollectionDescription,
     pub observations: &'a [&'a SettingObservation],

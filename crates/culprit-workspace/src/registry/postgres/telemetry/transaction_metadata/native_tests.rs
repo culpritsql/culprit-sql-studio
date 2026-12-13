@@ -1,5 +1,9 @@
 //! Genuine owned direct-API correctness, not a manufactured SLRU wait, controller admission or cost receipt.
 
+use culprit_postgres_knowledge::{
+    retention::MAX_TRANSACTION_METADATA_RETAINERS, transaction_metadata::MAX_TRANSACTION_METADATA_BACKENDS,
+};
+
 use super::*;
 use culprit_model::{
     NativeActivityIdentity,

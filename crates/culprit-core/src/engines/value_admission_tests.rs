@@ -202,8 +202,8 @@ mod fixtures {
         use crate::{
             Observation, ObservationBody,
             facts::{EngineFact, PostgresFact},
-            operations::FreezeAge,
         };
+        use culprit_postgres_knowledge::maintenance::FreezeAge;
 
         let observation = Observation::database(
             "multixacts",

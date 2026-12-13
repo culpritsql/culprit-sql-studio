@@ -7,7 +7,7 @@ use crate::{
 };
 use culprit_model::{ObservationBounds, SourceContinuity};
 use culprit_mssql::operations::full_text_populations::{FullTextPopulationRead, FullTextPopulationReport};
-pub use culprit_mssql::operations::full_text_populations::{
+use culprit_mssql::operations::full_text_populations::{
     MAX_FULL_TEXT_POPULATIONS, MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MssqlFullTextPopulation,
 };
 use culprit_mssql_portable::capture::MssqlDataset;

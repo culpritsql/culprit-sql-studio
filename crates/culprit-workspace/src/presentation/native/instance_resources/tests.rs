@@ -55,7 +55,7 @@ fn instance_report(case: InstanceResourceCase) -> InstanceResourceReport {
         })
         .collect::<Vec<_>>();
     let read = culprit_core::telemetry::instance_resource_read(&source, &observations, true).unwrap();
-    culprit_core::analysis::instance_resources::explain(&read).unwrap()
+    culprit_mssql::resources::instance::report::explain(&read).unwrap()
 }
 
 #[test]

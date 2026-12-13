@@ -1,19 +1,20 @@
 //! Replay the exact operational capture with the owner facts it recorded.
 use super::{
-    CapturedOperationalRead, ClickHouseObservation, CollectionDescription, DiagnosticOriginalCondition,
-    TelemetryRecord,
+    CapturedOperationalRead, CollectionDescription, DiagnosticOriginalCondition, TelemetryRecord,
     validation::{checked_rows, qualify_captured_observations},
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
-    Finding, WindowClickHouseCapture,
+    Finding,
     evidence::{EvidenceCapture, NativeProjection},
     retained_synthesis::{
         checks_synthesis::explanations::Explanation,
         collected_evidence::native_operations::{OperationalProjection, QualifiedWindowProjection},
     },
 };
+use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 use culprit_clickhouse_knowledge::health::original as meaning;
+use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
 use culprit_clickhouse_knowledge::reads::{DeclaredRead, WorkloadLog};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::error_detail::CollectionStop;

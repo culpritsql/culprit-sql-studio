@@ -1,5 +1,7 @@
 //! Bind admitted PostgreSQL stream headers and their original rows to the host's records.
 
+use culprit_postgres_knowledge::retention::RetentionCoverage;
+
 use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::MeasurementScope;

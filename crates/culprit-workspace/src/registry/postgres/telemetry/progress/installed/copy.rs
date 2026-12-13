@@ -7,6 +7,7 @@ use culprit_model::{
     error::Error,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
+use culprit_postgres_knowledge::request_work::{PostgresCopyProgress, copy::PostgresCopyWorkObservation};
 use culprit_protocol::CollectionBudget;
 
 async fn capture(io: &mut Reader, focus: &ActivityRequestFocus) -> Result<CurrentRequestWorkSnapshot> {

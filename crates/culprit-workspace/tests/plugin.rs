@@ -478,9 +478,10 @@ impl Provider for SharedResourceReplay {
     }
 }
 
-fn instance_resources_read() -> culprit_core::telemetry::InstanceResourceRead {
+fn instance_resources_read() -> culprit_mssql::resources::instance::InstanceResourceRead {
     use culprit_core::telemetry::*;
     use culprit_model::coverage::StateSourceCoverage;
+    use culprit_mssql::resources::instance::{INSTANCE_RESOURCES_SOURCE, InstanceResourceRead};
     use culprit_protocol::ObservationReadContext;
     let observation = serde_json::from_str(include_str!("../../../fixtures/instance-resources.native.json")).unwrap();
     let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_577_880_000);
@@ -591,7 +592,7 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_matching_typed_c
     let snapshot = &report.snapshot;
     assert_shared_resource_fallbacks(snapshot, 0);
     assert!(snapshot.pressure.as_ref().unwrap().native.instance_resources.as_ref().unwrap().is_valid());
-    assert!(snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
+    assert!(snapshot.source_outcome(culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE).is_none());
 }
 
 #[tokio::test]
@@ -604,7 +605,7 @@ async fn a_plugged_in_provider_cannot_claim_another_engines_shared_resources() {
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     let missing = scan_shared_resource_replay(engine_ids::POSTGRES, SharedResourceEvidence::None).await.unwrap();
     assert_shared_resource_fallbacks(&missing.snapshot, 1);
-    assert!(missing.snapshot.source_outcome(culprit_core::telemetry::INSTANCE_RESOURCES_SOURCE).is_none());
+    assert!(missing.snapshot.source_outcome(culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE).is_none());
 }
 
 #[tokio::test]

@@ -8,22 +8,17 @@ use super::query_store_definitions::{
 use crate::{
     Workload,
     page_server_read_report::*,
-    telemetry::{
-        CapturedReadRef, CapturedRecordReference, CollectionDescription, PageServerReadAvailability,
-        RuntimeMeasurement, TelemetryRecord,
-    },
+    telemetry::{CapturedReadRef, CapturedRecordReference, CollectionDescription, RuntimeMeasurement, TelemetryRecord},
 };
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
 use culprit_mssql::query_store::page_server_reads::report::{
     self as owner, ArchiveEntryInput, ArchiveRenderInput, MAX_DETAIL_ENTRIES, MAX_RETAINED_ROWS,
     PageServerReadEntryData, PageServerReadEntryIdentityData, PageServerReadReportData, StatementBindingInput,
     WorkloadPlanInput, invalid,
 };
 use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition};
-
-// bridge(core-cut): removed by the Core re-export sweep
-pub use owner::explain_request;
 
 mod snapshot;
 pub use snapshot::explain_snapshot;

@@ -8,8 +8,8 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::MAX_DIAGNOSTIC_INPUTS;
-use crate::telemetry::MysqlQuestion;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
 
 fn pending(focus: &SourceReadFocus) -> SourceReadStage {

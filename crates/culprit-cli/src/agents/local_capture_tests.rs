@@ -45,6 +45,53 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
 }
 
 /// These cases submit original observation IDs and compare the original bounded fields.
+/// Extend the recorded change capture while preserving its exact source identity and row keys.
+fn repeat_change_errors(
+    source: &mut CollectionDescription,
+    mut records: Vec<TelemetryRecord>,
+    count: u32,
+) -> Vec<TelemetryRecord> {
+    use culprit_core::{
+        ObservationBody,
+        facts::{EngineFact, MssqlFact},
+    };
+    let template = records
+        .iter()
+        .find_map(|record| {
+            let TelemetryRecord::Operational(row) = record else { return None };
+            let ObservationBody::Engine(EngineFact::Mssql(fact)) = &row.body else { return None };
+            let error = match fact {
+                MssqlFact::MssqlCdc(point) => json!(point.data)["kind"] == "error",
+                MssqlFact::MssqlChangeFeed(point) => json!(point.data)["kind"] == "error",
+                _ => false,
+            };
+            error.then_some(row)
+        })
+        .expect("one recorded processing error")
+        .clone();
+    records.retain(|record| !matches!(record,TelemetryRecord::Operational(row) if row.source==template.source));
+    for position in 1..=count {
+        let mut row = template.clone();
+        let ObservationBody::Engine(EngineFact::Mssql(fact)) = &mut row.body else { unreachable!() };
+        row.key = match fact {
+            MssqlFact::MssqlCdc(point) => {
+                point.position = position;
+                point.key().unwrap()
+            }
+            MssqlFact::MssqlChangeFeed(point) => {
+                point.position = position;
+                point.key().unwrap()
+            }
+            _ => unreachable!(),
+        };
+        records.push(TelemetryRecord::Operational(row));
+    }
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
+    header.records = records.len().try_into().unwrap();
+    header.sources.iter_mut().find(|source| source.source == template.source.as_str()).unwrap().records = count;
+    records
+}
+
 fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culprit_mcp::CulpritMcp {
     server_and_workspace(fixture, native_calls, Arc::new(culprit_portable_roster::builtin_roster()), AgentAccess::Query)
         .0

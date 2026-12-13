@@ -1,5 +1,7 @@
 //! Composed SQL Server live activity, census, replica partitioning and measured-profile tests through `MssqlBinding`.
 
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
+
 use super::*;
 use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use culprit_core::Provider;

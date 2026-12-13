@@ -12,10 +12,7 @@ use crate::{
     facts::{EngineFact, MysqlFact},
     operations::IndexUsageScope,
     source_id,
-    telemetry::{
-        MYSQL_SCHEDULED_EVENTS_SOURCE, ReplicationSnapshot, StatementCounterSnapshot, bind_event_acquisition,
-        mysql_channel_observation,
-    },
+    telemetry::{ReplicationSnapshot, StatementCounterSnapshot, bind_event_acquisition, mysql_channel_observation},
     waits::PressureNative,
 };
 use culprit_model::{
@@ -27,6 +24,7 @@ use culprit_model::{
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     time::ResetMarker,
 };
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{StatementCounter, StatementCounterSample};
 

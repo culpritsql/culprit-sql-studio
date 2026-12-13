@@ -6,10 +6,8 @@ use crate::{
     engines::PlanView,
     facts::{EngineFact, MssqlFact},
     telemetry::{
-        CachedStatementContext, CollectionDescription, MssqlCachedDefinition, MssqlCachedPayload,
-        MssqlModuleParameters, MssqlRetainedPlanDefinition, ObjectDefinitionFact, SnapshotCaptureHeader,
-        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_in,
-        retained_plan_proofs_match,
+        CollectionDescription, ObjectDefinitionFact, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+        StateSnapshotDescription, TelemetryRecord, plan_in, retained_plan_proofs_match,
     },
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
@@ -20,6 +18,10 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, PlanKind, digest, facts::RelationalInputKind},
     time::SourceContinuity,
     workload::StatementOrigin,
+};
+use culprit_mssql::plan_cache::{
+    definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition},
+    runtime::CachedStatementContext,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;

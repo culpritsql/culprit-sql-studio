@@ -2,15 +2,16 @@
 use super::{
     CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, PostgresAnswer,
     PostgresPrerequisite, Result, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    TransactionMetadataAnswer,
 };
 use crate::telemetry::source_read::{ObservationOrdinal, invalid};
 use crate::telemetry::{
-    ActivityRequestFocus, POSTGRES_TRANSACTION_METADATA_SOURCE, SourceReadAnswer, SourceReadExecutionScope,
-    SourceReadStageState, SourceReadStages, TelemetryRecord, TransactionMetadataWait, transaction_metadata_fits_source,
+    ActivityRequestFocus, SourceReadAnswer, SourceReadExecutionScope, SourceReadStageState, SourceReadStages,
+    TelemetryRecord, transaction_metadata_fits_source,
 };
 use culprit_model::identity::BlockingRequestState;
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds};
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
+use culprit_postgres_knowledge::transaction_metadata::{POSTGRES_TRANSACTION_METADATA_SOURCE, TransactionMetadataWait};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{DiagnosticLifecycle, LocalResourceReadScope};
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity, TelemetryStream};

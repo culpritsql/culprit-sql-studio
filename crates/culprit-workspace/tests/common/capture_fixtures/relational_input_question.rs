@@ -1,9 +1,8 @@
 //! Controlled originals reuse the existing TVP native corpus; only ordinary canonical writers create proof handles.
 use super::{
     CollectionDescription, DiagnosticEpisode, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ExportedRecord,
-    FocusedSnapshotHeader, MssqlCurrentRequestPlan, ObjectDefinitionFact, ObjectDefinitionRecord,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion,
-    StateSnapshotDescription, TelemetryRecord, mssql_request_statement_identity,
+    FocusedSnapshotHeader, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset,
+    SourceObservation, SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
@@ -16,6 +15,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::request_work::{mssql_request_statement_identity, original::MssqlCurrentRequestPlan};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus,
@@ -201,7 +201,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
                 observed_until: execution.observed_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(
-                    culprit_core::source_id::RETAINED_PLANS.into(),
+                    culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
                     1,
                     case != TvpLoopCase::PartialSource,
                 )],
@@ -217,7 +217,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     }
     let records = vec![TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
-            culprit_core::source_id::RETAINED_PLANS.into(),
+            culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlRetainedPlan(retained),
             )),

@@ -1,5 +1,7 @@
 //! Match one native plan incarnation and refuse any substitute payload or runtime evidence.
 
+use culprit_mssql::plan_cache::runtime::CachedStatementContext;
+
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 use super::*;

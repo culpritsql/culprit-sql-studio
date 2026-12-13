@@ -1,10 +1,10 @@
-use super::{
-    CollectionDescription, MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData,
-    MssqlChangeFeedError, MssqlChangeFeedObservation, SourceContinuity,
-};
+use super::{CollectionDescription, MssqlChangeCaptureFamily, SourceContinuity};
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
+use culprit_mssql::operations::change_feed::{
+    MssqlChangeFeedAvailability, MssqlChangeFeedData, MssqlChangeFeedError, MssqlChangeFeedObservation,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlChangeFeedObservation {

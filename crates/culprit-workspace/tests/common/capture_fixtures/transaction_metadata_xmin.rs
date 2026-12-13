@@ -1,7 +1,6 @@
 //! One canonical corpus for existing native xmin-retainer fields. These are controlled facts, not native acceptance.
 use super::{
-    CleanupHorizon, CollectionDescription, RetentionQueryContext, RetentionQueryRelationship,
-    RetentionTransactionContext, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    CollectionDescription, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
     TelemetryRecord,
 };
 use crate::capture_fixtures::transaction_metadata::{TransactionMetadataCase, transaction_metadata_result};
@@ -12,6 +11,9 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, NativeQueryIdentity},
     plan::ActivityClient,
+};
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionQueryContext, RetentionQueryRelationship, RetentionTransactionContext,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

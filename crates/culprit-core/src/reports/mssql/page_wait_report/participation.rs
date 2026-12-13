@@ -8,10 +8,8 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     time::ObservationBounds,
 };
-pub use culprit_mssql::page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS;
 use culprit_mssql::page_wait_blocking::{self, ContextIssue, ReportedOwner};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, TelemetryStream};
-// bridge(core-cut): removed by the Core re-export sweep
 use {
     culprit_mssql::request_work::page_waits::report::{
         PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingParticipation,

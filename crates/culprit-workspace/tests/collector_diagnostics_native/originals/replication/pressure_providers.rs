@@ -9,6 +9,7 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     replication::NativeReplicationSample,
 };
+use culprit_mysql_knowledge::group_replication::MysqlGroupReplicationPoint;
 use culprit_protocol::DiagnosticLifecycle;
 
 fn timestamps(index: u32) -> (String, String) {

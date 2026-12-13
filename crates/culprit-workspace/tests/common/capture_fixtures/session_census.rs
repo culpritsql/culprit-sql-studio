@@ -1,12 +1,13 @@
 //! Native-shaped census facts without a live/native-cost or current-owner qualification claim.
 use super::{
-    ActivityCensusRead, ActivityObservation, CollectionDescription, MssqlIdleSessionConnection, SessionNativeContext,
-    SourceObservation, TelemetryRecord,
+    ActivityCensusRead, ActivityObservation, CollectionDescription, SessionNativeContext, SourceObservation,
+    TelemetryRecord,
 };
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop,
     identity::SessionLifecycle,
 };
+use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 use culprit_protocol::{ActivityPopulation, activity::ActivityCounters};
 mod groups;
 mod mysql;

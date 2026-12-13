@@ -14,7 +14,7 @@ use ts_rs::TS;
 
 use crate::facts::EngineFact;
 use crate::operations::{IndexUsageScope, LoggedFailure, SpaceUsage};
-use crate::telemetry::{DiagnosticRevision, OperationalSpace, SnapshotDataset, StatementCounterSnapshot};
+use crate::telemetry::{DiagnosticRevision, SnapshotDataset, StatementCounterSnapshot};
 use crate::{RecordedProviderAcquisition, RecordedSourceAcquisition};
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::{
@@ -27,6 +27,7 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     workload::StatementRuntimeDistribution,
 };
+use culprit_mssql::resources::space::OperationalSpace;
 use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementCounterSample, TelemetryStream};
 
 use culprit_model::ObservationWindow;

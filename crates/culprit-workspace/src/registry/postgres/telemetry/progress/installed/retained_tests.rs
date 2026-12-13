@@ -3,6 +3,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
+use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceWork;
 use culprit_protocol::CollectionBudget;
 
 async fn capture(reader: &mut Reader, original: &ActivityRequestFocus) -> Result<MaintenanceProgressSnapshot> {

@@ -1,7 +1,6 @@
 //! Typed operational, diagnostic, and archive report DTOs exported across CLI, MCP, and React UI.
 pub mod blocking_report;
 pub mod cached_plan_report;
-pub mod completed_spill_report;
 pub mod index_configuration_report;
 pub mod jobs_report;
 pub mod maintenance_blocking_report;
@@ -17,7 +16,4 @@ pub mod replication_report;
 pub mod retained_failure_report;
 pub mod sections;
 pub mod source_overhead_report;
-pub mod statement_grant_report;
 pub mod statement_work_report;
-pub mod task_space_report;
-pub mod tuning_report;

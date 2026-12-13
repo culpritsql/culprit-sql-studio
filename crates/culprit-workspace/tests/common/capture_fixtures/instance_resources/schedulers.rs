@@ -2,15 +2,17 @@
 use super::{
     CollectionDescription, InstanceResourceCase, SourceObservation, TelemetryRecord, instance_resource_evidence,
 };
-use culprit_core::telemetry::{
-    MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MssqlNativeFieldKind, MssqlSchedulerPoint,
-};
 use culprit_model::NativeIdentity;
 use culprit_model::{ErrorCode, MeasurementScope, ResetMarker};
 use culprit_model::{
     coverage::StateSourceCoverage,
     native_counters::{NativeCounterSample, NativeCounterSet},
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::{
+    MSSQL_SCHEDULER_OBJECT,
+    native_fields::MssqlNativeFieldKind,
+    schedulers::{MSSQL_SCHEDULER_FIELDS, MssqlSchedulerPoint},
 };
 use culprit_protocol::SourcePartition;
 use std::collections::BTreeMap;

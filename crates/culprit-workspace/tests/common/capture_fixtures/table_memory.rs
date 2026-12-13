@@ -1,7 +1,7 @@
 //! Exact selected-object memory gauges, reused unchanged by SDK and both offline destinations.
 use super::{
-    CollectionDescription, ExportedRecord, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 pub use crate::fixture_admission::cases::TableMemoryCase;
 use culprit_model::{
@@ -12,6 +12,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode};
+use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;

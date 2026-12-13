@@ -2,8 +2,8 @@ use super::*;
 use crate::capture_fixtures::mysql_metadata_context::MetadataLockContextCase as Case;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_context_result;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
-use culprit_core::telemetry::MysqlQuestion;
 use culprit_model::derived_diagnosis::DerivedAttributionStatus;
+use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{
     CollectionStatus, SourcePartition,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

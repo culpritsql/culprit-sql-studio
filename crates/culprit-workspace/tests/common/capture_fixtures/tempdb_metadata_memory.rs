@@ -1,9 +1,5 @@
 //! Native-shaped metadata points use existing authenticated CounterSet captures; no source or cost is qualified.
-use super::{
-    CollectionDescription, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS,
-    MSSQL_TEMPDB_METADATA_FEATURE_KIND, SourceObservation, TelemetryRecord, TempdbMetadataConsumer,
-    TempdbMetadataFeature, tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid,
-};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::{
     assert_operational_capture,
     memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
@@ -13,6 +9,11 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+};
+use culprit_mssql::resources::tempdb_metadata_memory::{
+    MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND,
+    TempdbMetadataConsumer, TempdbMetadataFeature, tempdb_metadata_memory_owner_is_qualified,
+    tempdb_metadata_memory_source_is_valid,
 };
 use std::collections::BTreeMap;
 

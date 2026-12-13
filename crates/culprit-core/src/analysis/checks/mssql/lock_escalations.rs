@@ -166,9 +166,9 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
 #[cfg(test)]
 mod unindexed_fk_escalation_tests {
     use super::LockEscalationsCheck;
-    use crate::IndexContention;
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::{catalog::ForeignKey, time::ResetMarker};
+    use culprit_mssql::catalog::index_operations::contention::IndexContention;
 
     #[test]
     fn child_table_escalation_without_direct_sql_names_unindexed_parent_foreign_key() {

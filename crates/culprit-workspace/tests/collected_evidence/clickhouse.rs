@@ -1,6 +1,13 @@
 use super::*;
 use crate::capture_fixtures::clickhouse::clickhouse_archive_capture;
 use crate::capture_fixtures::clickhouse::clickhouse_failure_with_family;
+use culprit_clickhouse_knowledge::{
+    evidence::{
+        ClickHouseIncident, ClickHouseMutation, ClickHouseObservation, ClickHouseParts, ClickHousePressureEvent,
+        ClickHouseReplica,
+    },
+    health::original::ClickHouseOriginalCondition,
+};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload};
@@ -14,7 +21,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     let mut repeated = records[0].clone();
     let TelemetryRecord::Operational(observation) = &mut repeated else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-        culprit_core::facts::ClickhouseFact::Observation(point),
+        culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point),
     )) = &mut observation.body
     else {
         panic!()
@@ -187,7 +194,7 @@ async fn retained_clickhouse_object_findings_keep_their_evidence_without_private
         let name = point.source_name();
         let row = culprit_core::facts::clickhouse::capture_observation(
             name,
-            culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(point)),
         )
         .unwrap();
         records.push(TelemetryRecord::Operational(row));
@@ -281,7 +288,7 @@ async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order(
         context_source = Some(point.source_name());
         let row = culprit_core::facts::clickhouse::capture_observation(
             point.source_name(),
-            culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(point)),
         )
         .unwrap();
         records.push(TelemetryRecord::Operational(row));

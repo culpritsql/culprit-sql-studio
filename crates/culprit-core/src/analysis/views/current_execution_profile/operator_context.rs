@@ -1,14 +1,14 @@
 //! Render one typed operator/task context. Endpoints are independent; no active-operator or skew detector.
-use super::{
-    CurrentExecutionProfileReport, ExecutionTaskWaitKind, ParallelOperatorContextGap, ParallelOperatorObservation,
-    digits,
-};
+use super::{CurrentExecutionProfileReport, digits};
 use culprit_model::format;
 use culprit_model::i18n::Message;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::{
     i18n::{MessageValue, ReportText},
     message,
+};
+use culprit_mssql::request_work::execution_profile::{
+    ExecutionTaskWaitKind, ParallelOperatorContextGap, ParallelOperatorObservation,
 };
 use std::collections::BTreeSet;
 pub(super) fn append(report: &mut CurrentExecutionProfileReport) -> Vec<Message> {

@@ -1,9 +1,10 @@
 //! Shared evidence rules, with arbitrary application SQL and all providers. Both quiet and costly controls matter.
-use culprit_core::{Check, Finding, IndexContention, SnapshotDraft as Snapshot};
+use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
 use culprit_model::{
     EngineId, Fix, Severity,
     finding::{Actionability, Category, CheckInfo, QueryRef},
 };
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use std::sync::Arc;
 
 fn snapshot(engine: EngineId) -> Snapshot {

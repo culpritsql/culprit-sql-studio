@@ -619,7 +619,7 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
 
 #[test]
 fn mixed_retention_horizons_produce_separate_data_and_catalog_evidence() {
-    use crate::telemetry::*;
+    use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionHorizon};
     let mut snapshot = with_signals(culprit_portable_roster::engine_ids::POSTGRES, vec![]);
     crate::analysis::retention_fixture::install(
         &mut snapshot,
@@ -698,7 +698,7 @@ fn a_partial_recovery_horizon_remains_observed_context_without_exclusive_cleanup
 fn registered_cleanup_uses_the_same_qualified_horizon_on_scan_and_replay() {
     use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
     use crate::synthesis_report::RetainedReportParts;
-    use crate::telemetry::CleanupHorizon;
+    use culprit_postgres_knowledge::retention::CleanupHorizon;
 
     let mut snapshot = with_signals(culprit_portable_roster::engine_ids::POSTGRES, vec![]);
     crate::analysis::retention_fixture::install(

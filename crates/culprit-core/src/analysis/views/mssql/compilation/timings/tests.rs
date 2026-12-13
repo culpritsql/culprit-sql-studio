@@ -1,7 +1,7 @@
 use super::super::tests::{explain_native as explain, native, observation};
-use crate::telemetry::{MssqlCompilationStage, MssqlCompilationTimings};
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::t;
+use culprit_mssql::query_store::compilation::{MssqlCompilationStage, MssqlCompilationTimings};
 
 #[test]
 fn phase_metrics_preserve_exact_last_native_values_and_do_not_change_advice() {

@@ -8,6 +8,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::plan_cache::runtime::CachedRuntimeMetric;
 use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;

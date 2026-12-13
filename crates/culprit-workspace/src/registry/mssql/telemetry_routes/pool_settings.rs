@@ -1,5 +1,7 @@
 //! Composed SQL Server pool-settings tests driven through the installed SQL Server binding.
 
+use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTING_NAMES;
+
 use super::*;
 use culprit_model::{
     coverage::SourceState,

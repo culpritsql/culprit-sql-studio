@@ -8,6 +8,7 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::digest,
 };
+use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, OutboxLimits,
     SourcePartition, SourceWorkState, activity::MAX_ACTIVITY_FRAME_OBSERVATIONS,

@@ -12,6 +12,7 @@ use culprit_model::{
     limits::OperationGuard,
     plan::digest,
 };
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
 use culprit_protocol::{

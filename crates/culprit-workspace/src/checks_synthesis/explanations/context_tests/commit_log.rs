@@ -17,6 +17,7 @@ use culprit_model::{
     t,
     time::ObservationBounds,
 };
+use culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
 use culprit_protocol::{
     ActivityCondition, ActivityWaitClass, CollectionTarget, DiagnosticLifecycle, LocalResourceReadScope,
     NativeSourceReadScope, collector_fleet::ActivityPolicy,

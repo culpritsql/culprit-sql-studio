@@ -1,5 +1,10 @@
 //! Read-only Group Replication acceptance. Setup and cleanup belong to the nonce-owned supervisor.
 
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset,
+    group_replication::{MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationPoint},
+};
+
 use super::*;
 use culprit_protocol::{CollectionStatus, CollectionTarget};
 use std::collections::BTreeSet;

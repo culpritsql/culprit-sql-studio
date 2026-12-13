@@ -1,11 +1,7 @@
-use crate::telemetry::{RetentionHorizon, RetentionObservation, RetentionSnapshot};
 use crate::{
     SnapshotDraft,
     redact::{redact_snapshot_in, visit_snapshot_sensitive},
-    telemetry::{
-        CleanupHorizon, RetentionCoverage, RetentionQueryContext, RetentionQueryRelationship, RetentionSourceCoverage,
-        RetentionTransactionContext, WaitCounterSnapshot,
-    },
+    telemetry::WaitCounterSnapshot,
 };
 use culprit_model::{
     CollectorNote,
@@ -18,6 +14,11 @@ use culprit_model::{
     plan::{ActivityClient, PayloadUnavailable},
 };
 use culprit_postgres_knowledge::retention::read::Kind as Reader;
+use culprit_postgres_knowledge::retention::{
+    CleanupHorizon, RetentionCoverage, RetentionQueryContext, RetentionQueryRelationship, RetentionSourceCoverage,
+    RetentionTransactionContext,
+};
+use culprit_postgres_knowledge::retention::{RetentionHorizon, RetentionObservation, RetentionSnapshot};
 use std::collections::BTreeMap;
 
 const PRIVATE: &str = "private_retainer";
@@ -173,7 +174,8 @@ fn a_foreign_database_holder_cannot_become_local_evidence_when_masked() {
 
 #[test]
 fn captured_cleanup_receipts_cannot_be_reissued_for_a_different_body() {
-    use crate::{Observation, facts::PostgresFact, telemetry::POSTGRES_CLEANUP_SOURCE};
+    use crate::{Observation, facts::PostgresFact};
+    use culprit_postgres_knowledge::paged_capture::POSTGRES_CLEANUP_SOURCE;
     let mut snapshot = fixture();
     // A standalone capture is qualified by its own source and identity digest.
     let mut holder = slot(PRIVATE, &snapshot.server.database);

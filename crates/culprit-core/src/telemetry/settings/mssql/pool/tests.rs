@@ -1,7 +1,4 @@
-use super::{
-    MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
-    MssqlPoolSettingsPoint, mssql_pool_setting_unit, mssql_pool_settings_membership,
-};
+use super::mssql_pool_settings_membership;
 use crate::telemetry::{
     CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SettingDefaultSource, SettingNature,
     SettingObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -10,6 +7,10 @@ use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_mssql::resources::pool::settings::{
+    MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
+    MssqlPoolSettingsPoint, mssql_pool_setting_unit,
+};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 
 fn source() -> CollectionDescription {

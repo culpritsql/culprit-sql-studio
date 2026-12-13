@@ -9,6 +9,7 @@ use culprit_model::{
     reports::jobs::{JobAcquisitionReference, JobExecutionPlacement, MAX_JOB_EXECUTION_ENTRIES},
 };
 use culprit_model::{Result, locate_error};
+use culprit_mysql_knowledge::jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE;
 
 pub(crate) mod executions;
 pub(crate) mod mysql_events;

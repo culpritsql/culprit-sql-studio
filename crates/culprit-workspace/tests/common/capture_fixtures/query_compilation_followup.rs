@@ -7,9 +7,9 @@ use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription,
     DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent,
     DiagnosticInvestigationOutcome, DiagnosticOriginalCondition, DiagnosticOriginalRow, DiagnosticRevision,
-    ExportedRecord, MssqlAnswer, QueryCompilationGap, QueryCompilationSelection, RecipeAdmission, RecipeCostScope,
-    SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, SourceReadStageState, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_original,
+    ExportedRecord, MssqlAnswer, RecipeAdmission, RecipeCostScope, SnapshotDataset, SourceObservation,
+    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, SourceReadStageState,
+    StateSnapshotDescription, TelemetryRecord, observe_diagnostic_original,
 };
 use crate::capture_fixtures::{
     diagnostic_originals::{DiagnosticOriginalCase, diagnostic_original_evidence},
@@ -24,6 +24,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{

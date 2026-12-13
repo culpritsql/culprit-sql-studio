@@ -1,6 +1,7 @@
-use crate::telemetry::{StatementGrantSnapshot, StatementGrantStatistics};
+use crate::telemetry::StatementGrantSnapshot;
 use culprit_model::{Result, locate_error};
 pub(crate) use culprit_mssql::memory_grant::GrantUse;
+use culprit_mssql::plan_cache::grants::StatementGrantStatistics;
 
 pub(crate) struct GrantCase<'a> {
     pub row: &'a StatementGrantStatistics,

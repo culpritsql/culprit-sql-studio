@@ -4,6 +4,8 @@ use culprit_model::{
     identity::SharedResourceKind,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
+use culprit_mssql::{memory_failures::MemoryFailureJsonQualification, request_work::memory::RequestGrantAssociation};
+use culprit_postgres_knowledge::retention::{CleanupHorizon, RetentionCoverage};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 fn mssql_fixture_grammar() -> &'static culprit_model::dialect::grammar::GrammarProfile {

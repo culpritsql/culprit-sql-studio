@@ -3,8 +3,8 @@ use super::{
     snapshot,
 };
 use crate::telemetry::ActivityWait;
-use crate::telemetry::MssqlPageTaskWait;
 use culprit_model::{ActivityScopeBasis, NativeIdentity};
+use culprit_mssql::request_work::page_waits::MssqlPageTaskWait;
 
 fn task_observation() -> PageWaitObservation {
     let mut row = observation();

@@ -11,6 +11,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     identity::{DatabaseIdentity, SessionLifecycle},
 };
+use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{
     CollectionTarget, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetRequest,
 };

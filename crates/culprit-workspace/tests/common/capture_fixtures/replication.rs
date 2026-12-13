@@ -1,10 +1,7 @@
 //! Source-owned replication points for the common codec, warehouse and SDK paths. No provider or database I/O.
 use super::{
-    AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, CollectionDescription,
-    GeoReplicationSample, MSSQL_AZURE_REPLICA_STATE_SOURCE, MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlAzureReplicaState,
-    MssqlHyperscaleReplica, MssqlReplicaDatabaseProgress, MssqlReplicationScope, MysqlPurgedGtids, ReplicationFact,
-    ReplicationObservation, ReplicationSnapshot, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
+    CollectionDescription, ReplicationFact, ReplicationObservation, ReplicationSnapshot, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope};
 use culprit_model::{
@@ -17,6 +14,14 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
+use culprit_mssql::replication::{
+    hyperscale::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope},
+    samples::{
+        AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
+        MSSQL_AZURE_REPLICA_STATE_SOURCE, MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
+    },
+};
+use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 pub use crate::fixture_admission::cases::ReplicationCase;

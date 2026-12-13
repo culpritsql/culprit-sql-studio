@@ -2,10 +2,8 @@
 //! Controller/native tests must rebind both original receipts under their actual outbox before admission.
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus, CollectionDescription,
-    MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, MssqlPageTaskWait,
-    PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, PageWriterTargetState, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    TelemetryRecord,
+    MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::page_writers::{PageWriterCase, PageWriterFixture, page_writer_fixture};
 use crate::capture_fixtures::page_writers::{reference, retained};
@@ -18,6 +16,11 @@ use culprit_model::{
     time::{ObservationBounds, SourceContinuity},
 };
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
+use culprit_mssql::request_work::page_waits::{
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
+    holders::{MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation},
+    writers::PageWriterTargetState,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 830_001;

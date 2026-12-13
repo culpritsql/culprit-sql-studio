@@ -482,7 +482,10 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
             None,
             "no sharding metadata: absence isn't established"
         );
-        s.indexes[0].docdb = Some(crate::signals::DocdbIndex { hash_columns: vec!["status".into()], tablets: Some(3) });
+        s.indexes[0].docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+            hash_columns: vec!["status".into()],
+            tablets: Some(3),
+        });
         let mut elsewhere = index("ix_customers_email", &["email"]);
         elsewhere.table = "customers".into();
         s.indexes.push(elsewhere);

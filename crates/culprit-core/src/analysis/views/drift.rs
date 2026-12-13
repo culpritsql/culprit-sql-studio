@@ -225,7 +225,7 @@ mod tests {
         let table = snapshot.tables.iter_mut().find(|t| t.schema == index.schema && t.name == index.table).unwrap();
         table.kind = Some("hypertable".into());
         table.storage = Some(crate::TableStorage {
-            hypertable: Some(crate::signals::HypertableStorage {
+            hypertable: Some(culprit_postgres_knowledge::timescale::HypertableStorage {
                 dimensions: vec!["observed_at".into()],
                 ..Default::default()
             }),

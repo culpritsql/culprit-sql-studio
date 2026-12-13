@@ -3,11 +3,11 @@
 #[cfg(test)]
 export_bindings!(MssqlPoolOperationalRead,);
 
-use super::{
-    CollectionDescription, MssqlPoolCurrentAuthority, mssql_pool_current_authority, pool_authority_matches_snapshot,
-};
-use crate::telemetry::{StateSnapshotDescription, StoragePopulation};
+use super::{CollectionDescription, mssql_pool_current_authority, pool_authority_matches_snapshot};
+use crate::telemetry::StateSnapshotDescription;
 use culprit_model::ObservationBounds;
+use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
+use culprit_mssql::resources::space::StoragePopulation;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;

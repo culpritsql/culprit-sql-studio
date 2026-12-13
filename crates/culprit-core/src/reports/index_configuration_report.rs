@@ -1,9 +1,8 @@
 //! Native persisted configuration is informational and keeps every partition as its own observed row.
 use crate::telemetry::SnapshotDataset;
 use culprit_model::coverage::SourceState;
-use culprit_protocol::NativeReadContext;
-// bridge(core-cut): removed by the Core re-export sweep
 use culprit_mssql_portable::reports::catalog::IndexConfigurationEntry;
+use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

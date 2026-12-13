@@ -1,10 +1,13 @@
 //! Controlled native points for one shared operator/task context policy, reused by pure/Gold/both-store controls.
 use super::{
-    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, MssqlCurrentRequestPlan,
-    MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, SourceReadExecutionScope,
-    SourceReadFocus, TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
+    CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope, SourceReadFocus,
+    TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
 };
 use culprit_model::plan::{DefinitionPayload, NodeKind};
+use culprit_mssql::request_work::{
+    execution_profile::{MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles},
+    original::MssqlCurrentRequestPlan,
+};
 #[derive(Clone, Copy, Debug)]
 pub enum ParallelOperatorCase {
     IoRead,

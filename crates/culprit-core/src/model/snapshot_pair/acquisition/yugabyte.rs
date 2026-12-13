@@ -5,12 +5,12 @@ use culprit_yugabyte_knowledge::scan::{IndexPopulation, ScanFacts, YugabyteAcqui
 use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
 use crate::{
-    IndexNative, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative,
-    facts::{EngineFact, YugabyteFact},
+    IndexNative, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative, facts::EngineFact,
     operations::IndexUsageScope,
 };
 use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
 use culprit_portable_roster::engine_ids;
+use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
 impl SnapshotAcquisition {
     pub fn from_yugabyte(input: YugabyteAcquisition, options: &SnapshotOptions) -> Result<Self> {

@@ -11,6 +11,10 @@ use culprit_model::{
     plan::{ActivityClient, PayloadUnavailable},
     t,
 };
+use culprit_postgres_knowledge::{
+    retention::{CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionTransactionContext},
+    transaction_metadata::TransactionMetadataWait,
+};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {

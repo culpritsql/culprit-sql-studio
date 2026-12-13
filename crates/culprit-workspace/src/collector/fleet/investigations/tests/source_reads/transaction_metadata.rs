@@ -1,6 +1,8 @@
 //! The actual controller, scheduler, canonical Outbox and verifier operate over controlled originals.
 //! This proves lifecycle ownership, not a native metadata wait or production cost qualification.
 
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+
 use super::*;
 use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataContinuationCase as Case;
 use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataObservation as Observation;

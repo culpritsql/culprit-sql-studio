@@ -2,14 +2,13 @@ use super::{
     MappedPageTarget, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitResolution,
     PageWaitTargetKind, SOURCE, observation, snapshot,
 };
-use crate::telemetry::{
-    CollectionDescription, MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, SnapshotDataset,
-};
+use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_mssql::request_work::page_waits::{MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::NativeReadContext;

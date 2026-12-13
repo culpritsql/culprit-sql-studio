@@ -1,9 +1,10 @@
 use super::{
-    ActivityCaptureHeader, DeliveryProblem, Result, Serialize, SourceObservation, StateSnapshotDescription,
-    TimescaleJobsMetadata, Value, focused_blocking, serialize,
+    ActivityCaptureHeader, DeliveryProblem, Result, Serialize, SourceObservation, StateSnapshotDescription, Value,
+    focused_blocking, serialize,
 };
 use crate::facts::PostgresFact;
 use culprit_model::locate_error;
+use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleJobsMetadata;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]

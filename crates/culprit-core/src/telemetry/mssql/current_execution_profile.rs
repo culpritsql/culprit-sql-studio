@@ -11,15 +11,7 @@ use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use culprit_mssql::request_work::execution_profile::{
-    CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, ExecutionProfileAvailability,
-    ExecutionProfileNodeEvidence, ExecutionProfileThreadEvidence, ExecutionTaskContext, ExecutionTaskWaitKind,
-    ExecutionThreadRange, MAX_EXECUTION_PROFILE_PREDICATE_BYTES, MAX_EXECUTION_PROFILE_ROWS,
-    MAX_PRESENTED_EXECUTION_NODES, MssqlExecutionOperator, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
-    MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlExecutionRelationalInputs,
-    MssqlOperatorThreadCounters, MssqlOperatorThreadProfile, MssqlParallelExchangeWait, MssqlSelectedWorkerPoint,
-    OutputRowsSoFar, ParallelOperatorContext, ParallelOperatorContextGap, ParallelOperatorObservation,
-};
+use culprit_mssql::request_work::execution_profile::{CurrentExecutionProfileEvidence, ParallelOperatorContext};
 pub type MssqlCurrentExecutionProfilePoint =
     culprit_mssql::request_work::execution_profile::MssqlCurrentExecutionProfilePoint<ActivityRequestFocus>;
 

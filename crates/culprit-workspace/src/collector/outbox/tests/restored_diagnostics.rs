@@ -5,6 +5,7 @@ use crate::collector::delivery::{diagnostic_recovery::*, recovery::*};
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::plan::digest;
+use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits,
     SourcePartition, TelemetryStream, TransactionWaitOwner, collector_fleet::ActivityPolicy,

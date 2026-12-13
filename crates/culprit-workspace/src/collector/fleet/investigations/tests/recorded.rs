@@ -7,6 +7,7 @@ use crate::collector::{
     diagnostics::{DiagnosticPolicies, drain_pending},
     fleet::scheduler::Outcome,
 };
+use culprit_clickhouse_knowledge::evidence::{ClickHouseExecution, ClickHouseInvestigation, ClickHouseObservation};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{
@@ -67,7 +68,7 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
         panic!()
     };
     let culprit_core::facts::EngineFact::Clickhouse(
-        culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
+        culprit_clickhouse_knowledge::evidence::ClickhouseFact::ClickHouseInvestigationScope { focus },
     ) = *target
     else {
         panic!()
@@ -173,7 +174,9 @@ pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame
             sources: vec![StateSourceCoverage::collected(point.source_name().into(), 1)],
         },
         culprit_core::facts::EngineFact::Clickhouse(
-            culprit_core::facts::ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(focus.clone()) },
+            culprit_clickhouse_knowledge::evidence::ClickhouseFact::ClickHouseInvestigationScope {
+                focus: Box::new(focus.clone()),
+            },
         ),
     );
     Frame {
@@ -182,7 +185,7 @@ pub(super) fn answer(original: &Frame, focus: &ClickHouseInvestigation) -> Frame
             point.source_name(),
             point.identity().key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-                culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
+                culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(Box::new(point)),
             )),
         ))],
     }

@@ -1,7 +1,7 @@
 //! Reuse the original OperationalSamples read and pure interpreter; never query current catalog metadata.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedGaleraAnalysis;
-use crate::telemetry::MysqlDataset;
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 pub fn galera(capture: &EvidenceCapture) -> Result<CollectedGaleraAnalysis> {
     let inputs = CapturedState::sources(capture, SnapshotDataset::Mysql(MysqlDataset::Galera))?;
     let mut rows = Vec::new();

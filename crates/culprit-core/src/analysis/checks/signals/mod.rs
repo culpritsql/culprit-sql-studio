@@ -38,7 +38,6 @@ pub(crate) use crate::analysis::checks::mssql::lock_escalations::LockEscalations
 pub(crate) use crate::analysis::checks::mysql::missing_histogram::MissingHistogramCheck;
 pub(crate) use crate::analysis::checks::postgres::hot_updates::HotUpdatesCheck;
 pub(crate) use crate::analysis::checks::postgres::jit_overhead::JitOverheadCheck;
-pub use crate::analysis::checks::postgres::table_bloat::DEAD_EXPLAINS_BLOAT;
 pub(crate) use crate::analysis::checks::postgres::table_bloat::TableBloatCheck;
 pub(crate) use big_result::BigResultCheck;
 pub(crate) use connection_churn::ConnectionChurnCheck;

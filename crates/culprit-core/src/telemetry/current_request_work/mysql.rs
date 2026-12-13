@@ -2,10 +2,7 @@
 use super::{CollectionDescription, CurrentRequestWorkProfile, request_work_fits_source};
 use culprit_model::error::Result;
 
-pub use culprit_mysql_knowledge::request_work::{
-    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
-    MysqlStageUnavailable,
-};
+use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 
 pub fn mysql_request_work_fits_source(
     point: &MysqlCurrentRequestWorkObservation,

@@ -1,7 +1,8 @@
 //! Attach MySQL's tracked memory presentation to the common report shape.
-use crate::{MemoryParticipantExplanation, MemoryParticipantsReport, telemetry::SessionMemoryObservation};
+use crate::{MemoryParticipantExplanation, MemoryParticipantsReport};
 use culprit_model::Result;
 use culprit_model::coverage::SourceOutcome;
+use culprit_mysql_knowledge::session_memory::SessionMemoryObservation;
 
 pub fn explain(
     observations: &[&SessionMemoryObservation],

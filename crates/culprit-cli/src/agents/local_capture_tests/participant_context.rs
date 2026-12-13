@@ -220,7 +220,7 @@ async fn task_participant_context_requires_both_original_checks_and_preserves_ex
             assert_eq!(native["request_context"], json!(point.request_context()));
             let context = &entry["current_request"];
             assert!(entry.get("participant_context").is_none());
-            if point.request_context() == TaskRequestContext::CheckedAtBounds {
+            if json!(point.request_context()) == "checked-at-bounds" {
                 let request = point.request.as_ref().unwrap();
                 assert_eq!(context["request"], json!(request.key));
                 assert_eq!(context["client"], json!(request.client));
@@ -248,21 +248,8 @@ async fn focused_work_keeps_original_client_context_separate_from_the_native_poi
             .iter()
             .filter_map(|row| {
                 let TelemetryRecord::Operational(row) = row else { return None };
-                match &row.body {
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
-                    )) => Some(point.statement.clone()),
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
-                    )) => Some(point.statement.clone()),
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
-                        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
-                    )) => Some(point.statement.clone()),
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-                        culprit_core::facts::ClickhouseFact::CurrentRequestWork(point),
-                    )) => Some(point.statement.clone()),
-                    _ => None,
-                }
+                let culprit_core::ObservationBody::Engine(fact) = &row.body else { return None };
+                fact.current_request_statement().cloned()
             })
             .collect::<Vec<_>>();
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;

@@ -20,8 +20,8 @@ fn scan(case: IndexConfigurationCase) -> Report {
             index.schema = native.parent_schema.clone();
             index.table = native.parent_name.clone();
             index.name = native.name.clone();
-            index.mssql =
-                Some(culprit_core::MssqlIndexExt { configuration: native.configuration.clone(), columnstore: None });
+            index.mssql = None;
+            index.mssql_mut().configuration = native.configuration.clone();
             report.snapshot.tables[0].schema = native.parent_schema.clone();
             report.snapshot.tables[0].name = native.parent_name.clone();
             report.snapshot.tables[0].mssql = None;
@@ -33,10 +33,8 @@ fn scan(case: IndexConfigurationCase) -> Report {
             report.snapshot.tables[0].schema = native.schema.clone();
             report.snapshot.tables[0].name = native.name.clone();
             report.snapshot.tables[0].is_heap = Some(true);
-            report.snapshot.tables[0].mssql = Some(culprit_core::MssqlTableExt {
-                heap_configuration: native.heap_configuration.clone(),
-                ..Default::default()
-            });
+            report.snapshot.tables[0].mssql = None;
+            report.snapshot.tables[0].mssql_mut().heap_configuration = native.heap_configuration.clone();
             report.snapshot.indexes.clear();
         }
         _ => panic!(),

@@ -1,5 +1,14 @@
 //! SQL Server telemetry capture scope, selection target, and row-admission helpers.
 
+use culprit_mssql::{
+    plan_cache::memory::CacheEntryMemoryFocus,
+    request_work::page_waits::capture::ActivityRequestSelector,
+    resources::{
+        performance::{database_performance_candidate, validate_database_performance_identity},
+        pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    },
+};
+
 use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql::operations::full_text_populations::FullTextSelection;
 use culprit_mssql::operations::table_memory::TableMemoryCoverage;

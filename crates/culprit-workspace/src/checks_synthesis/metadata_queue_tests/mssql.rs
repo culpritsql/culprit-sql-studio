@@ -234,7 +234,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
         point.blockers[0].context.native_wait = None;
         point.blockers[0].context.wait_ms = None;
         point.blockers[0].context.current_requests = Some("0".into());
-        point.blockers[0].granted_modes = vec![culprit_core::blocking::MssqlObjectLockMode::from_native("X")];
+        point.blockers[0].granted_modes = vec![culprit_mssql::activity::locks::MssqlObjectLockMode::from_native("X")];
         point.blockers[0].waiting_mode = None;
         point.blockers[0].waiting_status = None;
     }

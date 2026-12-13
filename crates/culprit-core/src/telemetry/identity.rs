@@ -344,8 +344,6 @@ impl TelemetryRecord {
     }
 }
 
-pub use culprit_postgres_knowledge::secondary_recovery::postgres_activity_epoch;
-
 #[cfg(test)]
 mod tests {
     use super::{CaptureIdentity, CollectionDescription, ExportedRecord, TelemetryRecord, canonical_time};

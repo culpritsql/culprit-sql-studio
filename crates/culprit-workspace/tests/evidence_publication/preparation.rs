@@ -7,6 +7,10 @@ use culprit_model::{
     resources::ResourceLimitBasis,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
 };
+use culprit_mssql::{
+    catalog::columns::MssqlColumnDefinition, request_work::memory::ExecutionGrantState,
+    workload_advice::originals::NativeQueryHint,
+};
 use culprit_protocol::{ActivityWaitOwner, DeadlockEvent, StatementCounter, StatementCounterSample, TelemetryStream};
 use serde_json::{Value, json};
 

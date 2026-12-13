@@ -1,7 +1,8 @@
-use crate::telemetry::ExecutionInputRowsUnavailable;
-use crate::telemetry::{
-    CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionProfileNodeEvidence,
-    MssqlCurrentExecutionProfilePoint, MssqlExecutionOperators, MssqlExecutionProfiles, OutputRowsSoFar,
+use crate::telemetry::MssqlCurrentExecutionProfilePoint;
+use culprit_mssql::request_work::execution_profile::ExecutionInputRowsUnavailable;
+use culprit_mssql::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionProfileNodeEvidence, MssqlExecutionOperators,
+    MssqlExecutionProfiles, OutputRowsSoFar,
 };
 use culprit_protocol::SourcePartition;
 

@@ -263,7 +263,7 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
 fn local_member_epoch_and_uninterpreted_native_qualifiers_never_leak_into_compact_evidence() {
     let mut data = data(1);
     let mut native = *data.snapshot.take_statement_work().unwrap();
-    let member = culprit_core::engines::ysql_node_member("0123456789abcdef0123456789abcdef").unwrap();
+    let member = culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef").unwrap();
     let context = native.context.as_mut().unwrap();
     context.target = DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::YUGABYTE,

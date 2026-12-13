@@ -4,6 +4,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},

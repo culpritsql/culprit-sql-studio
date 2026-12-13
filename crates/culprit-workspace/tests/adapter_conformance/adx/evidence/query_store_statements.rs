@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
 use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload};
+use culprit_mssql::query_store::identity::query_store_database_namespace;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 

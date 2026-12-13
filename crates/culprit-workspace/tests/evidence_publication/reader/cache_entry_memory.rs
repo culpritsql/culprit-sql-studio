@@ -7,6 +7,7 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, REDACTION_VERSION, digest},
 };
+use culprit_mssql::plan_cache::memory::MAX_CACHE_ENTRY_STATEMENTS;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 use serde_json::{Map, Value, json};

@@ -1,5 +1,7 @@
 //! Warehouse adapter conformance inputs and assertions.
 
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+
 use culprit_mssql::request_work::page_waits::PageTargetScope;
 
 use culprit_mssql_portable::capture::MssqlDataset;

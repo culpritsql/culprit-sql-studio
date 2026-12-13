@@ -38,7 +38,8 @@ pub struct QueryProgress {
     pub page_server_reads: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub page_server_reads_report: Option<Box<crate::page_server_read_report::PageServerReadExplanation>>,
+    pub page_server_reads_report:
+        Option<Box<culprit_mssql::query_store::page_server_reads::report::PageServerReadExplanation>>,
     /// Rows the statement has examined so far (MySQL).
     pub rows_examined: Option<f64>,
     pub statement: Option<String>,

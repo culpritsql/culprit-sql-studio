@@ -1,12 +1,7 @@
 //! Manufactured original counter evidence; no native instrumentation, workload, ownership or cost claim.
 use super::{
-    CollectionDescription, MeasurementScope, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterCase, ResetMarker, SourceObservation, TelemetryRecord,
+    CollectionDescription, MeasurementScope, PerformanceCounterCase, ResetMarker, SourceObservation, TelemetryRecord,
     performance_counter_evidence,
-};
-use culprit_core::telemetry::{
-    MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
-    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PerformanceCounterFamily,
 };
 use culprit_model::native_counters::CounterNature;
 use culprit_model::{
@@ -15,6 +10,13 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     plan::digest,
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::performance::{
+    MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
+    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PerformanceCounterFamily,
+};
+use culprit_mssql::resources::performance::{
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 use culprit_protocol::{CollectionTarget, SourcePartition};

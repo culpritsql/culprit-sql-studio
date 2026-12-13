@@ -6,7 +6,8 @@ use super::{
     SourceObservation, TelemetryRecord, invalid,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
-use crate::telemetry::{DiagnosticFocus, PageWaitWriterFocus, PageWriterRelation, PageWriterTargetState};
+use crate::telemetry::{DiagnosticFocus, PageWaitWriterFocus};
+use culprit_mssql::request_work::page_waits::writers::{PageWriterRelation, PageWriterTargetState};
 
 pub type DiagnosticPageWriterRow<'a> = ReferencedObservation<'a, crate::Observation>;
 

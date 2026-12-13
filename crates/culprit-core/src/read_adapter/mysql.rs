@@ -5,11 +5,10 @@ use crate::{
     Observation,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, MARIADB_GALERA_SOURCE,
-        MARIADB_THREAD_POOL_GROUPS, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlDataset,
-        ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-        TelemetryRecord, bind_event_acquisition, bind_mariadb_thread_group, check_mysql_event_wire_size,
-        galera_context, galera_point_fits_source, group_replication_context,
+        ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ObjectDefinitionFact,
+        ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+        bind_event_acquisition, bind_mariadb_thread_group, check_mysql_event_wire_size, galera_context,
+        galera_point_fits_source, group_replication_context,
     },
 };
 use culprit_model::{
@@ -29,6 +28,11 @@ use culprit_mysql_knowledge::{
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::{DiscoveredInstance, InstanceRead},
+};
+use culprit_mysql_knowledge::{
+    capture_dataset::MysqlCaptureDataset as MysqlDataset, galera::MARIADB_GALERA_SOURCE,
+    group_replication::MYSQL_GROUP_REPLICATION_SOURCE, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
+    thread_pool::MARIADB_THREAD_POOL_GROUPS,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
@@ -165,8 +169,9 @@ fn mysql_capture_selection(
 }
 
 pub fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -> Result<BlockingRequest> {
-    use crate::telemetry::{MysqlQuestion, SourceReadExecutionScope, SourceReadQuestion};
+    use crate::telemetry::{SourceReadExecutionScope, SourceReadQuestion};
     use culprit_mysql_knowledge::read_request::accepts_blocking_origin;
+    use culprit_mysql_knowledge::source_question::MysqlQuestion;
     request.validate()?;
     request.subject.require_database()?;
     let invalid = || CollectionStop::InvalidPage.error();
@@ -232,8 +237,9 @@ pub fn mysql_work_origin(focus: &ActivityRequestFocus) -> Result<culprit_protoco
 }
 
 pub fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
-    use crate::telemetry::{FocusedRecipeKind, MysqlQuestion, RecipeSelector, SourceReadQuestion, TelemetryCollection};
+    use crate::telemetry::{FocusedRecipeKind, RecipeSelector, SourceReadQuestion, TelemetryCollection};
     use ReadKind::*;
+    use culprit_mysql_knowledge::source_question::MysqlQuestion;
     let snapshot = |dataset| RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset));
     match kind {
         Activity => RecipeSelector::Collection(TelemetryCollection::Activity),
@@ -636,7 +642,8 @@ pub fn bind_mysql_catalog(row: RetainedCatalogRow) -> Result<TelemetryRecord> {
 pub fn bind_mysql_activity_point(
     point: culprit_mysql_knowledge::activity::MysqlActivityPoint,
 ) -> crate::telemetry::ActivityObservation {
-    use crate::telemetry::{ActivityObservation, ActivitySessionContext, MysqlSessionContext, SessionNativeContext};
+    use crate::telemetry::{ActivityObservation, ActivitySessionContext, SessionNativeContext};
+    use culprit_mysql_knowledge::session_context::MysqlSessionContext;
     let lifecycle = MysqlSessionContext::lifecycle(point.idle, point.key.request.is_some());
     ActivityObservation::from_point(
         point,

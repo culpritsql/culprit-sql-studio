@@ -1,9 +1,13 @@
-use crate::telemetry::{MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MssqlNativeField, MssqlSchedulerPoint};
-use crate::telemetry::{MssqlNativeFieldKind, MssqlNativeFieldValue};
 use culprit_model::NativeIdentity;
 use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::native_fields::{MssqlNativeFieldKind, MssqlNativeFieldValue};
+use culprit_mssql::resources::{
+    MSSQL_SCHEDULER_OBJECT,
+    native_fields::MssqlNativeField,
+    schedulers::{MSSQL_SCHEDULER_FIELDS, MssqlSchedulerPoint},
 };
 use std::collections::BTreeMap;
 

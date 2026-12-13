@@ -1,6 +1,8 @@
 //! Private conformance export from the existing typed corpus through original recovery and shared projection.
 //! No provider opens, SQL, source qualification, replacement model definitions or runtime registry.
 
+use culprit_mssql::resources::performance::PerformanceCounterInstances;
+
 use culprit_core::evidence::Envelope;
 use culprit_core::evidence::RecoveryRecords;
 use culprit_model::plan::digest;

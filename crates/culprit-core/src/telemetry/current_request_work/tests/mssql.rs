@@ -3,12 +3,16 @@ use super::{
     DatabaseIdentity, NativeActivityIdentity, NativeIdentity, SourcePartition, StateSourceCoverage, TelemetryRecord,
     focus, snapshot, source,
 };
-use crate::telemetry::MssqlCurrentRequestWorkObservation;
-use crate::telemetry::{
-    CachedStatementContext, MssqlCurrentPlanUnavailable, MssqlCurrentRequestPlan, MssqlCurrentRequestWork,
-    mssql_request_statement_identity, mssql_request_work_fits_source, mssql_request_work_observation,
-};
+use crate::telemetry::{mssql_request_work_fits_source, mssql_request_work_observation};
 use culprit_model::workload::StatementOrigin;
+use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
+use culprit_mssql::{
+    plan_cache::runtime::CachedStatementContext,
+    request_work::{
+        MssqlCurrentPlanUnavailable, mssql_request_statement_identity,
+        original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWork},
+    },
+};
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 fn mssql_row(input: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObservation {

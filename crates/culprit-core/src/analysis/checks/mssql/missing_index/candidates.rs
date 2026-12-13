@@ -5,7 +5,7 @@ use super::{QueryStat, check_query_plan, permits_table_index_advice_in};
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::{EngineId, catalog::MissingIndex};
 
-pub use culprit_mssql::optimizer_requests::Candidate;
+use culprit_mssql::optimizer_requests::Candidate;
 
 #[cfg(test)]
 pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {

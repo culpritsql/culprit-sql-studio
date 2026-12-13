@@ -1,7 +1,7 @@
 //! Bind Query Store compilation observations and definitions to the owner's pure interpreter.
-use crate::telemetry::MssqlQueryCompilation;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
 use culprit_mssql::query_store::compilation::report::CompilationReport;
 use culprit_mssql::query_store::compilation::{
     report::{self as owner, BoundCompilationCase, BoundStatement, CompilationRow},

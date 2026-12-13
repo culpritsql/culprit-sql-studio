@@ -1,5 +1,7 @@
 //! Composed SQL Server current-request-work tests routed through `MssqlBinding`.
 
+use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
+
 use super::*;
 use culprit_core::{
     Observation, ObservationBody,

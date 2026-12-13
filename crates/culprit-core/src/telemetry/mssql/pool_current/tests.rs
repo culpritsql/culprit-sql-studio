@@ -1,12 +1,12 @@
-use super::{
-    CollectionDescription, MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint,
-    MssqlPoolScopeQualification, SharedResourceKind, SnapshotDataset,
-};
+use super::{CollectionDescription, SharedResourceKind, SnapshotDataset};
 use crate::telemetry::WaitCounterBinding;
 use crate::telemetry::{CollectionRequest, SourceObservation, StateSnapshotDescription};
 use crate::telemetry::{CollectionSelection, WaitCounterSnapshot};
 use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::resources::pool::{
+    MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolScopeQualification,
+};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::wait_semantics::WaitCounterObservation;

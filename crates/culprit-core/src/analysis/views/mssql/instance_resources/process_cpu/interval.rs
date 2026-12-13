@@ -1,5 +1,7 @@
 //! Bind paired captured CPU originals to the owner's pure interval interpreter.
 
+use culprit_mssql::resources::processor::MSSQL_CPU_POOLS_SOURCE;
+
 use crate::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};

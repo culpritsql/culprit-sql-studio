@@ -1,5 +1,10 @@
 //! A native maintenance point retains its actor and phase, without becoming completion or lock-owner history.
 
+use culprit_postgres_knowledge::{
+    family::maintenance_command::MaintenanceCommand,
+    maintenance_progress::{PostgresIndexBuildWait, PostgresMaintenanceProgressObservation},
+};
+
 use crate::{MaintenanceProgressEntry, MaintenanceProgressReport, telemetry::*};
 use culprit_model::{
     ActivityKey,

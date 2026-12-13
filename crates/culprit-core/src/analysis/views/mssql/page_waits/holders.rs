@@ -1,8 +1,9 @@
 //! Bind validated page-task-holder observations to the owner's pure holder report renderer.
 
-use crate::{page_wait_report::PageTaskHolderReport, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{Result, locate_error};
+use culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderReport;
 use culprit_mssql::request_work::page_waits::report::holders::{invalid, render_report};
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 

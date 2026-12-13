@@ -1,7 +1,6 @@
 use super::{
-    CompilationAdmissionMembership, DeliveryProblem, FocusSourceState, LocalPointContext, MssqlAgentJobsMetadata,
-    MssqlReadableResourceLimitation, MssqlResourceReplicaRole, PageWaitRelation, PageWaitRequestState,
-    RequestMemoryMembership, Result, Serialize, SourceObservation, StateSnapshotDescription, Value, serialize,
+    CompilationAdmissionMembership, DeliveryProblem, FocusSourceState, LocalPointContext, RequestMemoryMembership,
+    Result, Serialize, SourceObservation, StateSnapshotDescription, Value, serialize,
 };
 use crate::facts::MssqlFact;
 use culprit_model::locate_error;
@@ -9,6 +8,11 @@ use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity};
 use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql::operations::full_text_populations::FullTextSelection;
+use culprit_mssql::{
+    agent_jobs::MssqlAgentJobsMetadata,
+    request_work::page_waits::{PageWaitRelation, PageWaitRequestState},
+    resources::readable_history::{MssqlReadableResourceLimitation, MssqlResourceReplicaRole},
+};
 use culprit_mssql_portable::reports::backup::MssqlBackupHistoryScope;
 use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
 use culprit_mssql_portable::reports::{

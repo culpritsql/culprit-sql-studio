@@ -1,10 +1,8 @@
 //! Controlled current MySQL/MariaDB events replay through the ordinary authenticated operational envelope.
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection,
-    CurrentRequestWorkProfile, ExportedRecord, FocusedRequestResult, MysqlCurrentRequestWork,
-    MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation, MysqlStageUnavailable, SnapshotDataset,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_mysql_request_work,
-    mysql_request_work_fits_source,
+    CurrentRequestWorkProfile, ExportedRecord, FocusedRequestResult, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, bind_mysql_request_work, mysql_request_work_fits_source,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation, assert_operational_capture};
 use culprit_clickhouse_knowledge::evidence::{
@@ -21,6 +19,10 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{MeasurementScope, SourceState};
+use culprit_mysql_knowledge::request_work::{
+    MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
+    MysqlStageUnavailable,
+};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject,
     DiagnosticEvidenceRef, SourcePartition,
@@ -421,9 +423,9 @@ pub fn assert_current_request_work_capture(
             panic!("current request work point")
         };
         match fact {
-            culprit_core::facts::EngineFact::Clickhouse(culprit_core::facts::ClickhouseFact::CurrentRequestWork(
-                point,
-            )) => {
+            culprit_core::facts::EngineFact::Clickhouse(
+                culprit_clickhouse_knowledge::evidence::ClickhouseFact::CurrentRequestWork(point),
+            ) => {
                 row.row().record.validate_retained_native_row(source).unwrap();
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.read_bytes.get(), 9_007_199_254_740_993);

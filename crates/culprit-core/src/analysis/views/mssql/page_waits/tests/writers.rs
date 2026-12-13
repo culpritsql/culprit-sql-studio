@@ -1,14 +1,18 @@
 use super::{
-    ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, MssqlPageWriteAccess, MssqlPageWritePlanProof,
-    PageWaitRequestState, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWaitWriterRequest, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SourceState,
-    WaitResourceKind, observation, source, t,
+    ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, PageWaitWriterCandidate, PageWaitWriterFocus,
+    PageWaitWriterObservation, PageWaitWriterRequest, SourceState, WaitResourceKind, observation, source, t,
 };
 use crate::analysis::views::mssql::page_waits::explain_writers;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_mssql::request_work::page_waits::{
+    PageWaitRequestState,
+    writers::{
+        MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation, PageWriterTargetState,
+    },
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,

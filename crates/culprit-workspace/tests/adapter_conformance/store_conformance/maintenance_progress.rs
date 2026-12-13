@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::{error_detail::DeliveryProblem, identity::FocusedRequestMembership};
+use culprit_postgres_knowledge::family::maintenance_command::MaintenanceCommand;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
@@ -34,7 +35,7 @@ pub async fn native_maintenance_progress_preserves_original_actor_scope_role_pha
                 TelemetryRecord::Operational(culprit_core::Observation {
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Yugabyte(
-                            culprit_core::facts::YugabyteFact::MaintenanceProgress(point),
+                            culprit_yugabyte_knowledge::evidence::YugabyteFact::MaintenanceProgress(point),
                         )),
                     ..
                 }) => (&point.actor, point.command, point.index_reference(), serde_json::to_string(point).unwrap()),

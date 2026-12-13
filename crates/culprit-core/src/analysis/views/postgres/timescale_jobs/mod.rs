@@ -6,6 +6,7 @@ use crate::{
 };
 use culprit_model::reports::jobs::{JobAcquisitionReference, JobExecutionPlacement, MAX_JOB_EXECUTION_ENTRIES};
 use culprit_model::{Result, locate_error};
+use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE;
 
 pub(crate) mod executions;
 use culprit_postgres_knowledge::timescale::jobs::ScheduleEntry;

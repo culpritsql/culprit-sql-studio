@@ -8,6 +8,7 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_mssql::request_work::task_space::TaskRequestContext;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 

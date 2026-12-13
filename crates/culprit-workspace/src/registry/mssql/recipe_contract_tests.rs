@@ -1,5 +1,7 @@
 //! Exercise static registration through the same SQL Server binding used for native collection.
 
+use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
+
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlBinding, MssqlProvider};

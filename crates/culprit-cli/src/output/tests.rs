@@ -382,7 +382,6 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
 
 #[test]
 fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_operational_and_report_fields() {
-    use culprit_core::telemetry::MaintenanceCommand;
     use culprit_core::{
         MaintenanceProgressEntry, MaintenanceProgressReport, ReplicationReport, ReportEvidence, StatementWorkReport,
     };
@@ -889,7 +888,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             database_oid: "16384".into(),
             relation: Some(NativeIdentity::new("canary-maint-relation")),
             index: Some(NativeIdentity::new("canary-maint-index")),
-            command: MaintenanceCommand::CreateIndex,
+            command: serde_json::from_value(serde_json::json!("create-index")).unwrap(),
             phase: "building".into(),
             wait: None,
             title: "Build".into(),

@@ -1,5 +1,7 @@
 //! Exact database compilation history remains independent of runtime intervals and current compiler admission.
 
+use culprit_mssql::query_store::compilation::baseline::CompilationBaseline;
+
 use crate::collected_resource_analysis::CollectedCompilationAnalysis;
 use crate::retained_synthesis::collected_resources::query_store_definitions::QueryStoreDefinitionCapture;
 use crate::retained_synthesis::collected_resources::*;

@@ -1,8 +1,11 @@
-use super::{explain, explain_snapshot, t};
-use crate::telemetry::*;
+use super::{explain_snapshot, t};
 use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceState;
 use culprit_model::{coverage::StateSourceCoverage, time::canonical_time};
+use culprit_mssql::configured_log_rates::explain;
+use culprit_mssql::resources::log_rates::{
+    CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateLimits, ConfiguredLogRateRead,
+};
 use culprit_mssql_portable::reports::capacity::ConfiguredLogRateScope;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 

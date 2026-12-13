@@ -4,10 +4,7 @@ use super::{
 };
 pub use crate::fixture_admission::cases::ProcessCpuIntervalCase;
 use culprit_core::telemetry::{
-    CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, MSSQL_CPU_HISTORY_KIND,
-    MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT,
-    MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint, SnapshotDataset,
-    cpu_profile_observation_fits,
+    CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SnapshotDataset, cpu_profile_observation_fits,
 };
 use culprit_model::native_counters::CounterNature;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity};
@@ -16,6 +13,10 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
     runtime_measurement::MeasurementValue,
+};
+use culprit_mssql::resources::processor::{
+    MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
+    MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;

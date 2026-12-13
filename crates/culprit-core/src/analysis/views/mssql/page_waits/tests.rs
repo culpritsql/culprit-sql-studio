@@ -7,6 +7,10 @@ use culprit_model::{
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_mssql::request_work::page_waits::{
+    MAX_PAGE_WAIT_OBSERVATIONS, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
+    PageWaitResolution,
+};
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
 use culprit_mssql_portable::reports::page_waits::{
     PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
