@@ -172,17 +172,17 @@ fn the_selected_capture_is_reserved_by_owner_source_recipe_and_stream() {
         stream: READ.recipe.stream,
         dataset: READ.recipe.id.into(),
     };
-    assert!(owns_retained_read(&key).unwrap());
+    assert!(READ.owns_retained_read(&key).unwrap());
     key.owner = EngineId::from_static("other-owner");
-    assert!(owns_retained_read(&key).is_err());
+    assert!(READ.owns_retained_read(&key).is_err());
     key.owner = ID;
     key.stream = TelemetryStream::ResourceSamples;
-    assert!(owns_retained_read(&key).is_err());
+    assert!(READ.owns_retained_read(&key).is_err());
     key.stream = READ.recipe.stream;
     key.dataset = "another-read".into();
-    assert!(owns_retained_read(&key).is_err());
+    assert!(READ.owns_retained_read(&key).is_err());
     key.source = culprit_model::SourceId::parse("another-source").unwrap();
-    assert!(!owns_retained_read(&key).unwrap());
+    assert!(!READ.owns_retained_read(&key).unwrap());
     key.dataset = READ.recipe.id.into();
-    assert!(owns_retained_read(&key).is_err());
+    assert!(READ.owns_retained_read(&key).is_err());
 }

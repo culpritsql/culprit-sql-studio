@@ -1,17 +1,16 @@
 use super::{
-    CapturedReadFields, CollectionDescription, CollectionDescriptionFields, ObservationFrame, READ, SnapshotDataset,
-    SourceState, SuspectPageSample, SuspectPagesRead, SuspectPagesScope, retained_suspect_pages,
-    suspect_page_observation, suspect_page_sample,
+    CollectionDescription, CollectionDescriptionFields, READ, SnapshotDataset, SuspectPageSample, SuspectPagesRead,
+    SuspectPagesScope, retained_suspect_pages, suspect_page_observation, suspect_page_sample,
 };
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
-use culprit_model::SharedResourceKind;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{Counter, UtcInstant};
+use culprit_model::{SharedResourceKind, coverage::SourceState};
 use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
 use culprit_mssql::suspect_pages::{SuspectPageRow, sample, valid_sample};
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_protocol::{CapturedReadFields, CollectionTarget, ObservationFrame, SourcePartition};
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")
         .qualified("kind", "sql-server-local-database-recovery-epoch")
@@ -380,4 +379,44 @@ fn unavailable_history_can_publish_without_a_row_but_an_empty_aggregate_is_not_a
     assert_eq!(snapshot.sources[0].state, SourceState::Empty);
     assert!(retained_suspect_pages(&source, &[], true).is_err());
     assert!(published(&source).is_err());
+}
+
+#[test]
+fn the_selected_capture_name_cannot_be_reused_for_an_unrelated_history() {
+    use crate::retained_synthesis::collected_evidence::native_operations::DeclaredCapture;
+    use culprit_protocol::SampleHistoryDescription;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut source = fixture_source();
+    let owner = crate::test_support::engine(&roster, &source.target.engine());
+    source.observation = SourceObservation::retained_samples(SampleHistoryDescription {
+        from: "2020-01-01T06:00:00Z".into(),
+        until: "2020-01-01T06:01:00Z".into(),
+        observed_at: "2020-01-01T06:02:00Z".into(),
+        available_from: None,
+        available_until: None,
+        expected_samples: 0,
+        nominal_period_ms: Some(15000),
+    });
+    assert!(DeclaredCapture::admit(&source, owner).is_err());
+    assert!(published(&source).is_err());
+
+    source.source = "unrelated-history".into();
+    assert!(DeclaredCapture::admit(&source, owner).unwrap().is_none());
+    assert_eq!(published(&source).unwrap()["kind"], "retained-samples");
+}
+
+#[test]
+fn a_declared_row_cannot_replay_as_an_unregistered_operational_sample() {
+    let source = fixture_source();
+    let record = TelemetryRecord::Operational(row(point()));
+    record.validate_retained_native_row(&source).unwrap();
+    let mut snapshot = source.observation.snapshot().unwrap().clone();
+    snapshot.dataset = SnapshotDataset::Operational;
+    let unrelated = CollectionDescription {
+        observation: SourceObservation::plain_snapshot(snapshot),
+        source: "other-operational-read".into(),
+        ..source
+    };
+    assert!(record.validate_retained_native_row(&unrelated).is_err());
 }

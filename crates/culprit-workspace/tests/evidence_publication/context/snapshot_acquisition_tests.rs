@@ -43,7 +43,14 @@ fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority
     );
     assert!(original.covers_request());
     let raw = serde_json::to_vec(&original).unwrap();
-    let public = observation(&original).unwrap();
+    let mut source = CollectionDescription {
+        target: context.target.clone(),
+        partition: context.partition.clone(),
+        source: "pg_settings".into(),
+        continuity: culprit_model::SourceContinuity::Unverified,
+        observation: original.clone(),
+    };
+    let public = observation(&source).unwrap();
     assert_eq!(public["kind"], "snapshot-acquisition-context");
     assert_eq!(public["data"]["snapshot"], serde_json::to_value(original.snapshot().unwrap()).unwrap());
     assert_eq!(public["data"]["database_writable"], false);
@@ -62,7 +69,7 @@ fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority
     assert!(serde_json::from_value::<SourceObservation>(public).is_err());
     let restored: SourceObservation = serde_json::from_slice(&raw).unwrap();
     assert_eq!(restored.snapshot_acquisition_context(), Some(&context));
-    assert_eq!(serde_json::to_vec(&original).unwrap(), raw, "curation cannot alter retained originals");
+    assert_eq!(serde_json::to_vec(&source.observation).unwrap(), raw, "curation cannot alter retained originals");
     let pending = SourceObservation::paged_acquisition(
         PagedSnapshotDescription {
             dataset: SnapshotDataset::Settings,
@@ -72,6 +79,7 @@ fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority
         Box::new(context),
         Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
     );
-    assert!(observation(&pending).is_err());
-    assert!(pending.snapshot_acquisition_context().is_none());
+    source.observation = pending;
+    assert!(observation(&source).is_err());
+    assert!(source.observation.snapshot_acquisition_context().is_none());
 }

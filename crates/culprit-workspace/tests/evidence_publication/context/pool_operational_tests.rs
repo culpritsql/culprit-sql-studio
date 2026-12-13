@@ -39,7 +39,7 @@ fn public_pool_coverage_keeps_dataset_and_gaps_without_minting_native_member_or_
         .map(|name| StateSourceCoverage::unavailable((*name).into(), culprit_model::ErrorCode::Unsupported, None))
         .collect();
     assert!(source.partition_is_consistent());
-    let public = observation(&source.observation).unwrap();
+    let public = observation(&source).unwrap();
     assert_eq!(public["data"]["snapshot"]["dataset"], "operational");
     assert_eq!(public["data"]["snapshot"]["sources"].as_array().unwrap().len(), 5);
     assert_eq!(public["data"].as_object().unwrap().len(), 1);

@@ -225,6 +225,16 @@ fn admit_selected(capture: &EvidenceCapture, roster: &culprit_model::Roster) -> 
 
 use culprit_evidence::original_projection::admit_captures_in;
 
+/// A typed archive API can request the original's own declared report. The registration
+/// selects and checks both its native dataset and its report kind.
+fn selected_report(capture: &EvidenceCapture) -> Result<crate::LocalSnapshotReport> {
+    let snapshot = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let read = references::operational_read(capture, snapshot.dataset)?;
+    super::collected_evidence::native_operations::project_selected_report(&read, None)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?
+        .ok_or_else(|| locate_error!(invalid()))
+}
+
 /// Project the selected operational original with the same registered meaning used by retained analysis.
 pub fn explain_operational_in(
     capture: &EvidenceCapture,

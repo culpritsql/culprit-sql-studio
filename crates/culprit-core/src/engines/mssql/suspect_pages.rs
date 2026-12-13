@@ -6,10 +6,10 @@ use crate::{
     telemetry::{TelemetryRecord, retained_suspect_pages, retained_suspect_pages_from_captured, suspect_page_context},
 };
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql::suspect_pages;
+use culprit_mssql::suspect_pages::READ;
 
 pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
-    claims: suspect_pages::owns_retained_read,
+    claims: |key| READ.owns_retained_read(key),
     check_description: |source| suspect_page_context(source).map(drop),
     check_record: |source, record| {
         let TelemetryRecord::Operational(row) = record else { return Err(CollectionStop::InvalidPage.error()) };
@@ -17,10 +17,16 @@ pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
     },
     plain_records: false,
     meaning: ReadProjection::Selected {
+        source: READ.selected.source,
         kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::SuspectPages),
+        publish: |source| {
+            let description = crate::telemetry::selected_suspect_pages_description(source)?;
+            let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+            crate::telemetry::publication::serialize(READ.public_context(&description, snapshot)?)
+        },
         project: |read| {
             let retained = retained_suspect_pages_from_captured(read)?;
-            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(Box::new(suspect_pages::from_retained(
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(Box::new((READ.selected.section)(
                 &retained,
             )?))))
         },

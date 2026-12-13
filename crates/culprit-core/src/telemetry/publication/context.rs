@@ -102,7 +102,14 @@ impl<'a> LocalPointContext<'a> {
     }
 }
 
-pub fn observation(value: &SourceObservation) -> Result<Value> {
+pub fn observation(source: &CollectionDescription) -> Result<Value> {
+    if let Some(context) =
+        crate::retained_synthesis::collected_evidence::native_operations::selected_publication(source)
+            .map_err(|error| DeliveryProblem::Integrity.error().with_diagnostic_from(&error))?
+    {
+        return Ok(context);
+    }
+    let value = &source.observation;
     if let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } = value
     {
         let question = value
