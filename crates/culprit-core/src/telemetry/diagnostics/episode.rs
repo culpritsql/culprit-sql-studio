@@ -7,6 +7,7 @@ use super::{
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{identity::activity_receipt_scope_id, source_read::MAX_SOURCE_READ_STAGES};
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
+use culprit_protocol::diagnostic_revision::{RevisionEpisode, RevisionEvidence};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
 
 fn episode_id(scope: &DiagnosticScope, signal: &DiagnosticSignal, evidence: &DiagnosticEvidenceRef) -> Result<String> {
@@ -241,6 +242,10 @@ impl DiagnosticEpisode {
 impl culprit_protocol::CheckpointEpisode for DiagnosticEpisode {
     fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)> {
         (self.is_valid() && self.retained_in_checkpoint()).then_some((&self.id, &self.scope.target))
+    }
+
+    fn visit_checkpoint_originals<'a>(&'a self, receipts: &mut RevisionEvidence<'a>) -> Result<()> {
+        self.visit_originals(None, receipts)
     }
 }
 

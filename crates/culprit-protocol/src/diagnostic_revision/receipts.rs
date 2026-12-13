@@ -34,6 +34,14 @@ pub struct RevisionEvidence<'a> {
 }
 
 impl<'a> RevisionEvidence<'a> {
+    /// The checkpoint input constrains the original capture without adding an ancestry link
+    /// or requiring unchanged episodes to name the latest collection.
+    pub(crate) fn for_checkpoint(input: &'a DiagnosticCaptureRef) -> Option<Self> {
+        let mut receipts = Self::default();
+        receipts.originals.capture(input)?;
+        Some(receipts)
+    }
+
     pub(super) fn from_inputs(inputs: &'a [DiagnosticEvidenceRef]) -> Result<Self> {
         let mut walk = Self::default();
         for (index, reference) in inputs.iter().enumerate() {
