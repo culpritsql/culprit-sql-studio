@@ -12,9 +12,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
-use culprit_protocol::{
-    ActivitySnapshotDescription, DefinitionContentKind, DefinitionReference, NativeReadContext, SourceReadHeader,
-};
+use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext, SourceReadHeader};
 
 use crate::facts::{
     EngineFact,
@@ -38,7 +36,6 @@ impl From<culprit_mysql_knowledge::catalog::CatalogChange> for crate::ChangeEven
 /// Operations that bind the MySQL catalog to the host's authenticated capture and report unions.
 pub(super) trait MysqlRecords: Sized {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn jobs_from_source(
         &self,
         source: &CollectionDescription,
@@ -102,17 +99,6 @@ impl MysqlRecords for MysqlFact {
         match self {
             Self::MetadataLockContextScope(_) => Some(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)),
             _ => None,
-        }
-    }
-
-    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
-        match self {
-            Self::CurrentRequestWork(value) => vec![DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: format!("{prefix}/statement").into(),
-                payload: &value.statement,
-            }],
-            _ => Vec::new(),
         }
     }
 

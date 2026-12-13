@@ -165,14 +165,16 @@ impl ClickhouseFact {
         }
     }
 
-    pub fn sample_definition(&self) -> Option<(&'static str, &DefinitionPayload)> {
+    pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
+        use culprit_protocol::DefinitionContentKind::Sql;
         match self {
             Self::Observation(point) => {
-                let ClickHouseObservation::QueryFamily(row) = point.as_ref() else { return None };
-                Some(("/observation/sample", &row.sample))
+                if let ClickHouseObservation::QueryFamily(row) = point.as_ref() {
+                    fields.add(Sql, "observation/sample", &row.sample);
+                }
             }
-            Self::CurrentRequestWork(row) => Some(("/statement", &row.statement)),
-            Self::ClickHouseInvestigationScope { .. } => None,
+            Self::CurrentRequestWork(row) => fields.add(Sql, "statement", &row.statement),
+            Self::ClickHouseInvestigationScope { .. } => {}
         }
     }
 

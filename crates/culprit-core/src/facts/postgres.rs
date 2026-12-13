@@ -17,7 +17,7 @@ use culprit_model::{
     replication::NativeReplicationSample,
     time::ObservationBounds,
 };
-use culprit_protocol::{ActivitySnapshotDescription, DefinitionContentKind, DefinitionReference, NativeReadContext};
+use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
@@ -73,7 +73,6 @@ pub(super) trait PostgresRecords {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
     fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload>;
-    fn definition_fields<'a>(&'a self, prefix: &str) -> Vec<DefinitionReference<'a>>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool;
     fn fits_readable_secondary_recovery_request(
@@ -196,37 +195,6 @@ impl PostgresRecords for PostgresFact {
 
     fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
         if let PostgresFact::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
-    }
-
-    fn definition_fields<'a>(&'a self, prefix: &str) -> Vec<DefinitionReference<'a>> {
-        match self {
-            PostgresFact::PostgresTransactionMetadata(value) => value
-                .caches
-                .iter()
-                .enumerate()
-                .map(|(index, cache)| DefinitionReference {
-                    kind: DefinitionContentKind::Sql,
-                    pointer: format!("{prefix}/caches/{index}/actor/statement").into(),
-                    payload: &cache.actor.statement,
-                })
-                .collect(),
-            PostgresFact::PostgresLog(value) => vec![DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: format!("{prefix}/statement").into(),
-                payload: &value.statement,
-            }],
-            PostgresFact::ReadableSecondaryRecovery(value) => vec![DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: format!("{prefix}/focus/original/statement").into(),
-                payload: &value.focus.original.statement,
-            }],
-            PostgresFact::CurrentRequestWork(value) => vec![DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: format!("{prefix}/statement").into(),
-                payload: &value.statement,
-            }],
-            _ => Vec::new(),
-        }
     }
 
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {

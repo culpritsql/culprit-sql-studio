@@ -254,14 +254,15 @@ impl EngineFact {
     }
 
     pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
+        let mut fields = culprit_protocol::DefinitionFields::new(prefix);
         match self {
-            Self::Mssql(fact) => fact.definition_fields(prefix),
-            Self::Postgres(fact) => fact.definition_fields(prefix),
-            Self::Mysql(fact) => fact.definition_fields(prefix),
-            Self::Yugabyte(_) => Vec::new(),
-            Self::Clickhouse(fact) => fact.definition_fields(prefix),
-            Self::Sqlite(_) => Vec::new(),
+            Self::Mssql(fact) => fact.record_definitions(&mut fields),
+            Self::Postgres(fact) => fact.record_definitions(&mut fields),
+            Self::Mysql(fact) => fact.record_definitions(&mut fields),
+            Self::Clickhouse(fact) => fact.record_definitions(&mut fields),
+            Self::Yugabyte(_) | Self::Sqlite(_) => {}
         }
+        fields.into_references()
     }
 
     pub(crate) fn default_sample_scope(&self) -> culprit_model::MeasurementScope {

@@ -1,9 +1,27 @@
 //! One inventory of definition payloads and their locations in the native export contract.
-use culprit_protocol::DefinitionContentKind;
+use culprit_protocol::{DefinitionContentKind, RecordedStatement};
 
 use super::{ObjectDefinitionFact, TelemetryRecord, TuningFact};
 use culprit_model::plan::DefinitionPayload;
 use std::borrow::Cow;
+impl RecordedStatement for super::ActivityObservation {
+    fn recorded_statement(&self) -> &DefinitionPayload {
+        &self.statement
+    }
+}
+
+impl RecordedStatement for super::ActivityRequestFocus {
+    fn recorded_statement(&self) -> &DefinitionPayload {
+        self.original.recorded_statement()
+    }
+}
+
+impl RecordedStatement for super::MssqlReadableSecondaryRecoveryPoint {
+    fn recorded_statement(&self) -> &DefinitionPayload {
+        self.focus.recorded_statement()
+    }
+}
+
 #[cfg(test)]
 use {super::ObjectDefinitionRecord, culprit_mssql::catalog::columns::MssqlColumnDefinition};
 

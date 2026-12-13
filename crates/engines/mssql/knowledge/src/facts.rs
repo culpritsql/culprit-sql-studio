@@ -66,7 +66,9 @@ use crate::workload_advice::AutomaticTuningOption;
 use culprit_model::NativeIdentity;
 use culprit_mssql_portable::plan::{MssqlExtendedEventObservation, MssqlObjectIdentity};
 use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
-use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
+use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, RecordedStatement};
+
+mod definitions;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -329,6 +331,76 @@ impl<
         ActivityRequestSelector,
     >
 {
+    pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>)
+    where
+        Request: RecordedStatement,
+        MssqlReadableSecondaryRecoveryPoint: RecordedStatement,
+    {
+        use culprit_protocol::DefinitionContentKind::{Expression, Hint, Plan, Script, Sql};
+        match self {
+            Self::MssqlCacheEntryMemory(entry) => {
+                for (index, statement) in entry.statements.iter().enumerate() {
+                    fields.add(Sql, format_args!("statements/{index}/statement"), &statement.statement);
+                }
+            }
+            Self::MssqlIndex(index) => {
+                if let Some(filter) = &index.filter {
+                    fields.add(Expression, "filter/payload", &filter.payload);
+                }
+            }
+            Self::TaskSpace(point) => definitions::request(fields, point.request.as_ref()),
+            Self::ExecutionGrant(grant) => definitions::request(fields, grant.request.as_ref()),
+            Self::PageWait(wait) => definitions::request(fields, Some(&wait.request)),
+            Self::CompilerWaiter(waiter) => definitions::request(fields, Some(&waiter.request)),
+            Self::PageTaskHolders(holders) => holders.record_definitions(fields),
+            Self::PageWaitWriters(writers) => writers.record_definitions(fields),
+            Self::MssqlCurrentExecutionProfile(profile) => profile.record_definitions(fields),
+            Self::MssqlWorkerStarvation(point) => {
+                for (index, request) in point.requests.iter().enumerate() {
+                    fields.add(
+                        Sql,
+                        format_args!("requests/{index}/observation/statement"),
+                        request.observation.recorded_statement(),
+                    );
+                }
+            }
+            Self::MssqlExtendedEvent(event) => fields.add(Sql, "statement", &event.statement),
+            Self::MssqlStatementGrants(grants) => fields.add(Sql, "statement", &grants.statement),
+            Self::MssqlQueryCompilation(compilation) => fields.add(Sql, "statement", &compilation.statement),
+            Self::MssqlColumn(column) => {
+                if let Some(default) = &column.default {
+                    fields.add(Expression, "default/payload", &default.payload);
+                }
+                if let Some(computed) = &column.computed {
+                    fields.add(Expression, "computed/payload", &computed.payload);
+                }
+            }
+            Self::MssqlCheckConstraint(check) => {
+                fields.add(Expression, "definition/payload", &check.definition.payload)
+            }
+            Self::MssqlPartitionBoundary(boundary) => {
+                if let Some(display) = &boundary.display_value {
+                    fields.add(Expression, "display_value/payload", &display.payload);
+                }
+            }
+            Self::MssqlCachedDefinition(definition) => {
+                fields.add(Sql, "statement/payload", &definition.statement.payload);
+                fields.add(Plan, "estimated_plan/payload", &definition.estimated_plan.payload);
+            }
+            Self::MssqlRetainedPlan(retained) => {
+                fields.add(Sql, "statement/payload", &retained.statement.payload);
+                fields.add(Plan, "batch_plan/payload", &retained.batch_plan.payload);
+            }
+            Self::ReadableSecondaryRecovery(point) => {
+                fields.add(Sql, "focus/original/statement", point.recorded_statement())
+            }
+            Self::CurrentRequestWork(point) => definitions::current_work(fields, &point.statement, Some(&point.work)),
+            Self::MssqlTuningRecommendation(advice) => fields.add(Script, "script", &advice.script),
+            Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),
+            _ => {}
+        }
+    }
+
     pub fn is_valid_native_sample(&self) -> bool
     where
         Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
