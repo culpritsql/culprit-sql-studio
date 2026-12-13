@@ -35,6 +35,7 @@ PLANS = frozenset(name + ".ts" for name in """
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
         PageServerReadAvailability PageServerReadExplanation
+        PageServerReadStatistics PageServerReadSummary
         ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
         PageTaskHolderRelation PageTaskHolderReport PageWaitRelation PageWaitRequestState PageWriterTargetState
         QueryStoreScope TuningExplanation TuningReport
@@ -397,7 +398,6 @@ def binding_owners():
 
             MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
-            PageServerReadStatistics PageServerReadSummary
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
             DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
             MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
