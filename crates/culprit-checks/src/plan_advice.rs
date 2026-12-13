@@ -1,5 +1,7 @@
 //! Portable plan-advice helpers shared across check and presentation boundaries.
 
+pub mod catalog;
+
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::plan::view::PlanView as PresentedPlanView;
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanNode, PlanRuleId, PlanWire, SCAN_ROWS};
