@@ -398,6 +398,7 @@ def binding_owners():
             CompilerWaiterObservation MssqlDiagnosticReport
             ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
+            MssqlDiagnosticFocus
             RecordedChangeCaptureHistories
             CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead
             MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot

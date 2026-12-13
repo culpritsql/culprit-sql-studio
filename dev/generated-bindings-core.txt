@@ -84,7 +84,6 @@ MetadataQueueEvidence.ts
 MetadataQueueReport.ts MetadataQueueResource.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
-MssqlDiagnosticFocus.ts
 MssqlPoolOperationalRead.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
