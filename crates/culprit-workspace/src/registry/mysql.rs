@@ -6,8 +6,8 @@ pub(crate) mod fixture;
 use std::sync::Arc;
 
 use culprit_core::{
-    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReadGap, ProviderReads, QueryProgress,
-    SnapshotAcquisition, TelemetryProvider, WaitSample, WaitStat,
+    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReads, QueryProgress, SnapshotAcquisition,
+    TelemetryProvider, WaitSample, WaitStat,
 };
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_model::{
@@ -25,6 +25,7 @@ use culprit_mysql_provider::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::{RecordedStatement, SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 use culprit_read::{ReaderObservation, ReaderObserver};
 
@@ -270,9 +271,9 @@ fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
 mod tests {
     use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_live};
     use culprit_core::telemetry::NativeDataset;
-    use culprit_core::{
-        ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
-        ProviderReaderDisposition, ProviderSetupAccounting,
+    use culprit_core::{ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition};
+    use culprit_protocol::provider_observation::{
+        ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,
     };
 
     #[test]

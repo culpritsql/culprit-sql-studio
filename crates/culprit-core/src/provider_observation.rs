@@ -10,6 +10,9 @@ use culprit_model::{
     time::ObservationBounds,
 };
 use culprit_protocol::SourceAdmissionRoute;
+use culprit_protocol::provider_observation::{
+    ProviderReadCoverage, ProviderReadDisposition, ProviderReadGap, ProviderSetupAccounting,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 mod runtime;
@@ -32,57 +35,11 @@ pub enum ProviderReadKind {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
-pub enum ProviderReadDisposition {
-    NotStarted,
-    Quiescent,
-    Unconfirmed,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum ProviderReadGap {
-    NotInstrumented,
-    PartialReaderCoverage,
-    UnhookedEnrichment,
-    UnhookedCancellation,
-    OmittedReaders,
-    ReaderAbandoned,
-    MissingReaderSnapshot,
-    MissingSetupSnapshot,
-    UntrackedTasks,
-    InvalidObservation,
-    Oversized,
-    ClientClockChanged,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum ProviderReadCoverage {
-    Complete,
-    Partial { gaps: Vec<ProviderReadGap> },
-    Unavailable { reason: ProviderReadGap },
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
 pub enum ProviderReaderDisposition {
     Pending,
     Quiescent,
     Unconfirmed,
     Abandoned,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum ProviderSetupAccounting {
-    Unknown,
-    IncludedInReaderWork,
-    Separate,
-    NotApplicable,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]

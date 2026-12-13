@@ -1,10 +1,10 @@
 //! Engine-only capability for the existing gate/factory boundary; provider factories receive only its context.
 use super::{
     CollectionStop, EngineId, Instant, ProviderAcquisitionSummary, ProviderFactorySpan, ProviderReadContext,
-    ProviderReadDisposition, ProviderReadFailure, ProviderReadGap, ProviderReadKind, Result, SourceAdmissionRoute,
-    freeze, invalid, locked, now,
+    ProviderReadFailure, ProviderReadKind, Result, SourceAdmissionRoute, freeze, invalid, locked, now,
 };
 use crate::ProviderFactoryOutcome;
+use culprit_protocol::provider_observation::{ProviderReadDisposition, ProviderReadGap};
 pub struct ProviderOperationObservation {
     pub(super) context: ProviderReadContext,
 }

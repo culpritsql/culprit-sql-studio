@@ -1,11 +1,9 @@
 //! Pure current-provider acquisition interpretation. It never attaches a historical source or native identity.
-use crate::{
-    ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReadCoverage, ProviderReadDisposition,
-    ProviderReadKind, ProviderSetupAccounting, RecordedProviderAcquisition,
-};
+use crate::{ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReadKind, RecordedProviderAcquisition};
 use culprit_model::reports::provider_acquisition::ProviderReaderExplanation;
 use culprit_model::{format, t};
 use culprit_protocol::SourceAdmissionRoute;
+use culprit_protocol::provider_observation::{ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting};
 
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Option<Box<ProviderAcquisitionReport>> {
     snapshot.provider_acquisition().map(|recorded| {
