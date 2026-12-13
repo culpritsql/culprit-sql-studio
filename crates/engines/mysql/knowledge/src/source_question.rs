@@ -72,21 +72,23 @@ pub trait MetadataLockQueueEvidence {
 
 impl<Evidence: MetadataLockQueueEvidence> MetadataLockContextAnswer<Evidence> {
     pub fn is_valid(&self) -> bool {
-        let mut keys = BTreeSet::new();
+        let mut record_ids = BTreeSet::new();
         self.basis.is_valid()
             && self.basis.stream == TelemetryStream::ActivityObservations
             && self.result.is_valid()
             && self.result.capture != self.basis.capture
             && self.result.source_scope_id != self.basis.source_scope_id
+            && self.result_context.target.engine() == crate::ID
             && self.result_context.database_writable.is_some()
             && self.result_context.same_local_database_owner(&self.basis_context)
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.observations.len() <= MAX_BLOCKING_PARTICIPANTS as usize
-            && self.observations.iter().all(|reference| {
+            && self.observations.iter().enumerate().all(|(ordinal, reference)| {
                 reference.is_valid()
                     && reference.stream == TelemetryStream::ActivityObservations
                     && reference.capture_ref() == self.result
-                    && reference.key().is_ok_and(|key| keys.insert(key))
+                    && reference.row_ordinal as usize == ordinal
+                    && record_ids.insert(&reference.record_id)
             })
             && self.evidence.reports_no_pending_blocker_edges()
     }

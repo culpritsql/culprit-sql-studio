@@ -134,6 +134,10 @@ async fn detached_metadata_lock_answers_preserve_native_owner_and_row_order() {
     let mut reordered = detached.clone();
     reordered.observations.swap(0, 1);
     assert!(!reordered.is_valid());
+    let mut duplicate = detached.clone();
+    duplicate.observations[1] = duplicate.observations[0].clone();
+    duplicate.observations[1].row_ordinal = 1;
+    assert!(!duplicate.is_valid());
     let mut changed = detached;
     for context in [&mut changed.basis_context, &mut changed.result_context] {
         let culprit_protocol::CollectionTarget::Database(target) = &mut context.target else { panic!() };

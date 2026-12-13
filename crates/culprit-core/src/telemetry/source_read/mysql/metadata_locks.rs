@@ -15,7 +15,6 @@ use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
-use std::collections::BTreeSet;
 
 impl SourceObservation {
     pub fn metadata_lock_context(
@@ -134,7 +133,6 @@ pub fn reopen_mysql_metadata_lock_answer(
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let mut references = BTreeSet::new();
     let mut borrowed = Vec::new();
     for (ordinal, (reference, row)) in rows.iter().enumerate() {
         reference.validate_canonical_record(source, &row.record)?;
@@ -143,7 +141,6 @@ pub fn reopen_mysql_metadata_lock_answer(
             || reference.capture != row.capture
             || reference.batch_id != row.batch_id
             || reference.payload_sha256 != row.payload_sha256()?
-            || !references.insert(reference.key()?)
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
