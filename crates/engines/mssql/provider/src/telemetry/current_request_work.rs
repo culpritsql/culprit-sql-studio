@@ -43,9 +43,9 @@ pub(crate) fn open(
         if options.budget != *budget {
             return Err(invalid_data());
         }
-        ActivityReader::open_profiled_collection(pool, options, host, port, guard)?
+        crate::activity::open_profiled_collection(pool, options, host, port, guard)?
     } else {
-        ActivityReader::open_collection(pool, options, host, port)?
+        crate::activity::open_collection(pool, options, host, port)?
     };
     Ok(Box::new(Reader { activity: reader, origin, observed: false }))
 }
@@ -73,7 +73,7 @@ impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
         self.activity.query_count()
     }
     fn read_metrics(&self) -> Option<SourceReadMetrics> {
-        self.activity.source_metrics()
+        self.activity.session().source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.activity.close().await

@@ -1,0 +1,223 @@
+//! A focused closure reuses the held Activity reader; selected native details keep its original lifecycle.
+use super::capture::{CompletedActivityFrame, PendingActivityFrame};
+use super::participants::RequestState;
+use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants};
+use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
+use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
+use culprit_protocol::activity::{
+    ActivityWaitOwner, BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection,
+    MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH,
+};
+use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
+use std::collections::BTreeSet;
+
+pub mod metadata_locks;
+pub mod output_context;
+
+pub use crate::activity::blocking::SOURCE;
+use crate::activity::blocking::{BlockingLookup, BlockingRead};
+use culprit_protocol::request_work::FocusedRequestOutcome;
+
+impl<R: SqlServerSession> ActivityReader<R> {
+    pub async fn capture_focused_blocking_with_profile(
+        &mut self,
+        focus: &BlockingLookup,
+        profile: Option<&super::ActivityApproval>,
+    ) -> Result<BlockingRead> {
+        if RequestLocator::from_identity(focus.origin.as_origin().statement_identity).is_none() {
+            return Err(invalid());
+        }
+        let mut pending = match profile {
+            Some(profile) => PendingActivityFrame::begin_profiled_blocking(self, focus, profile).await?,
+            None => PendingActivityFrame::begin_blocking(self, focus).await?,
+        };
+        // A truncated/hidden census cannot prove that the original native request is absent.
+        pending.require_complete()?;
+        let authority = pending.native_authority()?;
+        participants::matches_owner(focus.origin.as_origin(), &focus.epoch, authority)?;
+        let connection_generation = authority.connection_generation();
+        self.require_blocking_connection(connection_generation)?;
+        let selected = BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?;
+        selected.restrict(&mut pending);
+        let lock_snapshot = if selected.observed()
+            && selected.context.closure.status == BlockingClosureStatus::Observed
+            && metadata_locks::selected(&pending.baseline.frame, focus.origin.as_origin().actor)
+            && let Some(limit) = metadata_locks::snapshot_limit(&pending.baseline.frame, &self.options.budget)
+        {
+            let observed = metadata_locks::read(self, &pending.baseline.frame, limit).await?;
+            self.require_blocking_connection(connection_generation)?;
+            Some(observed)
+        } else {
+            None
+        };
+        if selected.observed() && selected.context.closure.status != BlockingClosureStatus::NotRead {
+            let limit = self.options.budget.max_sql_bytes;
+            // Current SQL only. The same enrichment guards generations/locators; idle previous batches stay uncollected.
+            self.enrich(&mut pending.baseline.frame, &selected.context.keys, false, limit).await?;
+            self.require_blocking_connection(connection_generation)?;
+        }
+        if let Some(first) = lock_snapshot {
+            let last = metadata_locks::read(self, &pending.baseline.frame, first.limit).await?;
+            self.require_blocking_connection(connection_generation)?;
+            metadata_locks::attach(&mut pending.baseline.frame, &first, &last)?;
+        }
+        let check = if selected.observed() {
+            self.check_blocking_request(&pending.baseline.frame, focus).await?
+        } else {
+            FinalRequestCheck { state: BlockingRequestState::NotRead, at: None }
+        };
+        self.require_blocking_connection(connection_generation)?;
+        let completed = pending.finish(self).await?;
+        finish_observation(completed, focus, selected, check)
+    }
+    fn require_blocking_connection(&self, original: Option<u64>) -> Result<()> {
+        if self.connection_generation() != original {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(())
+    }
+    async fn check_blocking_request(
+        &mut self,
+        frame: &ActivityFrame,
+        focus: &BlockingLookup,
+    ) -> Result<FinalRequestCheck> {
+        let origin = focus.origin.as_origin();
+        let ordinal = frame.records.iter().position(|row| row.facts.key == *origin.actor).ok_or_else(invalid)?;
+        let checks = self.request_participants(frame, &[ordinal]).await?;
+        let check = checks.get(&ordinal).ok_or_else(invalid)?;
+        let state =
+            match check.verified_state(origin.actor, Some(origin.statement_identity), focus.query_hash.as_deref()) {
+                RequestState::SameStatement => BlockingRequestState::SameStatement,
+                RequestState::Missing => BlockingRequestState::Missing,
+                RequestState::Changed => BlockingRequestState::Changed,
+                RequestState::Unverified => return Err(CollectionStop::SourceUnavailable.error()),
+            };
+        Ok(FinalRequestCheck { state, at: Some(check.at.clone()) })
+    }
+}
+struct FinalRequestCheck {
+    state: BlockingRequestState,
+    at: Option<String>,
+}
+struct BlockingSelection {
+    binding: FocusedRequestBinding,
+    context: BlockingContextSelection,
+}
+impl BlockingSelection {
+    fn from_frame(frame: &ActivityFrame, focus: &BlockingLookup, budget: &CollectionBudget) -> Result<Self> {
+        let actor = focus.origin.as_origin().actor;
+        let binding = binding(focus, &frame.records)?;
+        let max_participants = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
+        let context = if binding == FocusedRequestBinding::Matched {
+            let current = frame.records.iter().find(|row| row.facts.key == *actor).ok_or_else(invalid)?;
+            let roots = BTreeSet::from([actor.clone()]);
+            if current.facts.waiting_on_lock == Some(true) {
+                culprit_protocol::activity::bounded_context_for(
+                    frame.records.iter().map(|record| &record.facts),
+                    &roots,
+                    max_participants,
+                )?
+            } else {
+                not_read(roots, max_participants)
+            }
+        } else {
+            not_read(BTreeSet::new(), max_participants)
+        };
+        Ok(Self { binding, context })
+    }
+    fn observed(&self) -> bool {
+        self.binding == FocusedRequestBinding::Matched
+    }
+    fn restrict(&self, pending: &mut PendingActivityFrame) {
+        pending.baseline.frame.records.retain(|row| self.context.keys.contains(&row.facts.key));
+        let count = pending.baseline.frame.records.len() as u32;
+        pending.baseline.coverage = StateSourceCoverage::observed(SOURCE.into(), count, false);
+        if self.context.closure.is_limited() {
+            pending.baseline.coverage.stopped = Some(CollectionStop::RowLimit);
+        }
+    }
+}
+fn finish_observation(
+    completed: CompletedActivityFrame,
+    focus: &BlockingLookup,
+    selected: BlockingSelection,
+    check: FinalRequestCheck,
+) -> Result<BlockingRead> {
+    let context = completed.action_context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+    if !focus.origin.as_origin().matches_scope(context)
+        || check.at.as_deref().is_some_and(|at| {
+            ObservationBounds::new(&completed.frame.context.at, at).is_none()
+                || ObservationBounds::new(at, &context.observed_until).is_none()
+        })
+    {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let membership =
+        if selected.observed() { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
+    Ok(BlockingRead {
+        frame: culprit_protocol::activity::ActivityFrame {
+            context: completed.context,
+            snapshot: completed.snapshot,
+            rows: super::census::redacted_points(completed.frame.records),
+        },
+        outcome: FocusedRequestOutcome { binding: selected.binding, membership },
+        request_end: check.state,
+        closure: selected.context.closure,
+    })
+}
+pub fn validate_native_profile(authority: &crate::local_source::Context) -> Result<()> {
+    // The new manual route declares only the owned boxed SQL16 profile. Ordinary Activity keeps its own support.
+    if authority.activity.edition != 3
+        || authority.activity.major != 16
+        || authority.activity.writable != Some(true)
+        || authority.activity.replica_id.is_some()
+    {
+        return Err(culprit_model::Error::new(
+            culprit_model::ErrorCode::Unsupported,
+            culprit_model::t!("collection.unsupported"),
+        ));
+    }
+    if !authority.is_qualified() || !authority.database_wide {
+        return Err(CollectionStop::SourceUnavailable.error());
+    }
+    Ok(())
+}
+fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedRequestBinding> {
+    let origin = focus.origin.as_origin();
+    let original_request = origin.actor.request.as_ref().ok_or_else(invalid)?;
+    let mut candidates = rows.iter().filter(|row| {
+        row.facts.key.session.id == origin.actor.session.id
+            && row.facts.key.request.as_ref().is_some_and(|request| request.id == original_request.id)
+    });
+    let current = candidates.next();
+    if current.is_some_and(|row| !row.can_identify_session()) {
+        return Err(CollectionStop::SourceUnavailable.error());
+    }
+    if candidates.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(match current {
+        None => FocusedRequestBinding::ParticipantMissing,
+        Some(row)
+            if row.facts.key == *origin.actor
+                && row.facts.statement_identity.as_ref() == Some(origin.statement_identity) =>
+        {
+            FocusedRequestBinding::Matched
+        }
+        Some(_) => FocusedRequestBinding::ParticipantChanged,
+    })
+}
+fn not_read(keys: BTreeSet<ActivityKey>, max_participants: u32) -> BlockingContextSelection {
+    BlockingContextSelection {
+        keys,
+        closure: BlockingClosureDescription {
+            status: BlockingClosureStatus::NotRead,
+            max_lookups: MAX_BLOCKING_LOOKUPS,
+            max_depth: MAX_BLOCKING_DEPTH,
+            max_participants,
+        },
+    }
+}
+fn invalid() -> culprit_model::Error {
+    CollectionStop::InvalidPage.error()
+}

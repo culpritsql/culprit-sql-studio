@@ -170,7 +170,7 @@ fn reader(fixture: &Fixture, readiness_remaining: Option<Duration>) -> Result<Ac
         budget.total_timeout_ms = budget.total_timeout_ms.min(milliseconds);
         budget.statement_timeout_ms = budget.statement_timeout_ms.min(budget.total_timeout_ms);
     }
-    ActivityReader::open(
+    crate::activity::open(
         fixture.pool.as_ref().ok_or_else(|| invalid("owned application pool was absent"))?.clone(),
         ReadOptions { budget, identity: IdentityDetail::Endpoint },
         "127.0.0.1".into(),
@@ -315,7 +315,7 @@ async fn map_shared_allocation_pages(fixture: &Fixture, actor: &Actor) -> Result
 
 async fn settle_reader<T>(reader: &mut ActivityReader, result: Result<T>, expected_queries: u32) -> Result<T> {
     let shutdown = reader.close().await;
-    let metrics = reader.source_metrics().ok_or_else(|| invalid("native page reader metrics were absent"))?;
+    let metrics = reader.session().source_metrics().ok_or_else(|| invalid("native page reader metrics were absent"))?;
     if shutdown != SourceShutdown::Quiescent
         || metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
         || metrics.client.untracked_tasks != 0

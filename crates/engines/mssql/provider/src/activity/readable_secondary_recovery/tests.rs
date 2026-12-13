@@ -127,7 +127,7 @@ async fn actual_local_database_recovery_epoch_and_readonly_ag_redo_bind_the_read
     assert_eq!(before.requests[0].reader_session.as_ref(), Some(session));
     assert_eq!(reader.query_count(), 14);
     {
-        let calls = reader.io.trace.calls.lock().unwrap();
+        let calls = reader.session().trace.calls.lock().unwrap();
         assert_eq!(calls.iter().filter(|sql| sql.contains("drs.is_local=1")).count(), 2);
         assert_eq!(calls.iter().filter(|sql| sql.contains("native.command IN")).count(), 2);
         assert!(
@@ -147,7 +147,7 @@ async fn native_error_or_cancel_at_each_phase_never_reacquires_or_finishes_an_un
         let (result, _, mut reader) = capture(scripted).await;
         assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::Cancelled, "{index}");
         assert_eq!(reader.query_count(), index as u32 + 1);
-        assert_eq!(reader.io.trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
+        assert_eq!(reader.session().trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

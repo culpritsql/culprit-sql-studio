@@ -81,10 +81,10 @@ pub(crate) fn successful() -> ActivityReader<FakeRead> {
     ])
 }
 pub(crate) fn set_shutdown(reader: &mut ActivityReader<FakeRead>, shutdown: SourceShutdown) {
-    reader.io.shutdown = shutdown;
+    reader.fixture_session_mut().shutdown = shutdown;
 }
 pub(crate) fn closed(reader: &ActivityReader<FakeRead>) -> u32 {
-    reader.io.closed
+    reader.session().closed
 }
 
 fn resource_row() -> Rec {
@@ -126,11 +126,11 @@ async fn shared_resource_projection_preserves_native_units_and_uses_the_original
     assert!(resource.waiter_count.is_none());
     assert!(rows[0].native_null_columns.iter().any(|name| name == "resource.waiter_count"));
     assert_eq!(reader.query_count(), 5);
-    assert_eq!(reader.io.closed, 1);
-    let sql = &reader.io.calls[4].sql;
+    assert_eq!(reader.session().closed, 1);
+    let sql = &reader.session().calls[4].sql;
     assert!(sql.contains("LEFT JOIN sys.dm_exec_query_resource_semaphores rs ON rs.pool_id=mg.pool_id AND rs.resource_semaphore_id=mg.resource_semaphore_id"));
-    assert!(reader.io.calls[3].sql.contains("HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1"));
-    assert!(reader.io.calls[3].sql.contains("TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))<16"));
+    assert!(reader.session().calls[3].sql.contains("HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1"));
+    assert!(reader.session().calls[3].sql.contains("TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))<16"));
 }
 
 #[tokio::test]
@@ -150,8 +150,8 @@ async fn unavailable_or_incomplete_semaphore_capability_preserves_original_grant
         let rows = captured.unwrap().into_observations().unwrap();
         assert_eq!(rows[0].granted_kibibytes.as_deref(), Some("65536"));
         assert!(rows[0].resource_observation.is_none());
-        assert!(!reader.io.calls[4].sql.contains("JOIN sys.dm_exec_query_resource_semaphores"));
-        assert!(reader.io.calls[4].sql.contains("CAST(NULL AS bigint) AS resource_available_memory_kb"));
+        assert!(!reader.session().calls[4].sql.contains("JOIN sys.dm_exec_query_resource_semaphores"));
+        assert!(reader.session().calls[4].sql.contains("CAST(NULL AS bigint) AS resource_available_memory_kb"));
         assert_eq!(reader.query_count(), 5);
     }
 }
@@ -199,7 +199,7 @@ async fn resource_key_mismatch_or_unbound_values_refuse_the_original_read_withou
         assert_eq!(shutdown, SourceShutdown::Quiescent);
         assert_eq!(CollectionStop::from_error(&captured.err().unwrap()), CollectionStop::InvalidPage);
         assert_eq!(reader.query_count(), 5);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
 }
 
@@ -246,9 +246,9 @@ async fn tenant_authority_and_zero_resource_identifiers_do_not_qualify_shared_in
     let rows = frame.into_observations().unwrap();
     assert!(rows[0].resource_observation.is_none());
     assert_eq!(rows[0].granted_kibibytes.as_deref(), Some("65536"));
-    assert!(!reader.io.calls[3].sql.contains("JOIN sys.dm_exec_query_resource_semaphores"));
-    assert!(!reader.io.calls[2].sql.contains("dm_exec_query_resource_semaphores"));
-    assert!(!reader.io.calls[2].sql.contains("resource_governor_workload_groups"));
+    assert!(!reader.session().calls[3].sql.contains("JOIN sys.dm_exec_query_resource_semaphores"));
+    assert!(!reader.session().calls[2].sql.contains("dm_exec_query_resource_semaphores"));
+    assert!(!reader.session().calls[2].sql.contains("resource_governor_workload_groups"));
     assert_eq!(reader.query_count(), 4);
 }
 
@@ -276,11 +276,11 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     assert_eq!(reader.query_count(), 6);
     for index in [2, 3, 4] {
         assert!(
-            reader.io.calls[index].sql.contains("OPTION(MAXDOP 1, LOOP JOIN)"),
+            reader.session().calls[index].sql.contains("OPTION(MAXDOP 1, LOOP JOIN)"),
             "columns, grant rows and guarded SQL retain the diagnostic policy"
         );
     }
-    let probe = &reader.io.calls[3].sql;
+    let probe = &reader.session().calls[3].sql;
     for disallowed in
         ["ORDER BY", "COUNT(", "COUNT_BIG(", "SUM(", "GROUP BY", "sys.dm_exec_query_plan", "sys.dm_os_memory_objects"]
     {
@@ -288,7 +288,7 @@ async fn native_grant_probe_reuses_request_generations_exact_counters_and_guarde
     }
     assert!(probe.contains("r.request_id=mg.request_id"));
     assert!(probe.contains("r.database_id=DB_ID() OR NULLIF(r.database_id,0) IS NULL"));
-    assert_eq!(reader.io.calls[3].limit, 501);
+    assert_eq!(reader.session().calls[3].limit, 501);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -529,7 +529,7 @@ async fn overflow_terminal_enrichment_and_retired_calls_never_reopen_or_verify_n
         Ok(columns()),
         Ok(vec![row(), row()]),
     ]);
-    overflow.options.budget.max_snapshot_rows = 1;
+    overflow.fixture_options_mut().budget.max_snapshot_rows = 1;
     assert_eq!(CollectionStop::from_error(&overflow.observe_memory().await.err().unwrap()), CollectionStop::RowLimit);
     assert_eq!(overflow.query_count(), 4);
     for code in [ErrorCode::Timeout, ErrorCode::ConnectionFailed, ErrorCode::AuthFailed] {

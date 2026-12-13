@@ -222,8 +222,8 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
         assert!(compact[0].get("act_rows").is_none());
         assert!(compact[0].get("runtime").is_none(), "cached actual counters never become current execution facts");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert_eq!(reader.io.trace.closes.load(Ordering::SeqCst), 1);
-        let calls = reader.io.trace.calls.lock().unwrap();
+        assert_eq!(reader.session().trace.closes.load(Ordering::SeqCst), 1);
+        let calls = reader.session().trace.calls.lock().unwrap();
         assert_eq!(calls.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 2);
         assert_eq!(calls.iter().filter(|sql| sql.contains("worker.worker_address=task.worker_address")).count(), 2);
         assert_eq!(calls.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_profiles p")).count(), 1);
@@ -264,7 +264,7 @@ async fn native_errors_and_cancellation_stop_before_any_replacement_client_or_fi
         let mut reader = reader(current::io(native));
         assert!(reader.read_current_execution_profile(&native_focus().await).await.is_err());
         assert_eq!(reader.query_count(), index as u32 + 1);
-        assert_eq!(reader.io.trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
+        assert_eq!(reader.session().trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
     for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed] {
@@ -377,7 +377,7 @@ async fn profile_native_null_negative_width_duplicate_and_lookahead_have_explici
         });
         let mut reader = reader(current::io(native));
         if defect == "lookahead" {
-            reader.options.budget.max_snapshot_rows = 4;
+            reader.fixture_options_mut().budget.max_snapshot_rows = 4;
         }
         let result = reader.read_current_execution_profile(&native_focus().await).await;
         if matches!(defect, "width" | "duplicate") {
@@ -434,8 +434,10 @@ async fn unknown_or_internal_selected_origin_keeps_native_profiles_but_never_spe
         assert!(point.relational_inputs.is_none());
         assert!(!CurrentExecutionProfileEvidence::from_point(&point).unwrap().has_relational_input_context());
         assert_eq!(reader.query_count(), 14);
-        assert!(reader.io.inner.calls.iter().all(|call| call.sql != crate::relational_inputs::binding_check_sql()));
-        assert_eq!(reader.io.trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
+        assert!(
+            reader.session().inner.calls.iter().all(|call| call.sql != crate::relational_inputs::binding_check_sql())
+        );
+        assert_eq!(reader.session().trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }

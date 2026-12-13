@@ -118,8 +118,8 @@ async fn native_worker_projection_reuses_request_decoder_and_two_batched_checks_
     assert!(reader.verify_worker_starvation(&captured.owner, &captured.point.context.observed_until).await.unwrap());
     assert_eq!(reader.query_count(), 13);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.closed, 1);
-    let inventory = &reader.io.calls[3].sql;
+    assert_eq!(reader.session().closed, 1);
+    let inventory = &reader.session().calls[3].sql;
     for native in
         ["sys.dm_os_workers", "sys.dm_os_tasks", "sys.dm_os_waiting_tasks", "worker.worker_address=task.worker_address"]
     {
@@ -130,7 +130,7 @@ async fn native_worker_projection_reuses_request_decoder_and_two_batched_checks_
             && !inventory.contains("query_plan")
             && !inventory.contains("sys.dm_exec_sql_text")
     );
-    assert_eq!(reader.io.calls.iter().filter(|call| call.sql.contains("sys.dm_exec_sql_text")).count(), 1);
+    assert_eq!(reader.session().calls.iter().filter(|call| call.sql.contains("sys.dm_exec_sql_text")).count(), 1);
 }
 #[tokio::test]
 async fn changed_worker_scope_stops_before_querying_the_population() {
@@ -142,7 +142,7 @@ async fn changed_worker_scope_stops_before_querying_the_population() {
     assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
     assert_eq!(reader.query_count(), 3);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -153,9 +153,9 @@ async fn every_native_error_stops_followup_checks_and_final_context_even_if_unde
         let expected = expected_from_owner().await;
         let mut reader = activity_reader(replies);
         assert!(reader.capture_worker_starvation(&expected).await.is_err());
-        assert_eq!(reader.io.calls.len(), index + 1);
+        assert_eq!(reader.session().calls.len(), index + 1);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
     }
 }
 #[tokio::test]
@@ -191,7 +191,7 @@ async fn permission_unknown_role_and_transport_generation_change_cannot_publish_
     denied[3] = Ok(vec![replace(&row(3), &[("worker_visibility", Val::Int(0))])]);
     let mut reader = activity_reader(denied);
     assert!(reader.capture_worker_starvation(&expected).await.is_err());
-    assert_eq!(reader.io.calls.len(), 4);
+    assert_eq!(reader.session().calls.len(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let mut reader = reader_with_io(FakeRead::new(replies(3)).with_generation(1).change_generation_at(4));
     assert!(reader.capture_worker_starvation(&expected).await.is_err());

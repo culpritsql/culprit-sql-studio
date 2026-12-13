@@ -105,7 +105,7 @@ async fn denied_boxed_authority_preserves_waits_but_never_reads_headers_or_verif
     assert_eq!(capture.snapshot.observations[0].resolution, PageWaitResolution::PermissionDenied);
     assert!(capture.snapshot.observations[0].target.is_none());
     assert!(!reader.verify_page_wait_context(&capture.guard).await.unwrap());
-    assert!(reader.io.calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
 }
 
 #[tokio::test]
@@ -189,11 +189,16 @@ async fn first_or_second_azure_pressure_deferral_stops_optional_work_without_mor
             assert_eq!(CollectionStop::from_error(&error), stop);
             assert_eq!(native.query_count(), guard as u32 + 1, "no SQL after a pressure deferral");
             assert_eq!(
-                native.io.calls.iter().filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info")).count(),
+                native
+                    .session()
+                    .calls
+                    .iter()
+                    .filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info"))
+                    .count(),
                 usize::from(guard == 6)
             );
             assert_eq!(native.close().await, SourceShutdown::Quiescent);
-            assert_eq!(native.io.closed, 1);
+            assert_eq!(native.session().closed, 1);
         }
     }
     let mut replies = successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]);
@@ -204,7 +209,7 @@ async fn first_or_second_azure_pressure_deferral_stops_optional_work_without_mor
     assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
     assert!(coverage.outcomes()[0].reason_text().unwrap().contains("resource sample"));
     assert_eq!(native.query_count(), 4);
-    assert_eq!(native.io.closed, 1);
+    assert_eq!(native.session().closed, 1);
 }
 pub(crate) fn participant(ordinal: usize, row: &Rec) -> Rec {
     let mut values = vec![
@@ -330,10 +335,10 @@ async fn short_positive_waits_share_page_lookups_without_claiming_a_holder_or_fe
     assert_eq!(capture.snapshot.observations[1].resource.kind, WaitResourceKind::PageIo);
     assert!(!format!("{:?}", capture.snapshot).contains("private-page-canary"));
     for index in [HEADER_BEFORE, HEADER_AFTER] {
-        assert_eq!(reader.io.calls[index].limit, 1);
-        assert!(reader.io.calls[index].sql.contains("'LIMITED'"));
+        assert_eq!(reader.session().calls[index].limit, 1);
+        assert!(reader.session().calls[index].sql.contains("'LIMITED'"));
     }
-    for call in &reader.io.calls {
+    for call in &reader.session().calls {
         assert!(call.sql.contains("/* culprit */"));
         assert!(!call.sql.contains("ORDER BY") || call.sql.contains("sys.dm_db_resource_stats"));
         for forbidden in [
@@ -347,9 +352,9 @@ async fn short_positive_waits_share_page_lookups_without_claiming_a_holder_or_fe
             assert!(!call.sql.contains(forbidden), "{forbidden}");
         }
     }
-    assert!(reader.io.calls[1].sql.contains("r.database_id=DB_ID()"));
+    assert!(reader.session().calls[1].sql.contains("r.database_id=DB_ID()"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -469,7 +474,7 @@ async fn missing_statement_locator_keeps_independent_header_evidence_without_fet
     assert_eq!(observation.after_check.as_ref().unwrap().wait, PageWaitRelation::Unqualified);
     assert!(observation.statement_identity.is_none());
     assert!(observation.plan_identity.is_none());
-    assert!(reader.io.calls.iter().all(|call| !call.sql.contains("dm_exec_sql_text")));
+    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("dm_exec_sql_text")));
 }
 
 #[tokio::test]
@@ -488,7 +493,7 @@ async fn unsupported_or_denied_page_sources_still_preserve_native_waits_without_
         let capture = reader.capture_page_wait_targets().await.unwrap();
         assert_eq!(capture.snapshot.observations[0].resolution, resolution);
         assert_eq!(reader.query_count(), 4);
-        assert!(reader.io.calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
     }
 }
 
@@ -517,7 +522,7 @@ async fn foreign_tempdb_and_unrecognized_addresses_never_reach_the_header_functi
         );
         assert!(original.target.is_none());
         assert_eq!(reader.query_count(), 4);
-        assert!(reader.io.calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("OUTER APPLY sys.dm_db_page_info")));
     }
 }
 
@@ -537,8 +542,8 @@ async fn distinct_page_and_participant_limits_are_partial_without_querying_overf
     assert!(capture.limited);
     assert_eq!(capture.snapshot.observations.len(), 9);
     assert_eq!(capture.snapshot.observations[8].resolution, PageWaitResolution::Limit);
-    assert_eq!(reader.io.calls[HEADER_BEFORE].limit, 8);
-    let Parameter::Text(xml) = &reader.io.calls[HEADER_BEFORE].parameters[0] else { panic!() };
+    assert_eq!(reader.session().calls[HEADER_BEFORE].limit, 8);
+    let Parameter::Text(xml) = &reader.session().calls[HEADER_BEFORE].parameters[0] else { panic!() };
     assert!(!xml.contains("page=\"4152\""));
 
     let rows = (0..65).map(|index| page_wait(42 + index, "PAGELATCH_EX", "7:1:4144")).collect::<Vec<_>>();
@@ -551,8 +556,8 @@ async fn distinct_page_and_participant_limits_are_partial_without_querying_overf
     let (snapshot, coverage) = crate::page_waits::collect_from(&mut reader, false).await;
     assert_eq!(snapshot.unwrap().observations.len(), 64);
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
-    assert!(matches!(&reader.io.calls[1].parameters[0], Parameter::Integer(65)));
-    assert_eq!(reader.io.closed, 1);
+    assert!(matches!(&reader.session().calls[1].parameters[0], Parameter::Integer(65)));
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -562,7 +567,7 @@ async fn opt_in_spec_an_empty_coordinator_capture_is_partial_and_does_not_read_p
     assert!(snapshot.unwrap().observations.is_empty());
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
     assert_eq!(reader.query_count(), 3);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]
@@ -635,8 +640,8 @@ async fn limited_null_header_version_uses_only_observed_native_layout_and_rowsto
         );
         assert!(capture.snapshot.is_valid());
         for index in [HEADER_BEFORE, HEADER_AFTER] {
-            assert!(reader.io.calls[index].sql.contains("'LIMITED'"));
-            assert!(!reader.io.calls[index].sql.contains("'DETAILED'"));
+            assert!(reader.session().calls[index].sql.contains("'LIMITED'"));
+            assert!(!reader.session().calls[index].sql.contains("'DETAILED'"));
         }
     }
 }
@@ -689,10 +694,10 @@ async fn allocation_page_types_remain_distinct_without_extra_reads_or_last_leaf_
         assert!(observation.index_operations.is_none(), "an allocation map does not acquire index point counters");
         assert_eq!(reader.query_count(), expected_queries);
         assert_eq!(
-            reader.io.calls.iter().filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info")).count(),
+            reader.session().calls.iter().filter(|call| call.sql.contains("OUTER APPLY sys.dm_db_page_info")).count(),
             2
         );
-        assert!(reader.io.calls.iter().all(|call| !call.sql.contains("'DETAILED'")));
+        assert!(reader.session().calls.iter().all(|call| !call.sql.contains("'DETAILED'")));
     }
 }
 
@@ -754,15 +759,15 @@ async fn cancellation_deadline_and_budget_stops_forbid_further_native_work_and_c
         let (snapshot, coverage) = crate::page_waits::collect_from(&mut reader, false).await;
         assert!(snapshot.is_none());
         assert_eq!(reader.query_count(), 3);
-        assert_eq!(reader.io.closed, 1);
+        assert_eq!(reader.session().closed, 1);
         assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
     }
     let mut reader = reader(successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]));
-    reader.io.shutdown = SourceShutdown::Unconfirmed;
+    reader.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
     let (snapshot, coverage) = crate::page_waits::collect_from(&mut reader, false).await;
     assert!(snapshot.is_none());
     assert_eq!(coverage.outcomes()[0].state, SourceState::Unavailable);
-    assert_eq!(reader.io.closed, 1);
+    assert_eq!(reader.session().closed, 1);
 }
 
 #[tokio::test]

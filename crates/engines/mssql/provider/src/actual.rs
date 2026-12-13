@@ -155,9 +155,8 @@ pub(crate) fn plan_from_retained(read: retained::Read, context: &NativeReadConte
 }
 
 /// Why a running statement shows no per-operator progress.
-pub(crate) fn no_profiling() -> String {
-    t!("provider.mssql.progress.no_profiling")
-}
+#[cfg(test)]
+pub(crate) use culprit_mssql_knowledge::request_work::progress::reads::no_profiling;
 
 fn metadata_unavailable() -> Error {
     Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.actual.metadata_unavailable"))

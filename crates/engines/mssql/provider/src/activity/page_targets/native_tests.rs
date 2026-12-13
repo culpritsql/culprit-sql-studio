@@ -40,7 +40,7 @@ async fn local_limited_header_projection_preserves_native_file_epoch_and_bounded
             let port = fixture.port;
             let pool = fixture.pool.as_ref().unwrap().clone();
             let options = || ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint };
-            let mut reader = ActivityReader::open(pool.clone(), options(), "127.0.0.1".into(), port).unwrap();
+            let mut reader = crate::activity::open(pool.clone(), options(), "127.0.0.1".into(), port).unwrap();
             let initial = context::initial(&mut reader).await.unwrap();
             assert!(
                 initial.unavailable().is_none(),
@@ -64,7 +64,7 @@ async fn local_limited_header_projection_preserves_native_file_epoch_and_bounded
             assert!(reader.verify_page_wait_context(&PageWaitGuard(initial)).await.unwrap());
             assert_eq!(reader.query_count(), 8, "two bounded page reads and three native context statements per bound");
             assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-            let mut quiet = ActivityReader::open(pool.clone(), options(), "127.0.0.1".into(), port).unwrap();
+            let mut quiet = crate::activity::open(pool.clone(), options(), "127.0.0.1".into(), port).unwrap();
             let capture = quiet.capture_page_wait_targets().await.unwrap();
             assert!(capture.snapshot.observations.is_empty());
             assert!(capture.snapshot.is_valid());
