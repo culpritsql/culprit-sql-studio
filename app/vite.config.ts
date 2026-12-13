@@ -13,6 +13,7 @@ export default defineConfig({
   // CodeMirror breaks when two copies of its core load (instanceof checks); keep one of each.
   // Alias shared UI runtime packages so workspace sources under ../packages/ resolve app/node_modules cleanly.
   resolve: {
+    tsconfigPaths: true,
     dedupe: ["react", "react-dom", "@codemirror/state", "@codemirror/view", "@codemirror/language", "@codemirror/autocomplete"],
     alias: {
       "lucide-react": `${appRoot}/node_modules/lucide-react`,

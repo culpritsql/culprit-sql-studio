@@ -18,7 +18,7 @@ import {
   Variable,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PlanDiagram, type Mark } from "../components/PlanDiagram";
+import { estRows, type Mark, PlanDiagram, stepShare } from "@culpritsql/plan-viewer";
 import { PlanView } from "../components/PlanView";
 import { ShareMenu } from "../components/ShareMenu";
 import type { ChangeKind } from "../gen/ChangeKind";
@@ -28,7 +28,6 @@ import type { PlanNode } from "../gen/PlanNode";
 import type { ScenarioKind } from "../gen/ScenarioKind";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { count, duration, percent } from "../lib/format";
-import { estRows, stepShare } from "../lib/plan-format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
 import { SAMPLES, setSide, swapSides, trySample, usePlans, type LoadedPlan } from "../lib/plans";

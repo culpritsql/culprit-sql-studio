@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { bindPlanViewerI18n } from "../../../packages/culprit-plan-viewer/src/host";
+import { bindPlanViewerI18n } from "@culpritsql/plan-viewer";
 import english from "../../../locales/en.json" with { type: "json" };
 import { type Args, type Locale, formatMessage } from "./message-format";
 import { isLanguageCode } from "./language-code";

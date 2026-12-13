@@ -3,7 +3,7 @@ import { findingMetric } from "../lib/format";
 import { t } from "../lib/i18n";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
-import { Sql } from "./Sql";
+import { Sql } from "@culpritsql/plan-viewer";
 
 /** The shared Rust report owns interpretation. No browser-side counter, scope or cause classification runs here. */
 export function CurrentRequestWork({ report }: { report: CurrentRequestWorkReport }) {

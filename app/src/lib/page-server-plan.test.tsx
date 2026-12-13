@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import english from "../../../locales/en.json";
-import { NodeDetails } from "../components/NodeDetails";
+import { NodeDetails } from "@culpritsql/plan-viewer";
 import type { Plan } from "../gen/Plan";
 import { pageServerDisplay, pageServerPlan } from "../test/page-server-plan";
 

@@ -13,7 +13,7 @@ import { ago, bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { language as selectedLanguage, t, useLanguage } from "../lib/i18n";
 import { setState } from "../lib/store";
-import { Sql } from "./Sql";
+import { Sql } from "@culpritsql/plan-viewer";
 import { copyAndTell } from "../lib/clipboard";
 
 type Load = { status: "loading" } | { status: "ready"; advice: IndexAdvice } | { status: "error"; error: ApiError };

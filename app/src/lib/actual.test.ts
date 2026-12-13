@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import samples from "../../../fixtures/plan-view.sample.json";
 import type { Plan } from "../gen/Plan";
-import { actualFacts, planShares } from "./actual";
+import { actualFacts, planShares } from "@culpritsql/plan-viewer";
 import { fromRust } from "../test/fixtures";
 
 test("Actual-plan renderer consumes shared Rust facts without losing missing measurements", () => {

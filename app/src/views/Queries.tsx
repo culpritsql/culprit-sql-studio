@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, GitCompareArrows, Search, SquareArrowOutUpRight, SquarePen } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { planKindLabel } from "../components/PlanView";
-import { LookToggle, PlanSurface, rememberLook, rememberedLook, type PlanLook } from "../components/PlanSurface";
+import { LookToggle, planKindLabel, type PlanLook, rememberedLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { PlanSurface } from "../components/PlanSurface";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { LastActualRun, PlanSourceToggle, type PlanSource } from "../components/ActualRun";
 import { evidencePresentation, measuresRuns, statementMetrics } from "../lib/engines";
@@ -11,7 +11,6 @@ import { PlanForcingStatus } from "../components/PlanForcingStatus";
 import { QueryCostsPanel } from "../components/BeyondTime";
 import { NativeQueryWork } from "./engine-registry";
 import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "./query-measurements";
-import { Sql } from "../components/Sql";
 import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";

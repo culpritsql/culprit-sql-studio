@@ -3,7 +3,7 @@ import { keymap } from "@codemirror/view";
 import { TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmRun } from "../components/ConfirmRun";
-import { rememberLook, rememberedLook, type PlanLook } from "../components/PlanSurface";
+import { type PlanLook, rememberedLook, rememberLook } from "@culpritsql/plan-viewer";
 import { SavedRail } from "../components/SavedRail";
 import type { Catalog } from "../gen/Catalog";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";

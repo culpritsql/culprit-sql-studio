@@ -15,6 +15,7 @@
     "skipLibCheck": true,
     "types": ["vite/client"],
     "paths": {
+      "@culpritsql/plan-viewer": ["../packages/culprit-plan-viewer/src/index.ts"],
       "react": ["./node_modules/@types/react"],
       "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
       "react/jsx-dev-runtime": ["./node_modules/@types/react/jsx-dev-runtime"],

@@ -9,7 +9,7 @@ import { admitEngine } from "../lib/engines";
 import { EngineRefusal } from "./EngineBoundary";
 import { getState, useStore } from "../lib/store";
 import { EngineBadge } from "./EngineBadge";
-import { Sql } from "./Sql";
+import { Sql } from "@culpritsql/plan-viewer";
 import { keys } from "../lib/keys";
 
 const POLL_MS = 1000;

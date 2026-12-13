@@ -3,7 +3,7 @@ import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { evidencePresentation } from "../lib/engines";
 import { ArrowUpRight, CircleCheck, ClipboardPaste, FileWarning } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DeadlockViewer } from "../../../packages/culprit-plan-viewer/src/DeadlockViewer";
+import { DeadlockViewer } from "@culpritsql/plan-viewer";
 import type { Deadlock } from "../gen/Deadlock";
 import type { DeadlockPattern } from "../gen/DeadlockPattern";
 import type { DeadlockProcess } from "../gen/DeadlockProcess";

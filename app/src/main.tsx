@@ -3,6 +3,8 @@ import { engineBadgeLogo } from "./views/engine-registry";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
+import "./components/plan-type-schema.css";
+import "./lib/clipboard";
 import { App } from "./App";
 import { loadCatalogs } from "./lib/catalogs";
 import { applyApiLanguage } from "./lib/api";

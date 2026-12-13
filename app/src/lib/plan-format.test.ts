@@ -2,7 +2,7 @@ import { test } from "bun:test";
 import samples from "../../../fixtures/plan-view.sample.json";
 import type { Plan } from "../gen/Plan";
 import type { QueryStat } from "../gen/QueryStat";
-import { findingNoShareReason, noShareReason, sharesNote } from "./plan-format";
+import { findingNoShareReason, noShareReason, sharesNote } from "@culpritsql/plan-viewer";
 import { addPlan, getPlans, removePlan } from "./plans";
 import { fromRust } from "../test/fixtures";
 
