@@ -39,10 +39,17 @@ use std::{
 };
 use tokio::sync::{Notify, oneshot};
 
-struct Secrets(AtomicUsize);
+#[derive(Default)]
+struct Secrets {
+    source_reads: AtomicUsize,
+    saved: Arc<culprit_workspace::secrets::Memory>,
+}
 impl culprit_workspace::secrets::SecretStore for Secrets {
-    fn get(&self, _: &str) -> Result<Option<Secret>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
+        if let Some(key) = self.saved.get(account)? {
+            return Ok(Some(key));
+        }
+        self.source_reads.fetch_add(1, Ordering::SeqCst);
         Ok(Some("private-source-password".into()))
     }
     fn set(&self, _: &str, _: &Secret) -> Result<()> {
@@ -64,6 +71,14 @@ impl Host {
     }
 
     pub(in crate::tools) fn new_with_metrics(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>) -> Self {
+        Self::open(metrics, false)
+    }
+
+    pub(in crate::tools) fn with_saved_reports() -> Self {
+        Self::open(None, true)
+    }
+
+    fn open(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>, provision_key: bool) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "culprit-mcp-resource-{}-{}",
@@ -72,8 +87,13 @@ impl Host {
         ));
         let native = Arc::new(AtomicUsize::new(0));
         let called = native.clone();
-        let secrets = Arc::new(Secrets(AtomicUsize::new(0)));
-        let mut ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        let secrets = Arc::new(Secrets::default());
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        if provision_key {
+            // Provision the real workspace key before wrapping the store to count source credential reads.
+            Workspace::create_in(&directory, roster.clone(), secrets.saved.clone()).unwrap();
+        }
+        let mut ws = Workspace::open_in(&directory, roster)
             .with_secrets(secrets.clone())
             .unwrap()
             .with_provider(
@@ -137,7 +157,7 @@ impl Host {
 
     pub(in crate::tools) fn assert_source_free(&self) {
         assert_eq!(self.factory_calls(), 0);
-        assert_eq!(self.secrets.0.load(Ordering::SeqCst), 0);
+        assert_eq!(self.secrets.source_reads.load(Ordering::SeqCst), 0);
     }
 }
 impl Drop for Host {
