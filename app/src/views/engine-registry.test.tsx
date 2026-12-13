@@ -19,7 +19,7 @@ import {
   archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
   extractNativeFailures, extractNativeJobs, extractNativeSessionMemory, fromNativeFailureFact,
   fromNativeJobsFact, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
-  engineUi, engineViews, looksLikePlan, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
+  engineBadgeLogo, productUi, engineViews, looksLikePlan, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
   matchNativeFailureRow, matchNativeJobEntry, NativeHealthPanels, NativeOperationalHealthCards,
   NativeOperationalHealthDetails, NativeOperationalHealthLeadCards, NativeQueryWork, NativeSchemaIndexRows,
   NativeSchemaTableHeaderPanels, renderNativeJobExecutionTime, resolveNativeJobsHeader, resolveNativeNodeHealthSummary,
@@ -75,14 +75,13 @@ test("shared registry readers skip an unregistered id and keep their empty resul
 });
 
 test("registry lookup cannot alter published entries, product assets or panels", () => {
-  const entry = engineUi("postgres")!;
-  const logo = entry.logo;
-  const product = entry.productLogos!.timescale;
-  expect(Reflect.set(entry, "logo", "changed")).toBe(false);
-  expect(Reflect.set(entry.productLogos!, "timescale", "changed")).toBe(false);
-  expect(Reflect.set(entry.views, "extractJobs", undefined)).toBe(false);
-  expect(engineUi("postgres")?.logo).toBe(logo);
-  expect(engineUi("postgres")?.productLogos?.timescale).toBe(product);
+  const product = productUi("postgres", "TimescaleDB 2.31")!;
+  const logo = product.logo;
+  expect(Reflect.set(product, "logo", "changed")).toBe(false);
+  expect(Reflect.set(engineViews("postgres")!, "extractJobs", undefined)).toBe(false);
+  expect(engineBadgeLogo("postgres", "timescale")).toBe(logo);
+  expect(engineBadgeLogo("mysql", "timescale")).toBeUndefined();
+  expect(engineBadgeLogo("postgres", "mariadb")).toBeUndefined();
 });
 
 test("an absent first registration leaves later jobs and resource rendering available", () => {
@@ -131,8 +130,8 @@ test("archive panels retain their order when the roster begins with an unregiste
   try {
     const isolated: typeof import("./engine-registry") = await import(isolatedModule);
     expect(isolated.archivePanels().map(([id]) => id)).toEqual(archiveOrder);
-    expect(engineUi(engine)).toBeUndefined();
-    expect(engineUi("constructor" as Engine)).toBeUndefined();
+    expect(productUi(engine)).toBeUndefined();
+    expect(productUi("constructor" as Engine)).toBeUndefined();
   } finally {
     ENGINES.shift();
   }
@@ -142,6 +141,7 @@ test("an admitted engine can have a complete profile and an empty native registr
   withSeventhProfile(() => {
     expect(admitEngine(seventh)?.label).toBe("Seventh");
     expect(engineViews(seventh)).toEqual({});
+    expect(productUi(seventh)).toBeUndefined();
     expect(healthLeadPanelFor(seventh)).toBeUndefined();
     expect(engineViews(engine)).toBeUndefined();
   });
