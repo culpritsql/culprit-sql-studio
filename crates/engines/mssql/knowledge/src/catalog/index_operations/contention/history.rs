@@ -183,7 +183,7 @@ impl<'a> IndexPopulation<'a> {
 
     /// Keep observations with comparable lifetimes, never a partial table total. An older scan can prove
     /// absence over the requested window only if every measured index or table is covered.
-    pub fn baselines_from(&self, mut previous: IndexPopulation<_>) -> IndexBaselines {
+    pub fn baselines_from(&self, mut previous: IndexPopulation<'_>) -> IndexBaselines {
         let reference = previous.reference;
         let taken_at = &reference.taken_at;
         if self.accepts(Some(&reference), taken_at).is_none() {
@@ -266,7 +266,7 @@ impl<'a> IndexPopulation<'a> {
 
 impl ContentionBaseline {
     /// A stored baseline must prove its origin even when the current index name and member match.
-    pub fn since(&self, current: &IndexPopulation<_>, index: &IndexStat) -> Option<IndexLockCounts> {
+    pub fn since(&self, current: &IndexPopulation<'_>, index: &IndexStat) -> Option<IndexLockCounts> {
         current.accepts(self.reference.as_ref(), &self.taken_at)?;
         let key = index_key(&index.schema, &index.table, &index.name);
         current.lock_delta(&key, self.indexes.get(&key)?, &self.taken_at)
@@ -274,7 +274,7 @@ impl ContentionBaseline {
 }
 
 impl EscalationBaseline {
-    pub fn since(&self, current: &IndexPopulation<_>, schema: &str, table: &str) -> Option<f64> {
+    pub fn since(&self, current: &IndexPopulation<'_>, schema: &str, table: &str) -> Option<f64> {
         current.accepts(self.reference.as_ref(), &self.taken_at)?;
         let key = table_key(schema, table);
         current.escalation_delta(&key, self.tables.get(&key)?, &self.taken_at)
