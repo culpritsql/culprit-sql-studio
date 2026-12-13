@@ -42,9 +42,13 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.identity = None;
-    for original in [read.clone(), read.clone()] {
-        mssql::NUMA_NODES.admit(owner, original).unwrap().attach(&mut snapshot).unwrap();
-    }
+    // A replayed attachment may precede a later observation in the persisted snapshot.
+    let later = snapshot.observations.pop().expect("a separate demo observation");
+    mssql::NUMA_NODES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    snapshot.observations.push(later);
+    let before = serde_json::to_vec(&snapshot.observations).unwrap();
+    mssql::NUMA_NODES.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
+    assert!(serde_json::to_vec(&snapshot.observations).unwrap() == before, "a repeat reordered the snapshot");
     assert_eq!(culprit_core::facts::mssql::numa_nodes(&snapshot).len(), 1);
     let original = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
     let client = serde_json::to_value(crate::reports::display(&original)).unwrap();
