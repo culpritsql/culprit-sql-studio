@@ -22,7 +22,7 @@ pub fn big_result_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 check!(BigResultCheck: big_result_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::Rows)]);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> BigResultDiagnosis {
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
+    let plans = source.plans();
     let snapshot = source.wire();
     let widths = scan
         .application_queries()

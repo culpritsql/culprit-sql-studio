@@ -515,6 +515,22 @@ fn application_positions_belong_to_the_admitted_scan_and_keep_the_original_queri
     assert_eq!(scan.application_queries().next().map(|(index, query)| (index, query.id.as_str())), Some(expected[0]));
     assert_eq!(ids(), expected);
     assert_eq!(scan.base().queries().len(), 4);
+
+    let origin = crate::analysis::portable::scan_origin(source, scan.base());
+    let readings = |position| {
+        culprit_check_kit::Contributed::new(
+            origin.clone(),
+            std::collections::BTreeMap::from([(1usize, 7u32), (position, 12)]),
+        )
+    };
+    assert_eq!(scan.statement_contributions(&readings(3)).unwrap()[&3], 12);
+    assert!(scan.statement_contributions(&readings(2)).is_err(), "a monitoring query is not application evidence");
+    assert!(scan.statement_contributions(&readings(4)).is_err(), "a late out-of-range record invalidates the batch");
+    let foreign = culprit_check_kit::Contributed::new(
+        culprit_model::SectionProvenance { scan_id: Some("another-scan".into()), ..origin },
+        std::collections::BTreeMap::from([(1usize, 7u32)]),
+    );
+    assert!(scan.statement_contributions(&foreign).is_err());
 }
 
 #[test]

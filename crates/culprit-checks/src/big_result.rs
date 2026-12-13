@@ -15,7 +15,7 @@ use culprit_model::finding::{
 use culprit_model::span::span_words;
 use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
 use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryStat, Workload};
-use culprit_model::{CheckId, Engine, EngineRefusal, Fix, Result, ServerInfo, Severity, Unit, format, key, t};
+use culprit_model::{CheckId, Engine, Fix, Result, ServerInfo, Severity, Unit, format, key, t};
 
 const ROWS: &str = key!("check.big_result.metric.rows_per_run");
 const RUNS: &str = key!("common.metric.runs");
@@ -50,11 +50,8 @@ impl Diagnosis for BigResultDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let widths = scan.contribution(&self.plan_widths)?;
+        let widths = scan.statement_contributions(&self.plan_widths)?;
         let fields = scan.base().fields();
-        if widths.keys().next_back().is_some_and(|position| *position >= scan.base().queries().len()) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
         let observed = scan.application_queries().map(|(position, query)| {
             let width =

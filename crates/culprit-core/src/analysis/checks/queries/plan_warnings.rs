@@ -25,12 +25,13 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> PlanWarningsDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> PlanWarningsDiagnosis {
+    let base = scan.base();
     let mut readings = Vec::new();
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
+    let plans = source.plans();
     let snapshot = source.wire();
     let read_unit = source.engine().spec().statement_metrics().reads;
-    for position in crate::analysis::portable::application_query_positions(source) {
+    for (position, _) in scan.application_queries() {
         let query = &snapshot.queries()[position];
         let Some(input) = check_query_plan(query, Some(plans)) else {
             continue;
@@ -97,7 +98,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::Sn
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan))
 }
 
 #[cfg(test)]

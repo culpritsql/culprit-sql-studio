@@ -111,7 +111,14 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
         candidate: &Candidate,
         linked: &[&PortableQuery],
     ) -> culprit_check_kit::index_remedy::IndexFix {
-        catalog::fix(self.source, candidate.shape(), self.base.fields().workload.as_ref(), linked)
+        catalog::fix(
+            self.source.wire(),
+            candidate.shape(),
+            self.base.fields().workload.as_ref(),
+            linked,
+            self.source.access(),
+            self.source.policies(),
+        )
     }
 
     fn remainder_sql(

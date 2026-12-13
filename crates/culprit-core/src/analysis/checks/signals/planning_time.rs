@@ -1,12 +1,12 @@
-//! Project qualified application statements and native compilation memory into the shared planning diagnosis.
+//! Attach native compilation memory to the statement that supplied it.
 
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
-use culprit_checks::planning_time::{ComparablePlanningTime, PlanningTimeDiagnosis, QueryPlanningInput};
+use culprit_checks::planning_time::{ComparablePlanningTime, PlanningTimeDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SnapshotBase, t};
+use culprit_model::{CheckId, t};
 
 const ID: &str = "planning-time";
 
@@ -27,28 +27,25 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::Planning)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> PlanningTimeDiagnosis {
+pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> PlanningTimeDiagnosis {
     let snapshot = source.wire();
-    let owner = source.engine();
-    let inputs = crate::analysis::portable::application_query_positions(source)
-        .into_iter()
-        .map(|position| {
-            let query = &snapshot.queries()[position];
-            let memory = query.costs.as_ref().and_then(|costs| costs.compile_history.as_ref()?.memory);
-            let has_recompile_directive = query.recompile_on_execution == Some(true);
-            (position, QueryPlanningInput { has_recompile_directive, memory })
+    let memory = scan
+        .application_queries()
+        .filter_map(|(position, _)| {
+            let costs = snapshot.queries().get(position)?.costs.as_ref()?;
+            Some((position, costs.compile_history.as_ref()?.memory?))
         })
         .collect();
     PlanningTimeDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), inputs),
+        Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), memory),
         crate::analysis::support::query_handle_of,
-        crate::native_spec(owner).waits().history,
+        crate::native_spec(source.engine()).waits().history,
     )
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan))
 }
 
 pub(crate) fn comparable_planning_time(query: &crate::QueryStat) -> Option<ComparablePlanningTime> {
