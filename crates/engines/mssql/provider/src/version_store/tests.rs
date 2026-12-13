@@ -57,14 +57,6 @@ async fn unknown_meaning_or_scope_cannot_be_projected_as_database_store_bytes() 
     }
 }
 
-#[test]
-fn tempdb_context_cannot_measure_adr_versions_or_an_unknown_recovery_configuration() {
-    for adr in [None, Some(true), Some(false)] {
-        let context = StoreContext { tempdb_bytes: Some(1024.0), persistent: None, adr_enabled: adr };
-        assert_eq!(context.tempdb_cleanup_context(), if adr == Some(false) { Some(1024.0) } else { None });
-    }
-}
-
 fn application_reader(tempdb: crate::read::ReadResult<Vec<Rec>>) -> FakeRead {
     FakeRead::new(vec![
         tempdb,

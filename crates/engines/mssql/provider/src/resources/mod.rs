@@ -16,8 +16,10 @@ use culprit_model::Result;
 #[cfg(test)]
 use culprit_model::resources::DataIoAccounting;
 pub(crate) use culprit_mssql_knowledge::resources::reads::history::*;
+pub(crate) use culprit_mssql_knowledge::resources::reads::instance_admission::admit_instance_resources;
+#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::resources::reads::instance_admission::{
-    InstancePressurePoint, admit_instance_resources, read_instance_pressure,
+    InstancePressurePoint, read_instance_pressure,
 };
 #[cfg(test)]
 use culprit_mssql_knowledge::resources::reads::{latest, sql};

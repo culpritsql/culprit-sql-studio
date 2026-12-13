@@ -16,6 +16,7 @@ mod backup_history {
     pub(crate) mod tests;
 }
 mod cache_entry_memory;
+#[cfg(test)]
 mod cache_summary;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_definitions;
@@ -37,6 +38,7 @@ mod check_constraints;
 mod collect;
 mod columns;
 mod columnstore_rowgroups;
+#[cfg(test)]
 mod compiler_gateways;
 mod conn;
 #[cfg(test)]
@@ -63,6 +65,7 @@ pub use telemetry::{
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
 mod local_source;
+#[cfg(test)]
 mod memory_clerks;
 mod memory_failures;
 mod missing_indexes;
@@ -78,10 +81,12 @@ pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
 mod numa_nodes;
 #[cfg(test)]
 mod oom_events;
+#[cfg(test)]
 mod open_transactions;
 mod operations;
 mod page_waits;
 mod partitions;
+#[cfg(test)]
 mod performance;
 mod periods;
 use culprit_mssql_knowledge::plan_capture as mssql;
@@ -91,8 +96,10 @@ pub mod native_test_support;
 mod plan_tests;
 mod pressure;
 mod probe;
+#[cfg(test)]
 mod processors;
 mod query_store;
+#[cfg(test)]
 mod queues;
 mod read;
 mod read_metrics;
@@ -105,12 +112,15 @@ mod relational_inputs;
 mod replica;
 mod replication;
 mod request_memory;
+#[cfg(test)]
 mod resource_counters;
 mod resources;
 #[cfg(any(test, feature = "native-test-support"))]
 mod retained_definitions;
 pub mod safety;
+#[cfg(any(test, feature = "native-test-support"))]
 mod schedulers;
+#[cfg(test)]
 mod settings;
 #[cfg(test)]
 mod signals;
@@ -142,7 +152,9 @@ mod tempdb_metadata_memory;
 mod test_support;
 mod triggers;
 mod value;
+#[cfg(test)]
 mod version_store;
+#[cfg(test)]
 mod waits;
 #[cfg(test)]
 mod words;
