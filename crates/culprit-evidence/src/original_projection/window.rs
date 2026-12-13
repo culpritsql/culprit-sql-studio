@@ -1,0 +1,98 @@
+//! Bound all inputs before constructing row projections or selecting a revision.
+//! The caller owns receipt authentication and the source-specific test for native history.
+use super::{OriginalProjection, OriginalProjectionTypes, invalid};
+use chrono::{DateTime, FixedOffset};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::JsonSizeError};
+use culprit_protocol::{
+    CapturedRange, MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_INPUTS, MAX_COLLECTED_WINDOW_ROWS,
+    PublishedResourceWindow,
+};
+use serde::Serialize;
+use std::ops::Range;
+
+mod revisions;
+pub use revisions::WindowSelection;
+
+#[cfg(test)]
+mod tests;
+
+pub struct WindowRequest<'a> {
+    requested: &'a PublishedResourceWindow,
+    bounds: Range<DateTime<FixedOffset>>,
+    inputs: usize,
+}
+
+/// The native owner decides whether the scope is stable across observations. Without that
+/// guarantee every receipt stays separate, even when two intervals have the same native ID.
+pub struct NativeInterval {
+    pub captured: CapturedRange,
+    pub qualified: bool,
+}
+
+impl<'a> WindowRequest<'a> {
+    /// Count repeated inputs and rows before any deduplication. No archive access or cloning is required.
+    pub fn admit<'row, Source: Serialize + 'row, Row: Serialize + 'row, Rows>(
+        requested: &'a PublishedResourceWindow,
+        originals: impl ExactSizeIterator<Item = (&'row Source, Rows)>,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Self>
+    where
+        Rows: ExactSizeIterator<Item = &'row Row>,
+    {
+        check()?;
+        let bounds = requested.bounds().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+        let inputs = originals.len();
+        if inputs > MAX_COLLECTED_WINDOW_INPUTS {
+            return Err(DeliveryProblem::Capacity.error());
+        }
+        let mut remaining_rows = MAX_COLLECTED_WINDOW_ROWS;
+        let mut remaining_bytes = MAX_COLLECTED_WINDOW_INPUT_BYTES;
+        for (source, rows) in originals {
+            check()?;
+            remaining_rows = remaining_rows.checked_sub(rows.len()).ok_or_else(|| DeliveryProblem::Capacity.error())?;
+            admit_input(source, &mut remaining_bytes)?;
+            for row in rows {
+                check()?;
+                admit_input(row, &mut remaining_bytes)?;
+            }
+        }
+        Ok(Self { requested, bounds, inputs })
+    }
+
+    pub fn requested(&self) -> &'a PublishedResourceWindow {
+        self.requested
+    }
+
+    /// Keep caller indices so that evidence and supplemental records still point at the same originals.
+    pub fn select<D: OriginalProjectionTypes>(
+        &self,
+        originals: &[&dyn OriginalProjection<D>],
+        interval: impl Fn(&dyn OriginalProjection<D>) -> Result<Option<NativeInterval>>,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<WindowSelection> {
+        if originals.len() != self.inputs {
+            return Err(locate_error!(invalid()));
+        }
+        let mut candidates = revisions::Candidates::default();
+        for (index, &original) in originals.iter().enumerate() {
+            check()?;
+            candidates.include(
+                index,
+                original.original(),
+                original.is_read_complete(),
+                interval(original)?,
+                &self.bounds,
+            )?;
+        }
+        candidates.select(check)
+    }
+}
+
+fn admit_input(value: &impl serde::Serialize, remaining: &mut usize) -> Result<()> {
+    let bytes = culprit_model::plan::json_size(value, *remaining).map_err(|error| match error {
+        JsonSizeError::LimitExceeded => DeliveryProblem::Capacity.error(),
+        JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
+    })?;
+    *remaining = remaining.checked_sub(bytes).ok_or_else(|| DeliveryProblem::Capacity.error())?;
+    Ok(())
+}

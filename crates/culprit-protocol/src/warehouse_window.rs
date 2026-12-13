@@ -175,6 +175,8 @@ impl WarehouseWindowGap {
 }
 
 pub const MAX_COLLECTED_WINDOW_INPUTS: usize = 512;
+pub const MAX_COLLECTED_WINDOW_ROWS: usize = 100_000;
+pub const MAX_COLLECTED_WINDOW_INPUT_BYTES: usize = 64 * 1024 * 1024;
 
 /// One already-authenticated Observation header, retaining its independent native clock.
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
