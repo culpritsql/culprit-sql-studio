@@ -1,10 +1,9 @@
-use crate::{
-    query_store::{costs, reader::ids_parameter},
-    read::Parameter,
-    value::Rec,
-};
+use crate::query_store::compilation::MssqlQueryCompilation;
+use crate::query_store::reads::costs;
+use crate::query_store::reads::reader::ids_parameter;
+use crate::row::NativeRow;
+use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
-use culprit_mssql_knowledge::query_store::compilation::MssqlQueryCompilation;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
@@ -19,7 +18,7 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
         ..CollectionBudget::upper_limits()
     })
 }
-pub(super) struct CompilationLayout {
+pub struct CompilationLayout {
     query_id: Option<String>,
 }
 impl CompilationLayout {
@@ -30,14 +29,14 @@ impl CompilationLayout {
         }
         Ok(Self { query_id })
     }
-    pub fn statement(&self, limit: usize) -> Result<(String, Vec<Parameter>)> {
+    pub fn statement(&self, limit: usize) -> Result<(String, Vec<SqlParameter>)> {
         match &self.query_id {
             Some(id) => Ok((costs::compilation_sql(), vec![ids_parameter(std::slice::from_ref(id))?])),
-            None => Ok((costs::compilation_snapshot_sql(), super::streamed::limit_parameter(limit))),
+            None => Ok((costs::compilation_snapshot_sql(), crate::sql_parameter::limit_parameter(limit)?)),
         }
     }
-    pub fn decode(&self, row: &Rec) -> Result<MssqlQueryCompilation> {
-        let compilation = costs::Compilation::decode(row)?;
+    pub fn decode(&self, row: &NativeRow) -> Result<MssqlQueryCompilation> {
+        let compilation = crate::query_store::compilation::Compilation::decode(row)?;
         if self.query_id.as_ref().is_some_and(|id| id != &compilation.identity.query_id) {
             return Err(CollectionStop::SourceChanged.error());
         }

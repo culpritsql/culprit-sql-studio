@@ -1,5 +1,7 @@
 //! SQL Server Query Store reads. Plan decompression and connection shutdown belong to the transport.
 pub mod catalog_sql;
+#[cfg(feature = "plan-codecs")]
+pub mod compilation;
 pub mod costs;
 #[cfg(feature = "plan-codecs")]
 pub mod definitions;

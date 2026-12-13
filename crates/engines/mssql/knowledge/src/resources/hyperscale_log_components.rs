@@ -364,3 +364,9 @@ fn role(role: u8) -> String {
         _ => t!("view.hyperscale_log_components.role.unrecognized"),
     }
 }
+
+pub async fn read_layout(reader: &mut impl crate::session::SqlServerSession) -> Result<Layout> {
+    let rows = reader.query(LAYOUT, vec![], 1).await.map_err(crate::session::ReadError::into_error)?;
+    let [row] = rows.as_slice() else { return Err(invalid_data()) };
+    Layout::decode(row)
+}

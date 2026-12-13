@@ -2,13 +2,14 @@
 //! Native rows remain provisional until their physical route/resource and owned shutdown are confirmed.
 use crate::{
     conn::Pool,
-    instance, oom_events,
+    instance,
     read::{NativeRead, ReadSession, invalid_data},
     resources::pool,
     sources,
 };
 use culprit_model::{Coverage, ErrorCode, MeasurementScope, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_knowledge::memory_failures::MemoryFailureSnapshot;
+use culprit_mssql_knowledge::memory_failures::reads as oom_events;
 use culprit_mssql_knowledge::memory_failures::{Availability, NATIVE_ROWS};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;

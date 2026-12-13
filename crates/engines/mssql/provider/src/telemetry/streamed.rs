@@ -2,16 +2,18 @@
 use culprit_mssql_knowledge::database_identity::profile;
 pub(in crate::telemetry) mod cache;
 pub(in crate::telemetry) mod catalog;
-use super::{compilation::CompilationLayout, hyperscale_log_components::read_layout, native_clock};
+use super::native_clock;
 use crate::{
     conn::Pool,
     local_source::Context,
-    read::{
-        NativeRead, NativeStreamRead, Parameter, ReadError, ReadSession, invalid_data, qualification::QualificationRead,
-    },
+    read::{NativeRead, NativeStreamRead, ReadError, ReadSession, invalid_data, qualification::QualificationRead},
 };
 pub use catalog::bounded_budget as catalog_budget;
 use culprit_model::{DatabaseIdentity, ErrorCode, Result};
+use culprit_mssql_knowledge::{
+    query_store::reads::compilation::CompilationLayout, resources::hyperscale_log_components::read_layout,
+    sql_parameter::limit_parameter,
+};
 use culprit_mssql_knowledge::{
     resources::hyperscale_log_components::{COMPONENTS, Layout},
     source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow},
@@ -19,10 +21,6 @@ use culprit_mssql_knowledge::{
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeSourceReadScope, SourcePartition, SourceShutdown};
 use culprit_read::{NativePagedCapture, NativeProfileGuard, ReadBatch, SnapshotRecheck, SnapshotScope};
 use std::{convert::Infallible, sync::Arc};
-
-pub(super) fn limit_parameter(limit: usize) -> Vec<Parameter> {
-    vec![Parameter::Integer(limit as i64)]
-}
 
 enum Authority {
     Azure { database: DatabaseIdentity, physical: String },
@@ -222,7 +220,7 @@ impl<R: NativeStreamRead> NativePagedCapture for LogicalReader<R> {
         self.authority.as_ref().ok_or_else(invalid_data)?.admit(&mut self.io).await?;
         let (sql, parameters) = match self.layout.as_ref().ok_or_else(invalid_data)? {
             NativeLayout::Compilation(layout) => layout.statement(self.limit)?,
-            NativeLayout::LogComponents(_) => (COMPONENTS.into(), limit_parameter(self.limit)),
+            NativeLayout::LogComponents(_) => (COMPONENTS.into(), limit_parameter(self.limit)?),
         };
         self.io.begin_stream(&sql, parameters, self.limit).await.map_err(ReadError::into_error)
     }

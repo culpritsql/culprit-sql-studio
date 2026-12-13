@@ -78,7 +78,7 @@ impl CacheRecipe for RetainedPlans {
         retained_definitions::acquisition_sql_for(&layout.native, layout.selection.is_some())
     }
     fn parameters(&self, layout: &Self::Layout, limit: usize) -> Result<Vec<Parameter>> {
-        let mut parameters = limit_parameter(limit);
+        let mut parameters = limit_parameter(limit)?;
         if let Some(context) = &layout.selection {
             parameters.extend([
                 Parameter::Text(context.identity.plan_handle.clone()),

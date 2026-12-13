@@ -3,7 +3,7 @@ use crate::{
     conn::Pool,
     read::{NativeRead, ReadSession},
 };
-pub(crate) use culprit_mssql_knowledge::query_store::reads::reader::{Reader, ids_parameter};
+pub(crate) use culprit_mssql_knowledge::query_store::reads::reader::Reader;
 use culprit_protocol::CollectionBudget;
 use std::sync::Arc;
 
