@@ -13,6 +13,19 @@ use culprit_protocol::{
     request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin},
 };
 
+pub fn validate_origin(focus: RequestOrigin<'_>) -> Result<(&str, u32)> {
+    if focus.target.engine() != culprit_yugabyte_portable::ID {
+        return Err(native::invalid());
+    }
+    let (node, pid) = focus.actor.session.id.split_once('/').ok_or_else(native::invalid)?;
+    let pid = pid.parse::<u32>().ok().filter(|pid| *pid > 0 && *pid <= i32::MAX as u32).ok_or_else(native::invalid)?;
+
+    if crate::activity::node_id(node).as_deref() != Some(node) {
+        return Err(native::invalid());
+    }
+    Ok((node, pid))
+}
+
 pub async fn capture(
     reader: &mut impl NoticeRead,
     host: &str,
@@ -20,11 +33,7 @@ pub async fn capture(
     focus: RequestOrigin<'_>,
     budget: &CollectionBudget,
 ) -> Result<FocusedRequestRead<YsqlMaintenanceProgressObservation>> {
-    if focus.target.engine() != culprit_yugabyte_portable::ID {
-        return Err(native::invalid());
-    }
-    let (node, pid) = focus.actor.session.id.split_once('/').ok_or_else(native::invalid)?;
-    let pid = pid.parse::<u32>().ok().filter(|pid| *pid > 0 && *pid <= i32::MAX as u32).ok_or_else(native::invalid)?;
+    let (node, pid) = validate_origin(focus)?;
     let notices = reader.notices();
     let before = metadata::read(reader, host, port).await?;
     if node != before.node {
