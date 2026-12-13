@@ -3,7 +3,7 @@
 use crate::{DiagnosticEvidenceRef, derived_diagnosis::MAX_DERIVED_QUERIES};
 use culprit_model::{
     Result,
-    derived_diagnosis::DerivedCausalRoleKind,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
     error_detail::DeliveryProblem,
     i18n::{Message, MessageValue},
     locate_error, message,
@@ -26,6 +26,17 @@ pub trait QueryDetail: Serialize {
 fn valid_roles<Q: QueryDetail>(affected: &[Q], culprits: &[Q], candidates: &[Q]) -> bool {
     affected.iter().chain(candidates).all(|query| query.valid_detail() && query.causal_role().is_none())
         && culprits.iter().all(|query| query.valid_detail() && query.causal_role().is_some())
+}
+
+/// The retained roles determine the only supported attribution, including on replay.
+pub fn attribution<Q>(culprits: &[Q], candidates: &[Q]) -> DerivedAttributionStatus {
+    if !culprits.is_empty() {
+        DerivedAttributionStatus::Established
+    } else if !candidates.is_empty() {
+        DerivedAttributionStatus::CandidatesOnly
+    } else {
+        DerivedAttributionStatus::Unestablished
+    }
 }
 
 pub fn valid_saved_details<Q: QueryDetail>(affected: &[Q], culprits: &[Q], candidates: &[Q]) -> bool {

@@ -208,6 +208,55 @@ pub fn ordered_stream<Row: RetainedRecord>(
     Ok(selected)
 }
 
+/// Typed projections of a single authenticated stream, ordered by original ordinal.
+/// Selection can be sparse. A report's sort order never becomes a source position.
+pub struct ReferencedRows<'a, T> {
+    entries: Vec<(&'a T, DiagnosticEvidenceRef)>,
+    read_complete: bool,
+}
+
+impl<'a, T> ReferencedRows<'a, T> {
+    pub fn bind<Row: RetainedRecord + 'a>(
+        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        stream: TelemetryStream,
+        declared_rows: u32,
+        project: impl Fn(&'a ExportedRecord<Row>) -> Result<&'a T>,
+    ) -> Result<Self> {
+        if original.selected_streams().filter(|selected| *selected == stream).count() != 1
+            || original.captured_rows(stream) != Some(declared_rows)
+        {
+            return Err(locate_error!(invalid()));
+        }
+        let rows = ordered_positions(original, stream)?;
+        let mut entries = Vec::with_capacity(rows.len());
+        for row in rows {
+            let receipt = ExportProjection::<Row>::reference(original.source(), original.original(), row)?;
+            entries.push((project(row.row())?, receipt));
+        }
+        Ok(Self { entries, read_complete: original.is_read_complete() })
+    }
+
+    pub fn entries(&self) -> &[(&'a T, DiagnosticEvidenceRef)] {
+        &self.entries
+    }
+
+    pub fn is_read_complete(&self) -> bool {
+        self.read_complete
+    }
+
+    pub fn resolve(&self, original: &DiagnosticEvidenceRef) -> Result<&'a T> {
+        let index = self
+            .entries
+            .binary_search_by_key(&original.row_ordinal, |(_, receipt)| receipt.row_ordinal)
+            .map_err(|_| locate_error!(invalid()))?;
+        let (entry, receipt) = &self.entries[index];
+        if receipt != original {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(entry)
+    }
+}
+
 fn ordered_positions<Row: RetainedRecord>(
     original: &dyn OriginalProjection<ExportProjection<Row>>,
     stream: TelemetryStream,

@@ -41,6 +41,7 @@ use crate::retained_synthesis::{
     },
     report_parts::ReportPartsBuilder,
 };
+use culprit_evidence::original_projection::references::ReferencedRows;
 use culprit_protocol::{
     EvaluationSink, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
     synthesis_output_budget::OutputBudget,
@@ -102,9 +103,13 @@ impl ChecksSynthesizer {
     ) -> Result<NativeReplay<'a>> {
         let primary = selection.primary();
         let originals = selection.all();
-        if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
-            incidents::validate_contributing_originals(primary, originals)?;
-        }
+        let revisions = if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
+            let revisions = super::incident_history::retained(primary)?;
+            incidents::validate_contributing_originals(&revisions, originals)?;
+            Some(revisions)
+        } else {
+            None
+        };
         culprit_evidence::original_projection::admit_originals_in(originals, roster)?;
         let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
         let builder = self.report_builder.as_deref().unwrap_or(self.pipeline.as_ref());
@@ -123,6 +128,7 @@ impl ChecksSynthesizer {
         let replication = replication_trends::ReplicationComparison::select(originals)?;
         Ok(NativeReplay {
             selection,
+            revisions,
             builder,
             native_meaning: &self.native_meaning,
             engine,
@@ -151,6 +157,7 @@ impl ReplaySource for CollectionDescription {
 
 pub struct NativeReplay<'a> {
     selection: SelectedOriginals<'a, NativeProjection>,
+    revisions: Option<ReferencedRows<'a, DiagnosticRevision>>,
     builder: &'a dyn ReportPartsBuilder,
     native_meaning: &'a NativeMeaning,
     engine: RetainedAccess<'a>,
@@ -199,6 +206,7 @@ impl SynthesisProjection for NativeReplay<'_> {
     ) -> Result<ProjectedEvidence> {
         let Self {
             selection,
+            revisions,
             builder,
             native_meaning,
             engine,
@@ -212,8 +220,8 @@ impl SynthesisProjection for NativeReplay<'_> {
         let originals = selection.all();
         let description = &output.description;
         let mut result = ProjectedEvidence::default();
-        if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
-            output.incidents = incidents::project(originals, description, engine, budget)?;
+        if let Some(revisions) = revisions {
+            output.incidents = incidents::project(revisions, originals, description, engine, budget)?;
             result.incidents = Some(output.incidents.len());
         }
         let mut context = FindingContext { description, pipeline: builder, engine, budget, evaluations };

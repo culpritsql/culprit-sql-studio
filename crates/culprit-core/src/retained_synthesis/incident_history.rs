@@ -1,11 +1,13 @@
 //! Pure canonical source/row binding for authenticated diagnostic revision captures.
 
+use crate::evidence::NativeProjection;
 use crate::telemetry::*;
 use culprit_core::analysis::incident_history::{HistoryRevision, explain};
+use culprit_evidence::original_projection::{OriginalProjection, references::ReferencedRows};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{error::Result, locate_error};
 use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream};
 
 pub fn revision(row: &ExportedRecord) -> Result<&DiagnosticRevision> {
     let TelemetryRecord::Operational(observation) = &row.record else { return Err(locate_error!(invalid())) };
@@ -24,20 +26,12 @@ pub fn from_original(
     rows: &[(&ExportedRecord, u32)],
     read_complete: bool,
 ) -> Result<IncidentHistoryReport> {
-    from_original_impl(source, original, rows, read_complete, None)
+    explain_revisions(&bind_original(source, original, rows, read_complete)?, read_complete)
 }
 
-pub(crate) fn from_original_impl(
-    source: &CollectionDescription,
-    original: &DiagnosticCaptureRef,
-    rows: &[(&ExportedRecord, u32)],
-    read_complete: bool,
-    roster: Option<&culprit_model::Roster>,
-) -> Result<IncidentHistoryReport> {
-    let revisions = bind_original(source, original, rows, read_complete)?;
-    if let Some(roster) = roster {
-        culprit_evidence::original_projection::admit_records_in(source, rows.iter().map(|(row, _)| *row), roster)?;
-    }
+type BoundRevision<'a> = (&'a DiagnosticRevision, DiagnosticEvidenceRef);
+
+pub(super) fn explain_revisions(revisions: &[BoundRevision<'_>], read_complete: bool) -> Result<IncidentHistoryReport> {
     let selected = revisions
         .iter()
         .map(|(revision, reference)| HistoryRevision { revision, original: Some(reference) })
@@ -45,40 +39,63 @@ pub(crate) fn from_original_impl(
     explain(&selected, IncidentHistoryProvenance::AuthenticatedCapture, read_complete)
 }
 
-/// Validate the same original selection as history replay, without preparing its presentation.
+fn qualified_header<'a>(
+    source: &'a CollectionDescription,
+    original: &DiagnosticCaptureRef,
+) -> Result<&'a DiagnosticCaptureDescription> {
+    let SourceObservation::Diagnostics(header) = &source.observation else { return Err(locate_error!(invalid())) };
+    if !header.is_valid()
+        || !original.is_valid()
+        || source.source != DIAGNOSTICS_SOURCE
+        || source.captured_range()?.scope_id != original.source_scope_id
+    {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(header)
+}
+
+fn qualified_revision<'a>(
+    header: &DiagnosticCaptureDescription,
+    row: &'a ExportedRecord,
+) -> Result<&'a DiagnosticRevision> {
+    let revision = revision(row)?;
+    if !header.accepts_scope(&revision.episode.scope) || revision.controller_version != header.controller_version {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(revision)
+}
+
+/// Canonical rows supplied by a journal or an archive can be sparse and out of order.
 pub fn bind_original<'a>(
     source: &CollectionDescription,
     original: &DiagnosticCaptureRef,
     rows: &[(&'a ExportedRecord, u32)],
     read_complete: bool,
 ) -> Result<Vec<(&'a DiagnosticRevision, DiagnosticEvidenceRef)>> {
-    let SourceObservation::Diagnostics(header) = &source.observation else { return Err(locate_error!(invalid())) };
-    if !header.is_valid()
-        || !original.is_valid()
-        || source.source != DIAGNOSTICS_SOURCE
-        || source.captured_range()?.scope_id != original.source_scope_id
-        || rows.len() > header.records as usize
-        || read_complete && rows.len() != header.records as usize
-    {
+    let header = qualified_header(source, original)?;
+    if rows.len() > header.records as usize || read_complete && rows.len() != header.records as usize {
         return Err(locate_error!(invalid()));
     }
     let mut positions = std::collections::BTreeSet::new();
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(rows.len());
     for (row, ordinal) in rows {
-        let revision = revision(row)?;
-        if row.capture != original.capture
-            || !positions.insert(*ordinal)
-            || *ordinal >= header.records
-            || !header.accepts_scope(&revision.episode.scope)
-            || revision.controller_version != header.controller_version
-            || ExportedRecord::new(source, &original.capture, row.record.clone())? != **row
-        {
+        if row.capture != original.capture || !positions.insert(*ordinal) || *ordinal >= header.records {
             return Err(locate_error!(invalid()));
         }
+        let revision = qualified_revision(header, row)?;
         let reference = DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, row, *ordinal)?;
         entries.push((revision, reference));
     }
     Ok(entries)
+}
+
+pub(super) fn retained(
+    original: &dyn OriginalProjection<NativeProjection>,
+) -> Result<ReferencedRows<'_, DiagnosticRevision>> {
+    let header = qualified_header(original.source(), original.original())?;
+    ReferencedRows::bind(original, TelemetryStream::OperationalSamples, header.records, |row| {
+        qualified_revision(header, row)
+    })
 }
 
 fn invalid() -> culprit_model::error::Error {
