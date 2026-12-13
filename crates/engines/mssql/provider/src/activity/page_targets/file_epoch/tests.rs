@@ -13,6 +13,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 
 use culprit_mssql_knowledge::request_work::page_waits::PageWaitResolution;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};

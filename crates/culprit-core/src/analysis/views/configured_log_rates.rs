@@ -4,6 +4,11 @@ use culprit_model::{Result, locate_error, t};
 use culprit_mssql::configured_log_rates::ConfiguredLogRateReport;
 pub use culprit_mssql::configured_log_rates::explain;
 
+/// An absent limit is reported as unavailable only when the original read recorded a problem.
+pub fn source_unavailable(snapshot: &crate::SnapshotDraft) -> bool {
+    snapshot.source_problem(&[culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE]).is_some()
+}
+
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<ConfiguredLogRateReport>> {
     let Some(read) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.configured_log_rates.as_deref())
     else {
