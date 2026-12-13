@@ -6,6 +6,7 @@ use culprit_core::{MeasurementScope, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_workspace::collected_resources;
+use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[tokio::test]
 async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts_nodes_and_allocation_unknowns() {
@@ -207,7 +208,7 @@ async fn client_serialization_preserves_the_shared_clerk_report_and_omits_an_abs
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let analysis = collected_resources::memory_clerks(&capture).unwrap();
     let expected = serde_json::to_value(&analysis.report).unwrap();
-    report.set_memory_clerks(Some(analysis.report));
+    report.put_native_fixture(culprit_core::NativeDetail::MemoryClerks(analysis.report));
     let display = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
     assert_eq!(*culprit_workspace::reports::displayed_detail(&display, "native", "memory_clerks").unwrap(), expected);
     assert_eq!(

@@ -1,5 +1,6 @@
 use super::*;
 use crate::presentation::waits::wire::managed_instance_resources::value as public_json;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
 use culprit_core::evidence::test_support::managed_instance_resource_case;
 use culprit_model::disclosure::SqlDisclosure;
@@ -33,7 +34,7 @@ fn markdown_scan_fences_the_instance_intervals_and_native_labels() {
     let mut history = report(ManagedInstanceResourceCase::Complete);
     history.intervals[0].fields[0].label = "memory ``` limit".into();
     crate::presentation::native::assert_markdown_scan_section(managed_instance_resources(&history), "````", |scan| {
-        scan.set_managed_instance_resources(Some(Box::new(history)));
+        scan.put_native_fixture(culprit_core::NativeDetail::ManagedInstanceResources(Box::new(history)));
     });
 }
 

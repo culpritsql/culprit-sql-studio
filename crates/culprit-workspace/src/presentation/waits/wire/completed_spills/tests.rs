@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, ErrorCode, SourceState};
 
@@ -231,7 +232,16 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
 #[test]
 fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_reports() {
     let mut foreign = data(1);
-    foreign.set_completed_spills(crate::explain_completed_spills(&foreign.snapshot).unwrap().map(Box::new));
+    if let Some(value) = crate::explain_completed_spills(&foreign.snapshot).unwrap() {
+        foreign.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(value)))
+    } else {
+        foreign.sections.retain_mut(|s| {
+            !matches!(
+                s,
+                culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::CompletedSpills(_), .. }
+            )
+        })
+    };
     let CollectionTarget::Database(database) =
         &mut culprit_core::facts::mssql::cached_runtime_mut(&mut foreign.snapshot).unwrap().description.target
     else {
@@ -242,7 +252,16 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
     let read = culprit_core::facts::mssql::cached_runtime_mut(&mut duplicate.snapshot).unwrap();
     read.observations[1] = read.observations[0].clone();
     let mut derived_only = data(1);
-    derived_only.set_completed_spills(crate::explain_completed_spills(&derived_only.snapshot).unwrap().map(Box::new));
+    if let Some(value) = crate::explain_completed_spills(&derived_only.snapshot).unwrap() {
+        derived_only.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(value)))
+    } else {
+        derived_only.sections.retain_mut(|s| {
+            !matches!(
+                s,
+                culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::CompletedSpills(_), .. }
+            )
+        })
+    };
     culprit_core::facts::mssql::set_cached_runtime(&mut derived_only.snapshot, None);
     for input in [&foreign, &duplicate, &derived_only] {
         let value = compact(input);
@@ -258,7 +277,7 @@ fn valid_native_input_is_explained_once_without_trusting_a_stale_precomputed_vie
     let mut stale = crate::explain_completed_spills(&data.snapshot).unwrap().unwrap();
     stale.summary = "stale-derived-summary-canary".into();
     stale.entries[0].metrics[0].text = Some("42".into());
-    data.set_completed_spills(Some(Box::new(stale)));
+    data.put_native_fixture(culprit_core::NativeDetail::CompletedSpills(Box::new(stale)));
     let value = compact(&data);
     assert_eq!(value["completed_spills"]["entries"][0]["metrics"][0]["text"], EXACT_COUNT);
     assert!(!serde_json::to_string(&value).unwrap().contains("stale-derived-summary-canary"));

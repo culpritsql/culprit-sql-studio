@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
 use culprit_core::evidence::test_support::DatabasePerformanceCounterCase;
 use culprit_core::evidence::test_support::PerformanceCounterCase;
@@ -118,7 +119,7 @@ fn markdown_scan_includes_both_counter_populations_in_one_block() {
     let counters =
         vec![report(PerformanceCounterCase::Exact, false), database_report(DatabasePerformanceCounterCase::Exact)];
     crate::presentation::native::assert_markdown_scan_section(populations(&counters), "```", |scan| {
-        scan.set_performance_counters(counters);
+        scan.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(counters));
     });
 }
 

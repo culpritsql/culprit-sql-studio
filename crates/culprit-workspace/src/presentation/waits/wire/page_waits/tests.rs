@@ -1,3 +1,4 @@
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::{
     PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PageWaitTaskReference,
     Report, SourceState, telemetry::*,
@@ -44,7 +45,7 @@ fn report(incident: Option<PageWaitRecordedIncident>) -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.set_page_waits(Some(PageWaitReport {
+    report.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some("Current page visibility is partial.".into()),
         title: culprit_core::t!("view.page_waits.title"),
@@ -52,7 +53,7 @@ fn report(incident: Option<PageWaitRecordedIncident>) -> Report {
         recorded_incident: incident,
         limitations: vec![culprit_core::t!("view.page_waits.limit.ownership")],
         entries: vec![],
-    }));
+    })));
     report
 }
 
@@ -67,28 +68,37 @@ fn compact_redacted(report: &Report) -> Value {
 fn task_report(sql: DefinitionPayload) -> Report {
     let original = incident(sql);
     let mut report = report(None);
-    let view = report.sections.page_waits_mut().unwrap();
-    view.entries.push(PageWaitExplanation {
-        observation_key: "later-task-reference".into(),
-        request_key: original.request.clone(),
-        task: Some(PageWaitTaskReference { task_address: "0000000000000001".into(), execution_context_id: 1 }),
-        resource: culprit_core::ObservedWaitResource {
-            kind: culprit_core::WaitResourceKind::MemoryPage,
-            native: NativeIdentity::new("5:1:84"),
+    report.edit_fixture(
+        |s| match s {
+            culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::PageWaits(value), .. } => {
+                Some(value)
+            }
+            _ => None,
         },
-        recorded_request: Some(PageWaitRecordedRequest {
-            original: original.original,
-            observed_at: original.observed_at,
-            request: original.request,
-            sql: original.sql,
-            client: original.client,
-        }),
-        blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
-        title: "Observed task wait".into(),
-        explanation: "The later task waited on its recorded resource.".into(),
-        investigation: "Keep current state separate from earlier context.".into(),
-        verify: "Compare the same native evidence.".into(),
-    });
+        |view| {
+            view.entries.push(PageWaitExplanation {
+                observation_key: "later-task-reference".into(),
+                request_key: original.request.clone(),
+                task: Some(PageWaitTaskReference { task_address: "0000000000000001".into(), execution_context_id: 1 }),
+                resource: culprit_core::ObservedWaitResource {
+                    kind: culprit_core::WaitResourceKind::MemoryPage,
+                    native: NativeIdentity::new("5:1:84"),
+                },
+                recorded_request: Some(PageWaitRecordedRequest {
+                    original: original.original,
+                    observed_at: original.observed_at,
+                    request: original.request,
+                    sql: original.sql,
+                    client: original.client,
+                }),
+                blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
+                title: "Observed task wait".into(),
+                explanation: "The later task waited on its recorded resource.".into(),
+                investigation: "Keep current state separate from earlier context.".into(),
+                verify: "Compare the same native evidence.".into(),
+            });
+        },
+    );
     report
 }
 
@@ -307,7 +317,17 @@ fn an_unbound_task_request_does_not_synthesize_an_earlier_context_or_discard_the
         "SELECT earlier_marker",
         culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
-    report.sections.page_waits_mut().unwrap().entries[0].recorded_request = None;
+    report.edit_fixture(
+        |s| match s {
+            culprit_core::ReportSection::Native { detail: culprit_core::NativeDetail::PageWaits(value), .. } => {
+                Some(value)
+            }
+            _ => None,
+        },
+        |detail| {
+            detail.entries[0].recorded_request = None;
+        },
+    );
     let value = compact(&report);
     assert!(value["entries"][0]["recorded_request"].is_null());
     assert_eq!(value["entries"][0]["resource"]["native"]["id"], "5:1:84");

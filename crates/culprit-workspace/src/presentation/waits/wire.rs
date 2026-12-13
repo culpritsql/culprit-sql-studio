@@ -832,6 +832,7 @@ impl<'a> LiveSample<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reports::fixtures::ReportFixture;
     use culprit_core::{SignalScope, SignalUnit};
 
     #[test]
@@ -1080,7 +1081,7 @@ mod tests {
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-generation".into() }),
             transaction: None,
         };
-        data.set_page_waits(Some(PageWaitReport {
+        data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
             source_state: Some(SourceState::Partial),
             source_reason: Some("Native task visibility is partial.".into()),
             title: "Page waits".into(),
@@ -1107,8 +1108,8 @@ mod tests {
                     verify: "Compare representative load.".into(),
                 })
                 .collect(),
-        }));
-        data.set_task_space(Some(TaskSpaceReport {
+        })));
+        data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
             source_state: None,
             source_reason: Some("Source completeness is unknown.".into()),
             title: "Temporary activity".into(),
@@ -1130,7 +1131,7 @@ mod tests {
                     verify: "Preserve native counter scope.".into(),
                 })
                 .collect(),
-        }));
+        })));
         culprit_core::facts::mssql::set_page_waits(
             &mut data.snapshot,
             Some(PageWaitSnapshot {
@@ -1180,7 +1181,7 @@ mod tests {
         )))
         .unwrap();
         for state in [None, Some(SourceState::Partial), Some(SourceState::Unavailable), Some(SourceState::Empty)] {
-            data.set_page_waits(Some(PageWaitReport {
+            data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
                 source_state: state,
                 source_reason: Some("Native scope qualification.".into()),
                 title: "Page waits".into(),
@@ -1188,15 +1189,15 @@ mod tests {
                 recorded_incident: None,
                 limitations: vec!["Missing task visibility is not zero.".into()],
                 entries: vec![],
-            }));
-            data.set_task_space(Some(TaskSpaceReport {
+            })));
+            data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
                 source_state: state,
                 source_reason: Some("Native counter qualification.".into()),
                 title: "Temporary activity".into(),
                 summary: "No retained task rows.".into(),
                 limitations: vec!["Unknown counters are not zero.".into()],
                 entries: vec![],
-            }));
+            })));
             let response = render_granted_fixture_report(&data).unwrap();
             for name in ["page_waits", "task_space"] {
                 assert_eq!(response[name]["source_state"], serde_json::to_value(state).unwrap());
@@ -1291,7 +1292,7 @@ mod tests {
         culprit_core::facts::mssql::set_query_compilation(&mut data.snapshot, Some(raw));
         data.snapshot.workload.as_mut().unwrap().queries[0].text =
             "SELECT private_value FROM compilation_sql_body_canary".into();
-        data.set_query_compilation(Some(CompilationReport {
+        data.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(CompilationReport {
             definition_read: None,
             comparison: None,
             source_state: None,
@@ -1303,7 +1304,7 @@ mod tests {
                 t!("check.planning_time.caveat.compile_memory"),
             ],
             entries: explained,
-        }));
+        })));
         data
     }
 
@@ -1354,19 +1355,31 @@ mod tests {
         }
 
         let mut data = compilation_report_data(1);
-        let entry = &mut data.sections.query_compilation_mut().unwrap().entries[0];
         let sql_prefix = "SELECT * FROM orders WHERE token = 'private-compiled-value";
-        entry.statement = Some(Box::new(QueryStoreStatementExplanation {
-            binding: QueryStoreStatementBinding::Matched,
-            definition: None,
-            origin: StatementOrigin::Application,
-            monitoring_template_id: None,
-            preview: Some(sql_prefix.into()),
-            preview_truncated: true,
-            unavailable: None,
-            unavailable_explanation: None,
-            explanation: "Recorded definition".into(),
-        }));
+        data.edit_fixture(
+            |s| match s {
+                culprit_core::ReportSection::Native {
+                    detail: culprit_core::NativeDetail::QueryCompilation(value),
+                    ..
+                } => Some(value),
+                _ => None,
+            },
+            |compilation| {
+                let entry = &mut compilation.entries[0];
+
+                entry.statement = Some(Box::new(QueryStoreStatementExplanation {
+                    binding: QueryStoreStatementBinding::Matched,
+                    definition: None,
+                    origin: StatementOrigin::Application,
+                    monitoring_template_id: None,
+                    preview: Some(sql_prefix.into()),
+                    preview_truncated: true,
+                    unavailable: None,
+                    unavailable_explanation: None,
+                    explanation: "Recorded definition".into(),
+                }));
+            },
+        );
         let roster = culprit_portable_roster::builtin_roster();
         let report = crate::resolve_report(&data, &roster).unwrap();
         let engine = report.snapshot().engine();
@@ -1398,7 +1411,7 @@ mod tests {
             let mut data = compilation_report_data(0);
             let mut original = data.sections.query_compilation().unwrap().clone();
             original.source_state = Some(state);
-            data.set_query_compilation(Some(original));
+            data.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(original)));
             let response = render_granted_fixture_report(&data).unwrap();
             let compilation = &response["query_compilation"];
             assert_eq!(compilation["source_state"], serde_json::to_value(state).unwrap());
@@ -1418,36 +1431,46 @@ mod tests {
         let mut database =
             DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "private-prior-native-host", 1433, None);
         database.incarnation = Some("private-prior-native-incarnation".into());
-        let compilation = data.sections.query_compilation_mut().unwrap();
-        compilation.comparison = Some(CompilationComparisonReport {
-            baseline: Some(ScanReference {
-                id: Some("original-scan-id".into()),
-                taken_at: "2026-11-13T09:59:00Z".into(),
-                database: Some(database),
-            }),
-            observed_from: Some("2026-11-13T09:59:00.000000001Z".into()),
-            observed_until: Some("2026-11-13T10:00:01.000000002Z".into()),
-            missing_before: 2,
-            missing_after: 3,
-            issues: vec![CompilationComparisonIssue::PartialRead, CompilationComparisonIssue::UnmatchedEntries],
-            title: "Recorded compilation changes".into(),
-            summary: "Present native entries compared; missing entries remain unknown.".into(),
-            limitations: vec!["Counter changes do not measure interval duration or memory ownership.".into()],
-            entries: compilation
-                .entries
-                .iter()
-                .map(|entry| CompilationChange {
-                    observation_key: entry.observation_key.clone(),
-                    baseline_observation_key: entry.observation_key.clone(),
-                    identity: entry.identity.clone(),
-                    compilations: "18446744073709551615".into(),
-                    last_compile_at: "2026-11-13T10:00:00.000000001Z".into(),
-                    explanation: "A native count change was recorded.".into(),
-                    investigation: "Inspect the original native entries.".into(),
-                    verify: "Compare naturally collected observations.".into(),
-                })
-                .collect(),
-        });
+        data.edit_fixture(
+            |s| match s {
+                culprit_core::ReportSection::Native {
+                    detail: culprit_core::NativeDetail::QueryCompilation(value),
+                    ..
+                } => Some(value),
+                _ => None,
+            },
+            |compilation| {
+                compilation.comparison = Some(CompilationComparisonReport {
+                    baseline: Some(ScanReference {
+                        id: Some("original-scan-id".into()),
+                        taken_at: "2026-11-13T09:59:00Z".into(),
+                        database: Some(database),
+                    }),
+                    observed_from: Some("2026-11-13T09:59:00.000000001Z".into()),
+                    observed_until: Some("2026-11-13T10:00:01.000000002Z".into()),
+                    missing_before: 2,
+                    missing_after: 3,
+                    issues: vec![CompilationComparisonIssue::PartialRead, CompilationComparisonIssue::UnmatchedEntries],
+                    title: "Recorded compilation changes".into(),
+                    summary: "Present native entries compared; missing entries remain unknown.".into(),
+                    limitations: vec!["Counter changes do not measure interval duration or memory ownership.".into()],
+                    entries: compilation
+                        .entries
+                        .iter()
+                        .map(|entry| CompilationChange {
+                            observation_key: entry.observation_key.clone(),
+                            baseline_observation_key: entry.observation_key.clone(),
+                            identity: entry.identity.clone(),
+                            compilations: "18446744073709551615".into(),
+                            last_compile_at: "2026-11-13T10:00:00.000000001Z".into(),
+                            explanation: "A native count change was recorded.".into(),
+                            investigation: "Inspect the original native entries.".into(),
+                            verify: "Compare naturally collected observations.".into(),
+                        })
+                        .collect(),
+                });
+            },
+        );
         let response = render_granted_fixture_report(&data).unwrap();
         let output = &response["query_compilation"]["comparison"];
         assert_eq!(output["entries_retained"], COMPILATION_ENTRIES + 3);
@@ -1505,7 +1528,7 @@ mod tests {
                 verify: t!("view.cleanup.retainer.verify"),
             })
             .collect::<Vec<_>>();
-        data.set_cleanup(Some(CleanupReport {
+        data.put_shared_fixture(culprit_core::SharedDetail::Cleanup(Box::new(CleanupReport {
             sources: vec![SourceOutcome {
                 source: culprit_core::coverage::SourceId::parse("native-retainer-source")
                     .expect("a valid source identifier"),
@@ -1521,7 +1544,7 @@ mod tests {
                 oldest_observed: references,
             }],
             entries,
-        }));
+        })));
         culprit_core::facts::mssql::set_cleanups(
             &mut data.snapshot,
             vec![CleanupSnapshot {
@@ -1607,7 +1630,7 @@ mod tests {
                 "/../../fixtures/mssql-demo.report.json"
             )))
             .unwrap();
-            data.set_cleanup(Some(CleanupReport {
+            data.put_shared_fixture(culprit_core::SharedDetail::Cleanup(Box::new(CleanupReport {
                 sources: vec![SourceOutcome {
                     source: culprit_core::coverage::SourceId::parse("explicit-native-cleanup-source")
                         .expect("a valid source identifier"),
@@ -1619,7 +1642,7 @@ mod tests {
                 limitations: vec![t!("view.cleanup.limit.point")],
                 boundaries: vec![],
                 entries: vec![],
-            }));
+            })));
             let response = render_granted_fixture_report(&data).unwrap();
             let cleanup = &response["cleanup"];
             assert_eq!(cleanup["sources"], serde_json::to_value(&data.sections.cleanup().unwrap().sources).unwrap());
@@ -1894,7 +1917,7 @@ mod tests {
                 row
             })
             .collect::<Vec<_>>();
-        data.set_pool_settings(Some(Box::new(
+        data.put_native_fixture(culprit_core::NativeDetail::PoolSettings(Box::new(
             culprit_core::analysis::pool_settings::explain(
                 culprit_core::analysis::pool_settings::PoolSettingsEvidence {
                     source: &pool_ev.0,
@@ -1934,14 +1957,14 @@ mod tests {
         idx_report.entries[0].parent_schema = "canary_idx_schema".into();
         idx_report.entries[0].parent_name = "canary_idx_table".into();
         idx_report.entries[0].index_name = Some("canary_idx_name".into());
-        data.set_index_configuration(vec![idx_report]);
+        data.put_native_fixture(culprit_core::NativeDetail::IndexConfiguration(vec![idx_report]));
 
         let key = ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: "canary-login-gen".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "canary-req-gen".into() }),
             transaction: None,
         };
-        data.set_page_waits(Some(PageWaitReport {
+        data.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
             source_state: Some(SourceState::Partial),
             source_reason: Some("CANARY_PAGE_SOURCE_REASON".into()),
             title: "Page waits".into(),
@@ -1963,8 +1986,8 @@ mod tests {
                 investigation: "Inspect.".into(),
                 verify: "Compare.".into(),
             }],
-        }));
-        data.set_task_space(Some(TaskSpaceReport {
+        })));
+        data.put_native_fixture(culprit_core::NativeDetail::TaskSpace(Box::new(TaskSpaceReport {
             source_state: Some(SourceState::Partial),
             source_reason: Some("CANARY_TASK_SOURCE_REASON".into()),
             title: "Temporary activity".into(),
@@ -1984,13 +2007,13 @@ mod tests {
                 investigation: "Inspect.".into(),
                 verify: "Verify.".into(),
             }],
-        }));
+        })));
         let cleanup_ref = CleanupReference {
             source: "native-retainer-source".into(),
             observation_key: "canary-cleanup-obs-key".into(),
             identity: Some(NativeIdentity::new("canary-cleanup-holder").qualified("gen", "canary-cleanup-gen")),
         };
-        data.set_cleanup(Some(CleanupReport {
+        data.put_shared_fixture(culprit_core::SharedDetail::Cleanup(Box::new(CleanupReport {
             sources: vec![SourceOutcome {
                 source: culprit_core::coverage::SourceId::parse("native-retainer-source").unwrap(),
                 state: SourceState::Partial,
@@ -2015,7 +2038,7 @@ mod tests {
                 investigation: t!("view.cleanup.retainer.investigate"),
                 verify: t!("view.cleanup.retainer.verify"),
             }],
-        }));
+        })));
 
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = crate::resolve_report(&data, &roster).unwrap();

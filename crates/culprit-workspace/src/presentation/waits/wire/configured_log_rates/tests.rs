@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::telemetry::*;
 
 fn report() -> Report {
@@ -37,15 +38,34 @@ fn report() -> Report {
                 instance_bytes_per_second: None,
             })),
         }));
-    report.set_configured_log_rates(crate::explain_configured_log_rates(&report.snapshot).unwrap().map(Box::new));
+    if let Some(value) = crate::explain_configured_log_rates(&report.snapshot).unwrap() {
+        report.put_shared_fixture(culprit_core::SharedDetail::ConfiguredLogRates(Box::new(value)))
+    } else {
+        report.sections.retain_mut(|s| {
+            !matches!(
+                s,
+                culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::ConfiguredLogRates(_), .. }
+            )
+        })
+    };
     report
 }
 
 #[test]
 fn compact_native_summary_reanalyzes_raw_configuration_and_excludes_private_namespace_and_stale_reports() {
     let mut report = report();
-    report.sections.configured_log_rates_mut().unwrap().entries[0].metric.text =
-        Some("stale-derived-secret-canary".into());
+    report.edit_fixture(
+        |s| match s {
+            culprit_core::ReportSection::Shared {
+                detail: culprit_core::SharedDetail::ConfiguredLogRates(value),
+                ..
+            } => Some(value),
+            _ => None,
+        },
+        |detail| {
+            detail.entries[0].metric.text = Some("stale-derived-secret-canary".into());
+        },
+    );
     let mut response = json!({});
     attach(&mut response, &report);
     let body = serde_json::to_string(&response).unwrap();

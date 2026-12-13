@@ -1,4 +1,5 @@
 use super::*;
+use culprit_workspace::reports::fixtures::ReportFixture;
 use std::sync::{Mutex, mpsc};
 
 const CONNECTION: &str = "replay-demo";

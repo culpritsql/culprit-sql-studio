@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::evidence::test_support::IndexConfigurationCase;
 use culprit_core::evidence::test_support::index_configuration_evidence;
 use culprit_core::{SourceState, telemetry::*};
+use culprit_workspace::reports::fixtures::ReportFixture;
 fn scan(case: IndexConfigurationCase) -> Report {
     let mut report: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -51,7 +52,7 @@ fn selected_index_and_heap_share_canonical_values_without_borrowing_saved_prose(
         IndexConfigurationCase::Heap,
     ] {
         let mut report = scan(case);
-        report.set_index_configuration(Vec::new());
+        report.put_native_fixture(culprit_core::NativeDetail::IndexConfiguration(Vec::new()));
         let selected = &report.snapshot.tables[0];
         let name = format!("{}.{}", selected.schema, selected.name);
         let output = super::table(&report, &name).unwrap();

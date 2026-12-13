@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::fixtures::ReportFixture;
 use culprit_core::evidence::test_support::{SuspectPageHistoryCase, suspect_page_history_section as original};
 use culprit_model::presentation::section::public_generic;
 

@@ -20,6 +20,9 @@ mod storage;
 pub(crate) use compilation::apply as apply_compilation_baseline;
 
 mod display;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod fixtures;
 pub use display::{DisplayReport, display};
 
 /// Check the actual client wire, including tag selection and the absence of stale flat fields.

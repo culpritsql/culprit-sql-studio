@@ -5,6 +5,7 @@
 //! with `CULPRIT_PIN_RECORD=1`. Nothing here connects to a database.
 
 use super::workspace::{Home, cli, home};
+use culprit_workspace::reports::fixtures::ReportFixture;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
