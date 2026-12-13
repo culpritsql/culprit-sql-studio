@@ -28,13 +28,13 @@ pub(crate) fn table_gone<P, C, V, W>(
 }
 
 pub(crate) fn fix<P, C, V, W>(
-    source: crate::ResolvedSnapshot<'_>,
+    snapshot: &Snapshot,
     shape: IndexShape<'_>,
     workload: Option<&Workload<P, C, V, W>>,
     linked: &[&QueryStat<P, C, V, W>],
+    access: EngineAccess,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> IndexFix {
-    let snapshot = source.wire();
-    let access = source.access();
     let statements: Vec<_> = linked.iter().map(|q| (q.id.as_str(), q.text.as_str())).collect();
     let catalog = IndexCatalogRows::from_snapshot(snapshot);
     let indexes = catalog.remedy_indexes(shape, access.grammar(), &statements);
@@ -42,9 +42,7 @@ pub(crate) fn fix<P, C, V, W>(
         &indexes,
         shape,
         linked.len(),
-        |definition, include| {
-            source.policies().modify_existing_index(&snapshot.server, source.engine(), definition, include)
-        },
+        |definition, include| policies.modify_existing_index(&snapshot.server, access.resolved(), definition, include),
         |keys, include, summary| {
             let gone = table_gone(snapshot, shape.table, workload, linked);
             NewIndexAdvice::for_catalog(snapshot, access, shape.schema, shape.table, gone)

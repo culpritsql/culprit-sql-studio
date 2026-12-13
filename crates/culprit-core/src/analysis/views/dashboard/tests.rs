@@ -358,7 +358,7 @@ fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable
     assert_eq!(replication.status, TileStatus::Unavailable);
     assert_eq!(
         replication.takeaway,
-        t!("view.dashboard.replication.unreadable", family = family_in(&report.snapshot.server, access.profile()))
+        t!("view.dashboard.replication.unreadable", family = family_in(&report.snapshot.server, engine.spec()))
     );
 }
 
