@@ -1,8 +1,7 @@
 use super::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus,
-    ActivityWaitFocusResult, CollectionDescription, CollectionTarget, CompilationAdmissionMembership,
-    DiagnosticEvidenceRef, FocusSourceState, NativeIdentity, PageWaitObservation, PageWaitRelation,
-    PageWaitRequestState, SourcePartition, TelemetryStream,
+    ActivityWaitFocusResult, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, NativeIdentity,
+    PageWaitObservation, PageWaitRelation, PageWaitRequestState, SourcePartition, TelemetryStream,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
@@ -22,6 +21,7 @@ use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageWaitResolution};
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{CollectionBudget, REPRESENTATION_VERSION, batch_id};
 use culprit_protocol::{CollectionSubject, NativeRecordIdentity};

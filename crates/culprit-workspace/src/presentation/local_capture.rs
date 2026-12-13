@@ -2,7 +2,7 @@
 use super::{mask::IdentityMasker, query_history::Fragment};
 use crate::{LocalCapturedAnalysis, LocalSnapshotAnalysis, LocalSnapshotReport};
 use culprit_core::telemetry::CapturedActivity;
-use culprit_core::telemetry::{ActivityObservation, CollectionDescription, FocusSourceState};
+use culprit_core::telemetry::{ActivityObservation, CollectionDescription};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use culprit_model::{
     error::Result,
@@ -10,6 +10,7 @@ use culprit_model::{
     identity::FocusedRequestBinding,
     plan::{DefinitionPayload, digest},
 };
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use serde_json::{Value, json};
 
 use super::statement::statement_json;

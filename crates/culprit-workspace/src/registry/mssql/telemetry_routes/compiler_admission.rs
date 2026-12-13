@@ -2,6 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
 
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};

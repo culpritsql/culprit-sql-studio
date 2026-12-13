@@ -9,6 +9,7 @@ use culprit_model::{
 };
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, OutboxLimits, SourcePartition,
     SourceWorkState, collector_fleet::ActivityPolicy,

@@ -1,8 +1,9 @@
 //! A later execution-grant point can explain a retained request, never absence of that request or its cause.
+use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 #[cfg(test)]
-export_bindings!(RequestMemoryMembership, ActivityRequestMemoryFocusResult,);
+export_bindings!(ActivityRequestMemoryFocusResult,);
 
-use super::{ActivityRequestFocus, Deserialize, FocusSourceState, NativeIdentity, ObservationBounds, Serialize, TS};
+use super::{ActivityRequestFocus, Deserialize, NativeIdentity, ObservationBounds, Serialize, TS};
 use crate::telemetry::RequestFocusPolicy;
 
 use culprit_mssql::request_work::{
@@ -12,16 +13,6 @@ use culprit_mssql::request_work::{
     },
     participant::RequestObservation,
 };
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-pub enum RequestMemoryMembership {
-    Observed,
-    /// No matching qualified grant row. This grants-driven source does not prove request disappearance.
-    NotObserved,
-    Unverified,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

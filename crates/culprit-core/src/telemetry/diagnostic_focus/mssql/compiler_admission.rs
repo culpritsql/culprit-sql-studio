@@ -2,9 +2,10 @@
 use super::{
     CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticExecutionBinding, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, FocusSourceState, ReferencedObservation,
-    Result, SourceObservation, TelemetryRecord, invalid,
+    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticRevision, ReferencedObservation, Result,
+    SourceObservation, TelemetryRecord, invalid,
 };
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::CollectionTarget;
 
 pub type DiagnosticCompilerRow<'a> = ReferencedObservation<'a, crate::Observation>;

@@ -13,6 +13,7 @@ use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation},
 };
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 

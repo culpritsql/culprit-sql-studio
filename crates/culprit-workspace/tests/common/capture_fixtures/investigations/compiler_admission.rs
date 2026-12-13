@@ -7,8 +7,8 @@ use super::{
 };
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
-    ActivityCompilationAdmissionFocusResult, CollectionRequest, CompilationAdmissionMembership,
-    CompilerWaiterObservation, DiagnosticFocusPlan, DiagnosticSignal, FocusSourceState,
+    ActivityCompilationAdmissionFocusResult, CollectionRequest, CompilerWaiterObservation, DiagnosticFocusPlan,
+    DiagnosticSignal,
 };
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -18,6 +18,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};
 
