@@ -594,6 +594,45 @@ mod tests {
     const SECONDARY: Source = Source { name: "Custom_stats", ..PRIMARY };
 
     #[test]
+    fn stopped_reads_retain_the_same_reason_in_notes_and_outcomes() {
+        for stop in [
+            CollectionStop::TimedOut,
+            CollectionStop::CancellationUnconfirmed,
+            CollectionStop::SourceNotReady,
+            CollectionStop::RowLimit,
+        ] {
+            let error = stop.error();
+            assert_eq!(CollectionStop::from_error(&error), stop);
+            assert_eq!(error.message_source(), stop.message());
+            let timeout = stop == CollectionStop::TimedOut;
+            assert_eq!(error.code, if timeout { ErrorCode::Timeout } else { ErrorCode::QueryFailed });
+            assert_eq!(error.hint_source().is_some(), timeout);
+            let mut coverage = Coverage::default();
+            assert!(coverage.read::<()>(&PRIMARY, Err(error)).is_none());
+            let (_, _, notes, outcomes) = coverage.into_parts();
+            assert_eq!(notes[0].message.source(), Some(&stop.message()));
+            assert_eq!(outcomes[0].reason.as_ref(), Some(&notes[0].message));
+            assert_eq!(outcomes[0].state, SourceState::Unavailable);
+        }
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn delivery_and_outbox_errors_retain_their_distinct_catalog_sources() {
+        use crate::error_detail::{DeliveryProblem, OutboxProblem};
+        let delivery = DeliveryProblem::Integrity.error();
+        let outbox = OutboxProblem::Integrity.error();
+        assert_eq!(delivery.code, ErrorCode::QueryFailed);
+        assert_eq!(outbox.code, ErrorCode::QueryFailed);
+        assert_eq!(delivery.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(outbox.detail, Some(crate::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+        assert_eq!(delivery.message_source(), crate::message!("delivery.integrity"));
+        assert_eq!(outbox.message_source(), crate::message!("outbox.integrity"));
+        assert_eq!(delivery.message, delivery.message_source().render());
+        assert_eq!(outbox.message, outbox.message_source().render());
+    }
+
+    #[test]
     fn complete_coverage_keeps_source_spelling_and_distinguishes_empty_from_absence() {
         let mut coverage = Coverage::default();
         assert_eq!(coverage.read_rows::<u64>(&PRIMARY, Ok(Vec::new())), Some(Vec::new()));

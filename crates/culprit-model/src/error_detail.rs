@@ -85,15 +85,15 @@ pub enum OutboxProblem {
 impl OutboxProblem {
     pub fn error(self) -> Error {
         let message = match self {
-            Self::Locked => t!("outbox.locked"),
-            Self::Capacity => t!("outbox.capacity"),
-            Self::RecoveryRequired => t!("outbox.recovery_required"),
-            Self::SourceUnconfirmed => t!("outbox.source_unconfirmed"),
-            Self::Integrity => t!("outbox.integrity"),
-            Self::UnsupportedFormat => t!("outbox.unsupported_format"),
-            Self::MissingCapture => t!("outbox.missing_capture"),
-            Self::Storage => t!("outbox.storage"),
-            Self::InvalidLimits => t!("outbox.invalid_limits"),
+            Self::Locked => crate::message!("outbox.locked"),
+            Self::Capacity => crate::message!("outbox.capacity"),
+            Self::RecoveryRequired => crate::message!("outbox.recovery_required"),
+            Self::SourceUnconfirmed => crate::message!("outbox.source_unconfirmed"),
+            Self::Integrity => crate::message!("outbox.integrity"),
+            Self::UnsupportedFormat => crate::message!("outbox.unsupported_format"),
+            Self::MissingCapture => crate::message!("outbox.missing_capture"),
+            Self::Storage => crate::message!("outbox.storage"),
+            Self::InvalidLimits => crate::message!("outbox.invalid_limits"),
         };
         Error::new(ErrorCode::QueryFailed, message).with_detail(ErrorDetail::Outbox(self))
     }
@@ -143,11 +143,7 @@ impl CollectionStop {
     pub fn error(self) -> Error {
         let error = match self {
             Self::TimedOut => crate::limits::timeout_error(),
-            Self::CancellationUnconfirmed => {
-                Error::new(ErrorCode::QueryFailed, t!("collection.cancellation_unconfirmed"))
-            }
-            Self::SourceNotReady => Error::new(ErrorCode::QueryFailed, t!("collection.source_not_ready")),
-            _ => Error::new(ErrorCode::QueryFailed, t!("collection.source_stopped")),
+            _ => Error::new(ErrorCode::QueryFailed, self.message()),
         };
         error.with_detail(ErrorDetail::CollectionStopped(self))
     }
@@ -183,16 +179,16 @@ pub enum DeliveryProblem {
 impl DeliveryProblem {
     pub fn error(self) -> Error {
         let message = match self {
-            Self::InvalidContract => t!("delivery.invalid_contract"),
-            Self::DestinationChanged => t!("delivery.destination_changed"),
-            Self::Fenced => t!("delivery.fenced"),
-            Self::Conflict => t!("delivery.conflict"),
-            Self::Integrity => t!("delivery.integrity"),
-            Self::Capacity => t!("delivery.capacity"),
-            Self::Storage => t!("delivery.storage"),
-            Self::Transport => t!("delivery.transport"),
-            Self::NotReady => t!("delivery.not_ready"),
-            Self::UnsupportedSchema => t!("delivery.unsupported_schema"),
+            Self::InvalidContract => crate::message!("delivery.invalid_contract"),
+            Self::DestinationChanged => crate::message!("delivery.destination_changed"),
+            Self::Fenced => crate::message!("delivery.fenced"),
+            Self::Conflict => crate::message!("delivery.conflict"),
+            Self::Integrity => crate::message!("delivery.integrity"),
+            Self::Capacity => crate::message!("delivery.capacity"),
+            Self::Storage => crate::message!("delivery.storage"),
+            Self::Transport => crate::message!("delivery.transport"),
+            Self::NotReady => crate::message!("delivery.not_ready"),
+            Self::UnsupportedSchema => crate::message!("delivery.unsupported_schema"),
         };
         Error::new(ErrorCode::QueryFailed, message).with_detail(ErrorDetail::Delivery(self))
     }
