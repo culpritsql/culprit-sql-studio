@@ -135,6 +135,54 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
 }
 
 #[tokio::test]
+async fn retained_plan_coverage_belongs_to_the_declaring_engine_without_losing_plan_capability() {
+    use culprit_core::retained_synthesis::collected_evidence::{
+        analyze_original_for_findings, catalogs::CatalogContext,
+    };
+    use culprit_model::{Capability, coverage::SourceState};
+    use culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE;
+    use culprit_portable_roster::engine_ids;
+
+    for (engine, expected) in [(engine_ids::MSSQL, Some(SourceState::Partial)), (engine_ids::POSTGRES, None)] {
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let (mut source, mut rows) = case(6, Some("controlled-native-database-epoch"));
+        if engine == engine_ids::MSSQL {
+            let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+            database.engine = engine.clone();
+            for row in &mut rows {
+                if let TelemetryRecord::PlanDefinition(plan) = row {
+                    plan.plan = culprit_core::telemetry::plan_in(
+                        include_str!("insights/mssql-loops.sqlplan"),
+                        roster.require(&engine).unwrap().plan_policy(),
+                    );
+                }
+            }
+            rebind(&source, &mut rows);
+        }
+        let capture = capture(source, rows, 1).await;
+        let mut inspected = false;
+        analyze_original_for_findings(
+            &capture.verified_original().unwrap(),
+            capture.range_id(),
+            &culprit_core::analysis::Pipeline::builtin(),
+            &CatalogContext::default(),
+            &roster,
+            &mut |report| {
+                let snapshot = &report.snapshot;
+                assert_eq!(snapshot.server.engine, engine);
+                assert!(snapshot.workload.as_ref().unwrap().queries[0].plan.is_some());
+                assert!(snapshot.server.capabilities.contains(&Capability::QueryPlans));
+                assert_eq!(snapshot.source_outcome(RETAINED_PLANS_SOURCE).map(|row| row.state), expected);
+                inspected = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(inspected);
+    }
+}
+
+#[tokio::test]
 async fn retained_plan_provenance_follows_measured_variants_in_either_interval_order() {
     for (with_plans, without_plans) in [(7, 6), (6, 7)] {
         let measured = standard(with_plans, u64::from(with_plans)).await;
