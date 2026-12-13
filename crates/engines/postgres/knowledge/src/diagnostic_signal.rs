@@ -17,16 +17,25 @@ pub enum PostgresDiagnosticSignal {
 }
 
 impl PostgresDiagnosticSignal {
-    pub fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
+    pub(crate) fn observed_wait<S, L>(point: &ActivityPoint<S, L>) -> Option<TransactionMetadataWait> {
         if !matches!(point.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase) {
             return None;
         }
-        let mechanism = TransactionMetadataWait::from_class(point.request_wait()?.class?)?;
+        TransactionMetadataWait::from_class(point.request_wait()?.class?)
+    }
+
+    pub fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
+        let mechanism = Self::observed_wait(point)?;
         Some(Self::TransactionMetadataWait {
             key: point.key.clone(),
             statement_identity: point.statement_identity.clone(),
             mechanism,
         })
+    }
+
+    pub(crate) fn metadata_participant(&self) -> Option<(&ActivityKey, &NativeIdentity, TransactionMetadataWait)> {
+        let Self::TransactionMetadataWait { key, statement_identity, mechanism } = self;
+        Some((key, statement_identity.as_ref()?, *mechanism))
     }
 
     pub fn activity_key(&self) -> &ActivityKey {
