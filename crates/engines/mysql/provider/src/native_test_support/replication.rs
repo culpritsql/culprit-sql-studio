@@ -58,7 +58,7 @@ pub async fn galera_witness(
         Ok(ClusterWitness {
             member: context.instance.resource,
             metadata: context.metadata,
-            capture_budget: crate::galera::budget(),
+            capture_budget: culprit_mysql_knowledge::reads::capture::galera::budget(),
         })
     })
     .await;
@@ -79,7 +79,10 @@ pub async fn group_replication_witness(
         Ok(ClusterWitness {
             member: context.instance.resource,
             metadata: context.metadata,
-            capture_budget: CollectionBudget { page_rows: 1, ..crate::group_replication::budget() },
+            capture_budget: CollectionBudget {
+                page_rows: 1,
+                ..culprit_mysql_knowledge::reads::capture::group_replication::budget()
+            },
         })
     }
     .await;

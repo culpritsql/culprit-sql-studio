@@ -1,4 +1,8 @@
 use super::*;
+use culprit_model::ErrorCode;
+use culprit_mysql_knowledge::reads::capture::thread_pool::budget;
+type Reader<R> = InstanceReader<R, ThreadPool>;
+
 use crate::rows::Value;
 use crate::{
     native::galera::tests::{UID, context_rows, resource},
@@ -30,9 +34,9 @@ fn group(id: u32) -> Rec {
 fn reader(replies: Vec<Result<Vec<Rec>>>) -> Reader<Read> {
     Reader {
         io: Read::with(replies).with_native_phases().with_query_budget(17, 7),
-        owner: None,
+        context: None,
         expected: resource(),
-        limit: budget().max_snapshot_rows,
+        limit: budget().max_snapshot_rows as usize,
     }
 }
 

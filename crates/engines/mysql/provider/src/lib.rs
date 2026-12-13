@@ -9,6 +9,7 @@ mod connect;
 use culprit_mysql_knowledge::reads::acquire::deadlocks;
 pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
 mod jobs;
+#[cfg(test)]
 use culprit_mysql_knowledge::reads::acquire::native_failures;
 use culprit_mysql_knowledge::reads::native;
 #[cfg(feature = "native-test-support")]
@@ -28,12 +29,12 @@ mod progress;
 mod read;
 use culprit_mysql_knowledge::reads::acquire::recorded;
 mod rows;
+#[cfg(test)]
 use culprit_mysql_knowledge::reads::acquire::session_memory;
 mod sessions;
 use culprit_mysql_knowledge::reads::acquire::slowlog;
 pub mod sources;
 mod telemetry;
-use culprit_mysql_knowledge::reads::variables as vars;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -951,10 +952,6 @@ mod tests {
         );
     }
 }
-
-mod group_replication;
-
-mod galera;
 
 use culprit_mysql_knowledge::reads::acquire::native_plan;
 mod native_profile;

@@ -1,54 +1,41 @@
-//! Explicit Galera capture over the same owned MySQL/MariaDB native session and immutable snapshot protocol.
-use crate::{
-    connect::{Connector, Scope},
-    native::{self, galera},
-    read::{OwnedRead, ReadSession},
-};
-use culprit_model::{ErrorCode, ObservationBounds, Result, SharedResourceIdentity, SourceState, StateSourceCoverage};
-use culprit_mysql_knowledge::frozen_capture::{FrozenCapture, InstanceCapture};
-use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
-use std::sync::Arc;
+use culprit_protocol::CollectionBudget;
 
 // Existing seven setup statements + three native three-query contexts + one fixed SHOW status query.
-pub(crate) fn budget() -> CollectionBudget {
-    use culprit_mysql_knowledge::reads::{DeclaredRead, Galera};
+pub fn budget() -> CollectionBudget {
+    use crate::reads::{DeclaredRead, Galera};
     (Galera::READ.budget)()
 }
-pub(crate) fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
+pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
     request.intersection(&budget())
 }
-pub(crate) fn source(
-    connector: Arc<Connector>,
-    expected: SharedResourceIdentity,
-    budget: &CollectionBudget,
-) -> crate::telemetry::FrozenReader {
-    Box::new(Reader {
-        io: ReadSession::new(connector, bounded_budget(budget), Scope::Server),
-        context: None,
-        until: None,
-        expected,
-    })
-}
-struct Reader<R: OwnedRead> {
-    io: R,
-    context: Option<galera::Context>,
-    until: Option<String>,
-    expected: SharedResourceIdentity,
-}
-#[async_trait::async_trait]
-impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
-    type Frame = FrozenCapture;
-    type Work = ClientReadMetrics;
 
-    async fn observe(&mut self) -> Result<FrozenCapture> {
-        let context = galera::context(&mut self.io).await?;
-        if self.expected != context.instance.resource {
+use super::instance::InstanceQuery;
+use crate::{
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    reads::{native, session::QueryRead},
+};
+use crate::{galera::MARIADB_GALERA_SOURCE, reads::native::galera};
+use culprit_model::{ErrorCode, SourceState, StateSourceCoverage};
+use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
+use culprit_protocol::CollectionStop;
+pub struct Galera;
+impl InstanceQuery for Galera {
+    type Context = (galera::Context, String);
+    fn budget(requested: &CollectionBudget) -> CollectionBudget {
+        bounded_budget(requested)
+    }
+
+    async fn observe(
+        reader: &mut impl QueryRead,
+        expected: &SharedResourceIdentity,
+        _limit: usize,
+    ) -> Result<(FrozenCapture, Self::Context)> {
+        let context = galera::context(reader).await?;
+        if *expected != context.instance.resource {
             return Err(CollectionStop::SourceChanged.error());
         }
         let status = if context.metadata.enabled == Some(true) {
-            Some(match galera::capture_status(&mut self.io).await {
+            Some(match galera::capture_status(reader).await {
                 Ok(status) => Ok(status),
                 Err(error) if error.code == ErrorCode::PermissionDenied && error.detail.is_none() => Err(error),
                 Err(error) => return Err(error),
@@ -56,7 +43,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
         } else {
             None
         };
-        let after = galera::context(&mut self.io).await?;
+        let after = galera::context(reader).await?;
         let from = context.metadata.observed_at.clone();
         let until = after.metadata.observed_at.clone();
         if !context.same_source(&after) || ObservationBounds::new(&from, &until).is_none() {
@@ -98,27 +85,14 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
             observed_until: until.clone(),
         };
         let metadata = context.metadata.clone();
-        self.context = Some(context);
-        self.until = Some(until);
-        Ok(FrozenCapture::Galera { owner, metadata, point, coverage })
+
+        Ok((FrozenCapture::Galera { owner, metadata, point, coverage }, (context, until)))
     }
-    async fn verify(&mut self) -> Result<bool> {
-        let before = self.context.as_ref().ok_or_else(native::invalid)?;
-        let after = galera::context(&mut self.io).await?;
-        Ok(before.same_source(&after)
-            && self
-                .until
-                .as_ref()
-                .is_some_and(|until| ObservationBounds::new(until, &after.metadata.observed_at).is_some()))
-    }
-    fn query_count(&self) -> u32 {
-        self.io.query_count()
-    }
-    fn read_metrics(&self) -> Option<ClientReadMetrics> {
-        self.io.read_metrics()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
+    async fn verify(reader: &mut impl QueryRead, before: &Self::Context) -> Result<bool> {
+        let (before, until) = before;
+
+        let after = galera::context(reader).await?;
+        Ok(before.same_source(&after) && ObservationBounds::new(until, &after.metadata.observed_at).is_some())
     }
 }
 fn unavailable(error: ErrorCode) -> StateSourceCoverage {
@@ -131,5 +105,3 @@ fn unavailable(error: ErrorCode) -> StateSourceCoverage {
         stopped: None,
     }
 }
-#[cfg(test)]
-mod tests;

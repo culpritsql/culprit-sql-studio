@@ -1,4 +1,7 @@
 use super::*;
+use crate::{native::error_log, native_failures};
+type Reader<R> = InstanceReader<R, NativeFailures>;
+
 use crate::rows::Value;
 use crate::{
     native::error_log::{
@@ -45,7 +48,7 @@ fn connector() -> Arc<Connector> {
 
 #[tokio::test]
 async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
-    let mut source = super::source(connector(), context_rows::resource(), &budget());
+    let mut source = source(connector(), context_rows::resource(), InstanceRead::NativeFailures, &budget()).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
@@ -144,5 +147,17 @@ async fn a_terminal_native_failure_cannot_run_final_metadata_rechecks_or_a_sourc
     assert!(source.observe().await.is_err());
     assert!(source.verify().await.is_err());
     assert_eq!(source.query_count(), 4);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn a_failed_second_observation_cannot_verify_the_previous_owner() {
+    let mut source = reader(1);
+    source.observe().await.unwrap();
+    source.io.replies.push_back(Err(CollectionStop::TimedOut.error()));
+    assert!(source.observe().await.is_err());
+    let consumed = source.query_count();
+    assert!(source.verify().await.is_err());
+    assert_eq!(source.query_count(), consumed);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

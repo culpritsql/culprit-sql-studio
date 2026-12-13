@@ -1,0 +1,62 @@
+use culprit_protocol::CollectionBudget;
+
+pub fn budget() -> CollectionBudget {
+    use crate::reads::{DeclaredRead, GroupReplication};
+    (GroupReplication::READ.budget)()
+}
+pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
+    request.intersection(&budget())
+}
+
+use super::instance::InstanceQuery;
+use crate::{
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    reads::{native, session::QueryRead},
+};
+use crate::{group_replication::MYSQL_GROUP_MAX_MEMBERS, reads::native::group_replication as group};
+use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
+use culprit_protocol::CollectionStop;
+pub struct GroupReplication;
+impl InstanceQuery for GroupReplication {
+    type Context = (group::Context, String);
+    fn budget(requested: &CollectionBudget) -> CollectionBudget {
+        bounded_budget(requested)
+    }
+    fn row_limit(budget: &CollectionBudget) -> usize {
+        MYSQL_GROUP_MAX_MEMBERS.min(budget.max_snapshot_rows as usize / 2)
+    }
+    async fn observe(
+        reader: &mut impl QueryRead,
+        expected: &SharedResourceIdentity,
+        limit: usize,
+    ) -> Result<(FrozenCapture, Self::Context)> {
+        let (context, from) = group::context(reader).await?;
+        if *expected != context.instance.resource {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let observed = group::read(reader, &context, limit).await?;
+        let (after, until) = group::context(reader).await?;
+        if !context.same_source(&after) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let owner = InstanceCapture {
+            member: context.instance.resource.clone(),
+            process_epoch: native::local_context::process_epoch(context.instance.started_second),
+            observed_from: from,
+            observed_until: until.clone(),
+        };
+        let metadata = context.metadata.clone();
+
+        Ok((
+            FrozenCapture::GroupReplication { owner, metadata, points: observed.rows, coverage: observed.coverage },
+            (context, until),
+        ))
+    }
+    async fn verify(reader: &mut impl QueryRead, before: &Self::Context) -> Result<bool> {
+        let (before, until) = before;
+
+        let (after, at) = group::context(reader).await?;
+
+        Ok(before.same_source(&after) && ObservationBounds::new(until, &at).is_some())
+    }
+}

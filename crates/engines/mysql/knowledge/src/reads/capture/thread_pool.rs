@@ -1,30 +1,14 @@
-//! Instance-scoped MariaDB worker admission. Only read the fixed-size group summary.
-use super::native;
-use crate::{
-    connect::{Connector, Flavor, Scope},
+use crate::reads::{
+    Flavor,
     native::{instance, local_context},
-    read::{OwnedRead, QueryRead, ReadSession},
 };
-use culprit_model::{
-    Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity, StateSourceCoverage,
-};
-use culprit_mysql_knowledge::{
-    frozen_capture::{FrozenCapture, InstanceCapture},
-    galera::MARIADB_SERVER_UID_NAMESPACE,
-};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
-use std::{collections::BTreeMap, sync::Arc};
-
-use culprit_mysql_knowledge::thread_pool::{
-    CONFIGURATION_QUERY, MARIADB_THREAD_POOL_GROUPS, MAX_GROUPS, MariadbThreadGroup, groups_query,
-};
-
-pub(super) fn supported(platform: &instance::Platform) -> bool {
+use crate::thread_pool::MAX_GROUPS;
+use culprit_protocol::CollectionBudget;
+pub fn supported(platform: &instance::Platform) -> bool {
     platform.flavor == Flavor::Mariadb && local_context::has_mariadb_uid(&platform.version)
 }
 
-pub(super) fn budget() -> CollectionBudget {
+pub fn budget() -> CollectionBudget {
     CollectionBudget {
         // Seven setup statements, three identity/configuration checks of three statements each, and one group read.
         max_queries: 17,
@@ -38,24 +22,25 @@ pub(super) fn budget() -> CollectionBudget {
     }
 }
 
-pub(super) fn source(
-    connector: Arc<Connector>,
-    expected: SharedResourceIdentity,
-    requested: &CollectionBudget,
-) -> Result<super::FrozenReader> {
-    if expected.namespace != NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE) {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
-    }
-    Ok(Box::new(Reader {
-        io: ReadSession::new(connector, requested.intersection(&budget()), Scope::Server),
-        owner: None,
-        expected,
-        limit: requested.max_snapshot_rows,
-    }))
+pub fn bounded_budget(request: &CollectionBudget) -> CollectionBudget {
+    request.intersection(&budget())
 }
 
+use super::instance::InstanceQuery;
+use crate::{
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    reads::{native, session::QueryRead},
+};
+use crate::{
+    galera::MARIADB_SERVER_UID_NAMESPACE,
+    thread_pool::{CONFIGURATION_QUERY, MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup, groups_query},
+};
+use culprit_model::{Error, ErrorCode, NativeIdentity, StateSourceCoverage};
+use culprit_model::{ObservationBounds, Result, SharedResourceIdentity};
+use culprit_protocol::CollectionStop;
+use std::collections::BTreeMap;
 #[derive(PartialEq, Eq)]
-struct Pool {
+pub struct Pool {
     member: instance::Identity,
     handling: String,
     groups: Option<u32>,
@@ -115,55 +100,56 @@ impl Pool {
     }
 }
 
-struct Reader<R> {
-    io: R,
-    owner: Option<(Pool, String)>,
-    expected: SharedResourceIdentity,
-    limit: u32,
-}
-
-#[async_trait::async_trait]
-impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
-    type Frame = FrozenCapture;
-    type Work = ClientReadMetrics;
-
-    async fn observe(&mut self) -> Result<FrozenCapture> {
-        let (before, from) = Pool::identify(&mut self.io).await?;
-        if before.member.resource != self.expected {
+pub struct ThreadPool;
+impl InstanceQuery for ThreadPool {
+    type Context = (Pool, String);
+    fn budget(requested: &CollectionBudget) -> CollectionBudget {
+        bounded_budget(requested)
+    }
+    fn validate(expected: &SharedResourceIdentity) -> Result<()> {
+        if expected.namespace != NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE) {
+            return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
+        }
+        Ok(())
+    }
+    async fn observe(
+        reader: &mut impl QueryRead,
+        expected: &SharedResourceIdentity,
+        limit: usize,
+    ) -> Result<(FrozenCapture, Self::Context)> {
+        let (before, from) = Pool::identify(reader).await?;
+        if before.member.resource != *expected {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let (groups, coverage) = before.capture(&mut self.io, self.limit).await?;
-        let (after, until) = Pool::identify(&mut self.io).await?;
+        let (groups, coverage) = before.capture(reader, u32::try_from(limit).map_err(|_| native::invalid())?).await?;
+        let (after, until) = Pool::identify(reader).await?;
         if before != after || ObservationBounds::new(&from, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
         let owner = InstanceCapture {
-            member: self.expected.clone(),
+            member: expected.clone(),
             process_epoch: local_context::process_epoch(before.member.started_second),
             observed_from: from,
             observed_until: until.clone(),
         };
-        self.owner = Some((before, until));
-        Ok(FrozenCapture::ThreadPool { owner, groups, coverage })
-    }
 
-    async fn verify(&mut self) -> Result<bool> {
-        let (after, at) = Pool::identify(&mut self.io).await?;
-        Ok(self
-            .owner
-            .as_ref()
-            .is_some_and(|(before, until)| before == &after && ObservationBounds::new(until, &at).is_some()))
+        Ok((FrozenCapture::ThreadPool { owner, groups, coverage }, (before, until)))
     }
-    fn query_count(&self) -> u32 {
-        self.io.query_count()
-    }
-    fn read_metrics(&self) -> Option<ClientReadMetrics> {
-        self.io.read_metrics()
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
+    async fn verify(reader: &mut impl QueryRead, before: &Self::Context) -> Result<bool> {
+        let (before, until) = before;
+        let (after, at) = Pool::identify(reader).await?;
+        Ok(before == &after && ObservationBounds::new(until, &at).is_some())
     }
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    #[test]
+    fn caller_limits_survive_the_thread_pool_envelope() {
+        let strict =
+            CollectionBudget { max_queries: 9, max_snapshot_rows: 2, page_rows: 1, total_timeout_ms: 2000, ..budget() };
+        assert_eq!(bounded_budget(&strict), strict);
+        assert_eq!(bounded_budget(&CollectionBudget::upper_limits()), budget());
+    }
+}
