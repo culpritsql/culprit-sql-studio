@@ -1,4 +1,4 @@
-//! Select a single catalog head per dataset at the acquisition cutoff. Native scope
+//! Select native catalog observations at the acquisition cutoff. Native scope
 //! qualification comes from the source owner and never follows from the clock alone.
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
@@ -11,6 +11,43 @@ use culprit_model::{
     resources::SequenceCapacity,
 };
 
+/// Supplemental observations must finish by the start of the primary observation.
+/// A primary catalog can also supply its own last measured endpoint.
+#[derive(Clone, Copy)]
+pub struct CatalogCutoff {
+    at: DateTime<FixedOffset>,
+}
+
+#[derive(Clone, Copy)]
+pub enum CatalogRole {
+    Primary,
+    Companion,
+}
+
+impl CatalogCutoff {
+    pub fn at(clock: &str) -> Result<Self> {
+        DateTime::parse_from_rfc3339(clock)
+            .map(|at| Self { at })
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+
+    pub fn admit(
+        self,
+        until: &str,
+        same_scope: bool,
+        role: CatalogRole,
+    ) -> std::result::Result<DateTime<FixedOffset>, Issue> {
+        if !same_scope {
+            return Err(Issue::UnqualifiedCatalogScope);
+        }
+        let until = DateTime::parse_from_rfc3339(until).map_err(|_| Issue::UnknownCatalogClock)?;
+        if matches!(role, CatalogRole::Companion) && until > self.at {
+            return Err(Issue::CatalogNotRetainedAsOf);
+        }
+        Ok(until)
+    }
+}
+
 pub struct CatalogCandidate<'a, Original: ?Sized, Dataset> {
     pub dataset: Dataset,
     pub original: &'a Original,
@@ -19,7 +56,7 @@ pub struct CatalogCandidate<'a, Original: ?Sized, Dataset> {
 }
 
 pub struct CatalogHeads<'a, Original: ?Sized, Dataset> {
-    as_of: DateTime<FixedOffset>,
+    as_of: CatalogCutoff,
     primary: Option<Dataset>,
     entries: Vec<(CatalogCandidate<'a, Original, Dataset>, bool)>,
     issues: Vec<Issue>,
@@ -28,8 +65,7 @@ pub struct CatalogHeads<'a, Original: ?Sized, Dataset> {
 impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Dataset> {
     /// A supplemental catalog must have finished by the beginning of the primary observation.
     pub fn as_of(clock: &str) -> Result<Self> {
-        let as_of =
-            DateTime::parse_from_rfc3339(clock).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+        let as_of = CatalogCutoff::at(clock)?;
         Ok(Self { as_of, primary: None, entries: Vec::new(), issues: Vec::new() })
     }
 
@@ -38,7 +74,7 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
     pub fn with_primary(original: &'a Original, dataset: Dataset, until: &str) -> Result<Self> {
         let mut heads = Self::as_of(until)?;
         heads.primary = Some(dataset);
-        heads.offer(CatalogCandidate { original, dataset, input: 0, until: heads.as_of });
+        heads.offer(CatalogCandidate { original, dataset, input: 0, until: heads.as_of.at });
         Ok(heads)
     }
 
@@ -50,17 +86,14 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
         until: &str,
         same_scope: bool,
     ) -> Result<()> {
-        if !same_scope {
-            self.issue(Issue::UnqualifiedCatalogScope);
-            return Ok(());
-        }
-        let Ok(until) = DateTime::parse_from_rfc3339(until) else {
-            self.issue(Issue::UnknownCatalogClock);
-            return Ok(());
+        let until = match self.as_of.admit(until, same_scope, CatalogRole::Companion) {
+            Ok(until) => until,
+            Err(issue) => {
+                self.issue(issue);
+                return Ok(());
+            }
         };
-        if until > self.as_of {
-            self.issue(Issue::CatalogNotRetainedAsOf);
-        } else if self.primary != Some(dataset) {
+        if self.primary != Some(dataset) {
             let input = input.try_into().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
             self.offer(CatalogCandidate { original, dataset, input, until });
         }
