@@ -1107,8 +1107,7 @@ async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
 
 #[tokio::test]
 async fn admitted_sql_requires_the_key_before_approval_or_provider_work() {
-    // This host has an existing, unprovisioned workspace and rejects every source read.
-    let host = Host::new();
+    let host = Host::unprovisioned();
     let server = host.standard_server_with_warehouse();
     add_shop(&server);
     server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
@@ -1136,7 +1135,6 @@ async fn admitted_sql_requires_the_key_before_approval_or_provider_work() {
 
 #[tokio::test]
 async fn excluded_visible_sql_never_reaches_dialect_validation_or_audit_statement() {
-    use culprit_workspace::Workspace;
     use std::sync::Arc;
 
     let host = Host::new();
@@ -1145,7 +1143,7 @@ async fn excluded_visible_sql_never_reaches_dialect_validation_or_audit_statemen
     let args = json!({"connection":"shop","sql":"SELECT 1; SELECT 2"}).as_object().unwrap().clone();
     let roster =
         Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap());
-    let ws = Workspace::open_in(full.ws.paths().config.clone(), roster);
+    let ws = host.reopen(roster);
     let restricted = CulpritMcp::new(Arc::new(ws), crate::Options::default());
     let invalid = full.handle("contract", "explain", args.clone()).await;
     assert_ne!(body(&invalid)["error"]["hint"], "mssql");
@@ -1167,7 +1165,6 @@ async fn excluded_visible_sql_never_reaches_dialect_validation_or_audit_statemen
 
 #[tokio::test]
 async fn session_and_connection_replies_admit_owners_after_grants() {
-    use culprit_workspace::Workspace;
     use std::sync::Arc;
 
     let host = Host::new();
@@ -1204,10 +1201,9 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     }
     host.assert_source_free();
 
-    let excluded = Arc::new(Workspace::open_in(
-        full.paths().config.clone(),
-        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()),
-    ));
+    let excluded = Arc::new(host.reopen(Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap(),
+    )));
     let server = CulpritMcp::new(excluded, crate::Options::default());
     let malformed = json!({"connection":"shop","session":42}).as_object().unwrap().clone();
     let legacy = full_server.handle("contract", "query_progress", malformed.clone()).await;
@@ -1241,7 +1237,7 @@ fn embedding_hosts_can_trace_the_unvalidated_peer_request() {
 #[tokio::test]
 async fn progress_never_reopens_a_replacement_after_grant_selection() {
     use culprit_model::{AuthKind, Environment};
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace, store::Store};
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, store::Store};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1276,7 +1272,7 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         store.put(alias, original.clone()).unwrap();
         let opens = Arc::new(AtomicUsize::new(0));
         let counted = opens.clone();
-        let mut ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster));
+        let mut ws = host.reopen(Arc::new(roster));
         let replacement_engine = &replacement.engine;
         if ws.roster().resolve(replacement_engine).is_ok() {
             let provider = ProviderRegistration::new(
@@ -1320,10 +1316,9 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
     use std::sync::Arc;
 
     let host = Host::new();
-    let ws = culprit_workspace::Workspace::open_in(
-        host.server.ws.paths().config.clone(),
-        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap()),
-    );
+    let ws = host.reopen(Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap(),
+    ));
     let server = CulpritMcp::new(Arc::new(ws), crate::Options::default());
     let census: telemetry::ActivityCensusRead = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1596,7 +1591,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
         interactive::{ExplainMode, ResultSet},
     };
     use culprit_portable_roster::BuiltinPlan as Plan;
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace, store::Store};
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, store::Store};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1653,7 +1648,8 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     let calls = Arc::new(AtomicUsize::new(0));
     let factory_calls = calls.clone();
     let store_path = directory.clone();
-    let ws = Workspace::open_in(&directory, Arc::new(culprit_portable_roster::builtin_roster()))
+    let ws = host
+        .reopen(Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(
             culprit_portable_roster::engine_ids::MSSQL,
             ProviderRegistration::new(
@@ -1738,7 +1734,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
     };
     use culprit_portable_roster::BuiltinPlan as Plan;
     use culprit_protocol::SourceShutdown;
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace};
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1796,21 +1792,21 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
         let provider_path = path.clone();
-        let ws =
-            Workspace::open_in(&host.server.ws.paths().config, Arc::new(culprit_portable_roster::builtin_roster()))
-                .with_provider(
+        let ws = host
+            .reopen(Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(
+                culprit_portable_roster::engine_ids::MSSQL,
+                ProviderRegistration::new(
                     culprit_portable_roster::engine_ids::MSSQL,
-                    ProviderRegistration::new(
-                        culprit_portable_roster::engine_ids::MSSQL,
-                        Arc::new(move |_, _| {
-                            Ok(Box::new(StoreDamage { path: provider_path.clone(), calls: counter.clone(), shutdown }))
-                        }),
-                        ProviderConstructionPolicy::DeferredNativeWork,
-                        Vec::new(),
-                    )
-                    .unwrap(),
+                    Arc::new(move |_, _| {
+                        Ok(Box::new(StoreDamage { path: provider_path.clone(), calls: counter.clone(), shutdown }))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
                 )
-                .unwrap();
+                .unwrap(),
+            )
+            .unwrap();
         let mut server = CulpritMcp::new(Arc::new(ws), Default::default());
         add_shop(&server);
         server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
@@ -2127,7 +2123,7 @@ async fn round_four_publication_panic_preserves_the_written_mark() {
 async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
     use culprit_core::Report;
     use culprit_model::AuthKind;
-    use culprit_workspace::{Workspace, reports};
+    use culprit_workspace::reports;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -2162,7 +2158,7 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
             reports::save(&original.ws.reports().directory(alias).unwrap(), &report).unwrap();
         }
         original.ws.set_agent_access("shop", AgentAccess::Off).unwrap();
-        let ws = Arc::new(Workspace::open_in(original.ws.paths().config.clone(), Arc::new(roster)));
+        let ws = Arc::new(host.reopen(Arc::new(roster)));
         let mut server = CulpritMcp::new(ws.clone(), crate::Options::default());
         let ws = original.ws.clone();
         let hidden = server.handle("contract", "list_connections", Default::default()).await;
@@ -2248,7 +2244,7 @@ async fn live_waits_rejects_out_of_range_seconds_without_clamping_or_opening_pro
 async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication() {
     use culprit_workspace::{reports, store::Store};
     for change in ["replacement", "retarget", "revocation", "rewrite"] {
-        let host = Host::with_saved_reports();
+        let host = Host::new();
         let mut server = host.standard_server_with_warehouse();
         add_shop(&server);
         server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
@@ -2287,7 +2283,7 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let host = Host::with_saved_reports();
+    let host = Host::new();
     let mut server = host.standard_server_with_warehouse();
     let roster = culprit_portable_roster::builtin_roster();
     let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();

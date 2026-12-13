@@ -44,10 +44,13 @@ async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() 
         let roster = Arc::new(roster);
         let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
         for foreign_child in [false, true] {
-            let ws = progress_reply::configure(
-                Workspace::open_in(fixture.dir.join(foreign_child.to_string()), roster.clone()),
-                foreign_child,
-            );
+            let child = Workspace::create_in(
+                fixture.dir.join(foreign_child.to_string()),
+                roster.clone(),
+                Arc::new(culprit_workspace::secrets::Memory::default()),
+            )
+            .unwrap();
+            let ws = progress_reply::configure(child, foreign_child);
             ws.set_agent_access(progress_reply::CONNECTION, AgentAccess::Query).unwrap();
             let server = CulpritMcp::new(Arc::new(ws), Options::default());
             let (failed, body) = call(&server, "query_progress", args.clone()).await;
@@ -120,6 +123,13 @@ impl Provider for Replay {
 struct Fixture {
     ws: Arc<Workspace>,
     dir: PathBuf,
+    secrets: Arc<dyn culprit_workspace::secrets::SecretStore>,
+}
+
+impl Fixture {
+    fn reopen(&self, roster: Arc<culprit_model::Roster>) -> Workspace {
+        Workspace::open_in(&self.ws.paths().config, roster).with_secrets(self.secrets.clone()).unwrap()
+    }
 }
 
 impl Drop for Fixture {
@@ -144,23 +154,20 @@ fn fixture_configured(
     let dir = std::env::temp_dir().join(format!("culprit-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let replay = Arc::new(report());
-    let ws = Workspace::create_in(
-        &dir,
-        Arc::new(culprit_portable_roster::builtin_roster()),
-        Arc::new(culprit_workspace::secrets::Memory::default()),
-    )
-    .unwrap()
-    .with_provider(
-        culprit_portable_roster::engine_ids::MSSQL,
-        culprit_workspace::ProviderRegistration::new(
+    let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
+    let ws = Workspace::create_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()), secrets.clone())
+        .unwrap()
+        .with_provider(
             culprit_portable_roster::engine_ids::MSSQL,
-            factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
+            culprit_workspace::ProviderRegistration::new(
+                culprit_portable_roster::engine_ids::MSSQL,
+                factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
         )
-        .unwrap(),
-    )
-    .unwrap();
+        .unwrap();
     // The workspace redaction key lives in the in-memory store. Source connections need no credentials.
     for name in ["replay-demo", "replay-hidden"] {
         ws.connections()
@@ -177,7 +184,7 @@ fn fixture_configured(
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
     reports::save_for_connection(&ws, "replay-demo", &ws.reports().analyze_file(&path).unwrap()).unwrap();
     ws.set_agent_access("replay-hidden", AgentAccess::Off).unwrap();
-    Fixture { ws: Arc::new(configure(ws)), dir }
+    Fixture { ws: Arc::new(configure(ws)), dir, secrets }
 }
 
 fn server(f: &Fixture, options: Options) -> CulpritMcp {
@@ -224,7 +231,8 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     // Registration requires an admitted owner. Instrument the actual saved connection so any
     // unintended fallback to a live scan is observed, while the nested plan owner remains excluded.
     assert!(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).is_err());
-    let restricted = Workspace::open_in(&full.dir, roster)
+    let restricted = full
+        .reopen(roster)
         .with_provider(
             culprit_portable_roster::engine_ids::MSSQL,
             culprit_workspace::ProviderRegistration::new(
