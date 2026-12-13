@@ -93,8 +93,34 @@ mod tests {
     }
 
     #[test]
+    fn recorded_dates_use_the_utc_day_and_year_of_both_instants() {
+        let now = "2026-01-01T00:15:00+01:00";
+        let previous = "2026-01-01T00:10:00+05:30";
+        let next = "2025-12-31T23:55:00-03:30";
+        for language in i18n::languages() {
+            i18n::scope(&language.code, || {
+                let utc_now = "2025-12-31T23:15:00Z";
+                for (observed, utc) in [(previous, "2025-12-31T18:40:00Z"), (next, "2026-01-01T03:25:00Z")] {
+                    assert_eq!(short_when(observed), short_when(utc));
+                    assert_eq!(when_phrase(observed), when_phrase(utc));
+                    assert_eq!(friendly_date_value(observed, now).render_text(), friendly_date(utc, utc_now));
+                }
+            });
+        }
+    }
+
+    #[test]
     fn malformed_date_strings_cannot_supply_trusted_calendar_digits() {
-        for private in ["2026-02-31T19:58:00Z", "2026-10-09T07:61:00Z", "2026-10-09T06:07:45Z SELECT 873156"] {
+        for private in [
+            "2026-02-31T19:58:00Z",
+            "2026-10-09T07:61:00Z",
+            "2026-10-09T06:07",
+            "2026-10-09T06:07:45",
+            "2026-10-09T06:07:45+30:00",
+            "2026-10-09T06:07:45Z SELECT 873156",
+        ] {
+            assert_eq!(short_when(private), private);
+            assert_eq!(when_phrase(private), t!("common.date.at", when = private));
             let hide = |_: &str| REDACTED_PLACEHOLDER.to_owned();
             for mut value in [short_when_value(private), friendly_date_value(private, private)] {
                 assert!(matches!(value, MessageValue::Text(_)));

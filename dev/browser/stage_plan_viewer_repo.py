@@ -50,8 +50,6 @@ REQUIRED_PKG = {
     "PlanDiffViewer.d.ts",
     "DeadlockViewer.js",
     "DeadlockViewer.d.ts",
-    "ExtendedEventsViewer.js",
-    "ExtendedEventsViewer.d.ts",
     "build-report.json",
     "THIRD-PARTY-LICENSES.txt",
 }
@@ -109,24 +107,26 @@ def sanitize_build_report(report: dict[str, object]) -> dict[str, object]:
     return sanitized
 
 
-def copy_verified_pkg(package_dir: Path, destination_pkg: Path) -> None:
+def copy_verified_pkg(package_dir: Path, destination_pkg: Path, modules: tuple[Path, ...]) -> None:
     source_pkg = package_dir / "pkg"
     if source_pkg.is_symlink() or not source_pkg.is_dir():
         raise RuntimeError("packages/culprit-plan-viewer/pkg is missing; run python3 dev/build-plan-viewer.py first")
+    required = REQUIRED_PKG | {
+        module.with_suffix(suffix).as_posix() for module in modules for suffix in (".js", ".d.ts")
+    }
     discovered: dict[str, Path] = {}
     for entry in sorted(source_pkg.rglob("*")):
         if entry.is_symlink():
             raise RuntimeError(f"refusing symlinked plan-viewer artifact: {entry}")
         if entry.is_file():
             rel = entry.relative_to(source_pkg).as_posix()
-            is_top_module = bool(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*\.(?:js|d\.ts)", rel))
             is_model = bool(re.fullmatch(r"models/[A-Za-z_][A-Za-z_0-9]*\.d\.ts", rel))
-            if rel not in REQUIRED_PKG and not is_top_module and not is_model:
+            if rel not in required and not is_model:
                 raise RuntimeError(f"unexpected artifact in packages/culprit-plan-viewer/pkg/: {rel}")
             discovered[rel] = entry
 
-    if not REQUIRED_PKG <= discovered.keys():
-        missing = sorted(REQUIRED_PKG - discovered.keys())
+    if not required <= discovered.keys():
+        missing = sorted(required - discovered.keys())
         raise RuntimeError(f"pkg/ is missing required artifacts: {', '.join(missing)}")
 
     report = json.loads(discovered["build-report.json"].read_text())
@@ -177,11 +177,11 @@ def stage_repository(
     if assets_src.is_dir():
         shutil.copytree(assets_src, destination / "assets")
 
-    src_out = destination / "src"
-    src_out.mkdir(parents=True, exist_ok=True)
-    for src_file in sorted((package_dir / "src").glob("*")):
-        if src_file.is_file():
-            shutil.copyfile(src_file, src_out / src_file.name)
+    modules = inputs.viewer_modules()
+    for relative in (*modules, Path("styles.css")):
+        target = destination / "src" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(package_dir / "src" / relative, target)
 
     for rel in ("test/contract.tsx", "tsconfig.contract.json"):
         target = destination / rel
@@ -199,7 +199,7 @@ def stage_repository(
             shutil.copyfile(template_dir / "workflows" / workflow_name, workflows_dir / workflow_name)
 
     if include_pkg:
-        copy_verified_pkg(package_dir, destination / "pkg")
+        copy_verified_pkg(package_dir, destination / "pkg", modules)
 
     return {"destination": str(destination), "version": version, "include_pkg": include_pkg}
 
