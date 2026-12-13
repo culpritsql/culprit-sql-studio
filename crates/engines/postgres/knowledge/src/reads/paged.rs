@@ -1,5 +1,7 @@
 //! Select and authenticate a native page read on the session provided by the caller.
 mod rows;
+#[cfg(test)]
+mod tests;
 use super::{
     native::{
         self,
