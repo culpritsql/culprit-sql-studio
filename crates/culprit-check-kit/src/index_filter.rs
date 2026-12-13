@@ -86,26 +86,58 @@ fn column_operand(raw: &str) -> Option<String> {
     parts.into_iter().last()
 }
 
-pub fn is_literal(word: &str) -> bool {
-    let word = word.trim();
-    if word.parse::<f64>().is_ok() && !word.chars().any(char::is_whitespace) {
-        return true;
-    }
-    let quoted = word.strip_prefix(['n', 'N']).filter(|rest| rest.starts_with('\'')).unwrap_or(word);
-    quoted.starts_with('\'') && quoted_end(quoted.as_bytes(), 0, b'\'', false) == Ok(quoted.len())
+/// Normalize a decimal coefficient and its power of ten without rounding or expanding exponents.
+/// A string's case and spacing are evidence. The national prefix is independent of its contents.
+#[derive(PartialEq, Eq)]
+enum Literal<'a> {
+    Quoted(&'a str),
+    Decimal { negative: bool, digits: String, exponent: i64 },
 }
 
-/// Numeric equivalence and the string comparison used by the index advisor, without guessing parameters.
-pub fn same_literal(a: &str, b: &str) -> bool {
-    let plain = |v: &str| {
-        let v = strip_outer_parens(v);
-        v.strip_prefix(['n', 'N']).filter(|rest| rest.starts_with('\'')).unwrap_or(v).to_ascii_lowercase()
-    };
-    let (a, b) = (plain(a), plain(b));
-    match (a.parse::<f64>(), b.parse::<f64>()) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => !a.is_empty() && a == b,
+impl<'a> Literal<'a> {
+    fn parse(value: &'a str) -> Option<Self> {
+        let value = value.trim();
+        let quoted = value.strip_prefix(['n', 'N']).filter(|rest| rest.starts_with('\'')).unwrap_or(value);
+        if quoted.starts_with('\'') {
+            return (quoted_end(quoted.as_bytes(), 0, b'\'', false) == Ok(quoted.len()))
+                .then_some(Self::Quoted(quoted));
+        }
+        Self::decimal(value)
     }
+
+    fn decimal(value: &str) -> Option<Self> {
+        let negative = value.starts_with('-');
+        let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
+        let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+            Some((mantissa, power)) => (mantissa, power.parse::<i64>().ok()?),
+            None => (unsigned, 0),
+        };
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        if (whole.is_empty() && fraction.is_empty())
+            || !whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let mut digits: String = whole.chars().chain(fraction.chars()).skip_while(|c| *c == '0').collect();
+        if digits.is_empty() {
+            return Some(Self::Decimal { negative: false, digits, exponent: 0 });
+        }
+        let significant = digits.trim_end_matches('0').len();
+        let trailing = i64::try_from(digits.len() - significant).ok()?;
+        let scale = i64::try_from(fraction.len()).ok()?;
+        digits.truncate(significant);
+        let exponent = exponent.checked_add(trailing - scale)?;
+        Some(Self::Decimal { negative, digits, exponent })
+    }
+}
+
+pub fn is_literal(word: &str) -> bool {
+    Literal::parse(word).is_some()
+}
+
+pub fn same_literal(a: &str, b: &str) -> bool {
+    let Some(left) = Literal::parse(strip_outer_parens(a)) else { return false };
+    Literal::parse(strip_outer_parens(b)).is_some_and(|right| left == right)
 }
 
 /// Parameter and literal classification belongs to the requesting engine.
@@ -168,4 +200,48 @@ pub fn fits_index_filter_parts(
         return !asking.is_empty() && asking.iter().all(|(id, _)| facts.matching_queries.iter().any(|q| q == id));
     }
     !asking.is_empty() && asking.iter().all(|(_, text)| matches(grammar, table, filter, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{filter_equalities, same_literal};
+
+    #[test]
+    fn exact_decimal_equality_keeps_every_significant_digit() {
+        for (lhs, rhs) in [
+            ("2.0", "(2)"),
+            ("+0002.300e1", "23"),
+            ("-.005", "-5E-3"),
+            ("-0.00", "+0e34"),
+            ("9007199254740993", "90071992547409930e-1"),
+        ] {
+            assert!(same_literal(lhs, rhs), "{lhs} and {rhs}");
+        }
+        for (lhs, rhs) in [
+            ("9007199254740992", "9007199254740993"),
+            ("1.0000000000000000001", "1.0000000000000000002"),
+            ("1e400", "2e400"),
+            ("1e-400", "0"),
+            ("-1", "1"),
+            ("'2'", "2"),
+        ] {
+            assert!(!same_literal(lhs, rhs), "{lhs} and {rhs}");
+        }
+    }
+
+    #[test]
+    fn quoted_values_need_the_same_contents_without_collation_evidence() {
+        assert!(same_literal("N'it''s April'", "('it''s April')"));
+        assert!(same_literal("n'April'", "'April'"));
+        assert!(!same_literal("'April'", "'april'"));
+        assert!(!same_literal("'April '", "'April'"));
+    }
+
+    #[test]
+    fn unknown_or_malformed_literals_cannot_even_prove_themselves() {
+        for value in ["@p", "?", "NaN", "inf", "1.2.3", ".", "1e", "1e9999999999999999999999", "'unfinished"] {
+            assert!(!same_literal(value, value), "{value}");
+            assert!(filter_equalities(&format!("tenant = {value}")).is_none(), "{value}");
+        }
+    }
 }
