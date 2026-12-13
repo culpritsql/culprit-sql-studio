@@ -458,7 +458,7 @@ pub fn collect_notes(
     }
     // A partition's copy can remain unread because the engine prunes it.
     // Assess the parent instead of recommending individual copies for removal.
-    let partition_copies = catalog.rows.iter().filter(|row| row.partition).count();
+    let partition_copies = catalog.rows.iter().filter(|row| row.index.partition_of.is_some()).count();
     if partition_copies > 0 {
         notes.push(t!(
             "view.advisor.note.partition_copies",

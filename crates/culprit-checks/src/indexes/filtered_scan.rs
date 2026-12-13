@@ -115,7 +115,7 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
             && !fk.columns.is_empty()
             && fk.columns.iter().all(|column| group.keys.iter().any(|key| key.eq_ignore_ascii_case(column)))
     });
-    let gone = table_gone(&group.table, fields.tables.iter().map(|row| row.name.as_str()), || history);
+    let gone = table_gone(&group.table, fields.tables.iter().map(|row| row.index.name.as_str().as_str()), || history);
     let dropped = group.keys.first().and_then(|first| dropped_index(base, &group.schema, &group.table, first));
     let mut include = Vec::new();
     for hint in group.queries.iter().flat_map(|scan| &scan.plan.index_hints) {
@@ -131,7 +131,7 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
         {
             for column in &hint.include {
                 if !group.keys.iter().chain(&include).any(|key| key.eq_ignore_ascii_case(column.as_str())) {
-                    include.push(column.as_str().to_owned());
+                    include.push(column.clone());
                 }
             }
         }
@@ -456,7 +456,7 @@ pub fn relation_target_in(database: &str, name: &PlanRelationName) -> Option<(St
     if name.catalog.as_ref().is_some_and(|catalog| catalog.as_str() != database) {
         return None;
     }
-    Some((name.schema.as_ref()?.as_str().to_owned(), name.relation.as_str().to_owned()))
+    Some((name.schema.as_ref()?.clone(), name.relation.clone()))
 }
 
 pub fn plan_target_in(
@@ -479,10 +479,10 @@ pub fn scan_rows_in(
         node.index.as_deref().is_some_and(|index| {
             let name = index.trim_matches(['[', ']', '"']);
             catalog.indexes().any(|row| {
-                row.schema.eq_ignore_ascii_case(schema)
-                    && row.table.eq_ignore_ascii_case(table)
-                    && row.name.eq_ignore_ascii_case(name)
-                    && row.filter.is_some()
+                row.index.schema.eq_ignore_ascii_case(schema)
+                    && row.index.table.eq_ignore_ascii_case(table)
+                    && row.index.name.eq_ignore_ascii_case(name)
+                    && row.index.filter.is_some()
             })
         })
     };
@@ -503,9 +503,9 @@ pub fn leading_index(
 ) -> Option<usize> {
     let wanted = if equality.is_empty() { keys.get(..1)? } else { equality };
     catalog.indexes().position(|row| {
-        !row.disabled
-            && row.schema.eq_ignore_ascii_case(schema)
-            && row.table.eq_ignore_ascii_case(table)
+        !row.index.is_disabled
+            && row.index.schema.eq_ignore_ascii_case(schema)
+            && row.index.table.eq_ignore_ascii_case(table)
             && row.leads_with(equality, wanted)
     })
 }
@@ -522,9 +522,9 @@ pub fn disabled_leading_index(catalog: &impl ScanCatalog, group: &ScanGroup<'_>)
         &columns.equality
     };
     catalog.indexes().position(|row| {
-        row.disabled
-            && row.schema.eq_ignore_ascii_case(&group.schema)
-            && row.table.eq_ignore_ascii_case(&group.table)
+        row.index.is_disabled
+            && row.index.schema.eq_ignore_ascii_case(&group.schema)
+            && row.index.table.eq_ignore_ascii_case(&group.table)
             && row.leads_with(&columns.equality, wanted)
     })
 }

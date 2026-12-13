@@ -289,8 +289,8 @@ fn closes_at_end(text: &str) -> bool {
 fn table_named<'a>(plan: &'a Plan, name: &str) -> Option<&'a PlanNode> {
     let mut matches = plan.nodes().into_iter().filter(|n| {
         let Some(relation) = n.names.relation.as_ref() else { return false };
-        n.names.alias.as_ref().is_some_and(|alias| alias.eq_ignore_ascii_case(name))
-            || relation.relation.eq_ignore_ascii_case(name)
+        n.names.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
+            || relation.relation.as_str().eq_ignore_ascii_case(name)
     });
     let first = matches.next()?;
     matches.all(|node| node.names.relation == first.names.relation).then_some(first)
