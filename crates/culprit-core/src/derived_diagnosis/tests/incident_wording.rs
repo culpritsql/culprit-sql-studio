@@ -54,6 +54,34 @@ fn historical_references_must_match_their_link_even_when_the_payload_was_not_reo
 }
 
 #[test]
+fn added_context_requires_selected_receipts_before_deduplication_and_preserves_history() {
+    use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
+    let original = recorded().entry;
+    let mut selected = original.evidence[0].clone();
+    selected.reference = Some(super::reference("original"));
+    let finish = |additional| {
+        Explanation {
+            context_evidence: vec![selected.clone(), additional],
+            limitations: vec![original.reasons[0].message()],
+            ..Default::default()
+        }
+        .finish(original.clone(), Vec::new(), &super::description())
+    };
+    let completed = finish(selected.clone()).unwrap();
+    assert_eq!(completed.entry.evidence, [original.evidence[0].clone(), selected.clone()]);
+    assert_eq!(completed.messages.evidence.len(), completed.entry.evidence.len());
+    assert_eq!(completed.entry.reasons, original.reasons);
+
+    assert!(finish(original.evidence[0].clone()).is_err(), "new context needs a concrete receipt");
+    let mut foreign = selected.clone();
+    foreign.capture = capture("earlier");
+    assert!(finish(foreign.clone()).is_err(), "even a duplicate receipt must agree with its link");
+    foreign.reference = Some(super::reference("earlier"));
+    assert!(foreign.is_valid());
+    assert!(finish(foreign).is_err(), "the earlier capture was not selected to add context");
+}
+
+#[test]
 fn every_display_field_requires_its_own_recipe_on_read() {
     let row = recorded();
     let saved = serde_json::to_value(&row).unwrap();
