@@ -312,9 +312,7 @@ pub async fn discover<R: SqlServerSession>(
             let (instance, observed_at) = crate::instance::read(reader).await?;
             Ok(Some(DiscoveredResource {
                 engine_edition: instance.engine_edition(),
-                instance_system_health_supported: Some(crate::deadlock_history::reads::system_health::supported(
-                    &instance,
-                )),
+                instance_system_health_supported: Some(instance.supports_system_health()),
                 identity: instance.identity,
                 observed_at,
             }))

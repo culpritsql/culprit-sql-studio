@@ -1,11 +1,14 @@
 //! Parameterized native queries to freeze or recheck Query Store membership on the held connection.
 pub use crate::query_store::WindowVerification;
-pub use crate::query_store::sql::{DECLARATION, MAX_INTERVALS, MEMBERSHIP};
-pub use crate::query_store::window::{FrozenWindow, IntervalFilter};
+pub use crate::query_store::sql::{DECLARATION, IntervalFilter, MAX_INTERVALS, MEMBERSHIP};
+#[cfg(feature = "plan-codecs")]
+pub use crate::query_store::window::FrozenWindow;
+#[cfg(feature = "plan-codecs")]
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_offset_precise_iso;
 const CAPPED_END: &str = "CASE WHEN b.ends>@at THEN @at ELSE b.ends END";
 
+#[cfg(feature = "plan-codecs")]
 pub fn verify_query(window: &FrozenWindow) -> (String, Vec<SqlParameter>) {
     (metadata_sql(window.waits_supported(), true, window.database.edition), vec![window.parameter()])
 }

@@ -145,7 +145,7 @@ pub fn decode(rows: Vec<NativeRow>, focus: &CacheEntryMemoryFocus, budget: &Coll
                 }) {
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
                 } else {
-                    cached_statements::statement_from_prefix(&context, optional_text(&row, "text_prefix")?.as_deref())
+                    crate::plan_capture::statement_from_prefix(&context, optional_text(&row, "text_prefix")?.as_deref())
                 };
                 if let DefinitionPayload::Available { text, .. } = &statement
                     && text.len() > budget.max_sql_bytes as usize

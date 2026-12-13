@@ -31,9 +31,7 @@ pub use writes::{PlannedWrites, WriteTarget, planned_writes};
 pub use parameters::restore as restore_parameter_context;
 pub use retained::clear_unrecorded_times;
 pub use runtime_inputs::{NativeRuntimeInputRelation, original_plan_hash, runtime_input_relation};
-pub use statement_input::{
-    BatchSlice, BatchSliceError, ExpectedBindings, OriginalNamespace, StatementInput, StatementOrigin,
-};
+pub use statement_input::{ExpectedBindings, OriginalNamespace, StatementInput, StatementOrigin};
 
 const EXCHANGE_SPILL: &str = "ExchangeSpill";
 
