@@ -13,10 +13,10 @@ pub(super) fn bounds() -> (DateTime<Utc>, DateTime<Utc>) {
 }
 
 pub(super) fn database(io: FakeRead, budget: CollectionBudget) -> Reader {
-    bind(io, CollectionSubject::Database, budget, DatabaseScope { host: "fixture.invalid".into(), port: 1433 })
+    bind(io, CollectionSubject::Database, budget, DatabaseScope::new("fixture.invalid".into(), 1433))
 }
 
-pub(super) fn bind<S: ResourceScope + Sync>(
+pub(super) fn bind<S: ResourceScope>(
     io: FakeRead,
     subject: CollectionSubject,
     budget: CollectionBudget,

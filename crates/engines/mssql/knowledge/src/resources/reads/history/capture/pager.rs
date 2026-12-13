@@ -1,7 +1,7 @@
 //! Export pagination owns stream position and receipt counts; native resources are already decoded and validated.
+use crate::resources::history::{ResourceHistoryPage, ResourceHistorySample};
+use crate::row::invalid_data;
 use culprit_model::Result;
-use culprit_mssql_knowledge::resources::history::{ResourceHistoryPage, ResourceHistorySample};
-use culprit_mssql_knowledge::row::invalid_data;
 #[derive(Default)]
 pub(super) struct ResourcePager {
     position: Option<String>,

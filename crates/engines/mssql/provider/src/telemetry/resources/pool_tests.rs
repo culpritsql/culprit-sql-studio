@@ -55,7 +55,7 @@ async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_dat
     assert!(source.recheck().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 7);
-    assert_eq!(source.session.closed, 1);
+    assert_eq!(source.read.session().closed, 1);
 }
 
 #[tokio::test]
@@ -79,7 +79,7 @@ async fn membership_moves_are_rechecked_before_each_page_and_recreated_member_st
     source.observe().await.unwrap();
     assert!(source.read_page(TelemetryStream::ResourceSamples, None).await.is_err());
     assert_eq!(source.query_count(), 4);
-    assert!(!source.session.calls.iter().any(|call| call.sql.contains("SELECT TOP (@P1)")));
+    assert!(!source.read.session().calls.iter().any(|call| call.sql.contains("SELECT TOP (@P1)")));
 
     let changed = replace(&identity_row(), &[("physical_incarnation", Val::Text("replacement-storage".into()))]);
     let mut source = reader(vec![

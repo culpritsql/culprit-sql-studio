@@ -1,4 +1,5 @@
 //! One shared resource-history window, inventory and decoder for snapshots and exports.
+pub mod capture;
 use crate::resources::database_history as sample;
 use crate::resources::reads::sql;
 use crate::row::NativeRow;
