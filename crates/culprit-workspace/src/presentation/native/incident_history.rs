@@ -19,9 +19,9 @@ pub fn incident_history(report: &IncidentHistoryReport) -> String {
             ),
             t!(
                 "view.incident_history.cli.observed",
-                first = &entry.first_seen_at,
-                latest = &entry.last_seen_at,
-                recorded = &entry.recorded_at
+                first = entry.first_seen_at.as_str(),
+                latest = entry.last_seen_at.as_str(),
+                recorded = entry.recorded_at.as_str()
             ),
             entry.next_step
         ));

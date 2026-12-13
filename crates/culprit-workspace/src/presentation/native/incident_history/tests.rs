@@ -29,7 +29,7 @@ fn selected_history_text_has_qualified_phases_clocks_evidence_and_a_bounded_esca
     report.entries[0].source = "source\n\u{1b}[31m".into();
     let text = incident_history(&report);
     assert!(text.contains(report.entries[0].phase.as_str()));
-    assert!(text.contains(&report.entries[0].first_seen_at));
+    assert!(text.contains(report.entries[0].first_seen_at.as_str()));
     assert!(text.contains("source\\n\\u{1b}"));
     assert!(!text.contains('\u{1b}'));
     assert!(text.contains(&t!("view.incident_history.cli.omitted", shown = "10", total = "13")));
