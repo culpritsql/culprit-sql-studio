@@ -10,8 +10,8 @@ use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_protocol::ArchiveOutbox;
+use culprit_protocol::SnapshotScope;
 use culprit_read::ReadBatch;
-use culprit_read::SnapshotScope;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
 use culprit_workspace::collector::outbox::{CapturePublication, Outbox};

@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;
 
-pub type SnapshotRecord = culprit_read::SnapshotRecord<TelemetryRecord>;
+pub type SnapshotRecord = culprit_protocol::SnapshotRecord<TelemetryRecord>;
 pub type SnapshotBuffer = culprit_read::SnapshotBuffer<TelemetryRecord>;
-pub type SnapshotRecheck = culprit_read::SnapshotRecheck<NativeSettingsContext>;
-use culprit_read::SnapshotScope;
+pub type SnapshotRecheck = culprit_protocol::SnapshotRecheck<NativeSettingsContext>;
+use culprit_protocol::SnapshotScope;
 #[async_trait::async_trait]
 pub trait SnapshotReader: Send {
     type Row: Send;

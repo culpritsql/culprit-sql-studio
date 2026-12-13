@@ -1,6 +1,7 @@
 //! A streaming native capture keeps its session until the host drains, rechecks and closes it.
-use crate::{ReadBatch, SnapshotRecheck};
+use crate::ReadBatch;
 use culprit_model::Result;
+use culprit_protocol::SnapshotRecheck;
 use culprit_protocol::SourceShutdown;
 
 #[async_trait::async_trait]

@@ -28,7 +28,7 @@ pub use statement_accounting::{
 pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, SourceProgress, invalid_source};
 pub use capture_buffer::{FrozenStream, RecordEnvelope, SnapshotBuffer};
-pub use culprit_protocol::{SettledSession, SnapshotRecheck, SnapshotRecord, SnapshotScope, confirm_shutdown};
+pub use culprit_protocol::{SettledSession, confirm_shutdown};
 pub use fence::{ReadFence, ReadWork};
 pub use observation::{
     ReadApproval, ReadProgress, ReaderCheckpoint, ReaderObservation, ReaderObserver, StatementObserver,
