@@ -2009,6 +2009,10 @@
     "cpu_ms": 6120,
     "elapsed_ms": 1800,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.158,
+     "kind": "operator-rows"
+    },
     "hot_node": 2,
     "logical_reads": 59613,
     "nodes": [
@@ -2050,8 +2054,6 @@
      }
     ],
     "note": null,
-    "percent": 0.158,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -2435,6 +2437,10 @@
     "cpu_ms": 12240,
     "elapsed_ms": 3600,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.316,
+     "kind": "operator-rows"
+    },
     "hot_node": 2,
     "logical_reads": 119226,
     "nodes": [
@@ -2476,8 +2482,6 @@
      }
     ],
     "note": null,
-    "percent": 0.316,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -2861,6 +2865,10 @@
     "cpu_ms": 18360,
     "elapsed_ms": 5400,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.474,
+     "kind": "operator-rows"
+    },
     "hot_node": 2,
     "logical_reads": 178839,
     "nodes": [
@@ -2902,8 +2910,6 @@
      }
     ],
     "note": null,
-    "percent": 0.474,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -3287,6 +3293,10 @@
     "cpu_ms": 24480,
     "elapsed_ms": 7200,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.632,
+     "kind": "operator-rows"
+    },
     "hot_node": 2,
     "logical_reads": 238452,
     "nodes": [
@@ -3328,8 +3338,6 @@
      }
     ],
     "note": null,
-    "percent": 0.632,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -3713,6 +3721,10 @@
     "cpu_ms": 29580,
     "elapsed_ms": 8700,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.763,
+     "kind": "operator-rows"
+    },
     "hot_node": 2,
     "logical_reads": 288129,
     "nodes": [
@@ -3754,8 +3766,6 @@
      }
     ],
     "note": null,
-    "percent": 0.763,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -4139,6 +4149,10 @@
     "cpu_ms": 33660,
     "elapsed_ms": 9900,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.825,
+     "kind": "operator-rows"
+    },
     "hot_node": 2,
     "logical_reads": 308000,
     "nodes": [
@@ -4180,8 +4194,6 @@
      }
     ],
     "note": null,
-    "percent": 0.825,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -4565,6 +4577,10 @@
     "cpu_ms": 37740,
     "elapsed_ms": 11100,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.835,
+     "kind": "operator-rows"
+    },
     "hot_node": 1,
     "logical_reads": 308000,
     "nodes": [
@@ -4606,8 +4622,6 @@
      }
     ],
     "note": null,
-    "percent": 0.835,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -4991,6 +5005,10 @@
     "cpu_ms": 42840,
     "elapsed_ms": 12600,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.835,
+     "kind": "operator-rows"
+    },
     "hot_node": 1,
     "logical_reads": 308000,
     "nodes": [
@@ -5032,8 +5050,6 @@
      }
     ],
     "note": null,
-    "percent": 0.835,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -5417,6 +5433,10 @@
     "cpu_ms": 47940,
     "elapsed_ms": 14100,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.858,
+     "kind": "operator-rows"
+    },
     "hot_node": 1,
     "logical_reads": 308000,
     "nodes": [
@@ -5458,8 +5478,6 @@
      }
     ],
     "note": null,
-    "percent": 0.858,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -5843,6 +5861,10 @@
     "cpu_ms": 49980,
     "elapsed_ms": 14700,
     "engine": "mssql",
+    "estimate": {
+     "fraction": 0.953,
+     "kind": "operator-rows"
+    },
     "hot_node": 1,
     "logical_reads": 308000,
     "nodes": [
@@ -5884,8 +5906,6 @@
      }
     ],
     "note": null,
-    "percent": 0.953,
-    "percent_basis": "Rows each operator has produced against the optimizer's estimate, weighted by cost",
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -6271,12 +6291,11 @@
     "cpu_ms": null,
     "elapsed_ms": 1800,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -6573,12 +6592,11 @@
     "cpu_ms": null,
     "elapsed_ms": 3600,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -6875,12 +6893,11 @@
     "cpu_ms": null,
     "elapsed_ms": 5400,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -7177,12 +7194,11 @@
     "cpu_ms": null,
     "elapsed_ms": 7200,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -7479,12 +7495,11 @@
     "cpu_ms": null,
     "elapsed_ms": 8700,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -7781,12 +7796,11 @@
     "cpu_ms": null,
     "elapsed_ms": 9900,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -8083,12 +8097,11 @@
     "cpu_ms": null,
     "elapsed_ms": 11100,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -8385,12 +8398,11 @@
     "cpu_ms": null,
     "elapsed_ms": 12600,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -8687,12 +8699,11 @@
     "cpu_ms": null,
     "elapsed_ms": 14100,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -8989,12 +9000,11 @@
     "cpu_ms": null,
     "elapsed_ms": 14700,
     "engine": "mysql",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -9293,12 +9303,11 @@
     "cpu_ms": null,
     "elapsed_ms": 1800,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -9752,12 +9761,11 @@
     "cpu_ms": null,
     "elapsed_ms": 3600,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -10211,12 +10219,11 @@
     "cpu_ms": null,
     "elapsed_ms": 5400,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -10670,12 +10677,11 @@
     "cpu_ms": null,
     "elapsed_ms": 7200,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -11129,12 +11135,11 @@
     "cpu_ms": null,
     "elapsed_ms": 8700,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -11588,12 +11593,11 @@
     "cpu_ms": null,
     "elapsed_ms": 9900,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -12047,12 +12051,11 @@
     "cpu_ms": null,
     "elapsed_ms": 11100,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -12506,12 +12509,11 @@
     "cpu_ms": null,
     "elapsed_ms": 12600,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -12965,12 +12967,11 @@
     "cpu_ms": null,
     "elapsed_ms": 14100,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {
@@ -13424,12 +13425,11 @@
     "cpu_ms": null,
     "elapsed_ms": 14700,
     "engine": "postgres",
+    "estimate": null,
     "hot_node": null,
     "logical_reads": null,
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
-    "percent": null,
-    "percent_basis": null,
     "phase": null,
     "phase_percent": null,
     "plan": {

@@ -78,9 +78,7 @@ JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LogRateGovernanceReason.ts MaintenanceBlockingReport.ts
-MetadataQueueCascade.ts
-MetadataQueueEvidence.ts
-MetadataQueueReport.ts MetadataQueueResource.ts
+MetadataQueueResource.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlPoolOperationalRead.ts
@@ -106,7 +104,7 @@ ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
-QueryProgress.ts QueryRef.ts
+QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadableSecondaryRecoveryAnswer.ts
@@ -143,7 +141,7 @@ SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
 SpacePart.ts SpaceUsage.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
-StatementGrantReference.ts StatementGrantSnapshot.ts
+StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts

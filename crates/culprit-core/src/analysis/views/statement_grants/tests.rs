@@ -1,11 +1,14 @@
-use super::{
-    Message, MessageValue, SourceObservation, SourceOutcome, StatementGrantSnapshot, explain, explain_read, t,
-};
+use super::{SourceOutcome, StatementGrantSnapshot, explain, explain_read};
 use crate::analysis::statement_grant_fixture;
 use crate::source_id;
+use crate::telemetry::SourceObservation;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::SourceState, plan::DefinitionPayload};
 use culprit_model::{coverage::StateSourceCoverage, plan::PayloadUnavailable};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    t,
+};
 use culprit_protocol::SourcePartition;
 
 fn read() -> StatementGrantSnapshot {

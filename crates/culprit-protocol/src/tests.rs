@@ -405,6 +405,8 @@ fn export_protocol_declarations() {
     ObservationFrame::export(&config).unwrap();
     DiagnosticInputIneligibility::export(&config).unwrap();
     DiagnosticLifecycle::export(&config).unwrap();
+    query_progress::StatementEstimate::export(&config).unwrap();
+    query_progress::QueryProgress::<(), (), ()>::export(&config).unwrap();
     DiagnosticRecoveryProof::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticScope::<()>::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticPopulation::<()>::export(&config).unwrap();
@@ -650,10 +652,13 @@ fn export_protocol_declarations() {
     blocking::BlockNode::<()>::export(&config).unwrap();
     blocking::BlockingChain::<()>::export(&config).unwrap();
     blocking::Blocking::<()>::export(&config).unwrap();
+    blocking::queue::MetadataQueueCascade::<()>::export(&config).unwrap();
+    blocking::queue::MetadataQueueEvidence::<(), ()>::export(&config).unwrap();
     blocking::output::OutputBlockingDependency::<()>::export(&config).unwrap();
     blocking::output::OutputBlockingCase::<()>::export(&config).unwrap();
     blocking::output::OutputBlockingEvidence::<()>::export(&config).unwrap();
     reports::blocking::OutputBlockingReport::<()>::export(&config).unwrap();
+    reports::blocking::MetadataQueueReport::<(), ()>::export(&config).unwrap();
 }
 
 #[test]

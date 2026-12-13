@@ -17,7 +17,7 @@ import type { Plan } from "../gen/Plan";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { PlanInsights } from "../gen/PlanInsights";
 import type { PlanDiff } from "../gen/PlanDiff";
-import type { QueryProgress } from "../gen/QueryProgress";
+import type { QueryProgress } from "./query-progress";
 import type { Report } from "../gen/Report";
 import type { CheckInfo } from "../gen/CheckInfo";
 import type { SavedQuery } from "../gen/SavedQuery";
@@ -490,7 +490,7 @@ export async function demoApi(): Promise<Api> {
       }
       const idle: QueryProgress = {
         session, engine, taken_at: now, running: live?.state === "idle" ? false : null, state: live?.state ?? null, wait: null, wait_ms: null, elapsed_ms: null, cpu_ms: null,
-        logical_reads: null, rows_examined: null, statement: null, plan: null, nodes: [], percent: null, percent_basis: null,
+        logical_reads: null, rows_examined: null, statement: null, plan: null, nodes: [], estimate: null,
         hot_node: null, phase: null, phase_percent: null, phase_percent_basis: null, note: null, current_work: null, current_work_report: null,
         session_context: null, request_key: null,
       };

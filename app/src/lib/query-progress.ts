@@ -1,5 +1,9 @@
 import type { Plan } from "../gen/Plan";
-import type { QueryProgress } from "../gen/QueryProgress";
+import type { QueryProgress as Progress } from "../gen/QueryProgress";
+import type { CurrentRequestWorkSnapshot } from "../gen/CurrentRequestWorkSnapshot";
+import type { PageServerReadExplanation } from "../gen/PageServerReadExplanation";
+
+export type QueryProgress = Progress<Plan, CurrentRequestWorkSnapshot, PageServerReadExplanation>;
 
 export type ProgressRead = { withPlan: boolean; requestKey: string | null };
 

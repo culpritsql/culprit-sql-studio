@@ -2,9 +2,9 @@
 
 use super::runtime::CachedStatementContext;
 use culprit_model::{
-    Counter,
+    CaptureIdentity, Counter, Result, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
-    plan::DefinitionPayload,
+    plan::{DefinitionPayload, digest},
     time::{valid_local_time, valid_reset},
 };
 use serde::{Deserialize, Serialize};
@@ -44,13 +44,65 @@ impl StatementGrantRead {
         Ok(Self { capture, context, coverage, observations })
     }
 }
+
+/// One original cache read, carrying both the capture key and the namespace for comparing entries across reads.
+pub struct RetainedGrantRead<'a> {
+    pub capture: &'a CaptureIdentity,
+    pub snapshot_key: String,
+    pub scope_key: String,
+    pub source_scope_id: String,
+    pub qualified: bool,
+    pub coverage: &'a StateSourceCoverage,
+    pub observations: &'a [StatementGrantStatistics],
+}
+
+impl<'a> RetainedGrantRead<'a> {
+    pub(crate) fn entries(&self, read_complete: bool) -> Option<Vec<GrantEntry<'a>>> {
+        checked_entries(self.observations, self.coverage.records, read_complete)
+    }
+}
+
+#[derive(Clone, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub(crate) struct GrantEntry<'a> {
+    pub row: &'a StatementGrantStatistics,
+    pub observation_key: String,
+}
+
+impl<'a> GrantEntry<'a> {
+    fn checked(row: &'a StatementGrantStatistics) -> Option<Self> {
+        if !row.is_valid() {
+            return None;
+        }
+        Some(Self { row, observation_key: row.context.identity.key().ok()? })
+    }
+
+    pub(crate) fn entry_key(&self, scope_key: &str) -> Result<String> {
+        serde_json::to_vec(&(scope_key, self.row.context.database_id, &self.observation_key))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()))
+    }
+}
+
 /// A partial archive may have fewer decoded entries than the immutable capture descriptor.
 pub fn valid_entries(rows: &[StatementGrantStatistics], records: u32, read_complete: bool) -> bool {
+    checked_entries(rows, records, read_complete).is_some()
+}
+
+fn checked_entries(
+    rows: &[StatementGrantStatistics],
+    records: u32,
+    read_complete: bool,
+) -> Option<Vec<GrantEntry<'_>>> {
+    if rows.len() > culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows as usize
+        || rows.len() > records as usize
+        || (read_complete && records as usize != rows.len())
+    {
+        return None;
+    }
+    let entries = rows.iter().map(GrantEntry::checked).collect::<Option<Vec<_>>>()?;
     let mut identities = std::collections::BTreeSet::new();
-    rows.len() <= culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows as usize
-        && rows.len() <= records as usize
-        && (!read_complete || records as usize == rows.len())
-        && rows.iter().all(|row| row.is_valid() && row.context.identity.key().is_ok_and(|key| identities.insert(key)))
+    entries.iter().all(|entry| identities.insert(&entry.observation_key)).then_some(entries)
 }
 
 fn valid_counter(value: &str) -> bool {
@@ -77,6 +129,12 @@ pub struct StatementGrantStatistics {
     pub reset: culprit_model::ResetMarker,
 }
 impl StatementGrantStatistics {
+    pub fn entry_key(&self, scope_key: &str) -> Result<String> {
+        GrantEntry::checked(self)
+            .ok_or_else(|| culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()))?
+            .entry_key(scope_key)
+    }
+
     pub fn is_complete_scope(&self) -> bool {
         self.context.identity.has_plan_handle()
     }

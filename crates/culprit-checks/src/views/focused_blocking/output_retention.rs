@@ -2,7 +2,7 @@
 use culprit_model::t;
 use culprit_model::{
     blocking::{OutputBlockingIssue, OutputBlockingStatus},
-    reports::blocking_explanations::OutputBlockingExplanation,
+    reports::blocking_explanations::BlockingExplanation,
 };
 use culprit_model::{
     i18n::{Message, ReportText},
@@ -30,7 +30,7 @@ pub fn report<Relation>(evidence: OutputBlockingEvidence<Relation>) -> OutputBlo
                     ReportText::from(message!("view.output_blocking.mechanism.relation"))
                 }
             };
-            OutputBlockingExplanation {
+            BlockingExplanation {
                 key: case.key.clone(),
                 victim_summary: ReportText::from(message!("view.output_blocking.victim")),
                 mechanism,

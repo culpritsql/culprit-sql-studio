@@ -1,12 +1,12 @@
 use super::{Arc, Check, Finding, Pipeline, Refine, Report};
+use crate::CheckEngines;
 use crate::SnapshotDraft as Snapshot;
-use crate::{CheckEngines, StatementGrantReference};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{
     CaptureIdentity,
     engine_access::{CheckPlans, EngineAccess},
 };
-use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_mssql_portable::reports::statements::{CachedStatementIdentity, StatementGrantReference};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FixedFinding(Finding);
