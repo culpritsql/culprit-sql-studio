@@ -1,13 +1,11 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(not(culprit_browser_catalog))]
 use super::lexer::{Token, readings_for_grammar};
-use crate::{
-    Error, Result,
-    dialect::{GrammarProfile, PreviewLimit},
-    interactive::ResultSet,
-    t,
-};
+use crate::dialect::{GrammarProfile, PreviewLimit};
+#[cfg(not(culprit_browser_catalog))]
+use crate::{Error, Result, interactive::ResultSet, t};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -32,6 +30,7 @@ pub struct TablePreviewOptions {
     pub limit: usize,
 }
 
+#[cfg(not(culprit_browser_catalog))]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct TablePreview {
@@ -41,6 +40,7 @@ pub struct TablePreview {
 
 /// Keep a predicate inside its parentheses under every supported quoting mode. The full query still passes the
 /// normal read-only classifier and server checks before execution; the database validates expression semantics.
+#[cfg(not(culprit_browser_catalog))]
 fn predicate<'a>(text: &'a str, grammar: &GrammarProfile) -> Result<&'a str> {
     let text = text.trim();
     if text.len() > 16 * 1024 {
@@ -94,25 +94,52 @@ fn predicate<'a>(text: &'a str, grammar: &GrammarProfile) -> Result<&'a str> {
     Ok(text)
 }
 
+#[cfg(not(culprit_browser_catalog))]
 fn filter_error() -> Error {
     Error::invalid(t!("core.sql.preview.filter_invalid")).with_hint(t!("core.sql.preview.filter_example"))
 }
 
+#[cfg(not(culprit_browser_catalog))]
 pub fn table_preview_sql_for_grammar(grammar: &GrammarProfile, options: &TablePreviewOptions) -> Result<String> {
-    if options.schema.is_empty() || options.table.is_empty() {
-        return Err(Error::invalid(t!("core.sql.preview.choose_table")));
+    let filter = options
+        .filter
+        .as_deref()
+        .filter(|filter| !filter.trim().is_empty())
+        .map(|filter| predicate(filter, grammar))
+        .transpose()?;
+    render_preview(grammar, options, filter)
+        .map(|preview| preview.sql)
+        .ok_or_else(|| Error::invalid(t!("core.sql.preview.choose_table")))
+}
+
+#[derive(Serialize, TS, Debug)]
+pub struct EditorPreview {
+    pub sql: String,
+    pub limit: usize,
+}
+
+/// The offline editor does not support predicates. Reject them rather than silently dropping a filter.
+pub fn unfiltered_editor_preview(grammar: &GrammarProfile, options: &TablePreviewOptions) -> Option<EditorPreview> {
+    if options.filter.as_deref().is_some_and(|filter| !filter.trim().is_empty()) {
+        return None;
     }
+    render_preview(grammar, options, None)
+}
+
+fn render_preview(
+    grammar: &GrammarProfile,
+    options: &TablePreviewOptions,
+    filter: Option<&str>,
+) -> Option<EditorPreview> {
     let limit = options.limit.clamp(1, crate::limits::MAX_RESULT_ROWS);
     // Always quote catalog names, including lowercase reserved words. The advice dialect may omit simple quotes.
-    let quote =
-        |name: &str| grammar.quote_strict(name).map_err(|_| Error::invalid(t!("core.sql.preview.choose_table")));
+    let quote = |name: &str| grammar.quote_strict(name).ok();
     let name = format!("{}.{}", quote(&options.schema)?, quote(&options.table)?);
     let mut sql = match grammar.preview_limit {
         PreviewLimit::Top => format!("SELECT TOP ({limit}) * FROM {name}"),
         PreviewLimit::TrailingLimit => format!("SELECT * FROM {name}"),
     };
-    if let Some(filter) = options.filter.as_deref().filter(|filter| !filter.trim().is_empty()) {
-        let filter = predicate(filter, grammar)?;
+    if let Some(filter) = filter {
         // A trailing line comment cannot swallow the closing parenthesis or result limit.
         sql.push_str(&format!(" WHERE (\n{filter}\n)"));
     }
@@ -126,5 +153,5 @@ pub fn table_preview_sql_for_grammar(grammar: &GrammarProfile, options: &TablePr
     if matches!(grammar.preview_limit, PreviewLimit::TrailingLimit) {
         sql.push_str(&format!(" LIMIT {limit}"));
     }
-    Ok(sql)
+    Some(EditorPreview { sql, limit })
 }
