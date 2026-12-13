@@ -1,12 +1,15 @@
 //! PostgreSQL heap space, partition capacity, and time-correlated access in the admitted catalog.
 
+mod brin;
 use crate::checks::{DefaultPartition, default_partition};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
     evidence::Requirement, partition_tail::ExpiringPartition, severity_score as base_score, workload_finding::number,
 };
 use culprit_model::catalog::{IndexStat, TableStat};
-use culprit_model::finding::{Category, Confidence, FindingBloat, FindingFacts, FindingRole, Subject, SubjectKind};
+use culprit_model::finding::{
+    CatalogObjectRef, Category, Confidence, FindingBloat, FindingFacts, FindingRole, Subject, SubjectKind,
+};
 use culprit_model::snapshot::SnapshotBaseFields;
 use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
 
@@ -79,6 +82,21 @@ pub enum TableBloat<'s> {
 }
 
 impl TableBloat<'_> {
+    fn catalog_refs(&self) -> Vec<CatalogObjectRef> {
+        match self {
+            Self::Bloated(row) => vec![row.table.into()],
+            Self::DefaultPartition(row) => vec![row.table.into()],
+            Self::Expiring(_) => Vec::new(),
+            Self::Brin(row) => {
+                let mut refs = vec![row.table.into(), row.index.into()];
+                if let brin::TemporalKey::Observed(column) = row.column {
+                    refs.push(column.into());
+                }
+                refs
+            }
+        }
+    }
+
     fn severity(&self) -> Severity {
         match self {
             TableBloat::Bloated(b) => b.severity,
@@ -106,7 +124,7 @@ pub struct Bloated<'s> {
 pub struct BrinCandidate<'s> {
     table: &'s TableStat,
     index: &'s IndexStat,
-    column: &'s str,
+    column: brin::TemporalKey<'s>,
     rows: f64,
     size: f64,
     index_bytes: f64,
@@ -144,7 +162,7 @@ fn cases<'s>(snapshot: &'s SnapshotBaseFields, partitions: &[ExpiringPartition])
             .map(TableBloat::DefaultPartition),
     );
     cases.extend(partitions.iter().cloned().map(TableBloat::Expiring));
-    cases.extend(brin_opportunities(snapshot).into_iter().map(TableBloat::Brin));
+    cases.extend(brin::opportunities(snapshot).into_iter().map(TableBloat::Brin));
     cases.sort_by(|a, b| base_score(b.severity()).total_cmp(&base_score(a.severity())));
     cases
 }
@@ -219,6 +237,7 @@ fn evidence(case: TableBloat<'_>) -> Decision<TableBloat<'_>> {
         evidence: Evidence { metrics, ..Default::default() },
         facts: FindingFacts {
             bloat,
+            catalog_refs: case.catalog_refs(),
             fix_kind: matches!(case, TableBloat::Brin(_)).then_some(culprit_model::finding::FixActionKind::CreateIndex),
             ..Default::default()
         },
@@ -281,24 +300,6 @@ fn bloated_words(b: &Bloated<'_>) -> Words {
     words
 }
 
-fn is_time_series_column(snapshot: &SnapshotBaseFields, schema: &str, table: &str, col_name: &str) -> bool {
-    if col_name.is_empty() || !col_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return false;
-    }
-    if snapshot.columns.iter().any(|c| {
-        c.schema == schema
-            && c.table == table
-            && c.name.eq_ignore_ascii_case(col_name)
-            && (c.data_type.to_ascii_lowercase().contains("timestamp") || c.data_type.eq_ignore_ascii_case("date"))
-    }) {
-        return true;
-    }
-    matches!(
-        col_name.to_ascii_lowercase().as_str(),
-        "created_at" | "inserted_at" | "occurred_at" | "logged_at" | "recorded_at" | "event_time" | "timestamp"
-    )
-}
-
 fn default_partition_words(d: &DefaultPartition<'_>) -> Words {
     let DefaultPartition { table: t, parent, rows, heap_bytes: size, .. } = *d;
     let labels = d.words();
@@ -327,94 +328,9 @@ fn default_partition_words(d: &DefaultPartition<'_>) -> Words {
     words
 }
 
-fn brin_opportunities(snapshot: &SnapshotBaseFields) -> Vec<BrinCandidate<'_>> {
-    let mut out = Vec::new();
-    for t in &snapshot.tables {
-        let rows = t.rows.or_else(|| t.storage.as_ref().and_then(|s| s.planner_rows)).unwrap_or(0.0);
-        let size = table_heap_bytes(t).unwrap_or(0.0);
-        if !rows.is_finite() || !size.is_finite() || rows < 5_000_000.0 || size < 500.0 * MB {
-            continue;
-        }
-        let table_qual = t.qualified();
-        // Skip partitioned parent tables (where CREATE INDEX CONCURRENTLY is invalid in PostgreSQL).
-        if snapshot.tables.iter().any(|child| child.partition_of.as_deref() == Some(table_qual.as_str()))
-            || t.storage
-                .as_ref()
-                .is_some_and(|s| s.parsed_options().partition_bounds().next().is_some() && t.partition_of.is_none())
-        {
-            continue;
-        }
-        let inserts = t.inserts.unwrap_or(0.0);
-        let updates = t.updates.unwrap_or(0.0);
-        let deletes = t.deletes.unwrap_or(0.0);
-        if !inserts.is_finite()
-            || !updates.is_finite()
-            || !deletes.is_finite()
-            || inserts < 0.0
-            || updates < 0.0
-            || deletes < 0.0
-        {
-            continue;
-        }
-        let total_writes = inserts + updates + deletes;
-        if !total_writes.is_finite() || total_writes < 100_000.0 || (updates + deletes) / total_writes > 0.02 {
-            continue;
-        }
-        if t.dead_rows.unwrap_or(0.0) / rows > 0.02 {
-            continue;
-        }
-        for idx in &snapshot.indexes {
-            if idx.schema != t.schema || idx.table != t.name {
-                continue;
-            }
-            // Skip unique/PK/disabled/partial/covering/custom-opclass/partitioned or unused indexes (which unused-index handles).
-            if idx.is_unique
-                || idx.is_primary_key
-                || idx.is_disabled
-                || idx.filter.is_some()
-                || !idx.include.is_empty()
-                || idx.opclasses.is_some()
-                || idx.partition_of.is_some()
-                || idx.reads == Some(0.0)
-                || idx.columns.len() != 1
-                || (!idx.kind.is_empty() && !idx.kind.eq_ignore_ascii_case("btree"))
-            {
-                continue;
-            }
-            let Some(idx_bytes) = idx.size_bytes.filter(|b| b.is_finite() && *b >= 100.0 * MB) else {
-                continue;
-            };
-            let col_name = culprit_model::dialect::grammar::strip_direction(&idx.columns[0]);
-            if !is_time_series_column(snapshot, &t.schema, &t.name, col_name) {
-                continue;
-            }
-            let has_brin = snapshot.indexes.iter().any(|other| {
-                other.schema == t.schema
-                    && other.table == t.name
-                    && other.kind.eq_ignore_ascii_case("brin")
-                    && other.key_names().first().is_some_and(|k| k.eq_ignore_ascii_case(col_name))
-            });
-            if has_brin {
-                continue;
-            }
-            out.push(BrinCandidate {
-                table: t,
-                index: idx,
-                column: col_name,
-                rows,
-                size,
-                index_bytes: idx_bytes,
-                inserts,
-                changes: updates + deletes,
-                severity: if idx_bytes >= GB { Severity::Medium } else { Severity::Low },
-            });
-        }
-    }
-    out
-}
-
 fn brin_words(b: &BrinCandidate<'_>) -> Words {
-    let BrinCandidate { table: t, index: idx, column: col_name, rows, size, index_bytes, inserts, changes, .. } = *b;
+    let BrinCandidate { table: t, index: idx, column, rows, size, index_bytes, inserts, changes, .. } = *b;
+    let col_name = column.name();
     let mut words = Words::default();
     let index_size = format::bytes(index_bytes);
     words.title = t!("check.table_bloat.brin.title", index = &idx.name, table = &t.name, size = &index_size);

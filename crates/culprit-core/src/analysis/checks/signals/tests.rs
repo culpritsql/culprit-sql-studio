@@ -1702,6 +1702,27 @@ fn unknown_write_or_dead_row_counts_cannot_establish_an_append_only_table() {
 }
 
 #[test]
+fn a_measured_non_time_column_vetoes_a_temporal_sounding_index_key() {
+    let mut snapshot = appended_events();
+    snapshot.columns.push(culprit_model::catalog::ColumnInfo {
+        schema: "public".into(),
+        table: "audit_events".into(),
+        name: "created_at".into(),
+        data_type: "integer".into(),
+        nullable: false,
+        default: None,
+        generated: false,
+        ordinal: 1,
+    });
+    let findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &snapshot);
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.id != "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at")
+    );
+}
+
+#[test]
 fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin() {
     let s = appended_events();
     let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
@@ -1710,11 +1731,35 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
         .find(|f| f.id == "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at")
         .expect("brin candidate finding");
     assert!(f.title.contains("BRIN index would take < 1%"), "{}", f.title);
+    use culprit_model::finding::CatalogObjectRef;
+    let table = CatalogObjectRef::Table { schema: "public".into(), table: "audit_events".into() };
+    let index = CatalogObjectRef::Index {
+        schema: "public".into(),
+        table: "audit_events".into(),
+        index: "ix_audit_events_created_at".into(),
+    };
+    assert_eq!(f.facts.catalog_refs, [table.clone(), index.clone()]);
     assert!(
         crate::test_support::granted_fix(&s, f.fix.as_ref().unwrap()).unwrap().contains("USING brin (created_at)"),
         "{:?}",
         f.fix
     );
+    let mut measured = s;
+    let column = culprit_model::catalog::ColumnInfo {
+        schema: "public".into(),
+        table: "audit_events".into(),
+        name: "created_at".into(),
+        data_type: "timestamp with time zone".into(),
+        nullable: false,
+        default: None,
+        generated: false,
+        ordinal: 1,
+    };
+    let expected_column = CatalogObjectRef::from(&column);
+    measured.columns.push(column);
+    let measured_findings = crate::analysis::checks::test_kit_run(&TableBloatCheck, &measured);
+    let measured = measured_findings.iter().find(|row| row.id == f.id).unwrap();
+    assert_eq!(measured.facts.catalog_refs, [table, index, expected_column]);
 }
 
 fn checksum_counter_snapshot(at: &str, count: f64, since: Option<&str>) -> Snapshot {
