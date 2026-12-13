@@ -330,8 +330,8 @@ async fn statements_access(
 
 fn classify_statement_access_failure(error: culprit_model::Error) -> StatementsAccess {
     use culprit_model::error::DatabaseCode;
-    if matches!(error.diagnostic().and_then(|d| d.native_code()), Some(DatabaseCode::SqlState(state)) if &state == b"55000")
-    {
+    let state = error.diagnostic().and_then(|d| d.native_code());
+    if state.is_some_and(|code| Some(code) == DatabaseCode::sql_state("55000")) {
         StatementsAccess::NotLoaded(error.message)
     } else {
         StatementsAccess::Failed(error.message)

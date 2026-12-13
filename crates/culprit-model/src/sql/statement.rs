@@ -98,18 +98,6 @@ pub fn without_parameter_list(text: &str) -> &str {
     text
 }
 
-#[cfg(test)]
-mod tests {
-    use super::main_statement;
-
-    #[test]
-    fn statements_after_comments_parameters_and_ctes_keep_their_original_text() {
-        let sql = "(@p nvarchar(10)) ; /* outer /* nested */ */ with page as (select 'delete') UPDATE tasks SET done=1";
-        assert_eq!(main_statement(sql), "UPDATE tasks SET done=1");
-        assert_eq!(main_statement("/* unfinished"), "/* unfinished");
-    }
-}
-
 /// Leading ASCII keyword after common SQL comments and opening parentheses.
 /// A cursor or plan hint only. Admission requires the full statement scanner.
 pub fn leading_keyword(text: &str) -> Option<String> {
@@ -127,4 +115,16 @@ pub fn leading_keyword(text: &str) -> Option<String> {
     }
     let word: String = rest.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
     (!word.is_empty()).then(|| word.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::main_statement;
+
+    #[test]
+    fn statements_after_comments_parameters_and_ctes_keep_their_original_text() {
+        let sql = "(@p nvarchar(10)) ; /* outer /* nested */ */ with page as (select 'delete') UPDATE tasks SET done=1";
+        assert_eq!(main_statement(sql), "UPDATE tasks SET done=1");
+        assert_eq!(main_statement("/* unfinished"), "/* unfinished");
+    }
 }
