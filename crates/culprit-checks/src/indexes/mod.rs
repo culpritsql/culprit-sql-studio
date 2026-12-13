@@ -136,7 +136,7 @@ impl<'a> AdmittedCatalog<'a> {
         let catalog = &self.review;
         let row = catalog.rows.get(position)?;
         Some(
-            catalog.usage.proves_unused(row, catalog.taken_at)
+            catalog.usage.proves_unused(row.index, catalog.taken_at)
                 || catalog.covered().iter().any(|&(redundant, _)| redundant == position),
         )
     }

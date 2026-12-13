@@ -874,6 +874,7 @@ fn wait(category: &str, wait_type: &str, ms: f64) -> crate::WaitStat {
 
 /// A PostgreSQL plan that inserts the values it is given into `object`.
 fn insert_plan_into(object: &str) -> Plan {
+    let (schema, table) = object.split_once('.').unwrap();
     let (plan_facts, node_facts) = (
         serde_json::to_value(culprit_model::plan::facts::PlanFacts::default()).unwrap(),
         serde_json::to_value(culprit_model::plan::facts::PlanNodeFacts::default()).unwrap(),
@@ -883,6 +884,7 @@ fn insert_plan_into(object: &str) -> Plan {
         "facts": plan_facts,
         "root": {
             "id": 0, "op": "ModifyTable", "kind": "modify", "object": object, "detail": "Insert",
+            "names": {"relation":{"schema": schema, "relation":table}},
             "est_rows": 0.0, "est_executions": 1.0, "subtree_cost": 0.01, "self_cost": 0.0,
             "warnings": [], "props": {"Conflict Resolution": "NOTHING"}, "facts": node_facts.clone(),
             "children": [{
@@ -1506,9 +1508,14 @@ fn a_write_never_inherits_a_trigger_from_a_same_named_table_in_another_schema() 
     archive.schema = "archive".into();
     archive.storage.as_mut().unwrap().options = vec!["trigger=archive_audit:U".into()];
     snapshot.tables.push(archive);
-    for (target, live, archived) in
-        [("archive.products", false, true), ("public.products", true, false), ("products", false, false)]
-    {
+    for (target, live, archived) in [
+        ("archive.products", false, true),
+        ("public.products", true, false),
+        ("products", false, false),
+        ("other.public.products", false, false),
+        (r#"public."Products""#, false, false),
+        (r#""public.products""#, false, false),
+    ] {
         query_mut(&mut snapshot, UPDATE_ID).text = format!("UPDATE {target} SET price = $1");
         for _ in 0..2 {
             let query = snapshot.workload.as_ref().unwrap().query(UPDATE_ID).unwrap();
@@ -1518,6 +1525,30 @@ fn a_write_never_inherits_a_trigger_from_a_same_named_table_in_another_schema() 
             snapshot.tables.reverse();
         }
     }
+}
+
+#[test]
+fn modifying_steps_must_agree_on_one_typed_local_relation_to_name_a_trigger() {
+    fn names_trigger(snapshot: &Snapshot) -> bool {
+        let query = snapshot.workload.as_ref().unwrap().query(INSERT_ID).unwrap();
+        worded_query(snapshot, query).summary.contains("audit_insert")
+    }
+    let mut snapshot =
+        with_triggers(heavy_insert("INSERT INTO products(id) VALUES ($1)", Some(2000.0)), &["audit_insert:I"]);
+    assert!(names_trigger(&snapshot));
+    let local = snapshot.clone();
+    crate::analysis::plan_fixture::edit(query_mut(&mut snapshot, INSERT_ID).plan.as_mut().unwrap(), |plan| {
+        plan.root.names.relation = None;
+    });
+    assert!(!names_trigger(&snapshot), "neither the display object nor statement recovers stripped plan authority");
+    let mut snapshot = local;
+    crate::analysis::plan_fixture::edit(query_mut(&mut snapshot, INSERT_ID).plan.as_mut().unwrap(), |plan| {
+        let child = &mut plan.root.children[0];
+        child.kind = culprit_model::plan::NodeKind::Modify;
+        child.names.relation = plan.root.names.relation.clone();
+        child.names.relation.as_mut().unwrap().catalog = Some(culprit_model::SqlIdent::new("other_database").unwrap());
+    });
+    assert!(!names_trigger(&snapshot), "a second modification names a foreign database");
 }
 
 fn slow_log(mut s: Snapshot) -> Snapshot {

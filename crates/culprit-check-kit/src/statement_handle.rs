@@ -1,10 +1,8 @@
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::engine_access::{CheckPlans, PlanView};
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire};
-use culprit_model::sql::lexer::opaque_identifier_spans;
 use culprit_model::sql::{
-    cte_write_target_for_grammar, is_session_statement, main_statement, references_table_for_grammar, statement_body,
-    table_aliases_for_grammar,
+    is_session_statement, main_statement, references_table_for_grammar, statement_body, write_relation_for_grammar,
 };
 use culprit_model::workload::QueryStat;
 use culprit_model::{Profile, i18n::LabelPosition, t};
@@ -207,62 +205,11 @@ pub fn first_verb(text: &str) -> Option<(usize, &'static str)> {
         .min_by_key(|(at, _)| *at)
 }
 
+/// A dotted display label is only available when identifiers contain no embedded dots.
 pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
-    if let Some(base) = cte_write_target_for_grammar(text, grammar) {
-        return Some(base.to_ascii_lowercase());
-    }
-    // MySQL's digest text spaces the dot of a qualified name: `shop` . `orders`.
-    let text = text.replace("` . `", "`.`");
-    let main = main_statement(&text);
-    let (at, verb) = first_verb(main)?;
-    if verb == "select" {
-        return None;
-    }
-    let mut rest = main[at + verb.len()..].trim_start();
-    loop {
-        let word = rest.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '_').collect::<String>();
-        match word.to_ascii_lowercase().as_str() {
-            "into" | "from" | "only" | "low_priority" | "quick" | "ignore" | "delayed" | "high_priority" => {
-                rest = rest[word.len()..].trim_start();
-            }
-            // TOP (1000), TOP 50, TOP (@n) PERCENT
-            "top" => {
-                rest = rest[word.len()..].trim_start();
-                let end = if rest.starts_with('(') {
-                    rest.find(')').map_or(rest.len(), |i| i + 1)
-                } else {
-                    rest.find(char::is_whitespace).unwrap_or(rest.len())
-                };
-                rest = rest[end..].trim_start();
-                if rest.get(..7).is_some_and(|w| w.eq_ignore_ascii_case("percent")) {
-                    rest = rest[7..].trim_start();
-                }
-            }
-            _ => break,
-        }
-    }
-    if opaque_identifier_spans(rest, grammar).ok()?.first().is_some_and(|span| span.start == 0) {
-        return None;
-    }
-    let token: String = rest
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '[' | ']' | '"' | '`' | '#' | '$' | '@'))
-        .collect();
-    let name = token
-        .split('.')
-        .map(|part| part.trim_matches(|c| matches!(c, '[' | ']' | '"' | '`')))
-        .collect::<Vec<_>>()
-        .join(".")
-        .to_ascii_lowercase();
-    if name.is_empty() || name.starts_with('@') {
-        return None;
-    }
-    if !name.contains('.')
-        && let Some((_, table)) = table_aliases_for_grammar(main, grammar).into_iter().find(|(a, _)| *a == name)
-    {
-        return Some(table);
-    }
-    Some(name)
+    let relation = write_relation_for_grammar(text, grammar)?;
+    let parts = relation.qualified_parts().unwrap_or_else(|| vec![relation.relation.as_str()]);
+    parts.iter().all(|part| !part.contains('.')).then(|| parts.join(".").to_ascii_lowercase())
 }
 
 /// The tables `q` changes rows of, as named: those its plan's modifying steps write, or, with no such step in a

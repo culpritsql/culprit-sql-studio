@@ -206,7 +206,10 @@ pub(super) fn cases<'a>(
             let youngest = group
                 .iter()
                 .filter_map(|i| {
-                    Some((catalog.rows[*i].age_days(since)?, fields.indexes[*i].created_at_latest.as_deref()?))
+                    Some((
+                        super::catalog::age_days(&fields.indexes[*i], since)?,
+                        fields.indexes[*i].created_at_latest.as_deref()?,
+                    ))
                 })
                 .filter(|(age, _)| catalog.usage.watched_days.is_none_or(|days| *age < days))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
