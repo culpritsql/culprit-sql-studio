@@ -2,12 +2,12 @@
 use super::OwnedSourceFixture;
 use crate::{
     conn::{MsClient, SessionKind, map_error},
-    jobs::unsupported,
     read::{ReadSession, invalid_data},
     test_support::{connect, owned_case::until_cancelled, verify_owned_source},
     value::Rec,
 };
 use culprit_model::{Error, Result, SharedResourceIdentity, plan::digest};
+use culprit_mssql_knowledge::agent_jobs::reads::unsupported;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;

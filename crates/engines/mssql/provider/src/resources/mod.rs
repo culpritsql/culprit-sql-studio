@@ -13,7 +13,6 @@ pub(crate) use admission::admit_resources;
 #[cfg(test)]
 use culprit_model::resources::DataIoAccounting;
 pub(crate) use culprit_mssql_knowledge::resources::reads::history::*;
-pub(crate) use culprit_mssql_knowledge::resources::reads::instance_admission::admit_instance_resources;
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::resources::reads::instance_admission::{
     InstancePressurePoint, read_instance_pressure,

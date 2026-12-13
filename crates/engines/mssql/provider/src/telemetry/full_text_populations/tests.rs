@@ -36,8 +36,11 @@ async fn native_platform_permission_policy_preserves_boxed_managed_instance_and_
 #[test]
 fn fresh_session_setup_is_reserved_inside_the_clamped_original_caller_query_cap() {
     let upper = CollectionBudget::upper_limits();
-    assert_eq!(bounded_budget(&upper).max_queries, MAX_QUERIES);
-    assert_eq!(reader_budget(&upper).unwrap().max_queries + EXPECTED_SESSION_SETUP_QUERIES, MAX_QUERIES);
+    assert_eq!(bounded_budget(&upper).max_queries, capture::MAX_READER_QUERIES + EXPECTED_SESSION_SETUP_QUERIES);
+    assert_eq!(
+        reader_budget(&upper).unwrap().max_queries + EXPECTED_SESSION_SETUP_QUERIES,
+        capture::MAX_READER_QUERIES + EXPECTED_SESSION_SETUP_QUERIES
+    );
     for total in [2, 6, 10, 11, 12] {
         let requested = CollectionBudget { max_queries: total, ..CollectionBudget::default() };
         assert_eq!(reader_budget(&requested).unwrap().max_queries + EXPECTED_SESSION_SETUP_QUERIES, total);
