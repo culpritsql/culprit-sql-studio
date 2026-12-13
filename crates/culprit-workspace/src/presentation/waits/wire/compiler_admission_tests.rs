@@ -1,8 +1,11 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::{coverage::SourceState, t};
 use culprit_model::{identity::NativeIdentity, plan::DefinitionPayload};
+use culprit_mssql_portable::reports::admission::{
+    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation,
+};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn data() -> Report {

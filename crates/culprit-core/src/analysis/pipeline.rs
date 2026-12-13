@@ -941,6 +941,7 @@ mod tests {
             coverage::{SourceOutcome, SourceState},
             wait_resources::WaitResourceKind,
         };
+        use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
         use culprit_protocol::{NativeReadContext, SourcePartition};
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();

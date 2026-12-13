@@ -3,9 +3,9 @@ use crate::{
     LocalSnapshotAnalysis,
     presentation::{mask::IdentityMasker, waits::wire},
 };
-use culprit_core::telemetry::GrantStatementRelationship;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use serde_json::{Value, json};
 
 mod backup_history;
@@ -165,7 +165,7 @@ fn database_property_field(field: &culprit_mssql_portable::reports::catalog::Dat
         "native_code":field.native_code,"native_description":field.native_description})
 }
 
-fn compilation(analysis: &LocalSnapshotAnalysis, report: &culprit_core::CompilationReport) -> Value {
+fn compilation(analysis: &LocalSnapshotAnalysis, report: &crate::reports::mssql::CompilationReport) -> Value {
     let namespace = analysis.original().read().description.query_store_namespace();
     summary(
         &report.title,
@@ -197,7 +197,7 @@ fn compilation(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Compilat
     )
 }
 
-fn statement(statement: &culprit_core::query_store_statement_report::QueryStoreStatementExplanation) -> Value {
+fn statement(statement: &crate::reports::mssql::QueryStoreStatementExplanation) -> Value {
     json!({
         "binding":statement.binding,"origin":statement.origin,"monitoring_template_id":statement.monitoring_template_id,
         "preview":statement.preview,"preview_truncated":statement.preview_truncated,

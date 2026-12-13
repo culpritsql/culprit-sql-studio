@@ -8,6 +8,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, PlanKind, digest},
     time::ObservationBounds,
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];

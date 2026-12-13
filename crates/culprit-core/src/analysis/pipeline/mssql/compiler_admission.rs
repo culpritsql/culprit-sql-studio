@@ -3,7 +3,9 @@ use super::admit_explanation;
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::t;
 
-pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<crate::CompilerAdmissionReport> {
+pub(crate) fn explain(
+    snapshot: &mut Snapshot,
+) -> Option<culprit_mssql_portable::reports::admission::CompilerAdmissionReport> {
     let captured = crate::facts::mssql::compiler_admission(snapshot)?;
     let source_id = captured.source.clone();
     let source = snapshot.sources.iter().find(|source| *source.source == *source_id);

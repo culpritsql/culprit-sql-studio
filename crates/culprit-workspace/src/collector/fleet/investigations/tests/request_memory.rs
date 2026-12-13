@@ -1,5 +1,7 @@
 //! Real sealed-outbox/runtime ownership with synthetic native facts; these receipts do not qualify production cost.
 
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},

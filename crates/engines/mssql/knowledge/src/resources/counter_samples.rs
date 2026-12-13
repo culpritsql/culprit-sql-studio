@@ -1,10 +1,12 @@
 //! Validate source-native counter payloads before Core binds the row to its original read.
+
 use super::numa_nodes::{MssqlNumaNodePoint, numa_node_candidate};
 use super::performance::{database_performance_candidate, resource_governor_candidate};
 use super::processor::{
     MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_PROCESS_CPU_KIND, MssqlCpuHistoryPoint, MssqlCpuPoolPoint,
     MssqlProcessCpuPoint, PROCESSOR_TOPOLOGY_SOURCE, cpu_history_candidate, cpu_pool_candidate,
 };
+use crate::resources::numa_nodes::NumaNodeRead;
 use culprit_model::native_counters::NativeCounterSet;
 
 pub fn counter_set_has_valid_payload(sample: &NativeCounterSet) -> bool {

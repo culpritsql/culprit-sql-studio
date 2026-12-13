@@ -34,6 +34,22 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        StorageEntry StorageReport
+        CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
+        MemoryClerkEntry MemoryClerkField MemoryClerkReport TempdbMetadataMemoryEntry TempdbMetadataMemoryReport
+        InstanceResourceField InstanceResourceGroup InstanceResourceReport MssqlNumaNodeKind NumaNodeEntry
+        NumaNodeField NumaNodeFieldAvailability NumaNodePopulationReport NumaNodeReport ProcessCpuIntervalReport
+        ProcessCpuPopulationReport ProcessCpuReport SchedulerEntry SchedulerField SchedulerFieldAvailability
+        SchedulerReport SchedulerUnqualifiedValue
+        CompilationChange CompilationComparisonIssue CompilationComparisonReport CompilationExplanation
+        CompilationReport QueryStoreDefinitionNamespace QueryStoreDefinitionRead QueryStoreStatementBinding
+        QueryStoreStatementExplanation
+        CdcReport ChangeFeedReport
+        ConfiguredLogRateEntry ConfiguredLogRateReport ConfiguredLogRateScope HyperscaleLogComponentEntry
+        HyperscaleLogComponentReport PoolSettingField PoolSettingsReport
+        CacheEntryContextDifference CacheEntryMemoryExplanation CacheEntryMemoryReport
+        CacheEntryPopulationComparison CacheEntryRetainedChange
+        CompilerAdmissionReport CompilerGatewayExplanation CompilerWaiterExplanation GrantStatementRelationship
         DatabasePropertiesReport DatabasePropertyField IndexConfigurationEntry IndexConfigurationField
         IndexedViewIndexEntry IndexedViewsReport MssqlCatalogAvailability MssqlIndexParentKind MssqlIndexUsage
         MssqlIndexUsageCounters PartitionConfigurationEntry TableFullTextEntry TableFullTextReport
@@ -276,9 +292,9 @@ def binding_owners():
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
             MssqlRecoveryEndpoint MssqlRedoRequest
-            CacheEntryMemoryReport CacheEntryPopulationComparison CacheEntryRetainedChange CacheEntryMemoryExplanation CacheEntryContextDifference
+
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
-            ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState GrantStatementRelationship MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
+            ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceIdentity TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation
@@ -297,14 +313,14 @@ def binding_owners():
             CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
             CachedStatementIdentity CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
-            CounterRatioEntry CounterRatioReport PerformanceCounterFamily MssqlResourceGovernorCounterContext MssqlResourceGovernorCounterKind
+            PerformanceCounterFamily MssqlResourceGovernorCounterContext
             MssqlDatabaseFile StorageFileSizeBasis
             OperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
             NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
             MssqlFact
-            CdcReport ChangeCaptureReports ChangeFeedReport
+            ChangeCaptureReports
             FullTextPopulationEntry FullTextPopulationOrigin FullTextPopulationReport
             MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
             MssqlCdcStatus MssqlChangeFeedAvailability MssqlChangeFeedData MssqlChangeFeedError MssqlChangeFeedObservation
@@ -312,7 +328,7 @@ def binding_owners():
             MssqlFullTextPopulationTarget MssqlPersistentVersionStore MssqlTableMemory MssqlTableMemoryMetadata MssqlVersionCleanupSweep
             TableMemoryOrigin TableMemoryReport
             QueueKind QueueSample
-            MssqlNumaNodeKind
+
             MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             PageServerReadAvailability PageServerReadStatistics PageServerReadSummary
@@ -332,8 +348,8 @@ def binding_owners():
             MssqlDataset MssqlQuestion MssqlFocusedRecipeKind SharedResourceReadScope
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
-            ConfiguredLogRateEntry ConfiguredLogRateLimits ConfiguredLogRateRead ConfiguredLogRateReport ConfiguredLogRateScope
-            HyperscaleLogComponent HyperscaleLogComponentEntry HyperscaleLogComponentReport
+            ConfiguredLogRateLimits ConfiguredLogRateRead
+            HyperscaleLogComponent
             ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
             MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceLayout MssqlManagedInstanceResourceSample MssqlReplicationScope

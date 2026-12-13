@@ -1,4 +1,5 @@
 //! Selected CPU and NUMA readers retain and recheck the native process, clock and physical connection.
+
 use super::native_clock;
 use crate::{
     SourceReadMetrics,
@@ -9,6 +10,7 @@ use crate::{
 use culprit_model::{
     Error, ErrorCode, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
 };
+use culprit_mssql_knowledge::resources::numa_nodes::NumaNodeRead;
 use culprit_mssql_knowledge::resources::{
     numa_nodes::MssqlNumaNodeKind,
     processor::{

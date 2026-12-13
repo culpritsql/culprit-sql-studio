@@ -8,8 +8,8 @@ use crate::capture_fixtures::observations::request_memory_evidence;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
     ActivityRequestMemoryFocusResult, CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal,
-    ExecutionGrantObservation, ExecutionGrantState, FocusSourceState, GrantStatementRelationship,
-    MAX_REQUEST_MEMORY_OBSERVATIONS, RequestMemoryMembership,
+    ExecutionGrantObservation, ExecutionGrantState, FocusSourceState, MAX_REQUEST_MEMORY_OBSERVATIONS,
+    RequestMemoryMembership,
 };
 use culprit_model::NativeActivityIdentity;
 use culprit_model::plan::ActivityClient;
@@ -19,6 +19,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitClass};
 use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
 

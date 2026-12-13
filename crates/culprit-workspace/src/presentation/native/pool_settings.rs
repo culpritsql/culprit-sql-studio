@@ -1,6 +1,6 @@
 //! The shared report owns native meaning; this formatter bounds and escapes its six configuration fields.
 use super::{SourceQualification, Summary, append_remaining_limitations, native_work_summary};
-use culprit_core::PoolSettingsReport;
+use crate::reports::mssql::PoolSettingsReport;
 use culprit_model::t;
 const FIELD_LIMIT: usize = 6;
 const TEXT_LIMIT: usize = 1024;

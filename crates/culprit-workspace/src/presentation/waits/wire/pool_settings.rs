@@ -1,5 +1,5 @@
 //! Public derived configuration only; original member GUIDs/receipts are never projected from a raw read.
-use culprit_core::PoolSettingsReport;
+use crate::reports::mssql::PoolSettingsReport;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 

@@ -1,8 +1,8 @@
 use super::{
     CleanupHorizon, CollectionDescription, ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantState,
-    GrantStatementRelationship, MemoryFailureJsonDocument, MssqlOutOfMemoryObservation, RequestGrantAssociation,
-    RetentionCoverage, RetentionHorizon, RetentionObservation, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord,
+    MemoryFailureJsonDocument, MssqlOutOfMemoryObservation, RequestGrantAssociation, RetentionCoverage,
+    RetentionHorizon, RetentionObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use crate::capture_fixtures::{activity_sample, fixture};
 use culprit_core::telemetry::MssqlDataset;
@@ -11,6 +11,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 /// Native retained rows deliberately carry no occurrence, database, session or query identity.

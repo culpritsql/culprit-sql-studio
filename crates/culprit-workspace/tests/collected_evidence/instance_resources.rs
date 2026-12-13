@@ -162,20 +162,12 @@ async fn original_per_scheduler_rows_replay_all_states_exact_fields_and_independ
             assert_eq!(schedulers.source_state, expected_state);
         }
         if case == SchedulerCase::NativeNull {
-            assert!(
-                schedulers.entries[0]
-                    .fields
-                    .iter()
-                    .any(|field| field.availability == culprit_core::SchedulerFieldAvailability::NativeNull)
-            );
+            assert!(schedulers.entries[0].fields.iter().any(|field| field.availability
+                == culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::NativeNull));
         }
         if case == SchedulerCase::ColumnUnavailable {
-            assert!(
-                schedulers.entries[0]
-                    .fields
-                    .iter()
-                    .any(|field| field.availability == culprit_core::SchedulerFieldAvailability::ColumnUnavailable)
-            );
+            assert!(schedulers.entries[0].fields.iter().any(|field| field.availability
+                == culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::ColumnUnavailable));
         }
         if case == SchedulerCase::UnqualifiedOwner {
             assert!(!schedulers.context.as_ref().unwrap().native().unwrap().has_qualified_local_owner());
@@ -262,19 +254,31 @@ async fn modern_scheduler_originals_keep_layout_absence_nulls_and_unqualified_sp
         for spec in MSSQL_SCHEDULER_FIELDS.iter().filter(|field| field.introduced_in.is_some()) {
             let field = fields.iter().find(|field| field.native_name == spec.name).unwrap();
             if case == SchedulerCase::ModernNulls {
-                assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::NativeNull);
+                assert_eq!(
+                    field.availability,
+                    culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::NativeNull
+                );
             } else if case == SchedulerCase::Sql2019Layout
                 || case == SchedulerCase::Sql2022Layout && spec.introduced_in == Some(17)
             {
-                assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::ColumnUnavailable);
+                assert_eq!(
+                    field.availability,
+                    culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::ColumnUnavailable
+                );
             } else if matches!(spec.kind, MssqlNativeFieldKind::UnqualifiedCounter { .. }) {
-                assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::InstrumentationUnqualified);
+                assert_eq!(
+                    field.availability,
+                    culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::InstrumentationUnqualified
+                );
                 assert!(field.value.is_none());
                 let raw = field.unqualified.as_ref().unwrap();
                 assert_eq!(raw.native_value, if case == SchedulerCase::SpinlockRawPositive { "7" } else { "0" });
                 assert_eq!(raw.required_global_trace_flag, 8134);
             } else {
-                assert_eq!(field.availability, culprit_core::SchedulerFieldAvailability::Observed);
+                assert_eq!(
+                    field.availability,
+                    culprit_mssql_portable::reports::instance::SchedulerFieldAvailability::Observed
+                );
                 assert!(field.value.is_some() && field.unqualified.is_none());
                 assert_eq!(field.reset, Some(culprit_model::time::ResetMarker::Unknown));
             }
@@ -313,7 +317,8 @@ async fn original_numa_populations_keep_exact_fields_coverage_clocks_and_nulls_w
         }
         if case == NumaNodeCase::ColumnUnavailable {
             assert!(nodes.populations[1].entries[0].fields.iter().any(|field| field.native_name == "target_kb"
-                && field.availability == culprit_core::NumaNodeFieldAvailability::ColumnUnavailable));
+                && field.availability
+                    == culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::ColumnUnavailable));
         }
         if case == NumaNodeCase::Limited {
             assert_eq!(nodes.populations[0].observed_rows, 257);
@@ -594,7 +599,7 @@ fn replay_cpu_originals(
     snapshot: &culprit_core::SnapshotDraft,
     roster: &culprit_model::Roster,
     owner: culprit_model::ResolvedEngine,
-) -> Box<culprit_core::InstanceResourceReport> {
+) -> Box<culprit_mssql::resources::instance::report::InstanceResourceReport> {
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
     Box::new(report.sections.instance_resources().unwrap().clone())
 }

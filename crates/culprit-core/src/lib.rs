@@ -170,32 +170,17 @@ pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis,
 };
-pub use crate::reports::compilation_report::{
-    CompilationChange, CompilationComparisonIssue, CompilationComparisonReport, CompilationExplanation,
-    CompilationReport,
-};
-pub use crate::reports::compiler_admission_report::{
-    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation,
-};
 pub use crate::reports::completed_spill_report::{
     CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport, CompletedSpillState,
     CompletedSpillStatementBinding,
 };
-pub use crate::reports::counter_ratio_report::{CounterRatioEntry, CounterRatioReport};
 pub use crate::reports::index_configuration_report::IndexConfigurationReport;
-pub use crate::reports::instance_resource_report::{
-    InstanceResourceField, InstanceResourceGroup, InstanceResourceReport, NumaNodeEntry, NumaNodeField,
-    NumaNodeFieldAvailability, NumaNodePopulationReport, NumaNodeReport, ProcessCpuIntervalReport,
-    ProcessCpuPopulationReport, ProcessCpuReport, SchedulerEntry, SchedulerField, SchedulerFieldAvailability,
-    SchedulerReport, SchedulerUnqualifiedValue,
-};
 pub use crate::reports::jobs_report::{
     JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionEvent, JobExecutionIdentity,
     JobExecutionProjection, JobExecutionReference, JobExecutionTime, JobsReport,
 };
 pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};
-pub use crate::reports::memory_clerk_report::{MemoryClerkEntry, MemoryClerkField, MemoryClerkReport};
 pub use crate::reports::page_wait_report::{
     PageTaskHolderBound, PageTaskHolderExplanation, PageTaskHolderReport, PageWaitActivityEvidence,
     PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingIssue,
@@ -204,9 +189,8 @@ pub use crate::reports::page_wait_report::{
     page_wait_blocking_participation,
 };
 pub use crate::reports::performance_counter_report::{
-    PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterPopulation, PerformanceCounterReport,
+    PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterReport,
 };
-pub use crate::reports::pool_settings_report::{PoolSettingField, PoolSettingsReport};
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
 };
@@ -217,16 +201,13 @@ pub use crate::reports::source_overhead_report::{
 };
 pub use crate::reports::statement_grant_report::{StatementGrantExplanation, StatementGrantRead, StatementGrantReport};
 pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
-pub use crate::reports::storage_report::{StorageEntry, StorageReport};
 pub use crate::reports::task_space_report::{
     TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };
-pub use crate::reports::tempdb_metadata_memory_report::{TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport};
 pub use crate::reports::tuning_report::{TuningExplanation, TuningReport};
 pub use crate::reports::{
-    blocking_report, cached_plan_report, compilation_report, compiler_admission_report, completed_spill_report,
-    counter_ratio_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
-    page_server_read_report, page_wait_report, query_runtime_report, query_store_statement_report, query_wait_report,
+    blocking_report, cached_plan_report, completed_spill_report, jobs_report, maintenance_blocking_report,
+    maintenance_progress_report, page_server_read_report, page_wait_report, query_runtime_report, query_wait_report,
     replication_report, retained_failure_report, source_overhead_report, statement_grant_report, statement_work_report,
     task_space_report, tuning_report,
 };
@@ -252,16 +233,6 @@ pub use crate::warehouse_window::{
 };
 pub use culprit_mssql::backup_history::{BackupHistoryEntry, BackupHistoryReport};
 pub use culprit_mssql::columnstore_rowgroups::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport};
-pub use culprit_mssql::configured_log_rates::{
-    ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope,
-};
-pub use culprit_mssql::plan_cache::memory::{
-    CacheEntryContextDifference, CacheEntryMemoryExplanation, CacheEntryMemoryReport, CacheEntryPopulationComparison,
-    CacheEntryRetainedChange,
-};
-pub use culprit_mssql::resources::hyperscale_log_components::{
-    HyperscaleLogComponentEntry, HyperscaleLogComponentReport,
-};
 pub use culprit_mssql::resources::managed_instance::report::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
 };

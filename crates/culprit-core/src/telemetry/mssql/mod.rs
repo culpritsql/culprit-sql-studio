@@ -189,9 +189,8 @@ pub use relational_input_proof::{
 pub(crate) use request_resources::request_grant_fits_source;
 pub use request_resources::{
     ExecutionGrantObservation, ExecutionGrantQueue, ExecutionGrantResourceObservation, ExecutionGrantState,
-    GrantStatementRelationship, MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits,
-    MssqlWorkloadGroupTempdbObservation, RequestGrantAssociation, RequestMemorySnapshot,
-    request_memory_acquisition_context,
+    MAX_REQUEST_MEMORY_OBSERVATIONS, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation,
+    RequestGrantAssociation, RequestMemorySnapshot, request_memory_acquisition_context,
 };
 // bridge(core-cut): removed by the Core re-export sweep
 pub use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;

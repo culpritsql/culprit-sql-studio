@@ -161,7 +161,7 @@ pub struct WindowStoragePoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: crate::StorageReport,
+    pub report: culprit_mssql::resources::space::report::StorageReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -171,7 +171,7 @@ pub struct WindowMemoryClerkPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
-    pub report: crate::MemoryClerkReport,
+    pub report: culprit_mssql::resources::memory_clerks::report::MemoryClerkReport,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]

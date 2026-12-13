@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::cdc::CdcCase;
 use crate::capture_fixtures::cdc::cdc_evidence;
+use crate::reports::mssql::CdcReport;
 use culprit_core::telemetry::*;
 fn report(case: CdcCase) -> CdcReport {
     let (source, rows) = cdc_evidence(case);

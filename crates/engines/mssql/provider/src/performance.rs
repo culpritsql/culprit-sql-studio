@@ -90,7 +90,9 @@ fn decode(rows: &[crate::value::Rec], limit: usize, population: Population<'_>) 
         if !identities.insert(input.identity().to_owned()) {
             return Err(invalid_data());
         }
-        match input.measurement(spec, population.scope())? {
+        match input
+            .measurement(spec, culprit_mssql_knowledge::resources::performance::report::population_scope(population))?
+        {
             row::CounterMeasurement::Value(counter) => counters.push(counter),
             row::CounterMeasurement::Rejected(gap) => rejected.push(gap),
         }

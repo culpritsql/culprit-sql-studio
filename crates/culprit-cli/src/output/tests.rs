@@ -123,7 +123,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
     )
     .unwrap();
     let selected = culprit_core::analysis::performance_counters::unavailable(
-        culprit_core::PerformanceCounterPopulation::SelectedDatabase,
+        culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase,
         &culprit_model::message!("view.performance_counters.sharing_withheld"),
     );
     report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![shared, selected]));
@@ -384,11 +384,10 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
 fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_operational_and_report_fields() {
     use culprit_core::telemetry::MaintenanceCommand;
     use culprit_core::{
-        MaintenanceProgressEntry, MaintenanceProgressReport, MemoryClerkEntry, MemoryClerkReport,
-        PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingParticipation, PageWaitExplanation,
-        PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PoolSettingsReport, ReplicationReport,
-        ReportEvidence, StatementWorkReport, StorageReport, TaskAllocationActivity, TaskSpaceCurrentRequest,
-        TaskSpaceExplanation, TaskSpaceReport, TempdbMetadataMemoryReport,
+        MaintenanceProgressEntry, MaintenanceProgressReport, PageWaitActivityReference, PageWaitBlockingBasis,
+        PageWaitBlockingParticipation, PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest,
+        PageWaitReport, ReplicationReport, ReportEvidence, StatementWorkReport, TaskAllocationActivity,
+        TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
     };
     use culprit_model::{
         ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, StateSourceCoverage,
@@ -404,6 +403,11 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         coverage::{SourceOutcome, SourceState},
         identity::{BaselinePurpose, BaselineReference, DatabaseIdentity, ScanReference},
         wait_resources::{ObservedWaitResource, WaitResourceKind},
+    };
+    use culprit_mssql_portable::reports::{
+        capacity::PoolSettingsReport,
+        memory::{MemoryClerkEntry, MemoryClerkReport, TempdbMetadataMemoryReport},
+        storage::StorageReport,
     };
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::reports::wait_counter_report::WaitCounterReport;

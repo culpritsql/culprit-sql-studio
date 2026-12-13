@@ -1,6 +1,7 @@
 use super::{OBSERVATION_DETAIL_CHARS, SourceQualification, Summary, native_work_summary, render_summary, statement};
-use culprit_core::{InstanceResourceReport, SchedulerFieldAvailability, SchedulerReport};
+use crate::reports::mssql::{InstanceResourceReport, SchedulerReport};
 use culprit_model::{format, t};
+use culprit_mssql_portable::reports::instance::SchedulerFieldAvailability;
 
 const NUMA_FIELD_LIMIT: usize = 13;
 const MAX_SCHEDULER_FIELDS: usize = culprit_core::telemetry::MSSQL_SCHEDULER_FIELDS.len() - 1;
@@ -61,14 +62,14 @@ pub fn instance_resources(report: &InstanceResourceReport) -> String {
                                         "view.counter_ratios.cli.metric",
                                         label = &field.label,
                                         value = match field.availability {
-                                            culprit_core::NumaNodeFieldAvailability::Observed => field
+                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::Observed => field
                                                 .value
                                                 .as_deref()
                                                 .map(statement::preview)
                                                 .unwrap_or_else(|| t!("view.database_properties.unknown")),
-                                            culprit_core::NumaNodeFieldAvailability::NativeNull =>
+                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::NativeNull =>
                                                 t!("view.schedulers.value.null"),
-                                            culprit_core::NumaNodeFieldAvailability::ColumnUnavailable =>
+                                            culprit_mssql_portable::reports::instance::NumaNodeFieldAvailability::ColumnUnavailable =>
                                                 t!("view.schedulers.value.unavailable"),
                                         }
                                     )
@@ -210,7 +211,7 @@ fn append_cpu_qualifications(text: &mut String, limitations: &[String]) {
     }
 }
 
-fn cpu_field(field: &culprit_core::InstanceResourceField) -> String {
+fn cpu_field(field: &culprit_mssql_portable::reports::instance::InstanceResourceField) -> String {
     t!(
         "view.counter_ratios.cli.metric",
         label = statement::preview(&field.label),
@@ -218,7 +219,7 @@ fn cpu_field(field: &culprit_core::InstanceResourceField) -> String {
             field.value.as_deref().map(statement::preview).unwrap_or_else(|| t!("view.database_properties.unknown"))
     )
 }
-fn cpu_text(cpu: &culprit_core::ProcessCpuReport) -> String {
+fn cpu_text(cpu: &crate::reports::mssql::ProcessCpuReport) -> String {
     render_summary(
         Summary {
             title: &cpu.title,

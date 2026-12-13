@@ -1,6 +1,6 @@
 use super::admit_explanation;
 use crate::SnapshotDraft as Snapshot;
-pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::StorageReport>> {
+pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<culprit_mssql::resources::space::report::StorageReport>> {
     let result = crate::analysis::storage::AllocationEvidence::from_snapshot(snapshot)
         .and_then(|_| crate::analysis::storage::explain_snapshot(snapshot));
     match result {

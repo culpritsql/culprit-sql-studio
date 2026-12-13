@@ -8,7 +8,6 @@ use crate::backup_history::{
 use crate::columnstore_rowgroups::{
     ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget,
 };
-use crate::configured_log_rates::{ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope};
 use crate::dataset::MssqlDataset;
 use crate::memory_failures::{
     MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
@@ -20,9 +19,7 @@ use crate::replication::samples::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,
     MssqlAzureReplicaState, MssqlReplicaDatabaseProgress,
 };
-use crate::resources::hyperscale_log_components::{
-    HyperscaleLogComponent, HyperscaleLogComponentEntry, HyperscaleLogComponentReport,
-};
+use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::report::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport,
@@ -55,14 +52,7 @@ fn export_engine_declarations() {
     crate::query_store::page_server_reads::PageServerReadAvailability::export(&config).unwrap();
     crate::query_store::page_server_reads::PageServerReadStatistics::export(&config).unwrap();
     crate::query_store::page_server_reads::PageServerReadSummary::export(&config).unwrap();
-    crate::operations::cdc::CdcReport::export(&config).unwrap();
     crate::operations::change_capture::ChangeCaptureReports::export(&config).unwrap();
-    crate::operations::change_feed::ChangeFeedReport::export(&config).unwrap();
-    crate::plan_cache::memory::CacheEntryMemoryReport::export(&config).unwrap();
-    crate::plan_cache::memory::CacheEntryPopulationComparison::export(&config).unwrap();
-    crate::plan_cache::memory::CacheEntryRetainedChange::export(&config).unwrap();
-    crate::plan_cache::memory::CacheEntryMemoryExplanation::export(&config).unwrap();
-    crate::plan_cache::memory::CacheEntryContextDifference::export(&config).unwrap();
     crate::plan_cache::retained::RetainedPlanProvenance::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedDefinition::export(&config).unwrap();
     crate::plan_cache::definitions::MssqlCachedPayload::export(&config).unwrap();
@@ -75,7 +65,6 @@ fn export_engine_declarations() {
     crate::request_work::memory::ExecutionGrantQueue::export(&config).unwrap();
     crate::request_work::memory::ExecutionGrantResourceObservation::export(&config).unwrap();
     crate::request_work::memory::ExecutionGrantState::export(&config).unwrap();
-    crate::request_work::memory::GrantStatementRelationship::export(&config).unwrap();
     crate::request_work::memory::MssqlStoredTempdbDataLimits::export(&config).unwrap();
     crate::request_work::memory::MssqlWorkloadGroupTempdbObservation::export(&config).unwrap();
     crate::request_work::memory::RequestGrantAssociation::export(&config).unwrap();
@@ -156,7 +145,6 @@ fn export_engine_declarations() {
     crate::resources::readable_history::MssqlReadableResourceHistory::export(&config).unwrap();
     crate::resources::readable_history::MssqlReadableResourceLimitation::export(&config).unwrap();
     crate::resources::readable_history::MssqlResourceReplicaRole::export(&config).unwrap();
-    crate::resources::numa_nodes::MssqlNumaNodeKind::export(&config).unwrap();
     crate::request_work::MssqlCurrentPlanUnavailable::export(&config).unwrap();
     crate::request_work::original::MssqlCurrentRequestPlan::export(&config).unwrap();
     crate::request_work::original::MssqlCurrentRequestWork::export(&config).unwrap();
@@ -214,9 +202,6 @@ fn export_engine_declarations() {
     crate::resources::pool::settings::MssqlPoolSettingsPoint::export(&config).unwrap();
     crate::resources::performance::PerformanceCounterFamily::export(&config).unwrap();
     crate::resources::performance::MssqlResourceGovernorCounterContext::export(&config).unwrap();
-    crate::resources::performance::MssqlResourceGovernorCounterKind::export(&config).unwrap();
-    crate::resources::performance::report::CounterRatioEntry::export(&config).unwrap();
-    crate::resources::performance::report::CounterRatioReport::export(&config).unwrap();
     crate::resources::files::MssqlDatabaseFile::export(&config).unwrap();
     crate::resources::space::OperationalSpace::export(&config).unwrap();
     crate::resources::space::SpaceAllocation::export(&config).unwrap();
@@ -343,14 +328,9 @@ fn export_engine_declarations() {
     ColumnstoreRowgroupReport::export(&config).unwrap();
     MssqlColumnstoreRowgroup::export(&config).unwrap();
     MssqlColumnstoreTarget::export(&config).unwrap();
-    ConfiguredLogRateEntry::export(&config).unwrap();
     ConfiguredLogRateLimits::export(&config).unwrap();
     ConfiguredLogRateRead::export(&config).unwrap();
-    ConfiguredLogRateReport::export(&config).unwrap();
-    ConfiguredLogRateScope::export(&config).unwrap();
     HyperscaleLogComponent::export(&config).unwrap();
-    HyperscaleLogComponentEntry::export(&config).unwrap();
-    HyperscaleLogComponentReport::export(&config).unwrap();
     MemoryFailureJsonDocument::export(&config).unwrap();
     MemoryFailureJsonQualification::export(&config).unwrap();
     MemoryFailureSnapshot::export(&config).unwrap();

@@ -1,12 +1,13 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::compilation_definitions::{compilation_definition_evidence_cases, short_unicode_select};
-use culprit_core::{query_store_statement_report::QueryStoreStatementBinding, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 

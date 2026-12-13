@@ -2,7 +2,7 @@
 //! separate captures; neither native acquisition support nor a causal relationship is established by this corpus.
 use super::{
     ActivitySessionContext, ActivityWait, CollectionDescription, ExecutionGrantObservation, ExecutionGrantState,
-    ExportedRecord, GrantStatementRelationship, SourceObservation, TelemetryRecord,
+    ExportedRecord, SourceObservation, TelemetryRecord,
 };
 use crate::capture_fixtures::{
     assert_memory_participants_capture, request_memory::request_memory_evidence_cases, resource_io::rbio_wait_evidence,
@@ -14,6 +14,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     waits::WaitMechanism,
 };
+use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::SourcePartition;
 
 pub fn output_wait_counter_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {

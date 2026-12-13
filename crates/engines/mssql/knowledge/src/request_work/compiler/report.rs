@@ -2,49 +2,13 @@
 use culprit_check_kit::sections::memory_source_limitation;
 use culprit_model::i18n::ReportText;
 use culprit_model::message;
-use culprit_model::{ActivityKey, Error, NativeIdentity, Result, SourceOutcome, SourceState, format, locate_error, t};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_model::{ActivityKey, Error, Result, SourceOutcome, format, locate_error, t};
 
 use super::CompilerGatewayFacts;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CompilerAdmissionReport {
-    pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<ReportText>,
-    pub waiters: Vec<CompilerWaiterExplanation>,
-    pub gateways: Vec<CompilerGatewayExplanation>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CompilerWaiterExplanation {
-    pub observation_key: String,
-    pub activity: ActivityKey,
-    pub title: String,
-    pub explanation: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CompilerGatewayExplanation {
-    pub observation_key: String,
-    pub identity: NativeIdentity,
-    pub title: String,
-    pub explanation: String,
-}
+pub use culprit_mssql_portable::reports::admission::{
+    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation,
+};
 
 pub enum CompilerAdmissionRow<'a> {
     Waiter { key: &'a str, activity: &'a ActivityKey },
@@ -131,6 +95,7 @@ pub fn explain_rows(
 mod tests {
     use super::*;
     use culprit_model::NativeActivityIdentity;
+    use culprit_model::NativeIdentity;
 
     #[test]
     fn renders_empty_gateway_and_waiter_summaries_with_context_limitation() {

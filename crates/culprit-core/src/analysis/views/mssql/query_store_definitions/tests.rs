@@ -1,8 +1,8 @@
 use super::{
     CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, MssqlQueryCompilation,
     NativeQueryIdentityExt, PageServerReadAvailability, PageServerReadStatistics, QueryDefinition,
-    QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord, QueryStoreStatementBinding, Result, RuntimeMeasurement,
-    SourceObservation, TelemetryRecord, runtime_query_identity,
+    QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord, Result, RuntimeMeasurement, SourceObservation,
+    TelemetryRecord, runtime_query_identity,
 };
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
@@ -14,6 +14,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{DatabaseIdentity, DatabaseLocation};
+use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 use culprit_protocol::{
     CollectionTarget, DefinitionCoverage, DiagnosticEvidenceRef, NativeReadContext, QueryHistoryDescription,
     QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
@@ -313,7 +314,7 @@ impl Fixture {
         rows: &[QueryStoreDefinitionRecord<'_>],
         selected: u32,
         complete: bool,
-    ) -> Result<crate::CompilationReport> {
+    ) -> Result<culprit_mssql::query_store::compilation::report::CompilationReport> {
         let outcome = SourceOutcome {
             source: culprit_model::SourceId::parse(self.compilation.source.as_ref()).unwrap(),
             state: SourceState::Collected,

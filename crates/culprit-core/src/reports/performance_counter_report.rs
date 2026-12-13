@@ -4,9 +4,8 @@ use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::{Metric, coverage::SourceState};
 use culprit_protocol::ObservationReadContext;
 // bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_mssql::resources::performance::report::{
-    PerformanceCounterAvailability, PerformanceCounterEntry, PerformanceCounterPopulation,
-};
+pub use culprit_mssql::resources::performance::report::{PerformanceCounterAvailability, PerformanceCounterEntry};
+use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -39,5 +38,5 @@ pub struct PerformanceCounterReport {
     pub limitations: Vec<String>,
     pub entries: Vec<PerformanceCounterEntry>,
     /// The existing shared fraction policy interprets only source-declared same-read pairs.
-    pub ratios: Option<Box<crate::CounterRatioReport>>,
+    pub ratios: Option<Box<culprit_mssql_portable::reports::performance::CounterRatioReport>>,
 }
