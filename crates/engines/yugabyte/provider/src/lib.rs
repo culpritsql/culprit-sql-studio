@@ -1,7 +1,7 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
 mod collect;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
-use culprit_yugabyte_knowledge::reads::{global, history, native, probe, trust};
+use culprit_yugabyte_knowledge::reads::{global, history, probe, trust};
 pub use native_plan::YugabytePlan;
 mod paged;
 mod progress;

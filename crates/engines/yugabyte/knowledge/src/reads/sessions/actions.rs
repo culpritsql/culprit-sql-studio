@@ -1,32 +1,25 @@
-use crate::{native, probe};
-use culprit_model::{ActivityScopeBasis, Environment, Profile, Result, SessionAction, time::canonical_time};
-use culprit_pgwire_host::{ArrayParameter, Connector, QueryRead};
-use culprit_protocol::{
-    CollectionBudget, NativeReadContext, Session, SessionActionOutcome, SessionActionTarget, SourcePartition,
-};
-use culprit_yugabyte_knowledge::{
+use crate::reads::{native, probe};
+use crate::{
     activity::{self as ysql_activity, local},
     family::{activity::ActivityRow, activity_point::BackendPoint},
+};
+use culprit_model::{ActivityScopeBasis, Environment, Profile, Result, SessionAction, time::canonical_time};
+use culprit_protocol::text_query::{ArrayParameter, QueryRead};
+use culprit_protocol::{
+    CollectionBudget, NativeReadContext, Session, SessionActionOutcome, SessionActionTarget, SourcePartition,
 };
 
 const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
 
-pub(crate) async fn interrupt(
-    connector: &Connector,
-    target: &SessionActionTarget,
-    action: SessionAction,
-) -> Result<SessionActionOutcome> {
-    let budget = CollectionBudget {
+pub fn budget() -> CollectionBudget {
+    CollectionBudget {
         max_queries: ACTION_QUERIES,
         total_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
-    };
-    let mut reader = culprit_pgwire_host::ReadSession::new(connector.clone(), budget.clone());
-    let result = interrupt_from(&mut reader, &connector.host, connector.port, target, action, &budget).await;
-    reader.finish(result).await
+    }
 }
 
-async fn interrupt_from<R: QueryRead>(
+pub async fn interrupt_from<R: QueryRead>(
     reader: &mut R,
     host: &str,
     port: u16,
@@ -68,25 +61,26 @@ async fn interrupt_from<R: QueryRead>(
         })
         .await?
         .require_complete()?;
-    let original = frame.rows.into_iter().next().flatten().ok_or_else(SessionActionTarget::changed)?;
+    let [Some(original)] = frame.rows.as_slice() else {
+        return Err(SessionActionTarget::changed());
+    };
     if original.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit") {
         return Err(SessionActionTarget::unavailable());
     }
     context.observed_until = canonical_time(&frame.at)?;
-    let current = SessionActionTarget { context, activity: original.key, statement: original.statement_identity };
+    let current =
+        SessionActionTarget { context, activity: original.key.clone(), statement: original.statement_identity.clone() };
     target.require_current(&current, action)?;
     let mut params = vec![target.activity.session.generation.clone(), node];
     if action == SessionAction::Cancel {
         params.push(target.activity.request.as_ref().ok_or_else(SessionActionTarget::changed)?.generation.clone());
     }
     let sql = ysql_activity::signal_backend_sql(action, after.probe.oid, pid);
-    let row = reader
-        .query_array_rows(&sql, ArrayParameter::Text(params), 2)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(SessionActionTarget::changed)?;
-    if !row.flag("signalled") {
+    let rows = reader.query_array_rows(&sql, ArrayParameter::Text(params), 2).await?;
+    let [row] = rows.as_slice() else {
+        return Err(SessionActionTarget::changed());
+    };
+    if row.value("signalled") != Some(Some("t")) {
         return Err(SessionActionTarget::signal_failed());
     }
     Ok(SessionActionOutcome::SignalSent)

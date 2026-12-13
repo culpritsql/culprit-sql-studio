@@ -12,8 +12,10 @@ pub mod paged;
 pub mod probe;
 pub mod progress;
 pub mod resources;
+pub mod sessions;
 pub mod terminations;
 pub mod trust;
+pub mod waits;
 pub mod workload;
 
 use crate::{

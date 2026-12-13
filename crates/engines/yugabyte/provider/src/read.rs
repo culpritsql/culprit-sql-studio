@@ -1,7 +1,6 @@
 //! App projections use the same owned PostgreSQL-wire reader as background observations.
 use culprit_pgwire_host::ReadSession;
 use culprit_pgwire_host::{ApplicationReadScope, Connector, INTERACTIVE};
-pub(crate) use culprit_protocol::text_query::{QueryRead, query};
 use std::time::Duration;
 
 pub(crate) fn application(connector: Connector, window: Duration) -> ReadSession {
