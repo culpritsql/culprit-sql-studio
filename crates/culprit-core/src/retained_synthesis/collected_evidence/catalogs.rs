@@ -2,8 +2,9 @@
 
 use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster};
 use crate::SnapshotDraft as Snapshot;
-use crate::evidence::NativeProjection;
+use crate::evidence::{NativeProjection, NativeRange};
 use crate::{IndexStat, TableStat, telemetry::*};
+use culprit_evidence::original_projection::references::verified_range;
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_model::catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
@@ -100,7 +101,7 @@ impl CatalogContext {
         // Both admission paths have validated the native payloads. Require the exact
         // corresponding receipts before a selected clock may supply context.
         for (_, original) in &heads {
-            crate::retained_synthesis::original_projection::verified_range(*original)?;
+            verified_range::<NativeRange>(*original)?;
         }
         for (_, original) in &heads {
             culprit_evidence::original_projection::admit_records_in(

@@ -6,6 +6,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
 const FAMILIES: &[EvidenceFamily] = &[
     EvidenceFamily::QueryDefinitions,

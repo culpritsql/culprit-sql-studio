@@ -1,5 +1,6 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition};
 use culprit_yugabyte_knowledge::{
     evidence::ysql_operational_source, maintenance_progress::YsqlMaintenanceProgressObservation,
 };
@@ -67,9 +68,8 @@ where
             }
             (PageRead::Definitions, PageRow::StatementDefinition(id, row)) => object(
                 source,
-                ObjectDefinitionFact::Statement(Box::new(QueryDefinition::from_family_statement(
+                ObjectDefinitionFact::Statement(Box::new(row.clone().bind(
                     id.clone(),
-                    row.clone(),
                     description,
                     header.max_sql_bytes,
                     header.owner.grammar(),

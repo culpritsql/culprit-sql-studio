@@ -2,8 +2,7 @@
 //! No copied database GUID, fake replica role, or production cost qualification is supplied here.
 
 use culprit_core::telemetry::{
-    CollectionDescription, ExportedRecord, NativePlanIdentityExt, NativeQueryIdentityExt, SourceCompletion,
-    SourceObservation, TelemetryRecord,
+    CollectionDescription, ExportedRecord, SourceCompletion, SourceObservation, TelemetryRecord,
 };
 use culprit_model::{
     CaptureIdentity,
@@ -12,6 +11,7 @@ use culprit_model::{
 };
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::page_server_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     NativeReadContext, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, SourcePartition,
 };

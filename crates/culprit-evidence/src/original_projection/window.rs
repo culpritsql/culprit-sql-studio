@@ -104,28 +104,30 @@ impl<'a> WindowRequest<'a> {
         self.requested
     }
 
-    /// Keep caller indices so that evidence and supplemental records still point at the same originals.
-    pub fn select<D: OriginalProjectionTypes>(
+    /// Keep selected originals and their qualified scopes together through revision choice.
+    /// Caller indices still refer to the unfiltered catalog population.
+    pub fn select<'row, D: history::index::HistoryDomain>(
         &self,
-        originals: &[&dyn OriginalProjection<D>],
-        interval: impl Fn(&dyn OriginalProjection<D>) -> Result<Option<NativeInterval>>,
+        originals: &[history::index::HistoryOriginal<'row, D>],
         check: &dyn Fn() -> Result<()>,
-    ) -> Result<WindowSelection> {
+    ) -> Result<WindowSelection<history::index::HistoryInput<'row, D>>> {
         if originals.len() != self.inputs {
             return Err(locate_error!(invalid()));
         }
         let mut candidates = revisions::Candidates::default();
+        let mut inputs = Vec::with_capacity(self.inputs);
         for (index, &original) in originals.iter().enumerate() {
             check()?;
-            candidates.include(
-                index,
-                original.original(),
-                original.is_read_complete(),
-                interval(original)?,
-                &self.bounds,
-            )?;
+            let (input, interval) = history::index::HistoryInput::<D>::admit(original)?.unzip();
+            inputs.push(input);
+            candidates.include(index, original.original(), original.is_read_complete(), interval, &self.bounds)?;
         }
-        candidates.select(check)
+        let WindowSelection { selected, superseded, gaps } = candidates.select(check)?;
+        let selected = selected
+            .into_iter()
+            .map(|index| inputs.get_mut(index).and_then(Option::take).ok_or_else(|| locate_error!(invalid())))
+            .collect::<Result<_>>()?;
+        Ok(WindowSelection { selected, superseded, gaps })
     }
 }
 

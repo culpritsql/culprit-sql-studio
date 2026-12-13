@@ -6,7 +6,6 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityObservation, DiagnosticScope, ExportedRecord, StateSnapshotDescription, TelemetryRecord,
 };
-use crate::telemetry::{NativePlanIdentityExt, NativeQueryIdentityExt};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, SharedResourceIdentity,
@@ -14,6 +13,7 @@ use culprit_model::{
 };
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{ActivitySnapshotDescription, QueryHistoryDescription};
 use serde_json::json;
 

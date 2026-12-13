@@ -1,4 +1,4 @@
-use super::{CollectionDescription, CollectionStop, NativeQueryIdentityExt, QueryDefinition};
+use super::{CollectionDescription, CollectionStop};
 use crate::telemetry::*;
 use culprit_model::EngineId;
 use culprit_model::identity::DatabaseIdentity;
@@ -13,6 +13,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::StatementOrigin,
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding, SourcePartition};
 
 const NATIVE_SOURCE: &str = "native-statements";

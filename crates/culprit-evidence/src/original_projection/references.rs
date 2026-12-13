@@ -20,6 +20,17 @@ pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Resu
     Ok(())
 }
 
+/// Validate all selected streams, positions and digests before borrowing any retained payload.
+/// This works identically on warehouse and local proofs, including non-head catalog inputs.
+pub fn verified_range<D: EvidenceDomain>(
+    original: &dyn OriginalProjection<ExportProjection<D::Row>>,
+) -> Result<culprit_protocol::CapturedRange> {
+    let source = original.source();
+    let range = D::captured_range(source)?;
+    validate_projection(original, &range.scope_id, D::streams(source))?;
+    Ok(range)
+}
+
 /// An authenticated whole-capture pointer uses the original scope even after a partial selection.
 pub fn from_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Result<DiagnosticCaptureRef> {
     validate_capture(capture)?;

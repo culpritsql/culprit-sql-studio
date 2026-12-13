@@ -4,19 +4,20 @@
 use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
-use crate::evidence::NativeProjection;
-use crate::retained_synthesis::original_projection::verified_range;
+use crate::evidence::{NativeProjection, NativeRange};
 use crate::{WorkloadNative, telemetry::*};
+use culprit_evidence::original_projection::finding::StatementEvidence;
+use culprit_evidence::original_projection::references::verified_range;
 use culprit_evidence::original_projection::{OriginalProjection, state::complete_catalog};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
-use culprit_model::{identity::NativeQueryIdentity, plan::DefinitionPayload};
 use culprit_postgres_knowledge::synthesis::statement_counters::{
     Companion, CompanionSelection, CounterPoint, CounterRow, Definition, Definitions, Population, QueryEvidence,
     StatementWindows, project_population,
 };
-use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, StatementQueryMetrics};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_protocol::derived_diagnosis::DerivedQuery;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
+use culprit_protocol::{CollectionTarget, NativeReadContext, StatementQueryMetrics};
 
 pub enum StatementCounterOutcome {
     CounterOnly { limitations: Vec<CollectedAnalysisLimit> },
@@ -26,15 +27,7 @@ pub enum StatementCounterOutcome {
 pub struct EvaluatedStatementCounters {
     pub report: crate::Report,
     pub limitations: Vec<CollectedAnalysisLimitation>,
-    pub query_evidence: BTreeMap<String, StatementFindingEvidence>,
-}
-
-#[derive(Clone)]
-pub struct StatementFindingEvidence {
-    pub identity: NativeQueryIdentity,
-    pub definition_ref: DiagnosticEvidenceRef,
-    pub sql: DefinitionPayload,
-    pub inputs: Vec<DiagnosticEvidenceRef>,
+    pub query_evidence: StatementEvidence,
 }
 
 pub fn analyze_statement_counters_in(
@@ -108,7 +101,7 @@ fn counter_snapshot(
     {
         return Err(locate_error!(invalid()));
     }
-    verified_range(original)?;
+    verified_range::<NativeRange>(original)?;
     let mut observations = Vec::with_capacity(original.records().len());
     let mut rows = Vec::with_capacity(original.records().len());
     for (position, row) in original.records().iter().enumerate() {
@@ -171,7 +164,7 @@ fn select_definitions<'a>(
     let Some(selected) = companion(primary, primary_ctx, originals, Companion::Definitions)? else {
         return Ok(None);
     };
-    verified_range(selected)?;
+    verified_range::<NativeRange>(selected)?;
     if !complete_catalog(selected) {
         return Err(locate_error!(invalid()));
     }
@@ -252,30 +245,20 @@ fn bind_evidence(
     primary: &dyn OriginalProjection<NativeProjection>,
     defs: &dyn OriginalProjection<NativeProjection>,
     evidence: Vec<QueryEvidence<'_>>,
-) -> Result<BTreeMap<String, StatementFindingEvidence>> {
-    let mut query_evidence = BTreeMap::new();
+) -> Result<StatementEvidence> {
+    let mut query_evidence = StatementEvidence::default();
     for row in evidence {
-        let definition_ref = defs.reference(row.definition.position)?;
-        let mut inputs = Vec::new();
-        let mut seen = BTreeSet::new();
-        for reference in
-            [Some(primary.reference(row.counter)?), Some(definition_ref.clone()), row.earlier, row.baseline]
-                .into_iter()
-                .flatten()
-        {
-            if seen.insert(reference.key()?) {
-                inputs.push(reference);
-            }
-        }
-        let proof = StatementFindingEvidence {
-            identity: row.definition.identity.clone(),
-            sql: row.definition.sql.clone(),
-            definition_ref,
-            inputs,
-        };
-        if query_evidence.insert(row.id, proof).is_some() {
-            return Err(locate_error!(invalid()));
-        }
+        query_evidence.record(
+            row.id,
+            DerivedQuery {
+                identity: row.definition.identity.clone(),
+                reference: defs.reference(row.definition.position)?,
+                sql: row.definition.sql.clone(),
+            },
+            primary.reference(row.counter)?,
+            row.earlier,
+            row.baseline,
+        )?;
     }
     Ok(query_evidence)
 }

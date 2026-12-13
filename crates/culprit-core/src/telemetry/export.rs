@@ -1,15 +1,16 @@
 //! Normalize exported rows and enforce the source's admission rules.
 use super::{
     ActivityCaptureHeader, ActivityObservation, CollectionDescription, DiagnosticCheckpointPart, FocusedSnapshotHeader,
-    NativePlanIdentityExt, NativeQueryIdentityExt, ObjectDefinitionFact, Observation, ObservationBody,
-    PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, invalid_page, require_rule, unscoped_operational_row_fits,
+    ObjectDefinitionFact, Observation, ObservationBody, PagedCaptureHeader, PagedSnapshotDescription, Result,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, invalid_page,
+    require_rule, unscoped_operational_row_fits,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::RuntimeMeasurementExt;
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{IncidentDatabaseSelector, TelemetryStream};
 
 impl TelemetryRecord {

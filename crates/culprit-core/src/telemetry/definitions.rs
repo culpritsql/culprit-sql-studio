@@ -1,47 +1,20 @@
-//! Source identity is separate from payload availability and redacted representation.
+//! Host-scoped definition identity and native plan redaction.
 use super::CollectionDescription;
-use culprit_model::error::Result;
-use culprit_model::error_detail::CollectionStop;
-use culprit_model::valid_digest;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use culprit_model::{Result, error_detail::CollectionStop, plan::DefinitionPayload};
+use culprit_protocol::query_definitions::DefinitionSource;
 
 #[cfg(test)]
 #[path = "definitions/source_tests.rs"]
 mod source_tests;
-#[cfg(test)]
-#[path = "definitions/variant_tests.rs"]
-mod variant_tests;
 
-use culprit_model::identity::{NativePlanIdentity, NativeQueryIdentity};
-
-pub trait NativeQueryIdentityExt {
-    fn definition_id(&self, source: &CollectionDescription) -> Result<String>;
-}
-
-impl NativeQueryIdentityExt for NativeQueryIdentity {
-    fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
-        if !source.is_partition_qualified() {
+impl DefinitionSource for CollectionDescription {
+    fn scoped_definition(&self, domain: &'static str, identity: &impl serde::Serialize) -> Result<String> {
+        if !self.is_partition_qualified() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        source.scoped_id("query-definition-v2", self)
+        self.scoped_id(domain, identity)
     }
 }
-
-pub trait NativePlanIdentityExt {
-    fn definition_id(&self, source: &CollectionDescription) -> Result<String>;
-}
-
-impl NativePlanIdentityExt for NativePlanIdentity {
-    fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
-        if !source.is_partition_qualified() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        source.scoped_id("plan-definition-v2", self)
-    }
-}
-
-use culprit_model::plan::DefinitionPayload;
 
 /// Redact original native plan text using a policy from the same checked view.
 pub fn plan_in(raw: &str, policy: culprit_model::PlanPolicy) -> DefinitionPayload {
@@ -50,94 +23,6 @@ pub fn plan_in(raw: &str, policy: culprit_model::PlanPolicy) -> DefinitionPayloa
 
 pub(crate) fn plan_for_profile(raw: &str, profile: &culprit_model::Profile) -> DefinitionPayload {
     culprit_plans::redact::redact_native_definition(raw, profile.plan, profile.grammar())
-}
-
-use culprit_model::workload::StatementOrigin;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct QueryDefinition {
-    pub id: String,
-    pub origin: StatementOrigin,
-    pub monitoring_template_id: Option<String>,
-    pub identity: NativeQueryIdentity,
-    /// Native child/dispatcher relationship observed with this exact query definition. No parent runtime is implied.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub variant_family: Option<culprit_model::workload::QueryVariantFamily>,
-    /// Native context settings are opaque source facts, independent of localized labels.
-    pub context: std::collections::BTreeMap<String, String>,
-    pub context_available: bool,
-    pub source_text_bytes: Option<String>,
-    pub sql: DefinitionPayload,
-}
-
-impl QueryDefinition {
-    /// Bind source-owned text and identity to this exact selected definition envelope.
-    pub fn from_family_statement(
-        identity: NativeQueryIdentity,
-        native: culprit_postgres_knowledge::family::statements::StatementDefinition,
-        source: &CollectionDescription,
-        max_sql_bytes: usize,
-        grammar: &culprit_model::dialect::grammar::GrammarProfile,
-    ) -> Result<Self> {
-        let source_text_bytes = native.text_bytes.map(String::from);
-        let text = native.bounded_text(max_sql_bytes)?;
-        let (origin, monitoring_template_id) = text.origin(grammar);
-        Ok(Self {
-            id: identity.definition_id(source)?,
-            identity,
-            origin,
-            monitoring_template_id,
-            variant_family: None,
-            context: Default::default(),
-            context_available: false,
-            source_text_bytes,
-            sql: text.payload(grammar),
-        })
-    }
-
-    /// Exact native definition namespace only. Payload availability and wrapper hashes cannot repair a foreign ID.
-    pub(super) fn matches_source(&self, source: &CollectionDescription) -> Result<bool> {
-        Ok(self.id == self.identity.definition_id(source)?)
-    }
-
-    pub fn is_valid(&self) -> bool {
-        valid_digest(&self.id)
-            && self.identity.is_valid()
-            && self.variant_family.as_ref().is_none_or(|family| family.is_valid() && family.variant == self.identity)
-            && self.monitoring_template_id.as_deref().is_none_or(valid_digest)
-            && (self.monitoring_template_id.is_none() || self.origin == StatementOrigin::CulpritMonitoring)
-            && self.sql.is_valid()
-            && self.context.len() <= 32
-            && self.context.iter().all(|(name, value)| name.len() <= 64 && value.len() <= 128)
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct PlanDefinition {
-    pub id: String,
-    pub identity: NativePlanIdentity,
-    /// Absent when this native cache does not share a definition namespace with statement statistics.
-    pub query_definition_id: Option<String>,
-    pub engine_version: Option<String>,
-    pub native_properties: std::collections::BTreeMap<String, String>,
-    pub source_text_bytes: Option<String>,
-    pub plan: DefinitionPayload,
-}
-
-impl PlanDefinition {
-    pub fn is_valid(&self) -> bool {
-        valid_digest(&self.id)
-            && self.query_definition_id.as_deref().is_none_or(valid_digest)
-            && self.identity.is_valid()
-            && self.plan.is_valid()
-            && self.engine_version.as_ref().is_none_or(|version| !version.is_empty() && version.len() <= 128)
-            && super::native_identity::native_properties_valid(&self.native_properties)
-    }
 }
 
 #[cfg(test)]

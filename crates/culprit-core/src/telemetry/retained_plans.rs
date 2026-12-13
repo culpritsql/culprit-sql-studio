@@ -1,6 +1,7 @@
 //! Native plan-cache evidence has an independent lifetime from a statement's running totals.
-use super::{DateTime, Deserialize, PlanDefinition, Serialize, TS};
+use super::{DateTime, Deserialize, Serialize, TS};
 use culprit_model::{native_counters::NativeCounterSet, plan::DefinitionPayload, time::canonical_time};
+use culprit_protocol::query_definitions::PlanDefinition;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]

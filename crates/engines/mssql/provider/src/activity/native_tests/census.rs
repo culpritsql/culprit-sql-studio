@@ -189,7 +189,7 @@ async fn capture_idle(
     for (identity, database_id) in identities {
         let mut matching = read.rows.iter().filter(|row| &row.key.session == identity);
         let Some(row) = matching.next() else { return Err(invalid_data()) };
-        let context = row.session.as_deref().ok_or_else(invalid_data)?;
+        let context = row.session_context.as_deref().ok_or_else(invalid_data)?;
         let Some(native) = context.native.as_deref() else { return Err(invalid_data()) };
         if native.session_database_id.as_deref() != Some(database_id.as_str())
             || native.session_database_name.as_deref()

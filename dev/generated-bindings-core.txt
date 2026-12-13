@@ -121,7 +121,7 @@ PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
 PerformanceCounterReport.ts
-PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts
+PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
 PostgresPrerequisite.ts
@@ -130,7 +130,7 @@ ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcom
 ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts
 ProviderReadFailure.ts ProviderReadGap.ts ProviderReadKind.ts ProviderReaderDisposition.ts
 ProviderReaderSummary.ts ProviderSetupAccounting.ts
-QueryCosts.ts QueryDefinition.ts
+QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
 QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
 QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts

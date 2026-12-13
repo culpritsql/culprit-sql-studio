@@ -9,6 +9,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_protocol::CollectionTarget;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
 fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (_, mut source, mut records) = recorded();

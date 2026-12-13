@@ -1,4 +1,4 @@
-use crate::telemetry::{NativeRange, ReadWorkSummary, StatementReferencesExt, TelemetryRecord};
+use crate::telemetry::{NativeRange, ReadWorkSummary, TelemetryRecord};
 use culprit_evidence::analytical::{
     evidence::{DefinitionRequest, EvidenceDomain},
     publication::{CaptureContext, PublicationContent, PublicationRow},
@@ -6,6 +6,7 @@ use culprit_evidence::analytical::{
 };
 use culprit_model::runtime_measurement::StatementReferences;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::query_definitions::StatementReferencesExt;
 use culprit_protocol::{DecodedProjection, DefinitionContentKind, ExportedRecord, TelemetryStream};
 use serde_json::{Map, Value};
 

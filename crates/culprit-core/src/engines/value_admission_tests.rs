@@ -1,4 +1,3 @@
-use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use std::collections::BTreeMap;
 
 use culprit_model::{EngineId, EngineRefusal, Roster, ValueAdmissionError};
@@ -248,6 +247,7 @@ mod fixtures {
     #[test]
     fn postgres_session_format_requires_its_own_records_compatible_owner() {
         use crate::telemetry::SessionNativeContext;
+        use culprit_postgres_knowledge::family::activity_point::BackendSample;
 
         #[derive(culprit_model::EngineOwners)]
         #[engine_owners(owner = Self::record_owner)]

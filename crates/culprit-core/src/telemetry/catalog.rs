@@ -2,11 +2,12 @@
 #[cfg(test)]
 export_bindings!(ObjectDefinitionFact, ObjectDefinitionRecord,);
 
-use super::{Deserialize, NativeRetainedPlan, QueryDefinition, Result, Serialize, TS};
+use super::{Deserialize, NativeRetainedPlan, Result, Serialize, TS};
 use crate::telemetry::valid_key;
 use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
 #[cfg(test)]
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_protocol::query_definitions::QueryDefinition;
 mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;

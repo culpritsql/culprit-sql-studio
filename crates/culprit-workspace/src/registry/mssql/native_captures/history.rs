@@ -13,6 +13,7 @@ use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt, seed_closed_interval,
 };
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{CollectionStatus, NativeSourceReadScope, SourcePartition, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;

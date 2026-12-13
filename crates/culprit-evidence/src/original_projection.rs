@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod context;
 pub mod coverage;
 mod domain;
+pub mod finding;
 mod proof;
 pub mod references;
 pub mod settings;

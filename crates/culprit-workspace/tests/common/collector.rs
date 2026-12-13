@@ -13,6 +13,7 @@ use culprit_model::{
     },
     workload::StatementOrigin,
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{CollectionTarget, SampleHistoryHeader, StatementCounter, StatementCounterSample};
 
 /// A real export/recovery fixture for each shared scope; no database identity is invented for it.

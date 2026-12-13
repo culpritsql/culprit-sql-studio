@@ -10,6 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::PublishedResourceWindow;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
 pub fn window(from: u32, until: u32) -> PublishedResourceWindow {
     PublishedResourceWindow {
