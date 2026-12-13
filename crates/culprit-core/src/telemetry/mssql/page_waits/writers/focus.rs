@@ -58,9 +58,7 @@ impl PageWaitWriterFocus {
             && self.page.is_valid()
             && self.page.stream == TelemetryStream::OperationalSamples
             && matches!(self.page.native_key, NativeRecordIdentity::Operational { .. })
-            && self.address.is_valid()
-            && self.address.matches_header(&self.target.header)
-            && self.target.writer_target_key().is_ok()
+            && self.address.matches_focused_target(&self.waiter.resource, &self.target)
             && (1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&self.candidates.len())
             && self.candidates.iter().all(|candidate| {
                 candidate.parent.is_valid()

@@ -6,6 +6,16 @@ const MAX_DIAGNOSTIC_COUNTER_DIGITS: usize = 20;
 const POINTER_HEX_DIGITS: usize = 16;
 
 impl PageWaitAddress {
+    /// Writer and holder follow-ups require the original memory wait and the local
+    /// catalog mapping to identify the same page. Unresolved samples remain evidence.
+    pub fn matches_focused_target(&self, resource: &ObservedWaitResource, target: &MappedPageTarget) -> bool {
+        resource.is_valid()
+            && resource.kind == WaitResourceKind::MemoryPage
+            && Self::parse_sql_server_resource(&resource.native.id) == Some(*self)
+            && self.matches_header(&target.header)
+            && target.writer_target_key().is_ok()
+    }
+
     /// Only the coordinates identify the physical page within its separately qualified native source.
     /// Diagnostic task addresses and flags are syntax, never holder, generation or absence evidence.
     pub fn parse_sql_server_resource(native: &str) -> Option<Self> {

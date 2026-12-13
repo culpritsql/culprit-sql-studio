@@ -9,8 +9,6 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, PageWaitWriterFocus, PageWaitWriterRequest,
     SourceObservation,
 };
-use culprit_model::wait_resources::WaitResourceKind;
-use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution, writers::MAX_PAGE_WAIT_WRITER_CANDIDATES,
 };
@@ -118,14 +116,16 @@ fn supports_writer_target(
     page: &PageWaitObservation,
     original: &ActivityWaitFocus,
 ) -> bool {
-    original.resource.kind == WaitResourceKind::MemoryPage
+    page.resource == original.resource
         && source.target == original.participant().target
         && source.partition == original.participant().partition
         && source.is_partition_qualified()
         && page.task_wait.is_none()
         && page.resolution == PageWaitResolution::ObservedAtBothBounds
-        && page.observed_address.is_some()
-        && page.target.as_ref().is_some_and(|target| target.writer_target_key().is_ok())
+        && page
+            .observed_address
+            .zip(page.target.as_deref())
+            .is_some_and(|(address, target)| address.matches_focused_target(&page.resource, target))
         && [&page.before_check, &page.after_check].into_iter().all(|check| {
             check.as_ref().is_some_and(|check| {
                 check.request == PageWaitRequestState::SameStatement && check.wait == PageWaitRelation::OriginalObserved
