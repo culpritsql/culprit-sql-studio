@@ -5,6 +5,95 @@ use super::lexer::{Token, readings_for_grammar};
 use super::without_parameter_list;
 use crate::dialect::{CompilationDirective, GrammarProfile};
 
+/// A read may return results to its caller or route all of them elsewhere.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReadDestination {
+    Client,
+    Redirected,
+}
+
+/// Trust only a single read with an unambiguous destination in every lexical mode.
+pub fn read_destination_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<ReadDestination> {
+    let statement = super::main_statement(text);
+    let mut agreed = None;
+    for &mode in grammar.modes {
+        let tokens = super::lexer::lex_for_grammar(statement, grammar, mode).ok()?;
+        let destination = read_destination(&tokens)?;
+        if agreed.is_some_and(|earlier| earlier != destination) {
+            return None;
+        }
+        agreed = Some(destination);
+    }
+    agreed
+}
+
+fn read_destination(tokens: &[Token<'_>]) -> Option<ReadDestination> {
+    let tokens = match tokens {
+        [one @ .., Token::Semicolon(_)] => one,
+        _ => tokens,
+    };
+    let [Token::Word(verb), body @ ..] = tokens else { return None };
+    if !["select", "values", "table"].iter().any(|keyword| verb.eq_ignore_ascii_case(keyword)) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut redirected = verb.eq_ignore_ascii_case("select") && assigns_variable(body);
+    for token in body {
+        match token {
+            Token::Semicolon(_) => return None,
+            Token::Punct('(') => depth += 1,
+            Token::Punct(')') => depth = depth.checked_sub(1)?,
+            Token::Word(word) if depth == 0 && word.eq_ignore_ascii_case("into") => redirected = true,
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(if redirected { ReadDestination::Redirected } else { ReadDestination::Client })
+}
+
+/// Inspect the first projection after any SELECT modifiers. A variable in an
+/// expression or predicate is an input and does not redirect the result.
+fn assigns_variable(mut tokens: &[Token<'_>]) -> bool {
+    while let [Token::Word(word), rest @ ..] = tokens {
+        if word.eq_ignore_ascii_case("top") {
+            tokens = after_limit(rest);
+        } else if ["all", "distinct", "percent", "with", "ties"]
+            .iter()
+            .any(|keyword| word.eq_ignore_ascii_case(keyword))
+        {
+            tokens = rest;
+        } else {
+            break;
+        }
+    }
+    let operator = match tokens {
+        [Token::Word(name), rest @ ..] if name.starts_with('@') && !name.starts_with("@@") => rest,
+        [Token::Punct('@'), Token::Word(_), rest @ ..] => rest,
+        _ => return false,
+    };
+    matches!(operator, [Token::Punct('='), ..] | [Token::Punct(':'), Token::Punct('='), ..])
+}
+
+fn after_limit<'a, 's>(tokens: &'a [Token<'s>]) -> &'a [Token<'s>] {
+    if matches!(tokens.first(), Some(Token::Punct('('))) {
+        let mut depth = 0;
+        for (index, token) in tokens.iter().enumerate() {
+            match token {
+                Token::Punct('(') => depth += 1,
+                Token::Punct(')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &tokens[index + 1..];
+                    }
+                }
+                _ => {}
+            }
+        }
+        return &[];
+    }
+    let digits = tokens.iter().take_while(|token| matches!(token, Token::Punct('0'..='9'))).count();
+    &tokens[digits..]
+}
+
 pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile, column: &str) -> bool {
     let is_counter =
         |token| identifier_without_escapes(token, grammar).is_some_and(|name| name.eq_ignore_ascii_case(column));

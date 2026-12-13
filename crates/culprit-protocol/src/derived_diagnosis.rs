@@ -11,6 +11,8 @@ use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 mod changes;
 mod description;
+mod diagnosis;
+pub use diagnosis::DerivedDiagnosis;
 mod evaluation;
 pub mod explanation;
 mod findings;

@@ -10,12 +10,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::SnapshotDraft as Snapshot;
-use culprit_portable_roster::BuiltinPlan as Plan;
-
-/// Estimated bytes per row a plan returns: SQL Server's AvgRowSize or PostgreSQL's width on the top operator.
-pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
-    plan.output_row_bytes()
-}
 
 mod telemetry_signals {
     use super::{BTreeMap, Deserialize, Serialize, Snapshot, TS};

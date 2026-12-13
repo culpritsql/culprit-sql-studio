@@ -67,7 +67,7 @@ fn complete_step(tx: &CaptureTx<'_>, capture: &capture_journal::Capture, validat
     let checkpoint = validated.diagnostic_checkpoint.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     if checkpoint != &update.checkpoint
         || validated.diagnostic_revisions != update.revisions
-        || update.replay_digest()? != update_digest
+        || replay_digest(&update)? != update_digest
     {
         return Err(locate_error!(integrity()));
     }

@@ -1,8 +1,6 @@
 //! Qualify write targets, application statements, and native unused-index proof for the portable log check.
 
-use super::{
-    Category, CheckInfo, EngineAccess, Finding, QueryStat, first_verb, is_write, main_statement, names_table, t,
-};
+use super::{Category, CheckInfo, EngineAccess, Finding, QueryStat, first_verb, main_statement, names_table, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
@@ -33,7 +31,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
         .into_iter()
         .filter_map(|position| {
             let query = &snapshot.queries()[position];
-            if !is_write(query) {
+            if !culprit_check_kit::statement_handle::is_write_statement(&query.text) {
                 return None;
             }
             let insert = first_verb(main_statement(&query.text)).is_some_and(|(_, verb)| verb == "insert");

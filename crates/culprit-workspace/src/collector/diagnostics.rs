@@ -18,7 +18,7 @@ use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
-use culprit_core::collector_diagnostics::NativeDiagnostics;
+use culprit_core::collector_diagnostics::DiagnosticAnalysisInput;
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, DIAGNOSTIC_CONTROLLER_VERSION,
@@ -33,9 +33,7 @@ use culprit_core::telemetry::{
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
-use culprit_protocol::collector_diagnostics::{
-    DiagnosticAnalysis, DiagnosticAnalysisInput, DiagnosticDomain, DiagnosticQueue, RetainedRoute,
-};
+use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
@@ -126,9 +124,8 @@ impl DiagnosticPolicies {
     }
 }
 
-use culprit_collector::diagnostics::{analyze_pending_in, drain_pending_in};
+use culprit_collector::diagnostics::{DiagnosticQueue, analyze_pending_in, drain_pending_in};
 
-// The existing Outbox owns the concrete commit witness until its domain-parameterized entry is assembled.
 struct NativeQueue<'a> {
     outbox: &'a mut Outbox,
     policies: &'a DiagnosticPolicies,
@@ -136,15 +133,16 @@ struct NativeQueue<'a> {
     cancellation: &'a CollectionCancellation,
 }
 
-impl DiagnosticQueue<NativeDiagnostics> for NativeQueue<'_> {
+impl DiagnosticQueue for NativeQueue<'_> {
+    const MAX_INPUTS: u32 = MAX_DIAGNOSTIC_INPUTS as u32;
     type Input = DiagnosticInput;
 
-    fn next(&mut self, controller_version: u32) -> impl Future<Output = Result<Option<Self::Input>>> + Send {
-        self.outbox.next_diagnostic_input(controller_version)
+    fn next(&mut self) -> impl Future<Output = Result<Option<Self::Input>>> + Send {
+        self.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION)
     }
 
-    fn process(&mut self, input: Box<Self::Input>) -> impl Future<Output = Result<bool>> + Send {
-        analyze_input(self.outbox, input, self.policies, self.recovery, self.cancellation)
+    fn process(&mut self, input: Self::Input) -> impl Future<Output = Result<bool>> + Send {
+        Box::pin(analyze_input(self.outbox, Box::new(input), self.policies, self.recovery, self.cancellation))
     }
 }
 
@@ -156,7 +154,7 @@ pub async fn analyze_pending(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<u32> {
     let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
-    analyze_pending_in::<NativeDiagnostics>(&mut queue, cancellation, limit).await
+    analyze_pending_in(&mut queue, cancellation, limit).await
 }
 
 pub async fn drain_pending(
@@ -166,7 +164,7 @@ pub async fn drain_pending(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<()> {
     let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
-    drain_pending_in::<NativeDiagnostics>(&mut queue, cancellation).await
+    drain_pending_in(&mut queue, cancellation).await
 }
 
 /// One selected input retains its original evidence and commits before the bounded queue advances.
@@ -182,7 +180,7 @@ async fn analyze_input(
     let Some(input) = Box::pin(original_history::reconcile(outbox, input, recovery, cancellation)).await? else {
         return Ok(false);
     };
-    if NativeDiagnostics::is_source_read_result(&input.source) {
+    if input.source.observation.is_source_read_result() {
         let Some(original) = source_reads::parents(outbox, &input, recovery, cancellation).await? else {
             return Ok(false);
         };
@@ -240,7 +238,7 @@ async fn native_follow_up(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CollectionCancellation,
 ) -> Result<FollowUp> {
-    let Some(route) = NativeDiagnostics::retained_route(&input.source) else {
+    let Some(route) = input.source.retained_diagnostic_route() else {
         return Ok(FollowUp::Standard);
     };
     let context = FollowUpContext { outbox, input, policies, recovery, cancellation };
@@ -350,27 +348,17 @@ async fn read_recovery<T>(
 fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) -> Result<DiagnosticUpdate> {
     let intent = input.investigation_intent()?;
     let rows = input.original_rows();
-    let update = NativeDiagnostics::analyze(
-        DiagnosticAnalysisInput {
-            source: &input.source,
-            parent: &input.parent,
-            controller_version: input.controller_version,
-            investigation: intent.as_ref(),
-            rows: &rows,
-            checkpoint: input.checkpoint.as_ref(),
-            original_history: input.original_history.as_ref(),
-            historical_episodes: &input.historical_episodes,
-            counter_predecessors: &input.counter_predecessors,
-            replication_predecessors: &input.replication_predecessors,
-        },
-        policy,
-        analyzed_at,
-    )?;
-    Ok(DiagnosticUpdate {
-        step_id: update.step_id,
-        analyzed_at: update.analyzed_at,
-        revisions: update.revisions,
-        historical_episodes: update.historical_episodes,
-        checkpoint: update.checkpoint,
-    })
+    DiagnosticAnalysisInput {
+        source: &input.source,
+        parent: &input.parent,
+        controller_version: input.controller_version,
+        investigation: intent.as_ref(),
+        rows: &rows,
+        checkpoint: input.checkpoint.as_ref(),
+        original_history: input.original_history.as_ref(),
+        historical_episodes: &input.historical_episodes,
+        counter_predecessors: &input.counter_predecessors,
+        replication_predecessors: &input.replication_predecessors,
+    }
+    .analyze(policy, analyzed_at)
 }

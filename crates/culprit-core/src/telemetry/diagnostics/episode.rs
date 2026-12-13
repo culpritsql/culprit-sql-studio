@@ -243,6 +243,8 @@ impl DiagnosticEpisode {
 }
 
 impl culprit_protocol::CheckpointEpisode for DiagnosticEpisode {
+    const CONTROLLER_VERSION: u32 = crate::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
+
     fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)> {
         (self.is_valid() && self.retained_in_checkpoint()).then_some((&self.id, &self.scope.target))
     }

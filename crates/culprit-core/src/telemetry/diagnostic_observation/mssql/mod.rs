@@ -1,12 +1,12 @@
 //! SQL Server diagnostic observation admission and cleanup-horizon recovery checks.
-use super::RetainedDiagnosticRoute;
 use crate::telemetry::{CollectionDescription, SourceObservation};
+use culprit_protocol::collector_diagnostics::RetainedRoute;
 
 mod tasks;
 pub use tasks::observe_diagnostic_page_task;
 
 impl CollectionDescription {
-    pub fn retained_diagnostic_route(&self) -> Option<RetainedDiagnosticRoute<'_>> {
+    pub fn retained_diagnostic_route(&self) -> Option<RetainedRoute<'_>> {
         use crate::facts::{EngineFact, MssqlFact};
         let SourceObservation::Snapshot { header: None, scope: Some(EngineFact::Mssql(fact)), .. } = &self.observation
         else {
@@ -14,13 +14,13 @@ impl CollectionDescription {
         };
         Some(match fact {
             MssqlFact::PageWaitWritersScope { .. } | MssqlFact::PageTaskHoldersScope { .. } => {
-                RetainedDiagnosticRoute::VerifyPageParents
+                RetainedRoute::VerifyParents
             }
             MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. } => {
-                RetainedDiagnosticRoute::AnalyzePageTasks(activity)
+                RetainedRoute::AnalyzeTasks(activity)
             }
-            MssqlFact::FocusedPageWaitScope { .. } => RetainedDiagnosticRoute::AttachPageContext,
-            MssqlFact::FocusedCompilationAdmissionScope { .. } => RetainedDiagnosticRoute::QualifyCompilationAdmission,
+            MssqlFact::FocusedPageWaitScope { .. } => RetainedRoute::AttachContext,
+            MssqlFact::FocusedCompilationAdmissionScope { .. } => RetainedRoute::QualifyQuestions,
             _ => return None,
         })
     }

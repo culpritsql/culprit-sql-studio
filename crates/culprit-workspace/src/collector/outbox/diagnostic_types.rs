@@ -4,8 +4,8 @@ use super::problem;
 use culprit_core::telemetry::diagnostic_custody::{eligible_source, investigation_intent};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
+use culprit_model::error_detail::OutboxProblem;
 use culprit_model::locate_error;
-use culprit_model::{error_detail::OutboxProblem, plan::digest, valid_digest};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use std::collections::BTreeMap;
 
@@ -88,32 +88,7 @@ impl DiagnosticInput {
     }
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DiagnosticUpdate {
-    pub step_id: String,
-    pub analyzed_at: String,
-    pub revisions: Vec<DiagnosticRevision>,
-    /// Private transaction replay data, authenticated against original revision bodies before proposal.
-    pub historical_episodes: Vec<DiagnosticEpisode>,
-    pub checkpoint: DiagnosticCheckpoint,
-}
-
-impl DiagnosticUpdate {
-    pub(crate) fn replay_digest(&self) -> Result<String> {
-        if !valid_digest(&self.step_id)
-            || !self.checkpoint.is_valid()
-            || !self.revisions.iter().all(DiagnosticRevision::is_valid)
-        {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
-        let revision_ids = self.revisions.iter().map(|revision| &revision.id).collect::<Vec<_>>();
-        Ok(digest(
-            &serde_json::to_vec(&(&self.step_id, &self.checkpoint, &self.historical_episodes, revision_ids))
-                .map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?,
-        ))
-    }
-}
+pub use culprit_core::collector_diagnostics::DiagnosticUpdate;
 
 #[derive(Clone, Debug)]
 pub struct DiagnosticCheckpointPage {

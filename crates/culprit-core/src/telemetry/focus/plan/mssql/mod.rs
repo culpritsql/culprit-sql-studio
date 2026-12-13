@@ -1,16 +1,12 @@
 //! SQL Server page-wait writer and task-holder focus planning.
 use super::{
     ActivityObservation, ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, PageWaitFocusPlan, Result, invalid,
+    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, Result, invalid,
 };
-use crate::telemetry::MssqlDiagnosticFocus;
-use crate::telemetry::MssqlDiagnosticSignal;
-use crate::telemetry::{PageWaitObservation, TelemetryRecord};
-
-mod holders;
-mod writers;
-pub use holders::plan_page_task_holder_focus;
-pub use writers::plan_page_wait_writer_focus;
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, MssqlDiagnosticFocus, MssqlDiagnosticSignal,
+    NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord,
+};
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
 /// serialization alone cannot grant a native member, original role or a durable capture revision.
@@ -42,15 +38,9 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
         if matches!(self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })) {
-            return Ok(match self.plan_page_wait_focus(source, original, reference)? {
-                PageWaitFocusPlan::Ready(focus) => {
-                    DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait {
-                        focus,
-                    })))
-                }
-                PageWaitFocusPlan::Unavailable(issue) => DiagnosticFocusPlan::Unavailable(issue),
-                PageWaitFocusPlan::NotRequired => DiagnosticFocusPlan::NotRequired,
-            });
+            return Ok(self
+                .plan_page_wait_focus(source, original, reference)?
+                .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait { focus })));
         }
         let (statement_identity, compilation) = match &self.signal {
             DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { statement_identity, .. }) => {
@@ -79,5 +69,62 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(question)))
+    }
+}
+
+/// An explicit parallel task retains its page receipt and the earlier complete Activity frame.
+pub fn plan_page_task_holder_focus(
+    page_source: &CollectionDescription,
+    page: &PageWaitObservation,
+    reference: &DiagnosticEvidenceRef,
+    frame: &ActivityFrameEvidence<'_>,
+) -> Result<DiagnosticFocusPlan> {
+    verify_page_reference(page_source, page, reference)?;
+    Ok(PageTaskHolderFocus::plan(page_source, page, reference, frame)?
+        .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })))
+}
+
+/// Reconstruct bounded candidates from a caller-authenticated original frame. The original page and every
+/// selected request retain separate receipts; this proves neither latch ownership nor all possible writers.
+pub fn plan_page_wait_writer_focus(
+    page_source: &CollectionDescription,
+    page: &PageWaitObservation,
+    reference: &DiagnosticEvidenceRef,
+    original: &ActivityWaitFocus,
+    frame: &ActivityFrameEvidence<'_>,
+) -> Result<DiagnosticFocusPlan> {
+    let result = page_source.focused_page_wait().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    if result.focus != *original || !result.accepts_observation(page) {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    verify_page_reference(page_source, page, reference)?;
+    Ok(PageWaitWriterFocus::plan(page_source, page, reference, original, frame)?
+        .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus })))
+}
+
+impl DiagnosticEpisode {
+    /// Continue the same incident after its page mapping. Neither a newer Activity frame nor a different page
+    /// result can replace the original population selected by that first-stage question.
+    pub fn plan_page_wait_writers(
+        &self,
+        page_source: &CollectionDescription,
+        page: &PageWaitObservation,
+        reference: &DiagnosticEvidenceRef,
+        original: &ActivityWaitFocus,
+        frame: &ActivityFrameEvidence<'_>,
+    ) -> Result<DiagnosticFocusPlan> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        if !self.owes_primary_analysis() {
+            return Ok(DiagnosticFocusPlan::NotRequired);
+        }
+        let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &self.report else {
+            return Ok(DiagnosticFocusPlan::NotRequired);
+        };
+        if observation != reference || !self.matches_page_wait_focus(original) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        plan_page_wait_writer_focus(page_source, page, reference, original, frame)
     }
 }

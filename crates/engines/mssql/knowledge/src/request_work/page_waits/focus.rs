@@ -9,6 +9,7 @@ use culprit_protocol::{
 };
 
 pub mod holders;
+mod plan;
 pub mod writers;
 
 /// The host binds the page row and original Activity receipt to its authenticated native capture.
@@ -20,8 +21,22 @@ pub trait PageCapture<Row>: culprit_protocol::activity::ActivityFocusSource {
 
 /// A current request id is insufficient. Every actor needs an established generation and a retained receipt.
 pub trait PageActivityFrame<Row> {
-    fn matches_page_activity(&self, focus: &culprit_protocol::activity::ActivityRequestFocus<Row>) -> bool;
-    fn established_request(&self, key: &ActivityKey) -> Option<(&Row, &DiagnosticEvidenceRef)>;
+    fn activity_source(&self) -> &impl culprit_protocol::activity::ActivityFocusSource;
+    fn page_activity(&self) -> crate::page_wait_blocking::OriginalFrame<'_, Row>;
+}
+
+impl<N: RequestSession, L: ActivityLock> crate::page_wait_blocking::OriginalFrame<'_, RequestPoint<N, L>> {
+    fn matches_participant(
+        &self,
+        source: &impl culprit_protocol::activity::ActivityFocusSource,
+        focus: &culprit_protocol::activity::ActivityRequestFocus<RequestPoint<N, L>>,
+    ) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        self.established_request(&focus.original.key)
+            .is_some_and(|(row, receipt)| focus.matches_parent(source, row, receipt))
+    }
 }
 
 struct MappedWait<'a> {
