@@ -180,16 +180,26 @@ pub(super) fn with_context<R>(
     ) -> R,
 ) -> R {
     let inputs = core_inputs(snapshot);
+    let positions = std::cell::OnceCell::new();
+    let position = |id: &str| {
+        let positions = positions.get_or_init(|| {
+            let mut first = std::collections::HashMap::with_capacity(snapshot.queries().len());
+            for (position, query) in snapshot.queries().iter().enumerate() {
+                first.entry(query.id.as_str()).or_insert(position);
+            }
+            first
+        });
+        positions.get(id).copied()
+    };
     let rebuild = |remaining_ids: &[String], finding_id: &culprit_model::FindingId| -> Option<Finding> {
-        let w = snapshot.workload.as_ref()?;
-        let remaining = remaining_ids.iter().filter_map(|id| w.query(id));
-        crate::analysis::queries::plan_insights_for_queries(snapshot, remaining, engine, plans)
+        let remaining = remaining_ids.iter().filter_map(|id| position(id));
+        crate::analysis::queries::plan_insights_for_positions(snapshot, remaining, engine, plans)
             .into_iter()
             .find(|g| &g.id == finding_id)
     };
     let title_with_cost =
         |query_id: &str, share: f64, cost: &culprit_model::i18n::Message| -> Option<culprit_model::i18n::Message> {
-            let q = snapshot.workload.as_ref()?.query(query_id)?;
+            let q = snapshot.queries().get(position(query_id)?)?;
             crate::analysis::queries::title_with_cost(snapshot, q, share, cost, engine, plans)
         };
     let cx = RefineContext {

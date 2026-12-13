@@ -58,11 +58,9 @@ fn log_target(
     plans: culprit_model::engine_access::CheckPlans<'_>,
     query: &QueryStat,
 ) -> Option<LogTarget> {
-    let workload = snapshot.workload.as_ref()?;
-    let position = workload.queries.iter().position(|row| std::ptr::eq(row, query))?;
-    let plan_view = workload.queries.get(position)?.plan.as_ref().and_then(|plan| plans.plan_view(plan).ok().flatten());
+    let plan = crate::analysis::support::check_query_plan(query, Some(plans));
     let objects =
-        crate::analysis::support::write_targets_with(query, plan_view.map(|view| view.wire()), || access.grammar());
+        crate::analysis::support::write_targets_with(query, plan.map(|view| view.wire()), || access.grammar());
     let table_position = objects
         .into_iter()
         .find_map(|object| snapshot.tables.iter().position(|table| names_table(&object, &table.schema, &table.name)))?;
