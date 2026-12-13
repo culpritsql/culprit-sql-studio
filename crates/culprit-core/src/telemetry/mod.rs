@@ -256,10 +256,7 @@ pub use focus::{
     RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, plan_page_task_holder_focus,
     plan_page_wait_writer_focus, supports_page_wait_writers,
 };
-pub(crate) use focused_request::focused_request_coverage_fits_context;
-pub use focused_request::{
-    FocusedRequestResult, focused_request_original_scope_matches, focused_request_scope_changed,
-};
+pub use focused_request::FocusedRequestResult;
 pub use identity::ExportedRecord;
 pub use investigation_events::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
 pub use investigations::{

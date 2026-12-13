@@ -80,6 +80,11 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         }
     }
 
+    /// The current read's native owner cannot fill a missing original member.
+    pub fn matches_original_scope(&self, context: &NativeReadContext) -> bool {
+        self.is_valid() && self.request_origin().matches_scope(context)
+    }
+
     /// A shared follow-up needs the original native member; a database route cannot confer shared authority.
     pub fn is_valid_for(&self, subject: &CollectionSubject) -> bool {
         self.is_valid()
@@ -251,7 +256,7 @@ impl<Row: StatementPayload> StatementPayload for ActivityRequestFocus<Row> {
 
 impl<N: RequestSession, L: ActivityLock> RecoveryFocus for ActivityRequestFocus<RequestPoint<N, L>> {
     fn original_recovery_request(&self, context: &NativeReadContext) -> Option<RecoveryRequest<'_>> {
-        (self.is_valid() && self.request_origin().matches_scope(context)).then_some(RecoveryRequest {
+        self.matches_original_scope(context).then_some(RecoveryRequest {
             parent: &self.parent,
             key: &self.original.key,
             statement: &self.statement_identity,
