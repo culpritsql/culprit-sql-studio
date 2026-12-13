@@ -5,7 +5,8 @@ mod inventory;
 pub(crate) mod managed_instance;
 pub(crate) mod pool;
 use culprit_mssql_knowledge::resources::database_history as sample;
-mod sql;
+use culprit_mssql_knowledge::resources::reads::sql;
+pub(crate) use culprit_mssql_knowledge::resources::reads::{Latest, latest};
 
 use crate::{
     conn::Pool,
@@ -159,32 +160,6 @@ fn samples(rows: Vec<Rec>, after: Option<&str>) -> ReadResult<Vec<Sample>> {
         before = Some(&sample.at);
     }
     Ok(samples)
-}
-pub(crate) struct Latest {
-    pub sample: Sample,
-    pub observed_at: DateTime<Utc>,
-}
-impl Latest {
-    pub(crate) fn age_seconds(&self) -> Option<i64> {
-        let at = DateTime::parse_from_rfc3339(&self.sample.at).ok()?.with_timezone(&Utc);
-        (at <= self.observed_at).then(|| (self.observed_at - at).num_seconds())
-    }
-}
-pub(crate) async fn latest<R: NativeRead>(io: &mut R) -> ReadResult<Option<Latest>> {
-    let rows = io.query(&sql::DATABASE.latest(), vec![], 1).await?;
-    if rows.len() > 1 {
-        return Err(invalid_data().into());
-    }
-    rows.first()
-        .map(|row| {
-            Ok(Latest {
-                sample: Sample::decode_utilization(row)?,
-                observed_at: DateTime::parse_from_rfc3339(&text(row, "observed_at")?)
-                    .map_err(|_| invalid_data())?
-                    .with_timezone(&Utc),
-            })
-        })
-        .transpose()
 }
 /// The snapshot owns this read until confirmed completion; successful connections return to the statistics pool.
 pub(crate) async fn snapshot(pool: Arc<Pool>) -> Result<Vec<Sample>> {

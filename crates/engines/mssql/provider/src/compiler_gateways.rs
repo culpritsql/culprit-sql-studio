@@ -1,27 +1,11 @@
-//! Compiler admission is shared resource-pool context. A request can hold an earlier gate while waiting for another;
-//! neither active counts across gates nor retained per-query memory peaks establish simultaneous allocations.
-use crate::read::{NativeRead, Parameter, ReadError, ReadSession};
+//! Settle one compiler gateway read before projecting a scan signal.
+use crate::read::ReadSession;
 use culprit_model::{Coverage, Result, resources::Signal};
+pub(crate) use culprit_mssql_knowledge::request_work::compiler::reads::read;
 use culprit_mssql_knowledge::request_work::compiler::{
-    GATEWAY_SQL, Gateway, GatewaySample, MAX_COMPILER_GATEWAYS, decode_gateways, gateways_available,
+    Gateway, GatewaySample, MAX_COMPILER_GATEWAYS, gateways_available,
 };
-use culprit_protocol::{CollectionBudget, CollectionStop};
-
-pub(crate) async fn read<R: NativeRead>(reader: &mut R, limit: usize) -> Result<Vec<Gateway>> {
-    let limit = limit.min(MAX_COMPILER_GATEWAYS);
-    if limit == 0 {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    let rows = reader
-        .query(GATEWAY_SQL, vec![Parameter::Integer((limit + 1) as i64)], limit + 1)
-        .await
-        .map_err(ReadError::into_error)?;
-    if rows.len() > limit {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    decode_gateways(rows.iter())
-}
-
+use culprit_protocol::CollectionBudget;
 pub(crate) struct CollectedGateways {
     pub signals: Vec<Signal>,
     pub samples: Vec<GatewaySample>,

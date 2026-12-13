@@ -6,23 +6,10 @@ use crate::{
     sources,
 };
 use culprit_model::Coverage;
-use culprit_mssql_knowledge::request_work::page_waits::{MAX_PAGE_WAIT_OBSERVATIONS, NativePageWaitSnapshot};
+use culprit_mssql_knowledge::request_work::page_waits::NativePageWaitSnapshot;
+pub(crate) use culprit_mssql_knowledge::request_work::page_waits::budget::bounded_budget;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::sync::Arc;
-
-const MAX_QUERIES: u32 = 18; // Local identity guards, observed pages/SQL and at most two targeted-index reads.
-
-pub(crate) fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget {
-        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_PAGE_WAIT_OBSERVATIONS as u32 + 1),
-        page_rows: requested.page_rows.min(MAX_PAGE_WAIT_OBSERVATIONS as u32),
-        max_sql_bytes: requested.max_sql_bytes.min(16 * 1024),
-        max_queries: requested.max_queries.min(MAX_QUERIES),
-        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
-        total_timeout_ms: requested.total_timeout_ms.min(5_000),
-        ..requested.clone()
-    }
-}
 
 pub(crate) async fn collect(
     pool: Arc<Pool>,

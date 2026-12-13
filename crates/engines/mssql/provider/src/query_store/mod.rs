@@ -4,6 +4,7 @@ pub(crate) mod decode;
 pub(crate) mod intervals;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::layout;
 pub(crate) mod mode;
+#[cfg(test)]
 pub(crate) mod options;
 #[cfg(test)]
 pub(crate) mod page_server;

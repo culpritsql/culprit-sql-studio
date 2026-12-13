@@ -1,5 +1,8 @@
 //! Settle the shared settings session and retain coverage for each declared family.
-use crate::{probe::QueryStoreProbe, read::NativeRead};
+use crate::{
+    probe::QueryStoreProbe,
+    read::{NativeRead, invalid_data},
+};
 use culprit_model::{Result, catalog::Setting};
 pub(crate) use culprit_mssql_knowledge::catalog::reads::settings::*;
 use culprit_mssql_knowledge::catalog::{

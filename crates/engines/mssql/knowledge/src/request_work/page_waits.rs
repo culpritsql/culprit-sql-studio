@@ -1,5 +1,6 @@
 //! Mapping an observed wait target identifies current metadata and affected participants. It does not establish
 //! continuous page identity, an allocation's origin or the request that owns a transient latch.
+pub mod budget;
 use super::participant::RequestObservation;
 use crate::catalog::index_operations::MssqlIndexOperations;
 use culprit_model::{
