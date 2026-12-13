@@ -2730,6 +2730,73 @@ fn lint_declines_opaque_table_names() {
 }
 
 #[test]
+fn plan_free_workload_requires_an_identifiable_relation() {
+    use culprit_check_kit::sql_lint::SqlLintWorkload;
+    use culprit_portable_roster::engine_ids;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot = lint_target_snapshot("sample", "records");
+    let references = |snapshot: &mut Snapshot, engine, sql: &str| {
+        snapshot.server.engine = engine;
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        queries.truncate(1);
+        let query = &mut queries[0];
+        query.text = sql.into();
+        query.plan = None;
+        query.last_seen = None;
+        query.executions = 10.0;
+
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let profile = super::EngineAccess::admitted(owner).profile();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let workload = super::SnapshotWorkload { snapshot, profile, plans: Some(plans) };
+        let count = workload.active_queries_touching("sample", "records", None).len();
+        assert_eq!(
+            count,
+            crate::analysis::support::check_queries_touching(
+                snapshot,
+                "sample",
+                "records",
+                profile.grammar(),
+                Some(plans)
+            )
+            .count(),
+            "{sql}"
+        );
+        count
+    };
+
+    for sql in [
+        "SELECT records FROM another",
+        "SELECT 'records' FROM another",
+        "SELECT * FROM another /* FROM sample.records */",
+        "SELECT * FROM other.records",
+        "SELECT * FROM sample.records_archive",
+        r#"SELECT * FROM "sample.records""#,
+        "SELECT * FROM records()",
+    ] {
+        assert_eq!(references(&mut snapshot, engine_ids::POSTGRES, sql), 0, "{sql}");
+    }
+    for (engine, sql) in [
+        (engine_ids::POSTGRES, "SELECT id FROM records"),
+        (engine_ids::POSTGRES, r#"SELECT * FROM (SELECT * FROM "sample"."records") t"#),
+        (engine_ids::YUGABYTE, "WITH r AS (SELECT * FROM ONLY sample.records) SELECT * FROM r"),
+        (engine_ids::MYSQL, "SELECT * FROM other JOIN `sample` . `records` r ON r.id=other.id"),
+        (engine_ids::CLICKHOUSE, "SELECT * FROM sample.records"),
+        (engine_ids::MSSQL, "UPDATE [db].[sample].[records] SET [a] = 2"),
+        (engine_ids::SQLITE, "INSERT INTO sample.records (id) VALUES (10)"),
+    ] {
+        assert_eq!(references(&mut snapshot, engine, sql), 1, "{sql}");
+    }
+
+    let mut other = snapshot.tables[0].clone();
+    other.schema = "other".into();
+    snapshot.tables.push(other);
+    assert_eq!(references(&mut snapshot, engine_ids::POSTGRES, "SELECT * FROM records"), 0);
+    assert_eq!(references(&mut snapshot, engine_ids::POSTGRES, "SELECT * FROM sample.records"), 1);
+}
+
+#[test]
 fn lint_workload_matching_ignores_opaque_names() {
     let mut snapshot = lint_target_snapshot("sample", "records");
     snapshot.server.engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
