@@ -18,19 +18,19 @@ fn session<'a>(application: Option<&'a str>, last_end_age_ms: Option<&'a str>) -
 fn management_tool_labels_match_prefixes_only() {
     assert!(excluded_label("MICROSOFT SQL SERVER MANAGEMENT STUDIO - Query"));
     assert!(!excluded_label("customer-SqlServerExtension"));
-    assert_eq!(session(Some("AzData"), None).disposition(), Disposition::Excluded);
-    assert_eq!(session(Some("client-AzData"), Some("0")).disposition(), Disposition::Recent);
+    assert_eq!(session(Some("AzData"), None).disposition(), RecentClientDisposition::Excluded);
+    assert_eq!(session(Some("client-AzData"), Some("0")).disposition(), RecentClientDisposition::Recent);
 }
 
 #[test]
 fn completion_window_is_exclusive_and_needs_a_client_label_for_inclusion() {
     let program = Some("client");
-    assert_eq!(session(program, Some("3599999")).disposition(), Disposition::Recent);
-    assert_eq!(session(program, Some("3600000")).disposition(), Disposition::OutsideWindow);
-    assert_eq!(session(None, Some("3600000")).disposition(), Disposition::OutsideWindow);
-    assert_eq!(session(None, Some("1")).disposition(), Disposition::Unknown);
-    assert_eq!(session(program, None).disposition(), Disposition::Unknown);
-    assert_eq!(session(program, Some("-1")).disposition(), Disposition::Unknown);
+    assert_eq!(session(program, Some("3599999")).disposition(), RecentClientDisposition::Recent);
+    assert_eq!(session(program, Some("3600000")).disposition(), RecentClientDisposition::OutsideWindow);
+    assert_eq!(session(None, Some("3600000")).disposition(), RecentClientDisposition::OutsideWindow);
+    assert_eq!(session(None, Some("1")).disposition(), RecentClientDisposition::Unknown);
+    assert_eq!(session(program, None).disposition(), RecentClientDisposition::Unknown);
+    assert_eq!(session(program, Some("-1")).disposition(), RecentClientDisposition::Unknown);
 }
 
 #[test]

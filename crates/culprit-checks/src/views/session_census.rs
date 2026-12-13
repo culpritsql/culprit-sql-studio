@@ -10,6 +10,8 @@ use culprit_protocol::{
     },
 };
 
+pub mod client_groups;
+
 pub const MAX_CENSUS_PRESENTED_ROWS: usize = 256;
 
 pub struct ClientReports {

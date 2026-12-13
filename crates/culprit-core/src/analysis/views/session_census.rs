@@ -18,13 +18,9 @@ pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusR
             SessionNativeContext::Mssql(native) => native.idle_connection_limitation(),
             _ => None,
         });
-    session_census::explain(
-        super::activity_read(frame),
-        client_groups::explain(frame)?,
-        |row| row.idle,
-        limitation,
-        entry,
-    )
+    let read = super::activity_read(frame);
+    let clients = client_groups::explain(&read)?;
+    session_census::explain(read, clients, |row| row.idle, limitation, entry)
 }
 
 fn entry(row: &ActivityObservation, reference: Option<&DiagnosticEvidenceRef>) -> SessionCensusEntry {

@@ -27,6 +27,17 @@ pub struct MysqlSessionContext {
     pub thread_name: Option<String>,
 }
 impl MysqlSessionContext {
+    pub fn client_database(
+        &self,
+        command: Option<&str>,
+    ) -> Option<culprit_protocol::reports::session_census_report::SessionClientDatabase> {
+        use culprit_protocol::reports::session_census_report::SessionClientDatabase;
+        if !self.is_client_thread(command) {
+            return None;
+        }
+        Some(SessionClientDatabase::CurrentDefault { name: self.default_database.clone()? })
+    }
+
     pub fn append_census_fields(
         &self,
         fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
