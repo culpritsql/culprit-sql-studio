@@ -66,6 +66,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
         statements: culprit_check_kit::query_health::StatementPolicy::EMPTY,
+        large_value_advice: None,
         assess_statistics: |_| Default::default(),
         modify_existing_index: culprit_sqlite_knowledge::guidance::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
