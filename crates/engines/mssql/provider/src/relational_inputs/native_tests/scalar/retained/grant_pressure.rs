@@ -14,7 +14,7 @@ use std::{panic::AssertUnwindSafe, sync::Arc};
 
 /// Diagnostic only: either fully observed final selection outcome is useful. Neither closes G3 grant acceptance.
 pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_model::Result<()> {
-    let mut probe = start_scalar_probe(fixture, super::super::probe::test_receipt).await?;
+    let mut probe = start_scalar_probe(fixture).await?;
     let outcome = Box::pin(
         AssertUnwindSafe(async {
             let actor = probe.actor();
@@ -66,7 +66,7 @@ pub(crate) async fn cache_without_collection(fixture: &mut Fixture) -> culprit_m
 }
 
 pub(crate) async fn source_phase_control(fixture: &mut Fixture) -> culprit_model::Result<()> {
-    let mut probe = start_scalar_probe(fixture, super::super::probe::test_receipt).await?;
+    let mut probe = start_scalar_probe(fixture).await?;
     let outcome = Box::pin(
         AssertUnwindSafe(async {
             let actor = probe.actor();

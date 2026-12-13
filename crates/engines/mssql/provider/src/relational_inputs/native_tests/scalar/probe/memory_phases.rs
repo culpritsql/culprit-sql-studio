@@ -368,7 +368,7 @@ impl Probe {
                     "panicked":outcome.is_err() || post_close.is_err(),
                     "diagnostic_stop_injected_after_native_completion":trace.diagnostic_stop_injected,
                     "observer_queries":trace.observer.queries(),"observer_query_cap":observer_cap,
-                    "source_read_metrics":super::metrics_json(trace.source.source_metrics()),"observer_read_metrics":super::metrics_json(trace.observer.source_metrics()),
+                    "source_read_metrics":trace.source.source_metrics(),"observer_read_metrics":trace.observer.source_metrics(),
                     "source_shutdown":trace.source_shutdown.map(|value|format!("{value:?}")),
                     "observer_shutdown":trace.observer_shutdown.map(|value|format!("{value:?}")),
                     "combined_shutdown":format!("{shutdown:?}"),

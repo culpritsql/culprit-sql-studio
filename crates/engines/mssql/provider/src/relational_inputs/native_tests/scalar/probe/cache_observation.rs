@@ -125,7 +125,7 @@ impl Probe {
             .catch_unwind()
             .await;
             let observed =
-                settle_observation(&mut reader, native_reader, outcome, directory, phase, query_cap, self.bind_receipt)
+                settle_observation(&mut reader, native_reader, outcome, directory, phase, query_cap, self.projection)
                     .await
                     .and_then(metadata::CacheContextComparison::require_original_match);
             // The same settlement owner has closed the reader before either failure is propagated or extra receipt
@@ -228,7 +228,7 @@ impl Probe {
             directory,
             boundary.receipt_name(),
             EXACT_PHASE_QUERY_CAP,
-            self.bind_receipt,
+            self.projection,
         )
         .await?;
         owned_case::require_active(&self.cancellation)?;
@@ -255,7 +255,7 @@ async fn settle_observation<T: serde::Serialize + Debug>(
     directory: &Path,
     phase: &'static str,
     query_cap: u32,
-    bind_receipt: Option<fn(crate::SourceReadMetrics) -> serde_json::Value>,
+    projection: Projection,
 ) -> Result<T> {
     // One native settlement owner for every result, cancellation and panic in either fixture observation.
     let shutdown = reader.close().await;
@@ -272,7 +272,7 @@ async fn settle_observation<T: serde::Serialize + Debug>(
             "phase":phase,"comparison":comparison,
             "metadata_queries":reader.queries(),"metadata_query_cap":query_cap,
             "metadata_reader_session_setup_dispatch_cap":1,
-            "metadata_read_metrics":reader.source_metrics().and_then(|work| bind_receipt.map(|bind| bind(work))),"shutdown":format!("{shutdown:?}"),
+            "metadata_read_metrics":projection.metadata_metrics(reader.source_metrics()),"shutdown":format!("{shutdown:?}"),
             "driver_connection_generation_bookkeeping":reader.connection_generation(),
             "driver_generation_is_native_session_identity":false,
             "error":outcome.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
