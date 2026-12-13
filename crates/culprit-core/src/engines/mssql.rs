@@ -273,7 +273,7 @@ impl NativeEngineSpec for Mssql {
         )
     }
 
-    fn legacy_setting_projection(&self) -> Option<super::LegacySettingProjection> {
+    fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
         Some(crate::telemetry::SettingObservation::to_mssql_setting)
     }
 

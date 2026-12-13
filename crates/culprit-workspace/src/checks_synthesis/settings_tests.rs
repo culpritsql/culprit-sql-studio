@@ -359,7 +359,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
     };
     let records = vec![
         TelemetryRecord::Setting(SettingObservation {
-            source: "database settings".into(),
+            source: culprit_core::source_id::DATABASE_SETTINGS.into(),
             namespace: "sys.databases".into(),
             name: "compatibility_level".into(),
             scope: MeasurementScope::Database,
@@ -376,7 +376,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::Unknown,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: "database settings".into(),
+            source: culprit_core::source_id::DATABASE_SETTINGS.into(),
             namespace: "sys.databases".into(),
             name: "is_read_committed_snapshot_on".into(),
             scope: MeasurementScope::Database,
@@ -393,7 +393,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::Unknown,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: "server settings".into(),
+            source: culprit_core::source_id::SERVER_SETTINGS.into(),
             namespace: "sys.configurations".into(),
             name: "cost threshold for parallelism".into(),
             scope: MeasurementScope::Server,
@@ -410,7 +410,7 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
             default_source: SettingDefaultSource::EngineSpec,
         }),
         TelemetryRecord::Setting(SettingObservation {
-            source: "database settings".into(),
+            source: culprit_core::source_id::QUERY_STORE_SETTINGS.into(),
             namespace: "sys.database_query_store_options".into(),
             name: "actual_state_desc".into(),
             scope: MeasurementScope::Database,
@@ -439,8 +439,9 @@ fn mssql_settings(format: NativeSettingsFormat, version: &str) -> (CollectionDes
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: 4,
                 sources: vec![
-                    StateSourceCoverage::collected("database settings".into(), 3),
-                    StateSourceCoverage::collected("server settings".into(), 1),
+                    StateSourceCoverage::collected(culprit_core::source_id::DATABASE_SETTINGS.into(), 2),
+                    StateSourceCoverage::collected(culprit_core::source_id::SERVER_SETTINGS.into(), 1),
+                    StateSourceCoverage::collected(culprit_core::source_id::QUERY_STORE_SETTINGS.into(), 1),
                 ],
             },
             header: Some(SnapshotCaptureHeader::Acquisition {

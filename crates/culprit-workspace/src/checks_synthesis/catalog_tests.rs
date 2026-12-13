@@ -296,7 +296,7 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 };
                 header.records = 0;
                 header.sources[0] =
-                    StateSourceCoverage::not_applicable(culprit_model::coverage::sources::SETTINGS.into());
+                    StateSourceCoverage::not_applicable(culprit_core::source_id::SCOPED_SETTINGS.into());
             }
             "denied" => {
                 rows.clear();
@@ -307,7 +307,7 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 };
                 header.records = 0;
                 header.sources[0] = StateSourceCoverage::unavailable(
-                    culprit_model::coverage::sources::SETTINGS.into(),
+                    culprit_core::source_id::SCOPED_SETTINGS.into(),
                     ErrorCode::PermissionDenied,
                     None,
                 );
@@ -319,11 +319,12 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                     panic!()
                 };
                 header.sources[0] =
-                    StateSourceCoverage::observed(culprit_model::coverage::sources::SETTINGS.into(), 1, false);
+                    StateSourceCoverage::observed(culprit_core::source_id::SCOPED_SETTINGS.into(), 1, false);
             }
             "ambiguous" => {
                 let TelemetryRecord::Setting(setting) = &rows[0] else { panic!() };
                 let mut peer = setting.clone();
+                peer.source = culprit_core::source_id::DATABASE_SETTINGS.into();
                 peer.namespace = "sys.databases".into();
                 rows.push(TelemetryRecord::Setting(peer));
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
@@ -332,8 +333,9 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                     panic!()
                 };
                 header.records = 2;
-                header.sources[0] =
-                    StateSourceCoverage::collected(culprit_model::coverage::sources::SETTINGS.into(), 2);
+                header
+                    .sources
+                    .push(StateSourceCoverage::collected(culprit_core::source_id::DATABASE_SETTINGS.into(), 1));
             }
             "scope" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
@@ -365,8 +367,11 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
 async fn retained_mssql_catalog_identity_cannot_bypass_server_partition_qualification() {
     let query = query().await;
     let primary = query.verified_original().unwrap();
-    let (source, mut rows) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("5"), false);
+    let (mut source, mut rows) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("5"), false);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.sources[0] = StateSourceCoverage::collected(culprit_core::source_id::SERVER_SETTINGS.into(), 1);
     let TelemetryRecord::Setting(setting) = &mut rows[0] else { panic!() };
+    setting.source = culprit_core::source_id::SERVER_SETTINGS.into();
     setting.namespace = "sys.configurations".into();
     setting.name = "cost threshold for parallelism".into();
     setting.value_in_use = Some("5".into());

@@ -46,17 +46,11 @@ impl SettingsCatalog {
         }
     }
 
-    /// Recover an ordinary settings catalog only after the caller has admitted
-    /// its SQL Server capture. Old snapshots grouped rows under settings and
-    /// Query Store rows under database settings. Neither can change scope.
+    /// A retained ordinary setting must have the same catalog identity as a live row.
     pub fn recorded(source: &str, namespace: &str, scope: MeasurementScope) -> Option<Self> {
-        [Self::Database, Self::Scoped, Self::Server, Self::QueryStore].into_iter().find(|catalog| {
-            catalog.namespace() == namespace
-                && catalog.scope() == scope
-                && (catalog.source() == source
-                    || source == read_sources::catalog::SETTINGS.id
-                    || (*catalog == Self::QueryStore && source == Self::Database.source()))
-        })
+        [Self::Database, Self::Scoped, Self::Server, Self::QueryStore]
+            .into_iter()
+            .find(|catalog| catalog.source() == source && catalog.namespace() == namespace && catalog.scope() == scope)
     }
 
     /// The server catalog reports configured and effective values separately.
