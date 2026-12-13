@@ -74,6 +74,10 @@ impl ScriptedSession {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for ScriptedSession {
+    fn observe_session_work(&mut self, observation: session_work::Observation) {
+        self.work.observe(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.io.engine()
     }
@@ -106,9 +110,6 @@ impl SqlServerSession for ScriptedSession {
 impl NativeRead for ScriptedSession {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         Some(crate::SourceReadMetrics::unqualified(self.metrics.snapshot()?, self.work.snapshot()))
-    }
-    fn observe_session_work(&mut self, observation: session_work::Observation) {
-        self.work.observe(observation);
     }
 }
 #[async_trait::async_trait]

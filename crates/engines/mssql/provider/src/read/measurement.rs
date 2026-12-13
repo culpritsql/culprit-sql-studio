@@ -415,6 +415,10 @@ impl ReadSession {
 
 #[async_trait::async_trait]
 impl SqlServerSession for MeasuredRead {
+    fn observe_session_work(&mut self, observation: super::session_work::Observation) {
+        self.owner.observe_session_work(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.owner.engine()
     }
@@ -486,9 +490,6 @@ impl SqlServerSession for MeasuredRead {
 }
 
 impl NativeRead for MeasuredRead {
-    fn observe_session_work(&mut self, observation: super::session_work::Observation) {
-        self.owner.observe_session_work(observation);
-    }
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.owner.source_metrics()
     }

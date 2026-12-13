@@ -1,20 +1,18 @@
 //! Process startup is an opaque local source epoch. It is neither a UTC timestamp nor a stable compute ID.
-use crate::{
-    read::{boolean, invalid_data, optional_counter, optional_text},
-    value::Rec,
-};
-use culprit_model::{Result, plan::digest};
+use crate::row::{NativeRow, boolean, invalid_data, optional_counter, optional_text};
+use culprit_model::Result;
+use culprit_model::plan::digest;
 use serde::Serialize;
 
 #[derive(Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct ProcessEpoch {
+pub struct ProcessEpoch {
     process_id: Option<String>,
     started_ticks: String,
     started_without_offset: String,
 }
 
 impl ProcessEpoch {
-    pub(crate) fn decode(row: &Rec) -> Result<Option<Self>> {
+    pub fn decode(row: &NativeRow) -> Result<Option<Self>> {
         let process_id = optional_counter(row, "local_process_id")?;
         let started_ticks = optional_counter(row, "local_started_ticks")?;
         let now_ticks = optional_counter(row, "local_now_ticks")?;
@@ -37,7 +35,7 @@ impl ProcessEpoch {
     }
 
     /// Existing counter point columns supply the same process/startup witness without a second sys-info read.
-    pub(crate) fn matches_counter_point(&self, row: &Rec) -> Result<bool> {
+    pub fn matches_counter_point(&self, row: &NativeRow) -> Result<bool> {
         let process = optional_counter(row, "process_id")?;
         let started = optional_counter(row, "started_at_ticks")?;
         let now = optional_counter(row, "ms_ticks")?;
@@ -51,7 +49,7 @@ impl ProcessEpoch {
             }))
     }
 
-    pub(crate) fn key(&self) -> Result<String> {
+    pub fn key(&self) -> Result<String> {
         serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| invalid_data())
     }
 }
@@ -106,12 +104,12 @@ const POOL_READ: &str = azure_epoch_read!(
 pub(super) const UNAVAILABLE_COLUMNS: &str = "CAST(NULL AS bigint) AS local_process_id,CAST(NULL AS bigint) AS local_started_ticks,CAST(NULL AS bigint) AS local_now_ticks,CAST(NULL AS varchar(40)) AS local_started_without_offset,CAST(0 AS bit) AS local_epoch_visible";
 
 /// The pool checks its effective native permission and reuses the same startup body/decoder. No username grants scope.
-pub(crate) struct Observation {
+pub struct Observation {
     pub epoch: Option<ProcessEpoch>,
     pub replica_id: Option<String>,
 }
-pub(crate) async fn read_azure(reader: &mut impl crate::read::NativeRead) -> Result<Observation> {
+pub async fn read_azure(reader: &mut impl crate::session::SqlServerSession) -> Result<Observation> {
     let query = format!("{POOL_READ} SELECT /* culprit */ {COLUMNS},{} AS replica_id", crate::replica::ID_EXPRESSION);
-    let row = crate::read::one(reader, &query).await?;
+    let row = crate::session::one(reader, &query).await?;
     Ok(Observation { epoch: ProcessEpoch::decode(&row)?, replica_id: crate::replica::id(&row, "replica_id")? })
 }

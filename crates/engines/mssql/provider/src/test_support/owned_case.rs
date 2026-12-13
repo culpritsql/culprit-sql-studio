@@ -64,6 +64,10 @@ impl<'a, R> AdmittedRead<'a, R> {
 #[cfg(any(test, feature = "native-test-support"))]
 #[async_trait::async_trait]
 impl<R: crate::read::NativeRead> SqlServerSession for AdmittedRead<'_, R> {
+    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
+        self.reader.observe_session_work(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.reader.engine()
     }
@@ -96,9 +100,6 @@ impl<R: crate::read::NativeRead> crate::read::NativeRead for AdmittedRead<'_, R>
     async fn finish_measurement(&mut self) -> crate::read::ReadResult<()> {
         require_active(self.cancellation).map_err(crate::read::ReadError::Source)?;
         self.reader.finish_measurement().await
-    }
-    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
-        self.reader.observe_session_work(observation);
     }
 }
 

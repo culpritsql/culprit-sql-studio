@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::{Error, ErrorCode, SharedResourceKind};
 
 use super::test_support::{epoch, metadata};
 

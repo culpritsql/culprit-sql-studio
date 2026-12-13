@@ -6,7 +6,10 @@ use culprit_model::{
     DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_mssql_knowledge::{plan_cache::definitions::MssqlCachedDefinition, plan_capture::PlanInputOrigin};
+use culprit_mssql_knowledge::{
+    plan_cache::definitions::{MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MssqlCachedDefinition},
+    plan_capture::PlanInputOrigin,
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
 pub(crate) fn decode(row: &Rec, limits: &Limits, origin: Option<PlanInputOrigin<'_>>) -> Result<MssqlCachedDefinition> {
     Ok(original(row, limits, origin, crate::conn::standalone_owner())?.definition)

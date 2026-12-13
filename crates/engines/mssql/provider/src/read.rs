@@ -93,7 +93,6 @@ pub(crate) trait NativeRead: SqlServerSession {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         None
     }
-    fn observe_session_work(&mut self, _observation: session_work::Observation) {}
     /// Final independent measurement belongs to the successful cancellable finish path, never cleanup.
     async fn finish_measurement(&mut self) -> ReadResult<()> {
         Ok(())
@@ -539,6 +538,10 @@ impl Drop for ReadSession {
 
 #[async_trait::async_trait]
 impl SqlServerSession for ReadSession {
+    fn observe_session_work(&mut self, observation: session_work::Observation) {
+        self.native_work.observe(observation);
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.pool.engine()
     }
@@ -558,9 +561,6 @@ impl SqlServerSession for ReadSession {
 }
 
 impl NativeRead for ReadSession {
-    fn observe_session_work(&mut self, observation: session_work::Observation) {
-        self.native_work.observe(observation);
-    }
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         ReadSession::source_metrics(self)
     }

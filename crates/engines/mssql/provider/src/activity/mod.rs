@@ -14,7 +14,6 @@ mod idle_connections;
 #[cfg(feature = "native-test-support")]
 pub(crate) mod mars_census_fixture;
 pub(crate) mod memory;
-pub(crate) mod page_server_reads;
 pub(crate) mod page_targets;
 pub(crate) mod participants;
 pub(crate) mod readable_secondary_recovery;
@@ -24,7 +23,6 @@ mod session_context;
 mod visibility;
 pub(crate) mod worker_starvation;
 pub(crate) use session_context::{ESTABLISHED_SESSION_SQL, established_login};
-pub(crate) mod sql;
 mod statement_identity;
 pub(crate) mod tempdb;
 
@@ -49,103 +47,11 @@ use std::{
 
 const DETAIL_METADATA_ALLOWANCE: u32 = 4096;
 const CURRENT_DATABASE_SCOPE: i64 = 1;
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IdentityDetail {
-    Endpoint,
-    AzureDatabase,
-}
-impl IdentityDetail {
-    /// Projection selection for an already-validated native edition; it grants no platform or role admission.
-    pub(crate) fn for_native_edition(edition: i64) -> Self {
-        if edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE { Self::AzureDatabase } else { Self::Endpoint }
-    }
-}
+pub(crate) use culprit_mssql_knowledge::activity::reads::{ActivityContext, IdentityDetail, page_server_reads, sql};
 pub(crate) struct ReadOptions {
     pub budget: CollectionBudget,
     pub identity: IdentityDetail,
 }
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct ActivityContext {
-    pub edition: i64,
-    pub major: u32,
-    pub database: DatabaseIdentity,
-    pub epoch: Option<String>,
-    pub at: String,
-    pub writable: Option<bool>,
-    pub replica_id: Option<String>,
-    pub request_page_server_read_capability: page_server_reads::Availability,
-}
-impl ActivityContext {
-    fn decode(row: &Rec, host: &str, port: u16, identity: IdentityDetail) -> Result<Self> {
-        let (context, database_wide) = Self::observed(row, host, port, identity)?;
-        if !database_wide {
-            return Err(Self::visibility_error(row, &context)?);
-        }
-        Ok(context)
-    }
-    fn visibility_error(row: &Rec, context: &Self) -> Result<Error> {
-        let grant = crate::probe::monitoring_grant(
-            context.edition,
-            context.major,
-            &text(row, "reader_login")?,
-            &text(row, "reader_user")?,
-        );
-        Ok(Error::new(
-            ErrorCode::PermissionDenied,
-            culprit_model::t!("provider.mssql.activity.visibility", grant = grant),
-        )
-        .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
-    }
-    pub(crate) fn observed(row: &Rec, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {
-        let edition = integer(row, "edition")?;
-        let major = u32::try_from(integer(row, "major")?).map_err(|_| invalid_data())?;
-        if identity == IdentityDetail::AzureDatabase && edition != 5 {
-            return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.azure_sql_only")));
-        }
-        let database_wide = crate::read::boolean(row, "database_wide")?;
-        let mut database =
-            DatabaseIdentity::server(culprit_mssql_knowledge::ID, &text(row, "database_name")?, host, port, None);
-        let replica_id = crate::replica::id(row, "replica_id")?;
-        let epoch = if identity == IdentityDetail::AzureDatabase {
-            database.incarnation = Some(text(row, "incarnation")?);
-            Some(digest(
-                &serde_json::to_vec(&(
-                    "mssql-activity-v7",
-                    text(row, "physical_incarnation")?,
-                    text(row, "server_version")?,
-                    integer(row, "compatibility_level")?,
-                    &replica_id,
-                ))
-                .map_err(|_| invalid_data())?,
-            ))
-        } else {
-            None
-        };
-        Ok((
-            Self {
-                edition,
-                major,
-                database,
-                epoch,
-                at: canonical_time(&text(row, "observed_at")?)?,
-                writable: crate::read::database_writable(row)?,
-                replica_id,
-                request_page_server_read_capability: page_server_reads::capability(row)?,
-            },
-            database_wide,
-        ))
-    }
-    pub(crate) fn same_source(&self, other: &Self) -> bool {
-        self.edition == other.edition
-            && self.major == other.major
-            && self.database == other.database
-            && self.epoch == other.epoch
-            && self.writable == other.writable
-            && self.replica_id == other.replica_id
-            && self.request_page_server_read_capability == other.request_page_server_read_capability
-    }
-}
-
 /// Intentionally not serializable: raw SQL is projected to Live or redacted by the export boundary.
 #[derive(Clone)]
 pub(crate) enum NativeStatement {

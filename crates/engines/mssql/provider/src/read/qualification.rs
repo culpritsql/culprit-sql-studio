@@ -393,6 +393,14 @@ fn empty_client_metrics() -> ClientReadMetrics {
 }
 #[async_trait::async_trait]
 impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
+    fn observe_session_work(&mut self, observation: session_work::Observation) {
+        if self.stage == Stage::Measuring
+            && let Some(owner) = &mut self.owner
+        {
+            owner.observe_session_work(observation);
+        }
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.observer.engine()
     }
@@ -436,13 +444,6 @@ impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
 
 #[async_trait::async_trait]
 impl<R: QualificationSession> NativeRead for QualificationRead<R> {
-    fn observe_session_work(&mut self, observation: session_work::Observation) {
-        if self.stage == Stage::Measuring
-            && let Some(owner) = &mut self.owner
-        {
-            owner.observe_session_work(observation);
-        }
-    }
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         let preparation = match &self.preparation {
             Some(preparation) => preparation.clone(),

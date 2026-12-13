@@ -63,6 +63,8 @@ pub fn source_failure(source: String, error: Error) -> Result<culprit_model::Sta
 
 #[async_trait::async_trait]
 pub trait SqlServerSession: Send {
+    /// Report original-socket work to the transport's accounting owner when observation is enabled.
+    fn observe_session_work(&mut self, _observation: crate::session_work::Observation) {}
     fn engine(&self) -> culprit_model::ResolvedEngine;
     async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, row_limit: usize)
     -> ReadResult<Vec<NativeRow>>;

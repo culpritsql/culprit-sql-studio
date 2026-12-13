@@ -22,6 +22,10 @@ impl<R> RecordedRuntime<R> {
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> SqlServerSession for RecordedRuntime<R> {
+    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
+        self.io.observe_session_work(observation)
+    }
+
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.io.engine()
     }
@@ -48,9 +52,6 @@ impl<R: NativeRead> SqlServerSession for RecordedRuntime<R> {
 impl<R: NativeRead> NativeRead for RecordedRuntime<R> {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         self.io.source_metrics()
-    }
-    fn observe_session_work(&mut self, observation: crate::read::session_work::Observation) {
-        self.io.observe_session_work(observation)
     }
 }
 
