@@ -190,7 +190,7 @@ fn runs_at_least<P, C, V, W>(
         || (w.measurement_hours().is_some_and(|hours| hours > 0.0 && hours <= 24.0) && runs >= per_day)
 }
 
-fn metrics<P, C, V, W>(case: &LargeTable<'_, P, C, V, W>) -> Vec<MetricEvidence> {
+fn metrics<P, C, V, W, T>(case: &LargeTable<'_, P, C, V, W, T>) -> Vec<MetricEvidence> {
     let mut metrics = vec![
         number(key!("check.large_rows.metric.table_data"), case.size, Unit::Bytes),
         number(key!("common.metric.rows"), case.rows, Unit::Rows),
