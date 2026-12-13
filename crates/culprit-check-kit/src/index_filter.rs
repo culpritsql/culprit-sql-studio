@@ -169,3 +169,47 @@ pub fn fits_index_filter_parts(
     }
     !asking.is_empty() && asking.iter().all(|(_, text)| matches(grammar, table, filter, text))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{filter_equalities, same_literal};
+
+    #[test]
+    fn exact_decimal_equality_keeps_every_significant_digit() {
+        for (lhs, rhs) in [
+            ("2.0", "(2)"),
+            ("+0002.300e1", "23"),
+            ("-.005", "-5E-3"),
+            ("-0.00", "+0e34"),
+            ("9007199254740993", "90071992547409930e-1"),
+        ] {
+            assert!(same_literal(lhs, rhs), "{lhs} and {rhs}");
+        }
+        for (lhs, rhs) in [
+            ("9007199254740992", "9007199254740993"),
+            ("1.0000000000000000001", "1.0000000000000000002"),
+            ("1e400", "2e400"),
+            ("1e-400", "0"),
+            ("-1", "1"),
+            ("'2'", "2"),
+        ] {
+            assert!(!same_literal(lhs, rhs), "{lhs} and {rhs}");
+        }
+    }
+
+    #[test]
+    fn quoted_values_need_the_same_contents_without_collation_evidence() {
+        assert!(same_literal("N'it''s April'", "('it''s April')"));
+        assert!(same_literal("n'April'", "'April'"));
+        assert!(!same_literal("'April'", "'april'"));
+        assert!(!same_literal("'April '", "'April'"));
+    }
+
+    #[test]
+    fn unknown_or_malformed_literals_cannot_even_prove_themselves() {
+        for value in ["@p", "?", "NaN", "inf", "1.2.3", ".", "1e", "1e9999999999999999999999", "'unfinished"] {
+            assert!(!same_literal(value, value), "{value}");
+            assert!(filter_equalities(&format!("tenant = {value}")).is_none(), "{value}");
+        }
+    }
+}
