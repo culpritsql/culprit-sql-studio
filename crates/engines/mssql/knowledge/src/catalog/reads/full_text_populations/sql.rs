@@ -4,12 +4,12 @@ const RELATION: &str = "FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.sc
 const SELECTED: &str =
     "t.object_id=@P2 AND ft.fulltext_catalog_id=@P3 AND ft.unique_index_id=@P4 AND t.is_ms_shipped=0";
 
-pub(super) fn target() -> String {
+pub fn target() -> String {
     format!(
         "SELECT TOP(2) /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,{TARGET} {RELATION} WHERE {SELECTED} OPTION(MAXDOP 1)"
     )
 }
-pub(super) fn populations(permission: super::StatePermission) -> String {
+pub fn populations(permission: super::StatePermission) -> String {
     let (permission_check, native_authorization) = match permission {
         super::StatePermission::ServerState => ("HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW SERVER STATE')", 0),
         super::StatePermission::ServerPerformanceState => {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     query_store::{
         Reader,

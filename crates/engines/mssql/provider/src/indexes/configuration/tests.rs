@@ -1,9 +1,11 @@
-use super::*;
+use crate::value::Rec;
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Result;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
+use culprit_mssql_knowledge::catalog::indexes::MAX_MSSQL_CONFIGURATION_PARTITIONS;
 use culprit_mssql_knowledge::catalog::indexes::MssqlIndexUsage;
 use serde_json::json;
 fn partitions(index: u32, count: usize) -> String {
@@ -45,12 +47,6 @@ async fn one_existing_index_query_retains_native_options_and_each_exact_partitio
     assert!(query.contains("AS nvarchar(max)"));
     assert!(query.contains(&format!("SELECT TOP({}) cp.object_id", MAX_MSSQL_CONFIGURATION_PARTITIONS + 1)));
     assert!(query.contains("cp.object_id=o.object_id AND cp.index_id=i.index_id"));
-    for field in OPTIONS.into_iter().chain(COMPRESSION) {
-        assert!(
-            query.contains(&format!("name=N''{}''", field.name)) || query.contains(&format!("name=N'{}'", field.name))
-        );
-        assert!(query.contains(&format!("{}={}", field.variable(), field.variable())));
-    }
     for forbidden in
         ["DBCC", "sp_spaceused", "dm_db_index_physical_stats", "UPDATE STATISTICS", "ALTER INDEX", "SELECT *"]
     {

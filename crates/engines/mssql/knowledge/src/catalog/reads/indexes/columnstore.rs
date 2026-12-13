@@ -1,13 +1,10 @@
 //! Optional persisted catalog fields compile only after their native layout and permissions are observed.
-use crate::{
-    read::{invalid_data, optional_integer},
-    value::Rec,
-};
-use culprit_model::Result;
-use culprit_mssql_knowledge::catalog::indexes::{
+use crate::catalog::indexes::{
     MAX_MSSQL_INDEX_COLUMNS, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlIndexSnapshot,
 };
-use culprit_mssql_knowledge::catalog::visibility::index_column_capability as capability;
+use crate::catalog::visibility::index_column_capability as capability;
+use crate::row::{NativeRow, invalid_data, optional_integer};
+use culprit_model::Result;
 use culprit_mssql_portable::plan::MssqlCatalogIndexColumn;
 use serde::Deserialize;
 
@@ -28,13 +25,13 @@ pub(super) fn query(parts: QueryParts) -> String {
         capability("clustering", "sys.index_columns", "data_clustering_ordinal", "tinyint", 17, false),
     ]
     .join("\n");
-    let before = culprit_mssql_knowledge::catalog::visibility::sql_literal(&format!(
+    let before = crate::catalog::visibility::sql_literal(&format!(
         "{}\n{}",
         crate::statement_origin::OWN_QUERY_MARKER,
         parts.before_configuration
     ));
-    let columns = culprit_mssql_knowledge::catalog::visibility::sql_literal(&parts.before_ordinals);
-    let after = culprit_mssql_knowledge::catalog::visibility::sql_literal(&parts.after_ordinals);
+    let columns = crate::catalog::visibility::sql_literal(&parts.before_ordinals);
+    let after = crate::catalog::visibility::sql_literal(&parts.after_ordinals);
     format!(
         r#"DECLARE /* culprit */ @culprit_index_major int=TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
  @culprit_index_edition int=TRY_CONVERT(int,SERVERPROPERTY('EngineEdition')),
@@ -108,19 +105,16 @@ pub(super) fn columns(raw: &str) -> Result<Columns> {
 }
 
 pub(super) fn configuration(
-    row: &Rec,
+    row: &NativeRow,
     index: &MssqlIndexSnapshot,
     columns: Vec<MssqlColumnstoreColumn>,
 ) -> Result<Option<Box<MssqlColumnstoreConfiguration>>> {
-    let compression_delay_availability =
-        culprit_mssql_knowledge::catalog::visibility::availability(row, "compression_availability")?;
+    let compression_delay_availability = crate::catalog::visibility::availability(row, "compression_availability")?;
     let compression_delay_minutes = optional_integer(row, "compression_delay")?
         .map(|value| u32::try_from(value).map_err(|_| invalid_data()))
         .transpose()?;
-    let column_store_order_availability =
-        culprit_mssql_knowledge::catalog::visibility::availability(row, "ordering_availability")?;
-    let data_clustering_availability =
-        culprit_mssql_knowledge::catalog::visibility::availability(row, "clustering_availability")?;
+    let column_store_order_availability = crate::catalog::visibility::availability(row, "ordering_availability")?;
+    let data_clustering_availability = crate::catalog::visibility::availability(row, "clustering_availability")?;
     let configuration = MssqlColumnstoreConfiguration {
         table: index.parent_object.clone(),
         index_id: index.index_id,
@@ -139,6 +133,3 @@ pub(super) fn configuration(
     }
     Ok(matches!(index.type_code, 5 | 6).then(|| Box::new(configuration)))
 }
-
-#[cfg(test)]
-mod tests;

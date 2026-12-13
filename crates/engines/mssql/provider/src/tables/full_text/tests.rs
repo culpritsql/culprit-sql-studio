@@ -1,9 +1,10 @@
-use super::*;
 use crate::{
     resources::test_support::replace,
     tables::tests::{row, without_full_text},
     value::Val,
 };
+use culprit_mssql_knowledge::catalog::{reads::tables::full_text::decode, tables::MssqlFullTextChangeTracking};
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
 #[test]
 fn enabled_disabled_tracking_and_last_crawl_remain_independent_native_catalog_values() {

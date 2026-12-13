@@ -1,9 +1,14 @@
 use super::*;
+use crate::{read::ReadError, value::Rec};
 use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
 use culprit_mssql_knowledge::catalog::MssqlCatalogAvailability;
+use culprit_mssql_knowledge::catalog::tables::{
+    MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration,
+};
+use culprit_protocol::CollectionStop;
 
 pub(crate) fn metadata(visible: bool) -> Rec {
     Rec::of(&[("metadata_visibility", Val::Int(i64::from(visible)))])

@@ -1,4 +1,4 @@
-use super::*;
+use crate::value::Rec;
 use crate::{
     indexes::{Layout, decode},
     resources::test_support::{FakeRead, replace},

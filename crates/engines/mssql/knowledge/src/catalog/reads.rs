@@ -8,6 +8,14 @@ use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
 pub mod columns;
+pub mod columnstore_rowgroups;
+pub mod full_text_populations;
+pub mod indexes;
+pub mod missing_indexes;
+pub mod native_counter_fields;
+pub mod table_memory;
+pub mod tables;
+
 pub mod constraints;
 pub mod foreign_keys;
 pub mod partitions;

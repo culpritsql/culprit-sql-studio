@@ -1,10 +1,7 @@
 //! Optional same-row catalog fields. Layout/permissions are evaluated once per batch, not per application table.
-use crate::{
-    read::{invalid_data, optional_integer, optional_signed_integer, optional_text},
-    value::Rec,
-};
+use crate::catalog::tables::MssqlTableTemporalConfiguration;
+use crate::row::{NativeRow, invalid_data, optional_integer, optional_signed_integer, optional_text};
 use culprit_model::Result;
-use culprit_mssql_knowledge::catalog::tables::MssqlTableTemporalConfiguration;
 
 pub(super) struct QueryParts {
     pub before_temporal: String,
@@ -26,6 +23,9 @@ const COLUMNS: [Column; 6] = [
     Column { name: "history_retention_period_unit", kind: "int", native_bytes: 4, minimum_major: 14 },
     Column { name: "history_retention_period_unit_desc", kind: "nvarchar", native_bytes: 20, minimum_major: 14 },
 ];
+pub fn field_names() -> impl Iterator<Item = &'static str> {
+    COLUMNS.into_iter().map(|column| column.name)
+}
 impl Column {
     fn variable(self) -> String {
         format!("@culprit_{}_availability", self.name)
@@ -83,8 +83,8 @@ pub(super) fn expression(parts: QueryParts) -> String {
     // target is nvarchar(max). Otherwise SQL Server truncates the intermediate statement before execution.
     format!(
         "CAST({} AS nvarchar(max))+{fields}+N','+{companion}+{}",
-        culprit_mssql_knowledge::catalog::visibility::sql_literal(&before),
-        culprit_mssql_knowledge::catalog::visibility::sql_literal(&parts.after_temporal)
+        crate::catalog::visibility::sql_literal(&before),
+        crate::catalog::visibility::sql_literal(&parts.after_temporal)
     )
 }
 pub(super) fn parameters() -> String {
@@ -99,9 +99,8 @@ pub(super) fn arguments() -> String {
         })
         .collect::<String>()
 }
-pub(super) fn decode(row: &Rec) -> Result<MssqlTableTemporalConfiguration> {
-    let availability =
-        |name: &str| culprit_mssql_knowledge::catalog::visibility::availability(row, &format!("{name}_availability"));
+pub fn decode(row: &NativeRow) -> Result<MssqlTableTemporalConfiguration> {
+    let availability = |name: &str| crate::catalog::visibility::availability(row, &format!("{name}_availability"));
     let value = MssqlTableTemporalConfiguration {
         temporal_type_availability: availability("temporal_type")?,
         temporal_type: optional_integer(row, "temporal_type")?
@@ -126,5 +125,44 @@ pub(super) fn decode(row: &Rec) -> Result<MssqlTableTemporalConfiguration> {
     };
     value.is_valid().then_some(value).ok_or_else(invalid_data)
 }
+
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    use crate::catalog::reads::tables::{self, Layout};
+    #[test]
+    fn optional_native_names_compile_only_inside_one_bounded_table_statement_after_independent_layout_checks() {
+        let query = tables::select_sql(&Layout::new(true));
+        assert_eq!(query.matches("EXEC /* culprit */ sys.sp_executesql").count(), 1);
+        assert!(query.contains("TOP (@P1) DB_ID() AS database_id"));
+        assert!(query.contains("@P1=@P1"));
+        assert!(query.contains("IF @culprit_full_text_availability=0"));
+        for column in COLUMNS {
+            assert!(query.contains(&format!(
+                "HAS_PERMS_BY_NAME(N'sys.tables',N'OBJECT',N'SELECT',N'{}',N'COLUMN')",
+                column.name
+            )));
+            assert!(query.contains(&format!(
+                "CASE WHEN {}=0 THEN N't.{}' ELSE N'CAST(NULL AS {})' END",
+                column.variable(),
+                column.name,
+                column.sql_type()
+            )));
+            assert!(query.contains(&format!(
+                "system_type_id=TYPE_ID(N'{}') AND max_length={}",
+                column.kind, column.native_bytes
+            )));
+        }
+        for forbidden in [
+            "sys.periods",
+            "sys.internal_tables",
+            "sys.dm_fts",
+            "sp_spaceused",
+            "FOR SYSTEM_TIME",
+            "DELETE FROM",
+            "ALTER TABLE",
+        ] {
+            assert!(!query.contains(forbidden), "{forbidden}");
+        }
+    }
+}
