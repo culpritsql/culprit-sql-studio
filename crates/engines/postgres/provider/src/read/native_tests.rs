@@ -1,6 +1,7 @@
 //! Read safety on the existing owned loopback PostgreSQL fixture, never on a user-supplied database.
 use super::*;
 use crate::connect::Connector;
+use culprit_protocol::text_query::MeteredQuery as _;
 
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::time::Duration;

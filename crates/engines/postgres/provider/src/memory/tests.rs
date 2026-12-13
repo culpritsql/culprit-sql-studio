@@ -12,6 +12,7 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_postgres_knowledge::memory::{FIELDS, decode_values};
+use culprit_protocol::CollectionStop;
 use culprit_protocol::SourceShutdown;
 
 struct Reader {

@@ -10,18 +10,16 @@ mod cleanup;
 mod jobs;
 mod memory;
 use culprit_postgres_knowledge::plan_capture as native_plan;
+use culprit_postgres_knowledge::probe;
+use culprit_postgres_knowledge::reads::pressure;
 use culprit_postgres_knowledge::reads::{catalog, native, operations, recorded, signals, timescale};
 pub use native_plan::PostgresPlan;
-mod pressure;
-use culprit_postgres_knowledge::probe;
 mod progress;
 mod read;
 pub(crate) mod rows {
     pub(crate) use culprit_pgwire::rows::Row;
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_pgwire::rows::tagged;
-    #[cfg(test)]
-    pub(crate) use culprit_pgwire_host::rows::iso;
     pub(crate) use culprit_pgwire_host::rows::{query, quote_ident_for};
 
     #[cfg(any(test, feature = "native-test-support"))]
@@ -192,7 +190,8 @@ impl PostgresProvider {
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let client = session.client();
-        let outcome = crate::pressure::sample(&mut culprit_pgwire_host::BorrowedQuery(client), seconds).await;
+        let outcome =
+            crate::pressure::sample(&mut culprit_pgwire_host::BorrowedQuery(client), seconds, tokio::time::sleep).await;
         session.finish(outcome).await
     }
 

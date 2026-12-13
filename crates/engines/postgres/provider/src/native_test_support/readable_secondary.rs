@@ -7,6 +7,7 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, plan::digest};
 use culprit_postgres_knowledge::secondary_recovery::RecoveryEndpoint;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::ActivityPolicy, connection::ConnectionSpec,
     request_work::RequestOrigin,

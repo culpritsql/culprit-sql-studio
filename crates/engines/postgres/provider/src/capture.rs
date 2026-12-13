@@ -22,12 +22,12 @@ use culprit_read::NativeProfileGuard;
 
 pub use crate::native::activity::blocking::capture::pid as blocking_pid;
 pub use crate::native::jobs::bounded_budget as job_budget;
-pub use crate::progress::bounded_budget as progress_budget;
-pub use crate::progress::current_work_budget;
 pub use crate::telemetry::activity::reader::bounded_budget as activity_budget;
 pub use crate::telemetry::settings_profile::bounded_budget as settings_budget;
 pub use crate::telemetry::statement_profile::bounded_budget as statement_budget;
 pub use crate::telemetry::statement_profile::definitions_budget as definition_budget;
+pub use culprit_postgres_knowledge::reads::progress::bounded_budget as progress_budget;
+pub use culprit_postgres_knowledge::reads::progress::current_work_budget;
 impl PostgresProvider {
     pub fn read_activity(
         &self,

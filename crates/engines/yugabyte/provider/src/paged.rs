@@ -7,6 +7,7 @@ use crate::native::{
 use culprit_model::{Error, ErrorCode, Result, t};
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession, catalog};
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourcePartition, SourceShutdown};
 use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch, SnapshotRecheck, SnapshotScope};
 use culprit_yugabyte_knowledge::paged_capture::{PageHeader, PageRead as Recipe, PageRow};

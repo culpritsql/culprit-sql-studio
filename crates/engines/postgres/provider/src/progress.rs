@@ -8,10 +8,8 @@ use culprit_postgres_knowledge::request_work::progress::{copy_text, no_operator_
 
 use crate::connect::Connector;
 use crate::read::{NativeRead, ReadSession};
+use culprit_postgres_knowledge::reads::progress::live_progress_budget;
 use culprit_postgres_knowledge::reads::progress::reader;
-pub(crate) use culprit_postgres_knowledge::reads::progress::{
-    bounded_budget, current_work_budget, live_progress_budget,
-};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 pub(crate) mod frozen;
 
