@@ -8,6 +8,7 @@ use culprit_core::analysis::compilation::{
 use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
 use culprit_model::{coverage::SourceOutcome, plan::digest, t};
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 fn report_for(name: &str, missing_definition: bool) -> CompilationReport {

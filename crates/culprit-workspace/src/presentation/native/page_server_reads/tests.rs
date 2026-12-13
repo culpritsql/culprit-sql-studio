@@ -14,6 +14,7 @@ use culprit_mssql_portable::reports::compilation::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
 };
 use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadExplanation};
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 use culprit_protocol::{DefinitionCoverage, ReferenceCoverage, TelemetryStream};
 
 fn report() -> PageServerReadReport {

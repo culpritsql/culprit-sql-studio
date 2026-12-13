@@ -8,6 +8,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     locate_error,
 };
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, NativeReadContext,
 };

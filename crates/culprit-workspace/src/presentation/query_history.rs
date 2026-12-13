@@ -3,9 +3,10 @@
 use super::reference;
 use culprit_core::{
     ResolvedReport, SectionSet, query_runtime_report::QueryRuntimeFragmentReport,
-    query_wait_report::QueryWaitFragmentReport, telemetry::CapturedReadRef,
+    query_wait_report::QueryWaitFragmentReport,
 };
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::captured_snapshot::CapturedReadRef;
 use serde_json::{Value, json};
 
 const DISPLAY_ROWS: usize = 5;

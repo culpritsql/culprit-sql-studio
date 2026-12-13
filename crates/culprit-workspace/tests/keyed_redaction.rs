@@ -1,5 +1,6 @@
 //! End-to-end workspace keyed redaction contract tests.
 
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::provider_observation::ProviderReadKind;
 use std::sync::Arc;
 

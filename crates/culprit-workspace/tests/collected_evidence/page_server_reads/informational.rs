@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::{coverage::SourceState, identity::NativeIdentity, runtime_measurement::StatementReferences};
+use culprit_protocol::captured_snapshot::CapturedRecordReference;
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 #[tokio::test]

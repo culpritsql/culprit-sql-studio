@@ -1,6 +1,6 @@
 use super::{
-    CapturedReadRef, CapturedRecordReference, CapturedStreamRows, CollectionDescription, QueryStoreDefinitionEvidence,
-    QueryStoreDefinitionRecord, Result, RuntimeMeasurement, SourceObservation, TelemetryRecord,
+    CollectionDescription, QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord, Result, RuntimeMeasurement,
+    SourceObservation, TelemetryRecord,
 };
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
@@ -17,6 +17,7 @@ use culprit_mssql::query_store::identity::runtime_query_identity;
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, DefinitionCoverage, DiagnosticEvidenceRef, NativeReadContext, QueryHistoryDescription,

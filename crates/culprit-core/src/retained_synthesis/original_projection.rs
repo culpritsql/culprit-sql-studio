@@ -1,9 +1,10 @@
 //! Bind original receipts to their native scope and reconstruct selected observations.
 use crate::evidence::NativeProjection;
-use crate::telemetry::{CapturedOperationalRead, CapturedSnapshotPosition, TelemetryRecord};
+use crate::telemetry::{CapturedOperationalRead, TelemetryRecord};
 use culprit_evidence::original_projection::{OriginalProjection, references::ordered_stream};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 
 /// Reconstruct selected operational observations for native analysis.
 pub fn operational_read(original: &dyn OriginalProjection<NativeProjection>) -> Result<CapturedOperationalRead> {

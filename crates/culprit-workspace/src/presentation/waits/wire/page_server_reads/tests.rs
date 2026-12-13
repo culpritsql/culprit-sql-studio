@@ -16,6 +16,7 @@ use culprit_mssql_portable::reports::page_reads::{
     PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
 };
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 
 fn data(count: usize) -> Box<Report> {
     let mut data: Box<Report> = serde_json::from_str(include_str!(concat!(

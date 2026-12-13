@@ -3,10 +3,10 @@
 export_bindings!(QueryHistoryFragment, CapturedQueryHistoryRow, CapturedQueryHistoryRead,);
 
 use super::{
-    CapturedReadRef, CapturedRecordReference, CollectionDescription, Deserialize, ExportedRecord, Result,
-    RuntimeMeasurement, Serialize, TS, TelemetryRecord,
+    CollectionDescription, Deserialize, ExportedRecord, Result, RuntimeMeasurement, Serialize, TS, TelemetryRecord,
 };
 use culprit_model::{error_detail::CollectionStop, runtime_measurement::WaitMeasurement, time::ObservationBounds};
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference};
 use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition, TelemetryStream};
 use std::collections::BTreeSet;
 

@@ -1,5 +1,6 @@
 //! Exercise the real CLI parser, saved command dispatcher and MCP server with one provisioned
 //! workspace. Each command reopens the saved route. Only the in-memory secret store is shared.
+use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use std::io::{Read, Seek};
 use std::sync::Arc;
 

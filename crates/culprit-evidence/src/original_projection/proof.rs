@@ -134,7 +134,7 @@ pub trait OriginalProjectionTypes {
 /// The source owner qualifies references to an exported row.
 pub struct ExportProjection<Row>(std::marker::PhantomData<fn() -> Row>);
 
-impl<Row: culprit_protocol::CaptureExport> OriginalProjectionTypes for ExportProjection<Row> {
+impl<Row: culprit_protocol::RetainedRecord> OriginalProjectionTypes for ExportProjection<Row> {
     type Source = Row::Source;
     type Row = culprit_protocol::ExportedRecord<Row>;
 

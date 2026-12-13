@@ -1,9 +1,8 @@
 //! QueryDefinitions-only archive adapter shared by compiler and runtime statement links.
-use super::{
-    CapturedReadRef, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, TelemetryRecord, invalid, references,
-};
+use super::{DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, TelemetryRecord, invalid, references};
 use culprit_core::analysis::query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord};
 use culprit_model::locate_error;
+use culprit_protocol::captured_snapshot::CapturedReadRef;
 
 pub(super) struct QueryStoreDefinitionCapture<'a> {
     capture: &'a EvidenceCapture,

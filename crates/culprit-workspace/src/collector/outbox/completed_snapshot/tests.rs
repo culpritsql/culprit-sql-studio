@@ -186,7 +186,7 @@ async fn a_real_ready_capture_returns_original_canonical_rows_positions_and_exac
     assert_eq!(carrier.captured_references().unwrap(), Some(references));
     let encoded: CachedRuntimeRead = serde_json::from_slice(&serde_json::to_vec(&carrier).unwrap()).unwrap();
     assert_eq!(encoded, carrier);
-    assert!(matches!(encoded.origin, CachedRuntimeReadOrigin::Captured { .. }));
+    assert!(matches!(encoded.origin, CachedRuntimeReadOrigin::Captured(_)));
 }
 
 #[tokio::test]

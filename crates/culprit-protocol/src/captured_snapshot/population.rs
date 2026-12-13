@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::CollectionBudget;
 use culprit_model::{
     Result, SourceOutcome, StateSourceCoverage, coverage::read_outcome, error_detail::DeliveryProblem, locate_error,
 };
-use culprit_protocol::CollectionBudget;
 
 /// Check the native (source, key) population, then reconcile any published coverage against it.
 pub fn validate<'a>(

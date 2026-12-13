@@ -1,10 +1,11 @@
 //! Saved Settings keep their original stream and use the common immutable snapshot receipt owner.
+use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 use culprit_protocol::settings::SettingObservation;
 #[cfg(test)]
 export_bindings!(CapturedPoolSettingsRead,);
 
 use super::mssql_pool_settings_membership;
-use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, TelemetryRecord};
+use crate::telemetry::{CollectionDescription, TelemetryRecord};
 use culprit_model::error::Error;
 use culprit_model::error::Result;
 use culprit_mssql::resources::pool::settings::PoolSettingsRows;
