@@ -109,7 +109,7 @@ fn build_tables(s: &Snapshot) -> Vec<HistoryTable<'_>> {
             updates: t.updates,
             deletes: t.deletes,
             last_analyze: t.last_analyze.as_deref(),
-            triggers: t.storage.as_ref().map(|st| st.triggers()).unwrap_or_default(),
+            triggers: t.storage.as_ref().map(|st| st.parsed_options().triggers().collect()).unwrap_or_default(),
         })
         .collect()
 }

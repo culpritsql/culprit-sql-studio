@@ -17,17 +17,18 @@ import {
   rows as rowsText,
   shortPredicate,
   t,
+  type PlanQueryIdentity,
 } from "./host.js";
 import { NodeDetails } from "./NodeDetails.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Plan, PlanInsight, PlanNode, QueryStat } from "./types.js";
+import type { Plan, PlanInsight, PlanNode } from "./types.js";
 
 export { planKindLabel, predicateLabel, shortPredicate };
 
 type Props = {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   focus?: number | null;
   compact?: boolean;
   selectedId?: number | null;

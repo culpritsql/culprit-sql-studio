@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { QueryStat } from "../lib/report-workload";
 import type { Engine } from "../gen/Engine";
 import type { EngineFact } from "../gen/EngineFact";
 import type { IndexStat } from "../gen/IndexStat";
 import type { JobEntry } from "../gen/JobEntry";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableStat } from "../gen/TableStat";

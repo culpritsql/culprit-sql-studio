@@ -19,6 +19,8 @@ pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
 
 mod telemetry_signals {
     use super::{BTreeMap, Deserialize, Serialize, Snapshot, TS};
+    use culprit_model::catalog::TableOptions;
+    use culprit_model::resources::{CountBaseline, SizeBaseline};
     use culprit_yugabyte_knowledge::catalog_scan::DocdbTable;
 
     use culprit_mssql::query_store::compilation::CompileHistory;
@@ -210,157 +212,47 @@ mod telemetry_signals {
         pub reference: Option<culprit_model::identity::ScanReference>,
     }
 
-    /// How big each table's data was at an earlier scan, to tell how fast it grows.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct SizeBaseline {
-        /// When the earlier scan was taken (UTC, ISO 8601).
-        pub taken_at: String,
-        /// Bytes of each table's own rows (`schema.table`) then: its heap or clustered index, large values included.
-        pub tables: BTreeMap<String, f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub reference: Option<culprit_model::identity::ScanReference>,
-    }
-
-    /// A table's own rows in bytes, large values included, measured the one way growth compares: the in-row part plus the
-    /// large values kept apart, where the scan split them, else its data size. (PostgreSQL's size from the catalog when the
-    /// exact sizes time out once counted the main fork alone, so a data size against a split one was all TOAST "growth".)
+    /// The same row footprint that growth compares in portable snapshots.
     pub fn rows_bytes(t: &crate::TableStat) -> Option<f64> {
-        match (t.in_row_bytes, t.lob_bytes) {
-            (Some(in_row), Some(lob)) => Some(in_row + lob + t.overflow_bytes.unwrap_or(0.0)),
-            _ => t.data_bytes,
-        }
+        culprit_model::catalog::table_row_bytes(t.data_bytes, t.in_row_bytes, t.lob_bytes, t.overflow_bytes)
     }
 
-    impl SizeBaseline {
-        /// The sizes `previous`, an earlier scan of the same database, read. `None` when it read none.
-        pub fn from_scan(previous: &Snapshot) -> Option<SizeBaseline> {
-            let tables: BTreeMap<String, f64> = previous
-                .tables
-                .iter()
-                .filter_map(|t| Some((t.qualified().to_ascii_lowercase(), rows_bytes(t)?)))
-                .collect();
-            (!tables.is_empty()).then(|| SizeBaseline {
-                taken_at: previous.taken_at.clone(),
-                tables,
-                reference: Some(culprit_model::identity::ScanReference::from(previous)),
-            })
-        }
-
-        /// Bytes of `table` (`schema.table`) at the earlier scan.
-        pub fn bytes(&self, table: &str) -> Option<f64> {
-            self.tables.get(&table.to_ascii_lowercase()).copied()
-        }
+    /// The table sizes read by an earlier scan of the same database.
+    pub fn size_baseline(previous: &Snapshot) -> Option<SizeBaseline> {
+        SizeBaseline::from_sizes(
+            &previous.taken_at,
+            previous.tables.iter().filter_map(|t| Some((t.qualified(), rows_bytes(t)?))),
+            previous.into(),
+        )
     }
 
-    /// A count kept since its source last started over, as an earlier scan read it: what tells what was counted since then
-    /// from what was counted before.
-    #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
-    #[ts(export)]
-    #[derive(culprit_model::EngineOwners)]
-    pub struct CountBaseline {
-        /// When the earlier scan was taken (UTC, ISO 8601).
-        pub taken_at: String,
-        /// What it counted then; 0 when the count started over after it, so all of this scan's count came later.
-        pub count: f64,
-        /// The count started over between the earlier scan and this one.
-        pub restarted: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub reference: Option<culprit_model::identity::ScanReference>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub measurement: Option<culprit_model::time::MeasurementContext>,
+    /// Compare a provider's cumulative setting across scans of one database.
+    /// Identified counters require a matching source and clock in both scans.
+    pub fn setting_baseline(previous: &Snapshot, current: &Snapshot, name: &str) -> Option<CountBaseline> {
+        if !previous.same_database(current)
+            || culprit_model::format::epoch_seconds(&previous.taken_at)?
+                > culprit_model::format::epoch_seconds(&current.taken_at)?
+        {
+            return None;
+        }
+        let read = |s: &Snapshot| s.setting(name).and_then(|s| s.value.trim().parse::<f64>().ok());
+        let (then, now) = (read(previous)?, read(current)?);
+        let referenced = |mut baseline: CountBaseline| {
+            baseline.reference = Some(culprit_model::identity::ScanReference::from(previous));
+            baseline
+        };
+        match (previous.identified_measurement(), current.identified_measurement()) {
+            (Some(a), Some(b)) => {
+                return CountBaseline::in_context(&previous.taken_at, then, now, &a, &b).map(referenced);
+            }
+            (None, None) => {}
+            _ => return None,
+        }
+        fn start(snapshot: &Snapshot) -> Option<&str> {
+            snapshot.workload.as_ref()?.window_start.as_deref()
+        }
+        Some(referenced(CountBaseline::between(&previous.taken_at, then, now, start(previous), start(current))))
     }
-
-    impl CountBaseline {
-        /// The count a provider reports as setting `name` (`pg_stat_statements.dealloc`) that `previous`, an earlier scan
-        /// of the same database, read. `None` when either scan didn't read it. It started over when it shrank, or when the
-        /// workload's counting started again after `previous` (the statistics that keep it were reset).
-        pub fn from_setting(previous: &Snapshot, current: &Snapshot, name: &str) -> Option<CountBaseline> {
-            if !previous.same_database(current)
-                || culprit_model::format::epoch_seconds(&previous.taken_at)?
-                    > culprit_model::format::epoch_seconds(&current.taken_at)?
-            {
-                return None;
-            }
-            let read = |s: &Snapshot| s.setting(name).and_then(|s| s.value.trim().parse::<f64>().ok());
-            let (then, now) = (read(previous)?, read(current)?);
-            let referenced = |mut baseline: Self| {
-                baseline.reference = Some(culprit_model::identity::ScanReference::from(previous));
-                baseline
-            };
-            match (previous.identified_measurement(), current.identified_measurement()) {
-                (Some(a), Some(b)) => return Self::in_context(&previous.taken_at, then, now, &a, &b).map(referenced),
-                (None, None) => {}
-                _ => return None,
-            }
-            let start = |s: &Snapshot| s.workload.as_ref().and_then(|w| w.window_start.clone());
-            Some(referenced(CountBaseline::between(
-                &previous.taken_at,
-                then,
-                now,
-                start(previous).as_deref(),
-                start(current).as_deref(),
-            )))
-        }
-
-        /// Compare a source counter using its recorded clock. Shrinking totals without a reset remain unknown.
-        pub fn in_context(
-            taken_at: &str,
-            then: f64,
-            now: f64,
-            before: &culprit_model::time::MeasurementContext,
-            after: &culprit_model::time::MeasurementContext,
-        ) -> Option<Self> {
-            if !then.is_finite() || !now.is_finite() || then < 0.0 || now < 0.0 {
-                return None;
-            }
-            let restarted = match before.counter_transition(after) {
-                culprit_model::time::CounterTransition::Reset => true,
-                culprit_model::time::CounterTransition::Continued
-                | culprit_model::time::CounterTransition::Unmarked
-                    if now >= then =>
-                {
-                    false
-                }
-                _ => return None,
-            };
-            Some(Self {
-                taken_at: taken_at.into(),
-                count: if restarted { 0.0 } else { then },
-                restarted,
-                reference: None,
-                measurement: Some(before.clone()),
-            })
-        }
-
-        /// The count `then` an earlier scan taken at `taken_at` read, against `now`: it started over when it shrank, or
-        /// when the statistics that keep it were reset after that scan (`start_then` and `start_now`, when each scan says
-        /// they last started).
-        pub fn between(
-            taken_at: &str,
-            then: f64,
-            now: f64,
-            start_then: Option<&str>,
-            start_now: Option<&str>,
-        ) -> CountBaseline {
-            let reset = start_then.zip(start_now).and_then(|(a, b)| restarted(a, b)).unwrap_or(false);
-            let restarted = reset || now < then;
-            CountBaseline {
-                taken_at: taken_at.to_string(),
-                count: if restarted { 0.0 } else { then },
-                restarted,
-                reference: None,
-                measurement: None,
-            }
-        }
-    }
-
-    /// Start times read a second or two apart are the same start.
-    const SAME_START_SECONDS: f64 = 120.0;
 
     impl EscalationBaseline {
         /// Retain only table populations whose per-index native owners, generations and membership agree with `current`.
@@ -483,13 +375,6 @@ mod telemetry_signals {
         total.is_finite().then_some(total)
     }
 
-    /// Whether the server started again between two readings of its start time; `None` when either doesn't parse.
-    fn restarted(before: &str, after: &str) -> Option<bool> {
-        let (before, after) =
-            (culprit_model::format::epoch_seconds(before)?, culprit_model::format::epoch_seconds(after)?);
-        Some((after - before).abs() > SAME_START_SECONDS)
-    }
-
     /// Lock escalations per table (`schema.table`) a scan counted, including measured zeros.
     pub fn escalations_by_table(snapshot: &Snapshot) -> BTreeMap<String, f64> {
         let mut out = BTreeMap::new();
@@ -538,57 +423,24 @@ mod telemetry_signals {
     }
 
     impl TableStorage {
-        /// The value of storage parameter `name` set on the table, when it is set and a number.
-        pub fn option(&self, name: &str) -> Option<f64> {
-            self.options.iter().find_map(|o| {
-                let (key, value) = o.split_once('=')?;
-                key.trim().eq_ignore_ascii_case(name).then(|| value.trim().parse().ok()).flatten()
-            })
-        }
-
-        /// Whether the table turns autovacuum off for itself (`autovacuum_enabled=false`).
-        pub fn autovacuum_off(&self) -> bool {
-            self.options.iter().any(|o| {
-                o.split_once('=').is_some_and(|(k, v)| {
-                    k.trim().eq_ignore_ascii_case("autovacuum_enabled")
-                        && matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "off" | "no" | "0")
-                })
-            })
-        }
-
-        /// User-defined triggers recorded on the table (`trigger=<name>:<events>`), as `(name, events)` pairs where
-        /// `events` holds `'I'`, `'U'`, and/or `'D'`.
-        pub fn triggers(&self) -> Vec<(&str, &str)> {
-            self.options
-                .iter()
-                .filter_map(|o| {
-                    let rest = o.strip_prefix("trigger=")?;
-                    rest.rsplit_once(':')
-                })
-                .collect()
-        }
-
-        /// Partition bound expressions recorded on the table or partition (`partition_bound=<expr>`).
-        pub fn partition_bounds(&self) -> Vec<&str> {
-            self.options.iter().filter_map(|o| o.strip_prefix("partition_bound=")).collect()
-        }
-
-        /// Whether this partition is a declarative `DEFAULT` partition (`partition_bound=DEFAULT`).
-        pub fn is_default_partition(&self) -> bool {
-            self.partition_bounds().iter().any(|b| b.eq_ignore_ascii_case("default"))
+        pub fn parsed_options(&self) -> TableOptions<'_> {
+            TableOptions::new(&self.options)
         }
     }
 
     #[cfg(test)]
     mod merge_tests {
-        use super::{CountBaseline, Snapshot, TableStorage};
+        use super::{CountBaseline, Snapshot, TableStorage, setting_baseline};
         #[test]
         fn trigger_names_may_contain_the_event_separator_and_malformed_entries_are_not_facts() {
             let storage = TableStorage {
                 options: vec!["trigger=tenant:audit:IDU".into(), "trigger=unknown:".into(), "trigger=malformed".into()],
                 ..Default::default()
             };
-            assert_eq!(storage.triggers(), [("tenant:audit", "IDU"), ("unknown", "")]);
+            assert_eq!(
+                storage.parsed_options().triggers().collect::<Vec<_>>(),
+                [("tenant:audit", "IDU"), ("unknown", "")]
+            );
         }
 
         #[test]
@@ -609,8 +461,7 @@ mod telemetry_signals {
             };
             let name = "pg_stat_statements.dealloc";
             let before = scan("2026-10-15T10:00:00Z", "40", "2023-04-17T10:00:21Z");
-            let grew =
-                CountBaseline::from_setting(&before, &scan("2026-10-17T10:00:00Z", "52", "2023-04-17T10:00:21Z"), name);
+            let grew = setting_baseline(&before, &scan("2026-10-17T10:00:00Z", "52", "2023-04-17T10:00:21Z"), name);
             assert_eq!(
                 grew,
                 Some(CountBaseline {
@@ -622,23 +473,21 @@ mod telemetry_signals {
                     measurement: before.identified_measurement(),
                 })
             );
-            let shrank =
-                CountBaseline::from_setting(&before, &scan("2026-10-17T10:00:00Z", "3", "2023-04-17T10:00:21Z"), name);
+            let shrank = setting_baseline(&before, &scan("2026-10-17T10:00:00Z", "3", "2023-04-17T10:00:21Z"), name);
             // With no reset on record, a count that shrank can't be read: it isn't taken for a fresh start.
             assert_eq!(shrank, None);
-            let reset =
-                CountBaseline::from_setting(&before, &scan("2026-10-17T10:00:00Z", "52", "2026-10-16T08:00:00Z"), name);
+            let reset = setting_baseline(&before, &scan("2026-10-17T10:00:00Z", "52", "2026-10-16T08:00:00Z"), name);
             assert!(reset.is_some_and(|b| b.restarted), "reset after the earlier scan, then more rounds than before");
             let mut unread = scan("2026-10-17T10:00:00Z", "52", "2023-04-17T10:00:21Z");
             unread.settings.clear();
-            assert_eq!(CountBaseline::from_setting(&before, &unread, name), None);
+            assert_eq!(setting_baseline(&before, &unread, name), None);
         }
     }
 }
 
 pub use telemetry_signals::{
-    ContentionBaseline, CountBaseline, EscalationBaseline, QueryCosts, SizeBaseline, StatementWorkBaseline,
-    TableStorage, escalations_by_table, rows_bytes,
+    ContentionBaseline, EscalationBaseline, QueryCosts, StatementWorkBaseline, TableStorage, escalations_by_table,
+    rows_bytes, setting_baseline, size_baseline,
 };
 
 #[cfg(test)]

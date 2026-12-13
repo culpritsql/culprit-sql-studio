@@ -2728,7 +2728,8 @@ fn statement(s: &mut Snapshot, id: &str, text: &str, runs: f64, rows: f64, reads
 
 fn grown_since(s: &mut Snapshot, key: &str, taken_at: &str, mb: f64) {
     let tables = std::collections::BTreeMap::from([(key.to_string(), mb * MB)]);
-    s.sizes_before = Some(culprit_core::SizeBaseline { taken_at: taken_at.into(), tables, reference: None });
+    s.sizes_before =
+        Some(culprit_model::resources::SizeBaseline { taken_at: taken_at.into(), tables, reference: None });
 }
 
 #[test]

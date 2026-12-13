@@ -73,15 +73,28 @@ pub fn tables_in_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<String
 
 /// Aliases and their decoded relation names under the supplied grammar.
 pub fn table_aliases_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, String)> {
-    table_refs_for_grammar(text, grammar).into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
+    aliases(table_refs_for_grammar(text, grammar))
+}
+
+/// Resolve aliases from the same lexical reading used to qualify the statement's operands.
+pub fn table_aliases_for_reading(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Vec<(String, String)> {
+    aliases(table_refs_for_reading(tokens, grammar))
+}
+
+fn aliases(refs: Vec<(String, Option<String>)>) -> Vec<(String, String)> {
+    refs.into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
 }
 
 fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, Option<String>)> {
     let Some(tokens) = grammar.modes.iter().find_map(|m| lex_for_grammar(text, grammar, *m).ok()) else {
         return Vec::new();
     };
+    table_refs_for_reading(&tokens, grammar)
+}
+
+fn table_refs_for_reading(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Vec<(String, Option<String>)> {
     let mut out = Vec::new();
-    visit_table_refs(&tokens, grammar, |name, alias| {
+    visit_table_refs(tokens, grammar, |name, alias| {
         // Display labels keep two parts, but all components have to be decodable.
         let Some(parts) =
             name.iter().step_by(2).map(|token| identifier_without_escapes(token, grammar)).collect::<Option<Vec<_>>>()

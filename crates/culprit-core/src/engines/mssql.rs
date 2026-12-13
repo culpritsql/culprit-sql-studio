@@ -273,6 +273,10 @@ impl NativeEngineSpec for Mssql {
         )
     }
 
+    fn legacy_setting_projection(&self) -> Option<super::LegacySettingProjection> {
+        Some(crate::telemetry::SettingObservation::to_mssql_setting)
+    }
+
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(catalogs::SqlServerRelations::default())
     }
@@ -350,6 +354,12 @@ impl NativeEngineSpec for Mssql {
         culprit_mssql::stale_statistics::automatic_updates(
             snapshot.setting("is_auto_update_stats_on").map(|setting| setting.value.as_str()),
         )
+    }
+
+    fn supplies_setting_evidence(&self, setting: &crate::telemetry::SettingObservation, subject: &str) -> bool {
+        setting.mssql_settings_catalog().is_some_and(|catalog| {
+            culprit_mssql::config_check::subjects::includes_field(subject, catalog, &setting.name)
+        })
     }
 
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {

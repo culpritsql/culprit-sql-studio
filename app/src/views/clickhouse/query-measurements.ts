@@ -1,4 +1,4 @@
-import type { QueryStat } from "../../gen/QueryStat";
+import type { QueryStat } from "../../lib/report-workload";
 
 export function executionWindowMeasurements(query: Pick<QueryStat, "costs">) {
   const window = query.costs?.clickhouse;

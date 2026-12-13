@@ -1,7 +1,6 @@
-import type { QueryStat } from "../gen/QueryStat";
+import type { QueryStat, Workload } from "./report-workload";
 import type { StatementActivity } from "../gen/StatementActivity";
 import type { Report } from "../gen/Report";
-import type { Workload } from "../gen/Workload";
 import type { WorkloadKind } from "../gen/WorkloadKind";
 import { byPeriod } from "./format";
 import { key, t } from "./i18n";

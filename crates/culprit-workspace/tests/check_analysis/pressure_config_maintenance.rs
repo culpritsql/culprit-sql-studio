@@ -629,7 +629,7 @@ fn pg_stat_statements_evictions_are_graded_on_the_rounds_since_the_previous_scan
         let mut before = before.clone();
         set(&mut before, "pg_stat_statements.dealloc", dealloc);
         let mut s = s.clone();
-        s.evictions_before = culprit_core::CountBaseline::from_setting(&before, &s, "pg_stat_statements.dealloc");
+        s.evictions_before = culprit_core::signals::setting_baseline(&before, &s, "pg_stat_statements.dealloc");
         {
             let snapshot = s;
             let roster =
@@ -1035,7 +1035,7 @@ fn pg_stat_statements_evictions_close_only_once_the_raised_room_has_had_time_to_
         let mut before = s.clone();
         before.taken_at = chrono_like(&s.taken_at, -days_quiet);
         let mut s = s.clone();
-        s.evictions_before = culprit_core::CountBaseline::from_setting(&before, &s, "pg_stat_statements.dealloc");
+        s.evictions_before = culprit_core::signals::setting_baseline(&before, &s, "pg_stat_statements.dealloc");
         {
             let snapshot = s;
             let roster =

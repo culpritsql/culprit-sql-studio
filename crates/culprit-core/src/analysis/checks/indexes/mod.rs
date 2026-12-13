@@ -27,11 +27,11 @@ mod tests;
 mod unindexed_fk;
 mod unused_index;
 
-pub(crate) use crate::analysis::checks::mssql::missing_index::{
-    MissingIndexCheck, ParameterizedFilter, Remainder, compared_to, is_literal, merge_candidates_in,
-};
 #[cfg(test)]
-pub(crate) use crate::analysis::checks::mssql::missing_index::{filter_equalities, merge_candidates, same_literal};
+pub(crate) use crate::analysis::checks::mssql::missing_index::merge_candidates;
+pub(crate) use crate::analysis::checks::mssql::missing_index::{
+    MissingIndexCheck, ParameterizedFilter, Remainder, merge_candidates_in,
+};
 #[cfg(test)]
 pub(crate) use duplicate_index::duplicate_index;
 pub(crate) use duplicate_index::{DuplicateIndexCheck, duplicate_index_declaration, duplicate_index_finding_id};

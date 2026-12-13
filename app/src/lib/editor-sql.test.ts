@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { QueryStat } from "./report-workload";
 import type { Engine } from "../gen/Engine";
 import { partial } from "../test/fixtures";
 import {
@@ -9,7 +10,6 @@ import {
   prepareRawQueryTextForEditor,
 } from "./editor-sql";
 import type { Finding } from "../gen/Finding";
-import type { QueryStat } from "../gen/QueryStat";
 
 test("a raw change row without admitted grammar keeps captured parameter text verbatim", () => {
   const text = "(@P1 int) SELECT @P1;";

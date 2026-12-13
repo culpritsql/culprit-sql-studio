@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
+import type { QueryStat } from "./report-workload";
 import type { Plan } from "../gen/Plan";
-import type { QueryStat } from "../gen/QueryStat";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import { api, errorMessage, type ApiError } from "./api";
 import { engineFacts, ENGINES, PRODUCTS } from "./engines";

@@ -1,8 +1,8 @@
 import { sectionBody } from "../lib/report-sections";
+import type { QueryStat } from "../lib/report-workload";
 import type { Engine } from "../gen/Engine";
 import type { CompilationMemory } from "../gen/CompilationMemory";
 import type { FileIo } from "../gen/FileIo";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Replica } from "../gen/Replica";
 import type { Report } from "../gen/Report";
 import { evidencePresentation, constraintLabel, serverName, statementMetrics } from "../lib/engines";

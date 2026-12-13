@@ -18,15 +18,18 @@ async fn full_scan_composes_schema_workload_recommendations_triggers_and_partiti
     assert_catalog_snapshot(&result);
     verify_recommendation_links(&fixture, &result).await;
     let trigger_table = result.tables.iter().find(|table| table.name == "scan_fixture").unwrap();
-    assert_eq!(trigger_table.storage.as_ref().unwrap().triggers(), [("audit:fixture", "IU")]);
+    assert_eq!(
+        trigger_table.storage.as_ref().unwrap().parsed_options().triggers().collect::<Vec<_>>(),
+        [("audit:fixture", "IU")]
+    );
     let partition_table = result.tables.iter().find(|table| table.name == "partition_left_fixture").unwrap();
     assert!(
         partition_table
             .storage
             .as_ref()
             .unwrap()
+            .parsed_options()
             .partition_bounds()
-            .iter()
             .all(|bound| bound.contains("LESS THAN OR EQUAL"))
     );
     assert_eq!(binding.source_shutdown(), SourceShutdown::Quiescent);

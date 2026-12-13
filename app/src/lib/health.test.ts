@@ -1,11 +1,11 @@
 import { test } from "bun:test";
+import type { QueryStat } from "./report-workload";
 import type { Finding } from "../gen/Finding";
 import type { FileIo } from "../gen/FileIo";
 import type { FileReference } from "../gen/FileReference";
 import type { FindingFacts } from "../gen/FindingFacts";
 import type { Replica } from "../gen/Replica";
 import type { Report } from "../gen/Report";
-import type { QueryStat } from "../gen/QueryStat";
 import { findingStatus, querySignalStatus, replicaState, replicaStatus, storageStatus } from "./health";
 import { partial } from "../test/fixtures";
 import { t } from "./i18n";

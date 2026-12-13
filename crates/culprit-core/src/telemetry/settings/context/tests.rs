@@ -213,3 +213,40 @@ fn retained_settings_preserve_original_product() {
         }
     }
 }
+
+#[test]
+fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
+    use crate::telemetry::SettingObservation;
+    use culprit_model::MeasurementScope;
+    use culprit_mssql::catalog::settings::{SettingRow, SettingsCatalog};
+    use culprit_mssql::query_store::options::OptionNature;
+
+    let context = NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() };
+    for (catalog, field) in [
+        (SettingsCatalog::Database, "compatibility_level"),
+        (SettingsCatalog::Scoped, "MAXDOP"),
+        (SettingsCatalog::Server, "cost threshold for parallelism"),
+        (SettingsCatalog::QueryStore, "readonly_reason"),
+    ] {
+        let mut row = SettingRow::new(catalog, field.into(), OptionNature::Configuration, Some("5".into()));
+        if catalog == SettingsCatalog::Server {
+            row.value_in_use = Some("8".into());
+        }
+        let live = row.application().unwrap();
+        let actual: SettingObservation = row.into();
+        assert_eq!(context.project(&actual).as_ref(), Some(&live));
+        assert_eq!(actual.to_mssql_setting().as_ref(), Some(&live));
+        assert_eq!(live.value, if catalog == SettingsCatalog::Server { "8" } else { "5" });
+
+        let mut swapped = actual.clone();
+        swapped.scope =
+            if catalog == SettingsCatalog::Server { MeasurementScope::Database } else { MeasurementScope::Server };
+        assert!(context.project(&swapped).is_none());
+        assert!(swapped.to_mssql_setting().is_none());
+
+        let mut foreign = actual;
+        foreign.source = SettingsCatalog::Pool.source().into();
+        assert!(context.project(&foreign).is_none());
+        assert!(foreign.to_mssql_setting().is_none());
+    }
+}

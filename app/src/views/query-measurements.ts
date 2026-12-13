@@ -1,4 +1,4 @@
-import type { QueryStat } from "../gen/QueryStat";
+import type { QueryStat } from "../lib/report-workload";
 import { queryExecutionWindow, queryStorageEntries } from "./engine-registry";
 import { bytes, duration } from "../lib/format";
 import { t } from "../lib/i18n";

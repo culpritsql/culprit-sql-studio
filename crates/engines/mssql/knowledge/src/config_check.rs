@@ -21,6 +21,7 @@ use culprit_model::{
 use culprit_mssql_portable::advice_fragments as frag;
 
 pub mod query_store;
+pub mod subjects;
 
 pub(crate) fn alter_database(database: &str) -> AdviceSqlBuilder {
     let mut sql = AdviceSql::builder();
@@ -130,7 +131,8 @@ fn settings<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> Vec<Case<'s
 
     if let Some(level) = value(base, &["compatibility_level"]).and_then(|v| v.parse::<u32>().ok()) {
         let latest = latest_compat(&fields.server);
-        if level + 20 <= latest {
+        const MINIMUM_COMPATIBILITY_GAP: u32 = 20;
+        if latest.saturating_sub(level) >= MINIMUM_COMPATIBILITY_GAP {
             let cloud =
                 fields.server.cloud.as_deref().filter(|_| fields.server.platform().is_some_and(|p| p.is_azure()));
             out.push(Case::CompatibilityLevel { level, latest, cloud });
@@ -196,19 +198,19 @@ fn verdict(case: &Case<'_>) -> Verdict {
 fn evidence(case: Case<'_>) -> Decision<Case<'_>> {
     let severity = verdict(&case).severity;
     let (key, metric) = match case {
-        Case::AutoStatistics { create: true } => ("auto_create_statistics", None),
-        Case::AutoStatistics { create: false } => ("auto_update_statistics", None),
+        Case::AutoStatistics { create: true } => (subjects::AUTO_CREATE_STATISTICS, None),
+        Case::AutoStatistics { create: false } => (subjects::AUTO_UPDATE_STATISTICS, None),
         Case::CompatibilityLevel { level, .. } => (
-            "compatibility-level",
+            subjects::COMPATIBILITY_LEVEL,
             Some(text_metric(catalog_key!("check.config.compatibility_level.metric.current"), level.to_string())),
         ),
-        Case::CostThreshold => ("cost-threshold-for-parallelism", None),
-        Case::LegacyCardinalityEstimation => ("legacy-cardinality-estimation", None),
+        Case::CostThreshold => (subjects::COST_THRESHOLD, None),
+        Case::LegacyCardinalityEstimation => (subjects::LEGACY_CARDINALITY, None),
         Case::Maxdop { cpus, .. } => {
-            ("maxdop", Some(numeric(catalog_key!("check.config.maxdop.metric.processors"), cpus, Unit::Count)))
+            (subjects::MAXDOP, Some(numeric(catalog_key!("check.config.maxdop.metric.processors"), cpus, Unit::Count)))
         }
         Case::ReadCommittedSnapshot(ref case) => (
-            "read-committed-snapshot",
+            subjects::READ_COMMITTED_SNAPSHOT,
             matches!(case.evidence, RcsiEvidence::AggregateReadLocks { .. }).then(|| {
                 numeric(
                     catalog_key!("check.config.read_committed_snapshot.metric.reads_waiting"),
@@ -575,7 +577,7 @@ fn latest_compat(server: &ServerInfo) -> u32 {
         return 160;
     }
     let major: u32 = server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(16);
-    (major * 10).clamp(100, 170)
+    major.saturating_mul(10).clamp(100, 170)
 }
 
 pub enum MssqlConfigCase<'s> {
@@ -674,6 +676,8 @@ mod tests {
         server.version = "17.0.1000.0".into();
         assert_eq!(latest_compat(&server), 170);
         server.version = "20.0.0.0".into();
+        assert_eq!(latest_compat(&server), 170);
+        server.version = u32::MAX.to_string();
         assert_eq!(latest_compat(&server), 170);
         server.version = "12.0.2000.8".into();
         server.platform = Some(culprit_model::Platform::AzureSqlDatabase);
