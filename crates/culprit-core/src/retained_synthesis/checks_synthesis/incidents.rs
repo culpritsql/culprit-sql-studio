@@ -145,15 +145,12 @@ pub(super) fn project(
         let explanation = explanations.for_replay(replay, episode)?;
         let original_interval = match (&episode.signal, &episode.scope.population) {
             (
-                DiagnosticSignal::OriginalObservation {
-                    condition: DiagnosticOriginalCondition::MssqlQueryHistory { .. },
-                    ..
-                },
+                DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Mssql(native), .. },
                 DiagnosticPopulation::Source {
                     source: DiagnosticSourceKind::QueryHistory,
                     range: TelemetryRange::NativeInterval { interval },
                 },
-            ) => Some(interval.clone()),
+            ) if native.query_history().is_some() => Some(interval.clone()),
             _ => None,
         };
         let ExplainedIncident { entry, messages, affected: affected_queries, culprits, candidates, attribution_status } =

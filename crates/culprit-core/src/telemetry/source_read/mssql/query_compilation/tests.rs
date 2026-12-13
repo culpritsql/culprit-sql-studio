@@ -16,6 +16,7 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     workload::StatementOrigin,
 };
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::query_store::compilation::{
     MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
 };
@@ -438,7 +439,10 @@ fn history_incident_keeps_exact_failed_population_and_never_treats_zero_as_posit
     let original = &values.original.record;
     let condition = |row: &TelemetryRecord| DiagnosticOriginalCondition::from_record(&values.original_source, row);
     let live = condition(original).unwrap();
-    assert!(matches!(live, DiagnosticOriginalCondition::MssqlQueryHistory { execution_type: 4, .. }));
+    assert!(matches!(
+        live,
+        DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { execution_type: 4, .. })
+    ));
     let retained = serde_json::from_slice::<TelemetryRecord>(&serde_json::to_vec(original).unwrap()).unwrap();
     assert_eq!(condition(&retained), Some(live));
     let TelemetryRecord::QueryRuntime(row) = retained else { panic!() };

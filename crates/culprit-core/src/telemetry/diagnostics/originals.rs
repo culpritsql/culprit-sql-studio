@@ -1,10 +1,9 @@
 //! Original source signals reuse the incident journal without inventing an Activity participant or event lifetime.
 
 use super::{
-    ActivityKey, CollectionDescription, CollectionTarget, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticEpisode,
-    DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeIdentity, NativeRecordIdentity,
-    ObservationBounds, Result, Serialize, SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve,
-    digest_value, invalid,
+    CollectionDescription, CollectionTarget, DIAGNOSTICS_SOURCE, Deserialize, DiagnosticEpisode, DiagnosticReport,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, ObservationBounds, Result, Serialize,
+    SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve, digest_value, invalid,
 };
 use crate::telemetry::NativeDataset;
 use culprit_model::{
@@ -15,12 +14,10 @@ use culprit_mssql::dataset::DatasetRules;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
-use culprit_model::NativeActivityIdentity;
-use culprit_mssql::query_store::failure::QueryHistoryFailure;
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
-mod mssql;
 mod provider;
 pub use provider::{
     OriginalIncidentDetail, OriginalObservationVerdict, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
@@ -112,41 +109,17 @@ pub enum DiagnosticOriginalCondition {
         incident: ProviderIncident,
     },
     ClickHouse(ClickHouseOriginalCondition),
-    MssqlOutOfMemory,
-    /// Positive native worker wait/work queue only; no actor or selected-database ownership is invented.
-    MssqlWorkerQueue,
     MysqlError,
     PostgresFailure,
-    /// Qualified failure, deadlock or client-attention Extended Event; routine handled user errors are excluded.
-    MssqlExtendedEvent,
     /// Retained deadlock graph occurrence from a qualified shared or database deadlock source.
     DeadlockEvent,
-    MssqlCleanupBoundary {
-        session: NativeActivityIdentity,
-        transaction: NativeActivityIdentity,
-    },
-    /// Checked request context only, never the statement which allocated earlier retained pages.
-    MssqlTemporarySpace {
-        request: ActivityKey,
-        statement_identity: NativeIdentity,
-    },
-    /// A native Query Store population fragment, not new errors or distinct failed current executions.
-    MssqlQueryHistory {
-        execution_type: u8,
-        query: NativeIdentity,
-        plan: NativeIdentity,
-        cohort: NativeIdentity,
-    },
+    #[serde(untagged)]
+    Mssql(MssqlOriginalCondition),
 }
 impl DiagnosticOriginalCondition {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
-            Self::MssqlOutOfMemory
-            | Self::MssqlWorkerQueue
-            | Self::MssqlExtendedEvent
-            | Self::MssqlCleanupBoundary { .. }
-            | Self::MssqlTemporarySpace { .. }
-            | Self::MssqlQueryHistory { .. } => Some(crate::engines::admission_ids::MSSQL),
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::MysqlError => Some(crate::engines::admission_ids::MYSQL),
             Self::PostgresFailure => Some(crate::engines::admission_ids::POSTGRES),
             Self::Provider { .. } | Self::DeadlockEvent | Self::ClickHouse(_) => None,
@@ -154,12 +127,12 @@ impl DiagnosticOriginalCondition {
     }
 
     pub fn investigation_label(&self) -> Message {
+        let fallback = || message!("view.incident_history.condition", kind = MessageValue::keyword("other"));
         match self {
             Self::Provider { incident } => incident.title(),
             Self::ClickHouse(condition) => condition.investigation_label(),
-            Self::MssqlWorkerQueue => message!("view.worker_starvation.question"),
-            Self::MssqlCleanupBoundary { .. } => message!("view.tempdb_question.question"),
-            _ => message!("view.incident_history.condition", kind = MessageValue::keyword("other")),
+            Self::Mssql(condition) => condition.investigation_label().unwrap_or_else(fallback),
+            _ => fallback(),
         }
     }
 
@@ -178,67 +151,48 @@ impl DiagnosticOriginalCondition {
 
     fn is_valid(&self) -> bool {
         match self {
-            Self::MssqlCleanupBoundary { session, transaction } => {
-                known_generation(session) && known_generation(transaction)
-            }
-            Self::MssqlTemporarySpace { request, statement_identity } => {
-                request.is_valid()
-                    && known_generation(&request.session)
-                    && request.request.as_ref().is_some_and(known_generation)
-                    && statement_identity.is_valid()
-            }
-            Self::MssqlQueryHistory { execution_type, query, plan, cohort } => {
-                QueryHistoryFailure { execution_type: *execution_type, query, plan, cohort }.is_valid()
-            }
+            Self::Mssql(condition) => condition.is_valid(),
             Self::Provider { incident } => incident.valid(),
             Self::ClickHouse(condition) => condition.is_valid(),
-            Self::MssqlOutOfMemory
-            | Self::MssqlWorkerQueue
-            | Self::MysqlError
-            | Self::PostgresFailure
-            | Self::MssqlExtendedEvent
-            | Self::DeadlockEvent => true,
+            Self::MysqlError | Self::PostgresFailure | Self::DeadlockEvent => true,
         }
     }
+
     pub(super) fn accepts_identity(&self, key: &NativeRecordIdentity) -> bool {
+        if let Self::Mssql(condition) = self {
+            return condition.accepts_identity(key);
+        }
         if !self.is_valid() || !key.is_valid() {
             return false;
         }
         match (self, key) {
             (Self::Provider { incident }, key) => incident.accepts_identity(key),
-            (
-                Self::MssqlQueryHistory { execution_type, query, plan, cohort },
-                NativeRecordIdentity::Runtime(native),
-            ) => QueryHistoryFailure { execution_type: *execution_type, query, plan, cohort }.matches_record(native),
             (Self::DeadlockEvent, NativeRecordIdentity::Deadlock { .. }) => true,
             (
-                Self::MssqlOutOfMemory
-                | Self::MssqlWorkerQueue
-                | Self::ClickHouse(_)
-                | Self::MysqlError
-                | Self::PostgresFailure
-                | Self::MssqlExtendedEvent
-                | Self::MssqlCleanupBoundary { .. }
-                | Self::MssqlTemporarySpace { .. },
+                Self::ClickHouse(_) | Self::MysqlError | Self::PostgresFailure,
                 NativeRecordIdentity::Operational { .. },
             ) => true,
             _ => false,
         }
     }
+
     pub(super) fn groups_originals(&self) -> bool {
-        matches!(self, Self::ClickHouse(condition) if condition.groups_originals())
-            || matches!(
-                self,
-                Self::MssqlQueryHistory { .. }
-                    | Self::Provider {
-                        incident: ProviderIncident::TimescaleJobFailed { .. }
-                            | ProviderIncident::ReplicationPressure { .. }
-                    }
-            )
+        match self {
+            Self::ClickHouse(condition) => condition.groups_originals(),
+            Self::Mssql(condition) => condition.query_history().is_some(),
+            Self::Provider {
+                incident: ProviderIncident::TimescaleJobFailed { .. } | ProviderIncident::ReplicationPressure { .. },
+            } => true,
+            _ => false,
+        }
     }
+
     pub(super) fn has_current_lifecycle(&self) -> bool {
-        matches!(self, Self::MssqlCleanupBoundary { .. })
-            || matches!(self,Self::Provider{incident} if incident.tracks_current_state())
+        match self {
+            Self::Mssql(condition) => condition.has_current_lifecycle(),
+            Self::Provider { incident } => incident.tracks_current_state(),
+            _ => false,
+        }
     }
     /// This classification is shared by the observer and authenticated journal validation.
     /// It cannot grant source admission or restore an unavailable body.
@@ -269,24 +223,22 @@ impl DiagnosticOriginalCondition {
                     &row.key.references.plan.as_ref()?.native,
                     row.key.cohort.as_ref()?,
                 )?;
-                Self::MssqlQueryHistory {
-                    execution_type: failure.execution_type,
-                    query: failure.query.clone(),
-                    plan: failure.plan.clone(),
-                    cohort: failure.cohort.clone(),
-                }
+                Self::Mssql(failure.into())
             }
             (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
                 Self::ClickHouse(source.qualified_columnar_point(row).ok()?.incident()?)
             }
             (DiagnosticSourceKind::TaskSpace, TelemetryRecord::Operational(row)) => {
                 let (request, statement) = row.body.retaining_task_request(&source.target.engine())?;
-                Self::MssqlTemporarySpace { request: request.clone(), statement_identity: statement.clone() }
+                Self::Mssql(MssqlOriginalCondition::TemporarySpace {
+                    request: request.clone(),
+                    statement_identity: statement.clone(),
+                })
             }
             (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
                 if row.has_positive_worker_queue() =>
             {
-                Self::MssqlWorkerQueue
+                Self::Mssql(MssqlOriginalCondition::WorkerQueue)
             }
             (
                 DiagnosticSourceKind::MemoryFailures | DiagnosticSourceKind::Cleanup,
@@ -297,10 +249,6 @@ impl DiagnosticOriginalCondition {
         condition.is_valid().then_some(condition)
     }
 }
-fn known_generation(identity: &NativeActivityIdentity) -> bool {
-    identity.is_valid() && !identity.generation.is_empty()
-}
-
 /// One native acquisition owner is necessary; a name or ordinary target-only snapshot is insufficient.
 /// The target identifies the original database route, not ownership of shared error-log/OOM resources.
 pub fn diagnostic_original_source_kind(source: &CollectionDescription) -> Option<DiagnosticSourceKind> {

@@ -248,10 +248,9 @@ impl DiagnosticOriginalEvidence {
                 observed_at: self.source.observation.snapshot()?.observed_until.clone(),
                 point: Box::new(self.pressure.as_ref()?.recovery(trigger)?),
             },
-            (
-                DiagnosticOriginalCondition::MssqlCleanupBoundary { .. },
-                NativeRecordIdentity::Operational { source, .. },
-            ) if self.cleared_boundary_source.as_ref() == Some(source) => {
+            (DiagnosticOriginalCondition::Mssql(native), NativeRecordIdentity::Operational { source, .. })
+                if native.has_current_lifecycle() && self.cleared_boundary_source.as_ref() == Some(source) =>
+            {
                 DiagnosticRecoveryProof::CompleteScope { capture: self.parent.clone() }
             }
             (DiagnosticOriginalCondition::Provider { incident }, _) if incident.has_generation_bound_subject() => {

@@ -25,6 +25,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -57,7 +58,7 @@ pub fn query_compilation_followup_result(
     let query = original_records
         .iter()
         .find_map(|row| match DiagnosticOriginalCondition::from_record(original_source, row) {
-            Some(DiagnosticOriginalCondition::MssqlQueryHistory { query, .. }) => Some(query),
+            Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::QueryHistory { query, .. })) => Some(query),
             _ => None,
         })
         .expect("original failed native Query Store query");

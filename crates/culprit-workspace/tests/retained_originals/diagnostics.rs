@@ -4,6 +4,7 @@ use culprit_core::telemetry::{
     diagnostic_original_source_kind,
 };
 use culprit_model::plan::digest;
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_protocol::CollectionTarget;
 
 #[test]
@@ -18,7 +19,7 @@ fn task_space_incidents_require_observed_positive_pages_in_the_checked_request()
             rows.iter().any(|row| {
                 matches!(
                     DiagnosticOriginalCondition::from_record(&source, row),
-                    Some(DiagnosticOriginalCondition::MssqlTemporarySpace { .. })
+                    Some(DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::TemporarySpace { .. }))
                 )
             })
         };
@@ -87,7 +88,10 @@ fn original_failure_points_keep_their_owner_and_the_owners_incident_verdict_on_r
     let fixtures = [
         (DiagnosticOriginalCase::MysqlError, DiagnosticOriginalCondition::MysqlError),
         (DiagnosticOriginalCase::PostgresFailure, DiagnosticOriginalCondition::PostgresFailure),
-        (DiagnosticOriginalCase::MssqlExtendedEvent, DiagnosticOriginalCondition::MssqlExtendedEvent),
+        (
+            DiagnosticOriginalCase::MssqlExtendedEvent,
+            DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::ExtendedEvent),
+        ),
     ]
     .map(|(case, expected)| (diagnostic_original_evidence(case), expected));
     for ((source, rows), condition) in &fixtures {

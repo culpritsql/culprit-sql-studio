@@ -1,10 +1,11 @@
 //! Some native conditions need the rest of their capture to qualify an individual row.
 use super::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, NativeActivityIdentity, ProviderIncident,
-    ProviderIncidentSource, Result, TelemetryRecord,
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, ProviderIncidentSource,
+    Result, TelemetryRecord,
 };
 use crate::telemetry::{ActivityEvidence, DiagnosticOriginalRow};
 use culprit_clickhouse_knowledge::evidence::ClickHouseInsertFailures;
+use culprit_model::NativeActivityIdentity;
 use culprit_postgres_knowledge::retention::cleanup::CleanupRoster;
 use std::collections::BTreeSet;
 
@@ -66,11 +67,9 @@ impl<'a> OriginalCaptureClassifier<'a> {
             _ => {}
         }
         let condition = DiagnosticOriginalCondition::from_qualified_record(self.kind, self.source, row)?;
-        if let (
-            CaptureContext::TemporaryAllocations(refused),
-            DiagnosticOriginalCondition::MssqlTemporarySpace { request, .. },
-        ) = (&self.context, &condition)
-            && refused.contains(&request.session)
+        if let (CaptureContext::TemporaryAllocations(refused), DiagnosticOriginalCondition::Mssql(native)) =
+            (&self.context, &condition)
+            && native.temporary_allocation_session().is_some_and(|session| refused.contains(session))
         {
             return None;
         }

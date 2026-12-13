@@ -9,6 +9,7 @@ use crate::telemetry::{
 use culprit_model::{
     EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
 };
+use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
 use culprit_protocol::{SourcePartition, TelemetryRange, batch_id};
 
@@ -35,7 +36,7 @@ fn database_queue(
             measurement_scope: measurement,
         },
         DiagnosticSignal::OriginalObservation {
-            condition: DiagnosticOriginalCondition::MssqlWorkerQueue,
+            condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
             native_key: point.native_key.clone(),
         },
         "2026-11-14T08:00:00Z".into(),

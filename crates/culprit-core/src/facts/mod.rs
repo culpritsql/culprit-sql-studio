@@ -122,9 +122,8 @@ impl EngineFact {
         if &self.engine() != owner {
             return None;
         }
-        if let Some(event) = self.mssql_failure_point() {
-            return culprit_mssql::native_failures::extended_events::is_incident_event(event)
-                .then_some(Condition::MssqlExtendedEvent);
+        if let Self::Mssql(fact) = self {
+            return fact.original_failure_condition().map(Condition::Mssql);
         }
         if let Some(event) = self.mysql_failure_point() {
             return event.establishes_failure().then_some(Condition::MysqlError);
@@ -137,10 +136,13 @@ impl EngineFact {
         source: crate::telemetry::DiagnosticSourceKind,
         owner: &culprit_model::EngineId,
     ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
-        match self {
-            Self::Mssql(fact) => source.mssql_resource_condition(fact, owner),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        let Self::Mssql(fact) = self else { return None };
+        if &self.engine() != owner {
+            return None;
         }
+        let condition = fact.original_resource_condition()?;
+        (source == crate::telemetry::DiagnosticSourceKind::from(condition.resource_family()?))
+            .then_some(crate::telemetry::DiagnosticOriginalCondition::Mssql(condition))
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
