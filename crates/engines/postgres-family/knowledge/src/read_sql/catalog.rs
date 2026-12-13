@@ -644,31 +644,32 @@ pub fn archived_index_opclasses(
     )
 }
 
-pub fn resolve_index_columns(
+pub(crate) fn resolve_index_columns(
     table_oid: &str,
-    index_name: &str,
     key_nums: &[i32],
     key_count: usize,
     options: &[i32],
     expressions_md5: Option<&str>,
     col_names_by_oid: &std::collections::BTreeMap<(String, u32), String>,
 ) -> Option<(Vec<String>, Vec<String>)> {
-    if key_nums.is_empty() || key_nums.iter().any(|&attnum| attnum < 0) {
+    if !(1..=key_nums.len()).contains(&key_count)
+        || key_nums.iter().any(|&attnum| attnum < 0)
+        || key_nums[key_count..].contains(&0)
+        || options.len() != key_count
+    {
         return None;
     }
     let mut key_cols = Vec::new();
     let mut include_cols = Vec::new();
     for (pos, &attnum) in key_nums.iter().enumerate() {
         let col_name = if attnum == 0 {
-            match expressions_md5.filter(|s| !s.is_empty()) {
-                Some(md5) => format!("(expr:{md5}:{pos})"),
-                None => format!("(expr:{index_name}:{pos})"),
-            }
+            let digest = expressions_md5.filter(|value| !value.is_empty())?;
+            format!("(expr:{digest}:{pos})")
         } else {
             col_names_by_oid.get(&(table_oid.to_owned(), attnum as u32))?.clone()
         };
         if pos < key_count {
-            let desc = options.get(pos).is_some_and(|opt| (opt & 1) == 1);
+            let desc = (options[pos] & 1) == 1;
             key_cols.push(if desc { format!("{col_name} DESC") } else { col_name });
         } else {
             include_cols.push(col_name);
@@ -690,10 +691,18 @@ mod retained_index_tests {
             (("73".into(), 3), "unrelated".into()),
         ]);
         assert_eq!(
-            resolve_index_columns("42", "tenant_idx", &[1, 0, 2], 2, &[1, 0], Some("recorded"), &columns),
+            resolve_index_columns("42", &[1, 0, 2], 2, &[1, 0], Some("recorded"), &columns),
             Some((vec!["tenant_id DESC".into(), "(expr:recorded:1)".into()], vec!["amount".into()])),
         );
-        assert!(resolve_index_columns("42", "tenant_idx", &[3], 1, &[], None, &columns).is_none());
+        assert!(resolve_index_columns("42", &[3], 1, &[0], None, &columns).is_none());
+        assert!(resolve_index_columns("42", &[1], 1, &[], None, &columns).is_none());
+    }
+
+    #[test]
+    fn expression_keys_require_the_original_expression_identity() {
+        for digest in [None, Some("")] {
+            assert!(resolve_index_columns("42", &[0], 1, &[0], digest, &BTreeMap::new()).is_none());
+        }
     }
 }
 

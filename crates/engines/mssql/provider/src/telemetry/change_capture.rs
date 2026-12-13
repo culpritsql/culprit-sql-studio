@@ -6,14 +6,14 @@ use crate::{
 use culprit_model::Result;
 use culprit_mssql_knowledge::operations::{
     change_capture::{ChangeCaptureFrame, MssqlChangeCaptureFamily},
-    reads::change_capture::{self, Capture},
+    reads::change_capture::Capture,
 };
 use culprit_protocol::CollectionBudget;
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(requested, change_capture::bounded_budget(requested))
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::CHANGE_CAPTURE, requested)
 }
 pub type ChangeCapture = Box<dyn NativeFrozenCapture<Frame = ChangeCaptureFrame, Work = crate::SourceReadMetrics>>;
 pub(crate) fn open(

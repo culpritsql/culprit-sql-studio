@@ -4,10 +4,7 @@ use crate::{
     read::{FrozenReader, ReadSession},
 };
 use culprit_model::Result;
-use culprit_mssql_knowledge::replication::{
-    ReplicationFrame,
-    reads::capture::{self, Capture},
-};
+use culprit_mssql_knowledge::replication::{ReplicationFrame, reads::capture::Capture};
 use culprit_protocol::CollectionBudget;
 #[cfg(test)]
 use culprit_protocol::{CollectionStop, SourceShutdown};
@@ -15,7 +12,7 @@ use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(caller, capture::bounded_budget(caller))
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::REPLICATION, caller)
 }
 
 pub type ReplicationCapture = Box<dyn NativeFrozenCapture<Frame = ReplicationFrame, Work = crate::SourceReadMetrics>>;

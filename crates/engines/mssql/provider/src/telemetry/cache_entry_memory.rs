@@ -7,13 +7,13 @@ use crate::{
 use culprit_model::Result;
 use culprit_mssql_knowledge::plan_cache::{
     memory::{CacheEntryFrame, CacheEntryMemoryFocus},
-    reads::cache_entry_memory::{self, capture::Capture},
+    reads::cache_entry_memory::capture::Capture,
 };
 use culprit_protocol::CollectionBudget;
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(requested, cache_entry_memory::bounded_budget(requested))
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::CACHE_ENTRY_MEMORY, requested)
 }
 pub type CacheEntryCapture = Box<dyn NativeFrozenCapture<Frame = CacheEntryFrame, Work = SourceReadMetrics>>;
 

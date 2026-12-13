@@ -11,10 +11,7 @@ use culprit_protocol::activity::ActivityFrame;
 use std::sync::Arc;
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::read::ReadSession::budget_including_setup(
-        requested,
-        culprit_mssql_knowledge::activity::reads::held::telemetry::participants::census_budget(requested),
-    )
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::ACTIVITY, requested)
 }
 
 pub type ActivityCensusCapture =

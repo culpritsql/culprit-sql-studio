@@ -11,12 +11,8 @@ use culprit_mssql_knowledge::catalog::{
 use culprit_protocol::CollectionBudget;
 use culprit_read::NativePagedCapture;
 use std::{convert::Infallible, sync::Arc};
-const CATALOG_READER_QUERIES: u32 = 12;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    CollectionBudget {
-        max_queries: requested.max_queries.min(CATALOG_READER_QUERIES + ReadSession::SESSION_SETUP_QUERIES),
-        ..requested.clone()
-    }
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::CATALOG, requested)
 }
 
 pub type CatalogCapture = Box<

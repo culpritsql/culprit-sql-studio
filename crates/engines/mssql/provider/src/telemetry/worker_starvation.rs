@@ -9,10 +9,7 @@ use std::sync::Arc;
 
 pub type WorkerCapture = Box<dyn NativeFrozenCapture<Frame = NativeWorkerStarvationPoint, Work = SourceReadMetrics>>;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::read::ReadSession::budget_including_setup(
-        requested,
-        culprit_mssql_knowledge::activity::reads::held::telemetry::resources::worker_budget(requested),
-    )
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::WORKER_STARVATION, requested)
 }
 pub(crate) fn open(
     pool: Arc<Pool>,

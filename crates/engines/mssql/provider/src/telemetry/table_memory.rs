@@ -4,14 +4,14 @@ use crate::{
     read::{FrozenReader, NativeRead, ReadSession},
 };
 use culprit_model::Result;
-use culprit_mssql_knowledge::catalog::reads::table_memory::capture::{self, Capture};
+use culprit_mssql_knowledge::catalog::reads::table_memory::capture::Capture;
 use culprit_mssql_knowledge::operations::table_memory::TableMemoryFrame;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionBudget;
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(requested, capture::bounded_budget(requested))
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::TABLE_MEMORY, requested)
 }
 pub type TableMemoryCapture = Box<dyn NativeFrozenCapture<Frame = TableMemoryFrame, Work = crate::SourceReadMetrics>>;
 

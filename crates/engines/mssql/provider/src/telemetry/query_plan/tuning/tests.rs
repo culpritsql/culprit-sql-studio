@@ -93,7 +93,7 @@ async fn boxed_tuning_retains_local_database_authority_and_uses_the_existing_nat
     assert_eq!(forced.failures, "0");
     assert_eq!(forced.reset, ResetMarker::Unknown);
     assert!(capture.verify().await.unwrap());
-    assert_eq!(capture.query_count(), super::MAX_READER_QUERIES);
+    assert_eq!(capture.query_count(), 19);
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.closed.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(trace.calls.lock().unwrap().iter().filter(|call| call.sql.contains("force_failure_count")).count(), 1);

@@ -17,11 +17,7 @@ use std::sync::Arc;
 pub type CounterCapture = Box<dyn NativeFrozenCapture<Frame = CounterFrame, Work = SourceReadMetrics>>;
 
 pub fn memory_failure_budget(caller: &CollectionBudget) -> CollectionBudget {
-    const OBSERVATION_CLOCKS: u32 = 2;
-    ReadSession::budget_including_setup(
-        caller,
-        culprit_mssql_knowledge::scan::areas::memory_failures::bounded_budget(caller, OBSERVATION_CLOCKS),
-    )
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::MEMORY_FAILURE, caller)
 }
 pub(super) fn budget(point: CounterRead, caller: &CollectionBudget) -> CollectionBudget {
     match point {
