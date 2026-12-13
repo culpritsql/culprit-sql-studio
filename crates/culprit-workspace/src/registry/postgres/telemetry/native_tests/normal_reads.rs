@@ -1,7 +1,6 @@
 //! Genuine normal reads use the existing nonce admission and fixture lifecycle.
 
 use super::owned_fixture;
-use culprit_core::telemetry::*;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_pgwire_host::{ApplicationReadScope, COLLECTOR, NativeRead, QueryRead, ReadSession};
 use culprit_portable_roster::engine_ids;

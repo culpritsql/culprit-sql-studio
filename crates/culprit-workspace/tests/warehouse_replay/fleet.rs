@@ -5,7 +5,7 @@ use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_model::{
     Roster,
-    error::{self, ErrorDetail},
+    error::ErrorDetail,
     error_detail::DeliveryProblem,
     identity::{DatabaseIdentity, SessionLifecycle},
 };

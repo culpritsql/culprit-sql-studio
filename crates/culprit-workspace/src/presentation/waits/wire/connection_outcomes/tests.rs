@@ -1,6 +1,6 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{ConnectionOutcomeSnapshot, telemetry::*};
+use culprit_core::ConnectionOutcomeSnapshot;
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity, resources::ConnectionOutcomeObservation};
 use culprit_model::{
     coverage::StateSourceCoverage,

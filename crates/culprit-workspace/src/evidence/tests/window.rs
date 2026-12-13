@@ -3,6 +3,7 @@
 use super::lifecycle::fixture::Fixture;
 use super::*;
 use culprit_core::{telemetry::*, *};
+use culprit_model::plan::digest;
 use culprit_model::{
     MeasurementScope, Roster,
     derived_diagnosis::DerivedDisplayContext,

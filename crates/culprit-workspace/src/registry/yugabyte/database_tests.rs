@@ -37,7 +37,6 @@ impl AcquireSnapshot for YugabyteProvider {
 static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn unqualified_action_target() -> culprit_protocol::SessionActionTarget {
-    use culprit_core::telemetry::*;
     use culprit_model::{ActivityKey, NativeActivityIdentity};
     use culprit_protocol::{NativeReadContext, SourcePartition};
     culprit_protocol::SessionActionTarget {

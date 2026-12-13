@@ -1,8 +1,6 @@
 //! One scan's collection, history enrichment and persistence. This service needs a report directory and checks,
 //! never connection configuration or secrets. Workspace resolves the provider and handles rejected credentials.
 
-#[cfg(test)]
-use culprit_portable_roster::engine_ids;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,

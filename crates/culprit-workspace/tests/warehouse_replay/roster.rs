@@ -10,10 +10,11 @@ use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::read_only::ReadOnlyStore;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
+use culprit_model::plan::digest;
 use culprit_model::{
     EngineId,
     derived_diagnosis::DerivedInputRole,
-    error::{self, ErrorDetail, Result},
+    error::{ErrorDetail, Result},
     error_detail::{CollectionStop, DeliveryProblem},
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION},
@@ -126,7 +127,6 @@ async fn queries(
     service: &EvidenceService,
     manifest: &RangeManifest,
 ) -> (WarehouseArtifactQuery, WarehouseWindowQuery, culprit_core::evidence::EvidenceCapture) {
-    use culprit_core::retained_synthesis::collected_resources::references;
     use culprit_workspace::capture_fixtures::window as window_fixture;
     let token = CollectionCancellation::default();
     let window = window_fixture::window(6, 7);

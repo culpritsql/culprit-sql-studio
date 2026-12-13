@@ -1,7 +1,6 @@
 //! Actual canonical capture/publication/index/body proofs exercise details; no source/native connection runs.
 
 use super::*;
-use crate::collected_resources::references;
 use crate::evidence::EvidenceService;
 use culprit_core::telemetry::StatementReferencesExt;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;

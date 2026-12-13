@@ -2,7 +2,8 @@
 
 use super::super::incidents::tests::{Host, body, report, zero_work};
 use super::*;
-use culprit_core::{telemetry::*, *};
+use culprit_core::*;
+use culprit_model::plan::digest;
 use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload, t};
 use culprit_protocol::{
     DefinitionContentKind, MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS, PublishedResourceRequest, PublishedResourceSelector,

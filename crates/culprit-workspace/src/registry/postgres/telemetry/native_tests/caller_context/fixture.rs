@@ -4,7 +4,6 @@ use super::{
     super::owned_fixture,
     actors::{Actor, SHARED_APPLICATION},
 };
-use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{NativeActivityIdentity, error_detail::CollectionStop};
 use culprit_pgwire::rows::Row;

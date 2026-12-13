@@ -116,7 +116,6 @@ mod tests {
     use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream, batch_id};
 
     use super::*;
-    use culprit_core::telemetry::*;
     #[test]
     fn shared_member_query_labels_are_bounded_escaped_and_never_replaced_by_an_incident_database() {
         let mut query = DerivedIncidentQuery {

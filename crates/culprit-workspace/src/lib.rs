@@ -10,8 +10,6 @@ mod analysis;
 pub mod catalog;
 pub mod changes;
 pub mod cloud;
-#[cfg(all(test, feature = "evidence"))]
-pub(crate) use culprit_evidence::original_projection::context as collected_context;
 #[cfg(feature = "evidence")]
 pub mod collected_evidence;
 #[cfg(feature = "evidence")]

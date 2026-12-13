@@ -3,7 +3,6 @@ use crate::{Workspace, store::Store};
 use culprit_core::{ResolvedConnection, connection_security::ReviewedTlsMode};
 use culprit_model::error::ErrorCode;
 use culprit_model::{AuthKind, Environment};
-use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use serde_json::json;
 

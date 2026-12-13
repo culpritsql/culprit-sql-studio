@@ -12,8 +12,6 @@ use culprit_model::{
 use culprit_plans::PlanReadError;
 use culprit_plans::{CompareCatalog, CompareCatalogs, PlanDiff};
 use culprit_portable_roster::BuiltinPlan as Plan;
-#[cfg(test)]
-use culprit_portable_roster::engine_ids;
 
 use crate::Workspace;
 use crate::connection::SavedRoute;

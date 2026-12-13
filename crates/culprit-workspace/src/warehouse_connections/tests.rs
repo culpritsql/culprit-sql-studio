@@ -1,7 +1,7 @@
 use super::*;
 use culprit_auth::{Memory, SecretStore};
 use culprit_model::Secret;
-use culprit_model::error::{self, Error, ErrorCode, Result};
+use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_protocol::PublishedResourceRequest;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 fn settings() -> WarehouseConnectionSettings {

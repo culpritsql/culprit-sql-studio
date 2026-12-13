@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{MeasurementScope, coverage::StateSourceCoverage, time::ResetMarker};
+use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 
 use culprit_core::{telemetry::*, *};

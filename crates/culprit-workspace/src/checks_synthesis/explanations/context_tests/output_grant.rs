@@ -3,6 +3,7 @@ use crate::capture_fixtures::output_grant::OutputGrantCase as Case;
 use crate::capture_fixtures::output_grant::output_grant_original;
 use crate::capture_fixtures::output_grant::output_grant_result;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus,
     identity::NativeIdentity, t,

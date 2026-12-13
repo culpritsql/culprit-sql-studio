@@ -1,6 +1,6 @@
 use super::*;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::{CounterRatioEntry, CounterRatioReport, telemetry::*};
+use culprit_core::{CounterRatioEntry, CounterRatioReport};
 use culprit_model::{MeasurementScope, Metric, coverage::SourceState};
 use culprit_model::{
     identity::NativeIdentity,

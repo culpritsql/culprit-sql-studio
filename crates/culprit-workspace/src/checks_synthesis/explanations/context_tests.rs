@@ -1,5 +1,6 @@
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::plan::digest;
 use culprit_model::{
     coverage::SourceState,
     derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedDisplayContext},
