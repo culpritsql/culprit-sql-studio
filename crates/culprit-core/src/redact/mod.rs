@@ -176,12 +176,18 @@ fn redact_snapshot_with<E>(
                 false
             }
         },
+        crate::ObservationBody::Posture(posture) => {
+            // Control-plane coverage can include a provider error and a hint.
+            if !posture.coverage_notes.is_empty() {
+                posture.coverage_notes.fill(culprit_model::t!("core.redact.collection_omitted"));
+            }
+            true
+        }
         crate::ObservationBody::Space(_)
         | crate::ObservationBody::Counter(_)
         | crate::ObservationBody::Sequence(_)
         | crate::ObservationBody::LogFailure(_)
         | crate::ObservationBody::IndexUsageScope(_)
-        | crate::ObservationBody::Posture(_)
         | crate::ObservationBody::StatementWork(_) => true,
         // A bare sample has no enclosing read to establish its publication
         // policy. Classify by payload, independent of source, key or validity.
