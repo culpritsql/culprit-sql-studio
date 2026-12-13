@@ -75,6 +75,19 @@ impl MssqlBlockingSessionPoint {
 }
 
 impl MssqlBlockingSessionPoint {
+    pub fn output_for<Relation>(
+        &self,
+        owner: &culprit_protocol::ActivityWaitOwner,
+    ) -> Option<culprit_protocol::blocking::output::OutputPoint<'_, Relation>> {
+        use culprit_protocol::blocking::output::{OutputBlockingDependency, OutputPoint};
+        let context = self.owners.iter().find(|context| &context.owner == owner)?;
+        Some(OutputPoint {
+            observed_at: &self.observed_at,
+            owner: context,
+            kind: OutputBlockingDependency::NativeSession,
+        })
+    }
+
     pub fn matches_lock<Native>(&self, key: &ActivityKey, lock: &culprit_protocol::activity::LockWait<Native>) -> bool {
         self.is_valid_for(key)
             && lock.resource.is_none()

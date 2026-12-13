@@ -650,6 +650,10 @@ fn export_protocol_declarations() {
     blocking::BlockNode::<()>::export(&config).unwrap();
     blocking::BlockingChain::<()>::export(&config).unwrap();
     blocking::Blocking::<()>::export(&config).unwrap();
+    blocking::output::OutputBlockingDependency::<()>::export(&config).unwrap();
+    blocking::output::OutputBlockingCase::<()>::export(&config).unwrap();
+    blocking::output::OutputBlockingEvidence::<()>::export(&config).unwrap();
+    reports::blocking::OutputBlockingReport::<()>::export(&config).unwrap();
 }
 
 #[test]

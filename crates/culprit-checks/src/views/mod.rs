@@ -11,6 +11,7 @@ pub mod current_request_work;
 pub mod dashboard;
 pub mod digest;
 pub mod drift;
+pub mod focused_blocking;
 mod focused_request;
 pub mod history_diff;
 pub mod jobs;
