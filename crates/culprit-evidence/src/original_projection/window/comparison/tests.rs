@@ -44,6 +44,31 @@ fn native_period_selection_prefers_a_closer_boundary_even_one_nanosecond_apart()
 }
 
 #[test]
+fn a_native_midpoint_keeps_both_endpoints_until_the_requested_second_is_known() {
+    let mut gaps = vec![];
+    let chosen = periods(
+        &[
+            "2020-01-01T06:00:00.000000001Z",
+            "2020-01-01T08:59:59Z",
+            "2020-01-01T09:00:00Z",
+            "2020-01-01T11:59:59.999999999Z",
+        ],
+        &mut gaps,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((chosen.baseline, chosen.recent), (0, 2));
+    assert_eq!(chosen.before.until, "2020-01-01T09:00:00.000000000Z");
+    assert_eq!(chosen.after.from, chosen.before.until);
+    assert_eq!(chosen.after.until, "2020-01-01T11:59:59.999999999Z");
+    assert!(gaps.iter().any(|gap| matches!(
+        gap,
+        Gap::NativeBoundarySelected { requested, selected }
+        if requested.start == "2020-01-01T09:00:00Z" && selected.start == chosen.after.from
+    )));
+}
+
+#[test]
 fn exact_native_ties_choose_the_earlier_instant_and_keep_its_full_precision() {
     let chosen =
         periods(&[START, "2020-01-01T09:00:00.000000001+01:00", "2020-01-01T09:59:59.999999999Z", END], &mut vec![])

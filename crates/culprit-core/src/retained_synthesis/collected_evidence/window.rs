@@ -21,7 +21,7 @@ use std::{collections::BTreeMap, sync::Arc};
 mod comparison;
 mod merge;
 mod selection;
-const WINDOW_RULES_VERSION: &str = "native-window-2";
+const WINDOW_RULES_VERSION: &str = "native-window-3";
 
 /// No source or archive I/O. The caller authenticates every capture using its one cumulative EvidenceSession.
 /// This entry point never constructs a native capture/header or repairs a missing native identity.

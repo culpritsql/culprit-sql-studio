@@ -3,9 +3,10 @@ use super::{
     BTreeMap, CollectedQueryPopulation, CollectionDescription, OriginalProjection, PreparedPopulation,
     PublishedResourceWindow, Result, RetainedAccess, invalid, validation,
 };
+use crate::QueryStat;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{groups, limit};
-use crate::{QueryStat, WaitStat};
+use culprit_evidence::original_projection::waits::merge_disjoint_waits;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::derived_diagnosis::runtime::window::{admit_limit, combine_disjoint};
 use culprit_model::derived_diagnosis::runtime::{CapturedTotals, runtime_temporary_space};
@@ -83,7 +84,8 @@ pub(super) fn prepare(
     let mut projected = Vec::new();
     let mut inputs = Vec::new();
     for (id, group) in queries {
-        if let Some(query) = query(&id, &group, &native, source, engine, &mut limitations)? {
+        if let Some(mut query) = query(&id, &group, &native, source, engine, &mut limitations)? {
+            partial |= merge_disjoint_waits(&mut query, &group.queries, &mut limitations)?;
             projected.push(query);
         } else {
             partial = true;
@@ -172,37 +174,5 @@ fn query(
         history.captured_plan_id = query.plan_id.clone();
         history.captured_plan = None;
     }
-    merge_waits(&mut query, &group.queries)?;
     Ok(Some(query))
-}
-fn merge_waits(query: &mut QueryStat, parts: &[QueryStat]) -> Result<()> {
-    let mut waits = BTreeMap::<culprit_model::waits::WaitClass, WaitStat>::new();
-    for part in parts {
-        for wait in &part.waits {
-            let class =
-                culprit_model::waits::WaitClass::from_label(&wait.category).ok_or_else(|| locate_error!(invalid()))?;
-            if let Some(existing) = waits.get_mut(&class) {
-                existing.wait_ms = match (existing.wait_ms, wait.wait_ms) {
-                    (Some(left), Some(right)) => {
-                        let total = left + right;
-                        if !total.is_finite() {
-                            return Err(locate_error!(invalid()));
-                        }
-                        Some(total)
-                    }
-                    _ => None,
-                };
-            } else {
-                waits.insert(class, wait.clone());
-            }
-        }
-    }
-    query.waits = waits.into_values().collect();
-    query.waits.sort_by(|a, b| b.compare_duration(a).then_with(|| a.category.cmp(&b.category)));
-    if let Some(coverage) = &mut query.waits_coverage {
-        coverage.complete &= parts.iter().all(|part| {
-            part.waits_coverage.as_ref().is_some_and(|next| next.complete && next.classes == coverage.classes)
-        });
-    }
-    Ok(())
 }
