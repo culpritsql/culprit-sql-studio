@@ -37,7 +37,7 @@ fn failed_roster(count: usize) -> ReadWorkMetrics {
     metrics
 }
 fn unavailable_native() -> NativeSessionReadWork {
-    crate::telemetry::NativeSessionReadWork::mssql(MssqlSessionReadWork {
+    crate::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
         qualification_work: None,
         settlement: NativeReadSettlement::Quiescent,
         issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),

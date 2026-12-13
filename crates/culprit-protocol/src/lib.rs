@@ -105,6 +105,7 @@ pub use snapshot::{
     PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,
     StateSnapshotDescription, TelemetryCollection,
 };
+pub mod collected_analysis;
 pub mod collected_window;
 mod stream;
 mod subject;

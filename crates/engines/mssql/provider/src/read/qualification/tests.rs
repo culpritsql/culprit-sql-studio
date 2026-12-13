@@ -10,62 +10,13 @@ use crate::{
 use culprit_model::{Error, ErrorCode, plan::digest};
 use culprit_mssql_knowledge::resources::session_read::{
     MssqlSessionReadWork, NativeReadWorkIssue,
-    qualification::{AccountingView, Phase, PhaseView, Qualification, SourceReadMetrics, covers_source_window},
+    qualification::{Qualification, SourceReadMetrics},
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
 };
 use culprit_read::{ReadProgress, ReadTaskOutcome};
 use std::sync::atomic::Ordering;
-
-fn phase_view(phase: &Phase) -> PhaseView<'_> {
-    let session = phase.session.as_ref();
-    PhaseView {
-        queries: phase.queries,
-        valid: phase.is_valid(),
-        metrics: AccountingView {
-            valid: phase.client.is_valid(),
-            settled: phase.client.is_settled()
-                && session.is_none_or(|work| !work.has_unconfirmed_work() && work.issue.is_none()),
-            tasks: phase.client.task_count(),
-            bytes: phase.client.charged_bytes(),
-            settlement: session.map(|work| work.settlement),
-            issue: session.and_then(|work| work.issue),
-            interval: session.and_then(|work| work.interval.as_deref()),
-        },
-        setup: AccountingView {
-            valid: phase.session_setup.is_valid(),
-            settled: phase.session_setup.is_settled(),
-            tasks: phase.session_setup.task_count(),
-            bytes: phase.session_setup.charged_bytes(),
-            settlement: None,
-            issue: None,
-            interval: None,
-        },
-    }
-}
-
-fn covers(paid: &Qualification, source: &SourceReadMetrics, queries: u32) -> bool {
-    let session = source.session.as_ref();
-    let source_view = AccountingView {
-        valid: source.is_valid(),
-        settled: source.client.is_settled()
-            && session.is_none_or(|work| !work.has_unconfirmed_work() && work.issue.is_none()),
-        tasks: source.client.task_count(),
-        bytes: source.client.charged_bytes(),
-        settlement: session.map(|work| work.settlement),
-        issue: session.and_then(|work| work.issue),
-        interval: session.and_then(|work| work.interval.as_deref()),
-    };
-    covers_source_window(
-        &paid.aggregate_budget,
-        paid.is_valid(),
-        &phase_view(&paid.preparation),
-        &phase_view(&paid.observer),
-        &source_view,
-        queries,
-    )
-}
 
 fn scripted_reader(
     source_replies: Vec<ReadResult<Vec<Rec>>>,
@@ -211,7 +162,7 @@ async fn before_first_dispatch_and_final_before_release_use_one_original_session
     assert_eq!(interval.initial.cpu_ms.as_deref(), Some("10"));
     assert_eq!(interval.latest.as_ref().unwrap().cpu_ms.as_deref(), Some("20"));
     let paid = work.qualification_work.as_ref().unwrap();
-    assert!(covers(paid, &metrics, 1));
+    assert!(metrics.covers_source(1));
     assert_eq!(paid.preparation.queries, 3);
     assert_eq!(paid.observer.queries, 6);
     assert_eq!(reader.admission.state.lock().unwrap().queries, 10);
@@ -240,7 +191,7 @@ async fn streaming_keeps_original_phase_open_until_terminal_batch_and_final_boun
     reader.finish_measurement().await.unwrap();
     let _ = reader.close().await;
     let metrics = reader.source_metrics().unwrap();
-    assert!(covers(body(&metrics).qualification_work.as_ref().unwrap(), &metrics, 1));
+    assert!(metrics.covers_source(1));
 }
 #[tokio::test]
 async fn close_during_partial_stream_never_dispatches_an_observer_repair() {
@@ -252,7 +203,7 @@ async fn close_during_partial_stream_never_dispatches_an_observer_repair() {
     assert_eq!(reader.observer.queries(), observed);
     let metrics = reader.source_metrics().unwrap();
     assert_eq!(body(&metrics).issue, Some(NativeReadWorkIssue::MissingFinalObservation));
-    assert!(!covers(body(&metrics).qualification_work.as_ref().unwrap(), &metrics, 1));
+    assert!(!metrics.covers_source(1));
 }
 #[tokio::test]
 async fn failed_source_and_failed_observer_forbid_final_queries_and_preserve_original_error() {

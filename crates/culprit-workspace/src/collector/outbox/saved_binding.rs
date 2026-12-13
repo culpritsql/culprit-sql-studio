@@ -1,6 +1,7 @@
 //! The local association lives in the same authenticated manifest as the artifact list.
+use culprit_core::telemetry::{BuiltinCaptureFiles, CollectionRequest};
 use culprit_model::{Result, locate_error};
-use culprit_protocol::{DiagnosticCaptureRef, OutboxCaptureState, collector_outbox::CapturePrerequisites};
+use culprit_protocol::{DiagnosticCaptureRef, OutboxCaptureState, collector_outbox::CaptureReadDomain};
 
 use super::{problem, repository::Capture};
 use culprit_collector::capture_binding::CaptureBinding;
@@ -22,9 +23,9 @@ pub(super) fn require_matches(binding: Option<&SavedBindingSeal>, capture: &Capt
     Ok(())
 }
 
-pub(super) fn prerequisites(request: &impl CapturePrerequisites) -> std::collections::BTreeSet<String> {
+pub(super) fn prerequisites(request: &CollectionRequest) -> std::collections::BTreeSet<String> {
     let mut ids = std::collections::BTreeSet::new();
-    request.visit_capture_prerequisites(&mut |capture| {
+    BuiltinCaptureFiles::visit_capture_prerequisites(request, &mut |capture| {
         ids.insert(capture.observation_id.clone());
     });
     ids

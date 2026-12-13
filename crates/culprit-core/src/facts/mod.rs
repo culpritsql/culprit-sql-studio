@@ -611,19 +611,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn is_valid_snapshot_selection(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        dataset: crate::telemetry::SnapshotDataset,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_valid_snapshot_selection(subject, dataset),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
-            Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
-            Self::Sqlite(_) => false,
-        }
-    }
-
     pub(crate) fn selection_diagnostic_focus(
         &self,
         dataset: crate::telemetry::SnapshotDataset,
@@ -1194,6 +1181,20 @@ fn collect_owner_limitations<'a, T: MaintenanceLimitations + 'a>(facts: Vec<&'a 
 mod publication;
 
 impl culprit_protocol::collection_selection::SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
+    type Dataset = crate::telemetry::NativeDataset;
+    fn is_valid_snapshot_selection(
+        &self,
+        subject: &culprit_protocol::CollectionSubject,
+        dataset: crate::telemetry::SnapshotDataset,
+    ) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.is_valid_snapshot_selection(subject, dataset),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
+            Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
+            Self::Sqlite(_) => false,
+        }
+    }
+
     fn selection_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
         match self {
             Self::Mssql(fact) => fact.selection_activity_focus(),

@@ -109,6 +109,14 @@ impl NativeDataset {
 }
 
 impl culprit_protocol::NativeDatasetRules for NativeDataset {
+    fn validate_plain_subject(self, subject: &culprit_protocol::CollectionSubject) -> Result<()> {
+        match self {
+            Self::Mssql(dataset) => dataset.validate_plain_subject(subject),
+            Self::Mysql(dataset) => dataset.validate_plain_subject(subject),
+            Self::Postgres(_) => Ok(()),
+        }
+    }
+
     fn retained_point_family(self) -> Option<RetainedPointFamily> {
         match self {
             Self::Mssql(dataset) => dataset.is_commit_point().then_some(RetainedPointFamily::Commit),

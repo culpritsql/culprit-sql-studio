@@ -1,11 +1,12 @@
 //! Compare cluster-wide SLRU counters using qualified native owners, clocks and reset evidence.
-use super::{PostgresSlruCounters, PostgresSlruKind};
+use super::{PostgresSlruCounters, PostgresSlruKind, TransactionMetadataAnswer, invalid};
 use culprit_model::{
     CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementScope, MeasurementSource, NativeIdentity,
     ObservationBounds, ResetMarker, Result, SourceState, time::canonical_time,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use ts_rs::TS;
 
 /// One cluster-shared counter family, with the exact independent endpoint receipts and native clocks.
@@ -83,22 +84,34 @@ impl<'a> SlruEndpoint<'a> {
         Ok(Self { reference, context, rows, state, read_complete, from, until })
     }
 
-    pub fn matches_source(&self, context: &NativeReadContext, state: SourceState) -> bool {
-        self.context == *context && self.state == state
-    }
-
-    pub fn reference(&self) -> &DiagnosticEvidenceRef {
+    pub(super) fn reference(&self) -> &DiagnosticEvidenceRef {
         self.reference
     }
 
-    pub fn compare(points: &[Self], current: Option<&Self>) -> Vec<PostgresSlruChange> {
-        PostgresSlruKind::ALL
+    pub(super) fn for_answer<'p>(answer: &TransactionMetadataAnswer, points: &'p [Self]) -> Result<Option<&'p Self>> {
+        let current =
+            answer.observation.as_ref().and_then(|reference| points.iter().find(|point| point.reference == reference));
+        if current.is_some_and(|point| point.context != answer.result_context || point.state != answer.source_state) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(current)
+    }
+
+    pub(super) fn compare(answer: &TransactionMetadataAnswer, points: &[Self]) -> Result<Vec<PostgresSlruChange>> {
+        let mut captures = BTreeSet::new();
+        for point in points {
+            if !captures.insert(point.reference.capture_ref().key()?) {
+                return Err(culprit_model::locate_error!(invalid()));
+            }
+        }
+        let current = Self::for_answer(answer, points)?;
+        Ok(PostgresSlruKind::ALL
             .into_iter()
             .map(|kind| {
                 comparison(points, current, kind)
                     .unwrap_or_else(|reason| PostgresSlruChange::Unavailable { kind, reason })
             })
-            .collect()
+            .collect())
     }
 }
 fn comparison(

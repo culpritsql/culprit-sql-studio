@@ -20,6 +20,15 @@ use culprit_protocol::{
 };
 
 impl culprit_protocol::collection_selection::SelectedRead<super::NativeDataset> for SourceReadFocus {
+    type Execution = SourceReadExecutionScope;
+
+    fn matches_execution(&self, subject: &culprit_protocol::CollectionSubject, execution: &Self::Execution) -> bool {
+        *subject == execution.subject()
+            && self.is_valid()
+            && execution.accepts_question(self.question)
+            && execution.matches_target(&self.target)
+    }
+
     fn collection(&self) -> TelemetryCollection {
         self.question.collection()
     }

@@ -478,6 +478,8 @@ fn export_protocol_declarations() {
     CollectorConnectionOutcome::export(&config).unwrap();
     DefinitionContentKind::export(&config).unwrap();
     CollectedAnalysisRecord::<()>::export(&config).unwrap();
+    collected_analysis::CollectedQueryAnalysis::<(), (), (), ()>::export(&config).unwrap();
+    collected_analysis::CollectedQueryAnalysisResult::<(), ()>::export(&config).unwrap();
     CollectedEvidenceContext::<(), ()>::export(&config).unwrap();
     CollectedEvidenceMetrics::export(&config).unwrap();
     CollectedWindowInput::export(&config).unwrap();

@@ -1,0 +1,118 @@
+//! Operational selections share one envelope with declared engine requests.
+//! Native types decide only which of their own subjects and inputs are admissible.
+use super::{CollectionSelection, SelectedRead, SelectionTarget, SnapshotInput};
+use crate::{
+    CollectionRequestFields, CollectionSubject, DatasetFields, NativeDatasetRules, RequestBinding, SourcePartition,
+    TelemetryCollection,
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus},
+    history_bounds, invalid_page, valid_key,
+};
+use chrono::{DateTime, Utc};
+use culprit_model::{Error, Result, identity::SharedResourceKind, locate_error, t, valid_digest};
+
+pub trait SnapshotAdmission<Row>: NativeDatasetRules {
+    fn permits_settings_source(source: &str, subject: &CollectionSubject) -> bool;
+
+    fn validate_focus(
+        dataset: DatasetFields<Self>,
+        focus: &SnapshotSelectionFocus<Row>,
+        partition: Option<&SourcePartition>,
+        subject: &CollectionSubject,
+    ) -> Result<()>;
+}
+
+impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution>> {
+    pub fn focus(&self) -> Option<&ActivityRequestFocus<Row>>
+    where
+        Target: SelectionTarget<Row>,
+    {
+        self.selection.focus()
+    }
+
+    pub fn collection(&self) -> TelemetryCollection<DatasetFields<D>>
+    where
+        D: Copy,
+        Focus: SelectedRead<D, Execution = Execution>,
+    {
+        self.selection.collection()
+    }
+
+    pub fn bounds(&self) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
+        match &self.selection {
+            CollectionSelection::QueryHistory { from, until }
+            | CollectionSelection::ResourceHistory { from, until }
+            | CollectionSelection::DeadlockHistory { from, until } => history_bounds(from, until),
+            _ => Err(Error::invalid(t!("collection.invalid_interval"))),
+        }
+    }
+}
+
+impl<D, N, L, Target, Focus, Execution>
+    CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, Execution>>
+where
+    N: RequestSession,
+    L: ActivityLock,
+    D: SnapshotAdmission<RequestPoint<N, L>>,
+    Target: SelectionTarget<RequestPoint<N, L>, Dataset = D>,
+    Focus: SelectedRead<D, Execution = Execution>,
+{
+    pub fn validate(&self) -> Result<()> {
+        let binding = match self.selection {
+            CollectionSelection::CollectorConnection { .. } => RequestBinding::ConnectionAttempt,
+            _ => RequestBinding::Evidence,
+        };
+        self.validate_frame(binding)?;
+        let valid = match &self.selection {
+            CollectionSelection::CollectorConnection { attempt } => attempt.is_valid(),
+            CollectionSelection::SourceRead { focus, execution } => {
+                if !focus.matches_execution(&self.subject, execution) {
+                    return Err(locate_error!(invalid_page(), "telemetry.request.source_read_binding"));
+                }
+                true
+            }
+            CollectionSelection::Activity { focus: None } => true,
+            CollectionSelection::Activity { focus: Some(focus) } => {
+                self.subject.require_database()?;
+                focus.is_blocking_focus()
+            }
+            CollectionSelection::Snapshot { dataset, input } => {
+                return validate_snapshot(*dataset, input.as_ref(), &self.subject);
+            }
+            CollectionSelection::Diagnostics { parent, controller_version, step_id } => {
+                parent.is_valid() && *controller_version > 0 && valid_digest(step_id)
+            }
+            CollectionSelection::DerivedDiagnosis { analysis_id } => valid_digest(analysis_id),
+            CollectionSelection::QueryHistory { .. }
+            | CollectionSelection::ResourceHistory { .. }
+            | CollectionSelection::DeadlockHistory { .. } => return self.bounds().map(drop),
+        };
+        valid.then_some(()).ok_or_else(|| locate_error!(invalid_page()))
+    }
+}
+
+fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<Row, Dataset = D>>(
+    dataset: DatasetFields<D>,
+    input: Option<&SnapshotInput<Row, Target>>,
+    subject: &CollectionSubject,
+) -> Result<()> {
+    let valid = match input {
+        None => match dataset {
+            DatasetFields::Native(native) => return native.validate_plain_subject(subject),
+            DatasetFields::Jobs => !matches!(
+                subject, CollectionSubject::Shared {resource} if resource.kind != SharedResourceKind::Instance
+            ),
+            DatasetFields::MaintenanceProgress | DatasetFields::CurrentRequestWork => false,
+            _ => true,
+        },
+        Some(SnapshotInput::Source(source)) => {
+            matches!(dataset, DatasetFields::Settings)
+                && valid_key(source)
+                && D::permits_settings_source(source, subject)
+        }
+        Some(SnapshotInput::Focused { focus, partition }) => {
+            return D::validate_focus(dataset, focus, partition.as_ref(), subject);
+        }
+        Some(SnapshotInput::Target(target)) => target.is_valid_snapshot_selection(subject, dataset),
+    };
+    valid.then_some(()).ok_or_else(|| locate_error!(invalid_page()))
+}

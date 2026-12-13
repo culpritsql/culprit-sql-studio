@@ -1,33 +1,9 @@
 //! Attach SQL Server session work and both paid qualification phases to captured client metrics.
-use crate::telemetry::{MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics};
-use culprit_mssql::resources::session_read::qualification::{Phase, Qualification, SourceReadMetrics};
+use crate::telemetry::ReadWorkMetrics;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 pub fn bind_reader_work(metrics: SourceReadMetrics) -> ReadWorkMetrics {
-    ReadWorkMetrics {
-        native_session_work: metrics
-            .session
-            .map(|session| Box::new(NativeSessionReadWork::mssql(session.map_qualification(bind_qualification)))),
-        ..metrics.client.into()
-    }
-}
-fn bind_qualification(proof: Qualification) -> MssqlQualificationReadWork {
-    MssqlQualificationReadWork {
-        aggregate_budget: proof.aggregate_budget,
-        preparation: bind_phase(proof.preparation),
-        observer: bind_phase(proof.observer),
-    }
-}
-fn bind_phase(phase: Phase) -> ReadPhaseAccounting {
-    ReadPhaseAccounting {
-        queries: phase.queries,
-        metrics: Box::new(ReadWorkMetrics {
-            native_session_work: phase
-                .session
-                .map(|session| Box::new(NativeSessionReadWork::mssql(session.into_unqualified()))),
-            ..phase.client.into()
-        }),
-        session_setup: Box::new(phase.session_setup.into()),
-    }
+    metrics.into()
 }
 
 #[cfg(test)]
