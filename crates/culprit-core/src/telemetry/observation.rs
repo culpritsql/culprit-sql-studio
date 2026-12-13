@@ -520,24 +520,6 @@ impl CollectionDescription {
 
     /// Observation time bounds `(from, until)` when this source carries a native time window.
     pub fn observation_window(&self) -> Option<(&str, &str)> {
-        match &self.observation {
-            SourceObservation::Snapshot { snapshot, .. } => {
-                Some((snapshot.observed_from.as_str(), snapshot.observed_until.as_str()))
-            }
-            SourceObservation::PagedSnapshot { snapshot, .. } => {
-                Some((snapshot.observed_from.as_str(), snapshot.observed_from.as_str()))
-            }
-            SourceObservation::Activity { snapshot, .. } => {
-                Some((snapshot.observed_from.as_str(), snapshot.observed_until.as_str()))
-            }
-            SourceObservation::SampleHistory { header, .. } => Some((header.from(), header.until())),
-            SourceObservation::EventHistory { history, .. } => Some((history.from.as_str(), history.until.as_str())),
-            SourceObservation::QueryHistory(history) => {
-                Some((history.interval.from.as_str(), history.interval.until.as_str()))
-            }
-            SourceObservation::CollectorConnection(_)
-            | SourceObservation::DerivedDiagnosis(_)
-            | SourceObservation::Diagnostics(_) => None,
-        }
+        self.observation.envelope().observation_window()
     }
 }
