@@ -2,11 +2,9 @@ import type { Counts } from "./ui-engine-boundary";
 
 // Reviewed counts at the start of the open-engine migration. Lower counts as sites move.
 export const reviewed: Record<string, Counts> = {
-  "app/src/components/Jobs.tsx": { b: 1 },
   "app/src/lib/compiled-parameters.ts": { e: 1 },
   "app/src/lib/engines.ts": { e: 1 },
   "app/src/lib/timeline-source.ts": { g: 4 },
-  "app/src/views/connections/ConnectionSecurityFields.tsx": { b: 1 },
   "packages/culprit-plan-viewer/src/DocdbWork.tsx": { b: 20, e: 3 },
   "packages/culprit-plan-viewer/src/ExtendedEventsViewer.tsx": { d: 3 },
   "packages/culprit-plan-viewer/src/NodeDetails.tsx": { d: 3, e: 7 },
