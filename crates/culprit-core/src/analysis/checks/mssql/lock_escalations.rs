@@ -42,8 +42,7 @@ fn read_candidates(
     plans: culprit_model::engine_access::CheckPlans<'_>,
     schema: &str,
     table: &str,
-    row_versioning: bool,
-) -> Vec<(usize, Option<owner::KeepsLocks>)> {
+) -> Vec<(usize, Option<owner::ReadLockEvidence>)> {
     let target = crate::analysis::support::table_target(snapshot, schema, table);
     check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans))
         .filter(|row| !check_monitoring_query(row.query, row.plan, access.profile()) && is_read(row.query))
@@ -52,7 +51,7 @@ fn read_candidates(
                 let wire = input.wire();
                 Some((wire.portable(), wire.mssql_facts()?))
             });
-            (row.position, owner::keeps_row_locks(&target, &row.query.text, plan, row_versioning))
+            (row.position, owner::read_lock_evidence(&target, &row.query.text, plan))
         })
         .collect()
 }
@@ -85,9 +84,6 @@ pub(crate) fn bind(
         })
         .collect();
     let before = snapshot.escalations_before.as_ref();
-    let row_versioning = snapshot
-        .setting("is_read_committed_snapshot_on")
-        .is_some_and(|setting| crate::analysis::config::is_on(&setting.value));
     let statements = crate::analysis::portable::application_query_positions(source);
     let writes = |schema: &str, table: &str| {
         statements
@@ -130,7 +126,7 @@ pub(crate) fn bind(
                 table: table.to_owned(),
                 delta: before.and_then(|before| before.since(snapshot, schema, table)),
                 writes: writes_on_table,
-                reads: read_candidates(snapshot, access, plans, schema, table, row_versioning),
+                reads: read_candidates(snapshot, access, plans, schema, table),
                 foreign_keys,
             }
         })
@@ -142,7 +138,6 @@ pub(crate) fn bind(
             .and_then(|reference| reference.id.as_ref())
             .is_some(),
         minutes: snapshot.options.as_ref().map(|options| options.window_in_minutes()),
-        row_versioning,
         indexes,
         tables,
     };
@@ -211,7 +206,7 @@ mod unindexed_fk_escalation_tests {
 
 #[cfg(test)]
 mod read_lock_tests {
-    use super::{EngineAccess, owner::KeepsLocks, read_candidates};
+    use super::{EngineAccess, owner::ReadLockEvidence, read_candidates};
     use crate::SnapshotDraft as Snapshot;
 
     #[test]
@@ -269,11 +264,15 @@ mod read_lock_tests {
                 assert!(facts.is_empty());
             }
             snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-            for versioned in [false, true] {
-                let rows =
-                    read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders", versioned);
-                assert_eq!(rows.len(), 1);
-                assert_eq!(rows[0].1 == Some(KeepsLocks::Prefetch), expected && !versioned, "{flag} {note} {lookup}");
+            let rows = read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].1 == Some(ReadLockEvidence::Prefetch), expected, "{flag} {note} {lookup}");
+            for versioned in [None, Some(false), Some(true)] {
+                assert_eq!(
+                    rows[0].1.is_some_and(|proof| proof.retains_locks(versioned)),
+                    expected && versioned == Some(false),
+                    "{flag} {note} {lookup} {versioned:?}"
+                );
             }
         }
     }
@@ -306,12 +305,15 @@ mod read_lock_tests {
             query.text = text.to_owned();
             queries.push(query.clone());
         }
-        let candidates = read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders", true);
+        let candidates = read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders");
         let positions = candidates.iter().map(|(position, _)| *position).collect::<Vec<_>>();
         assert_eq!(positions, (1..statements.len()).collect::<Vec<_>>());
         for (position, proof) in candidates {
             let (statement, expected) = statements[position];
-            assert_eq!(proof == Some(KeepsLocks::Hint), expected, "{statement}");
+            assert_eq!(proof == Some(ReadLockEvidence::Hint), expected, "{statement}");
+            for versioned in [None, Some(false), Some(true)] {
+                assert_eq!(proof.is_some_and(|proof| proof.retains_locks(versioned)), expected, "{statement}");
+            }
         }
     }
 }

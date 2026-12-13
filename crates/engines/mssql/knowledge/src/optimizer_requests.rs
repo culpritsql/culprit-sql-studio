@@ -205,11 +205,6 @@ pub fn permits_table_advice<'a>(
     tables.filter(|&(schema, name)| same_parent(schema, name)).take(2).count() == 1
 }
 
-/// An absent setting is unknown and supplies no reason to recommend row versioning.
-pub fn read_committed_snapshot_off(value: Option<&str>) -> bool {
-    value.is_some_and(|value| !matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
-}
-
 impl Candidate {
     pub(super) fn parameterized_keys(
         &self,

@@ -66,10 +66,10 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     // Everything else off or behind, on a server you manage.
     let mut s = fixture("mssql-demo.json");
     set(&mut s, "query_store_options.actual_state_desc", "OFF");
-    set(&mut s, "is_auto_create_stats_on", "0");
-    set(&mut s, "is_auto_update_stats_on", "0");
+    crate::check_analysis::set_database_option(&mut s, "is_auto_create_stats_on", "0");
+    crate::check_analysis::set_database_option(&mut s, "is_auto_update_stats_on", "0");
     set(&mut s, "compatibility_level", "130");
-    set(&mut s, "LEGACY_CARDINALITY_ESTIMATION", "1");
+    crate::check_analysis::set_database_option(&mut s, "LEGACY_CARDINALITY_ESTIMATION", "1");
     s.pressure = Some(Pressure {
         base: culprit_model::resources::Pressure { cpus: Some(24.0), numa_nodes: Some(2.0), ..Default::default() },
         ..Default::default()

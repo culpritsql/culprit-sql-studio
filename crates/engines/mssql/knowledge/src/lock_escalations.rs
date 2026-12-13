@@ -36,7 +36,6 @@ pub struct EscalationRead {
     pub earlier: Option<String>,
     pub saved_baseline: bool,
     pub minutes: Option<u32>,
-    pub row_versioning: bool,
     pub indexes: Vec<EscalationIndex>,
     pub tables: Vec<TableReading>,
 }
@@ -59,7 +58,7 @@ pub struct TableReading {
     pub table: String,
     pub delta: Option<f64>,
     pub writes: Vec<(usize, BulkWrite)>,
-    pub reads: Vec<(usize, Option<KeepsLocks>)>,
+    pub reads: Vec<(usize, Option<ReadLockEvidence>)>,
     pub foreign_keys: Vec<ParentForeignKey>,
 }
 
@@ -102,26 +101,24 @@ culprit_check_kit::diagnose!(LockEscalationsDiagnosis);
 
 /// Require the locking clause or prefetched lookup to name this table.
 /// A hint on another input, display text and the raw XML are never lock evidence.
-pub fn keeps_row_locks(
+pub fn read_lock_evidence(
     target: &TableTarget,
     statement: &str,
     plan: Option<(&culprit_model::plan::PortablePlan, &culprit_mssql_portable::plan::MssqlPlanFacts)>,
-    row_versioning: bool,
-) -> Option<KeepsLocks> {
+) -> Option<ReadLockEvidence> {
     use culprit_mssql_portable::plan::sql::{MssqlRelationName, mssql_retained_lock_relations};
     let hinted = mssql_retained_lock_relations(statement).is_some_and(|relations| {
         relations.iter().any(|name| matches!(name, MssqlRelationName::Named(parts) if target.matches_parts(parts)))
     });
     if hinted {
-        return Some(KeepsLocks::Hint);
+        return Some(ReadLockEvidence::Hint);
     }
     let (plan, facts) = plan?;
-    (!row_versioning
-        && !facts.prefetched_lookups.is_empty()
+    (!facts.prefetched_lookups.is_empty()
         && facts
             .prefetched_relations(plan)
             .any(|name| name.qualified_parts().is_some_and(|parts| target.matches_parts(&parts))))
-    .then_some(KeepsLocks::Prefetch)
+    .then_some(ReadLockEvidence::Prefetch)
 }
 
 fn largest_first(a: &QueryStat, b: &QueryStat) -> std::cmp::Ordering {
@@ -188,14 +185,25 @@ fn batch_example(write: Option<BulkWrite>, schema: &str, table: &str) -> Option<
     Some(statement.build())
 }
 
-/// Why a read keeps its row locks until it ends, which is how a read escalates.
+/// Captured evidence that a read may keep locks until it ends.
 #[derive(Clone, Copy, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub enum KeepsLocks {
+pub enum ReadLockEvidence {
     /// It asks for a locking hint (HOLDLOCK, UPDLOCK…): kept until its transaction ends.
     Hint,
-    /// Its plan prefetches its key lookups on the table: kept until the statement ends.
+    /// Its plan prefetches key lookups on the table.
     Prefetch,
+}
+
+impl ReadLockEvidence {
+    /// An explicit locking hint survives row versioning. A prefetched lookup alone
+    /// is evidence of retained locks only if ordinary reads take locks.
+    pub fn retains_locks(self, row_versioning: Option<bool>) -> bool {
+        match self {
+            Self::Hint => true,
+            Self::Prefetch => row_versioning == Some(false),
+        }
+    }
 }
 
 /// Counting for less than a day: how long, as every escalation counted is that recent.
@@ -224,10 +232,10 @@ pub struct EscalatedTable<'s> {
     /// The writes to the table that change the most rows a run.
     writes: Vec<&'s QueryStat>,
     /// With none, its reads that return the most rows a run, those that keep their row locks first.
-    reads: Vec<(&'s QueryStat, Option<KeepsLocks>)>,
+    reads: Vec<(&'s QueryStat, Option<ReadLockEvidence>)>,
     /// Unindexed foreign key on this child table whose parent deletes/updates scan it in full.
     unindexed_fk: Option<UnindexedParentFk<'s>>,
-    rcsi: bool,
+    rcsi: Option<bool>,
     /// The likeliest write changes thousands of rows a run: the loop is the fix, in its verb.
     bulk: Option<BulkWrite>,
     severity: Severity,
@@ -272,7 +280,7 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
     }
     let taken_at = scan.taken_at().as_str();
     let workload = scan.base().fields().workload.as_ref();
-    let rcsi = evidence.row_versioning;
+    let rcsi = crate::catalog::settings::read_committed_snapshot(&scan.base().fields().settings);
     let mut cases: Vec<EscalatedTable<'_>> = by_table
         .into_iter()
         .map(|((schema, table), counts)| {
@@ -333,7 +341,7 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
             let mut reads = Vec::new();
             if candidates.is_empty() && !historical {
                 for (position, keeps) in &table_evidence.reads {
-                    reads.push((queries(*position)?, *keeps));
+                    reads.push((queries(*position)?, keeps.filter(|proof| proof.retains_locks(rcsi))));
                 }
                 reads.sort_by(|(a, keeps_a), (b, keeps_b)| {
                     keeps_b
@@ -612,7 +620,7 @@ fn suspect_message(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> 
             None if !reads.is_empty() => {
                 let mut said = vec![
                     message!("check.lock_escalations.suspects.no_writes", table = table.as_str()),
-                    if e.rcsi {
+                    if e.rcsi == Some(true) {
                         message!("check.lock_escalations.suspects.reads_rcsi")
                     } else {
                         message!("check.lock_escalations.suspects.reads")
@@ -624,12 +632,12 @@ fn suspect_message(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> 
                             .map(rows_message)
                             .unwrap_or_else(|| message!("check.lock_escalations.rows_unknown"));
                         match keeps {
-                            KeepsLocks::Hint => message!(
+                            ReadLockEvidence::Hint => message!(
                                 "check.lock_escalations.suspects.likeliest_read_hint",
                                 handle = handle(q).words(),
                                 rows = rows
                             ),
-                            KeepsLocks::Prefetch => message!(
+                            ReadLockEvidence::Prefetch => message!(
                                 "check.lock_escalations.suspects.likeliest_read_prefetch",
                                 handle = handle(q).words(),
                                 rows = rows
@@ -668,23 +676,24 @@ fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
     let (total, total_n) = (format::count(t.escalations), t.escalations);
     let writes = &e.writes;
     let reads = &e.reads;
-    f.query_notes =
-        writes
-            .iter()
-            .map(|q| rows_per_run(q).map(|rows| t!("check.lock_escalations.note.changes", rows = rows_words(rows))))
-            .chain(reads.iter().map(|(q, keeps)| {
-                rows_per_run(q).map(|rows| match keeps {
-                    Some(KeepsLocks::Hint) => t!("check.lock_escalations.note.returns_hint", rows = rows_words(rows)),
-                    Some(KeepsLocks::Prefetch) => {
-                        t!("check.lock_escalations.note.returns_prefetch", rows = rows_words(rows))
-                    }
-                    None => t!("check.lock_escalations.note.returns", rows = rows_words(rows)),
-                })
-            }))
-            .chain(e.unindexed_fk.iter().flat_map(|fk| &fk.parent_writes).map(|q| {
+    f.query_notes = writes
+        .iter()
+        .map(|q| rows_per_run(q).map(|rows| t!("check.lock_escalations.note.changes", rows = rows_words(rows))))
+        .chain(reads.iter().map(|(q, keeps)| {
+            rows_per_run(q).map(|rows| match keeps {
+                Some(ReadLockEvidence::Hint) => t!("check.lock_escalations.note.returns_hint", rows = rows_words(rows)),
+                Some(ReadLockEvidence::Prefetch) => {
+                    t!("check.lock_escalations.note.returns_prefetch", rows = rows_words(rows))
+                }
+                None => t!("check.lock_escalations.note.returns", rows = rows_words(rows)),
+            })
+        }))
+        .chain(
+            e.unindexed_fk.iter().flat_map(|fk| &fk.parent_writes).map(|q| {
                 rows_per_run(q).map(|rows| t!("check.lock_escalations.note.changes", rows = rows_words(rows)))
-            }))
-            .collect();
+            }),
+        )
+        .collect();
     if e.informational {
         f.caveats.push(t!("check.lock_escalations.caveat.no_new_increase"));
     }
@@ -701,8 +710,12 @@ fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
             Some((_, keeps)) => t!(
                 "check.lock_escalations.fix.read",
                 session = ESCALATION_SESSION,
-                rcsi = if e.rcsi { "on" } else { "off" },
-                hint = if *keeps == Some(KeepsLocks::Hint) { "yes" } else { "no" }
+                rcsi = match e.rcsi {
+                    Some(true) => "on",
+                    Some(false) => "off",
+                    None => "unknown",
+                },
+                hint = if *keeps == Some(ReadLockEvidence::Hint) { "yes" } else { "no" }
             ),
             None if historical => {
                 t!("check.lock_escalations.fix.loop_history", table = table.as_str(), session = ESCALATION_SESSION)
