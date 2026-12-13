@@ -147,19 +147,46 @@ mod tests {
 
     #[test]
     fn a_registered_check_refuses_an_excluded_plan_but_accepts_absent_plan_evidence() {
+        // An ordinary source table shares a qualified name with a different engine's catalog.
+        check_excluded_plan(
+            culprit_portable_roster::engine_ids::MSSQL,
+            ("sys", "objects"),
+            "SELECT * FROM sys.objects WHERE object_id = 42",
+            true,
+        );
+    }
+
+    #[test]
+    fn a_mixed_application_read_stays_visible_after_an_excluded_plan_is_removed() {
+        check_excluded_plan(
+            culprit_portable_roster::engine_ids::YUGABYTE,
+            ("public", "orders"),
+            "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1",
+            false,
+        );
+    }
+
+    fn check_excluded_plan(
+        owner: culprit_model::EngineId,
+        (schema, table): (&str, &str),
+        sql: &str,
+        monitoring_for_plan: bool,
+    ) {
         let mut snapshot = frequent_table_scans();
+        snapshot.tables[0].schema = schema.into();
+        snapshot.tables[0].name = table.into();
         let mut query = snapshot.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
-        query.id = "orders-read".into();
-        query.text = "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1".into();
+        let expected_id = format!("{table}-read");
+        query.id = expected_id.clone();
+        query.text = sql.into();
         let plan = query.plan.as_mut().unwrap();
+        *plan = crate::analysis::plan_fixture::for_owner(plan, owner);
         crate::analysis::plan_fixture::edit(plan, |plan| {
-            plan.engine = culprit_portable_roster::engine_ids::YUGABYTE;
             plan.root.kind = NodeKind::Scan;
-            plan.root.object = Some("public.orders".into());
+            plan.root.object = Some(format!("{schema}.{table}"));
             plan.root.children.clear();
         });
-        // Using the excluded engine's policy would classify this query as monitoring.
-        assert!(crate::analysis::support::tests::monitored_plan(&query));
+        assert_eq!(crate::analysis::support::tests::monitored_plan(&query), monitoring_for_plan);
         let mut unrelated = query.clone();
         unrelated.id = "unrelated".into();
         unrelated.text = "SELECT 1".into();
@@ -173,12 +200,13 @@ mod tests {
             .into_iter()
             .find(|check| check.info_in(CheckEngines::Admitted(&roster)).id == ID)
             .unwrap();
+        assert!(!access.profile().is_monitoring_text(sql));
         assert!(check.run_in(&snapshot, access, plans).is_err());
 
         snapshot.workload.as_mut().unwrap().queries[1].plan = None;
         let without_plan = check.run_in(&snapshot, access, plans).unwrap();
         assert_eq!(without_plan.len(), 1);
-        assert_eq!(without_plan[0].queries[0].id, "orders-read");
+        assert_eq!(without_plan[0].queries[0].id, expected_id);
         assert!(without_plan[0].fix.as_ref().unwrap().sql.is_none());
     }
 }
