@@ -111,6 +111,13 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
             }))),
         })),
     });
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    narrow.admit_value(&source).unwrap();
+    // In isolation the typed caller still requires the excluded owner.
+    let expected = narrow.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap_err();
+    let error = culprit_model::Error::from(narrow.admit_value(&*incident).unwrap_err());
+    assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+
     let fixture = ReadOnlyFixture::capture_for_foreign_owner_refusal_at(
         source,
         records,
@@ -122,10 +129,12 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
     let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
     let cancellation = CollectionCancellation::default();
     let budget = EvidenceService::fleet_budget();
-    let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let expected = narrow.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap_err();
-    let error = service(&fixture, narrow).fleet(&request, budget, &cancellation).await.unwrap_err();
-    assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+    // Bound to another engine's original, the same record is malformed regardless of membership.
+    for roster in [narrow, culprit_portable_roster::builtin_roster()] {
+        let error = service(&fixture, roster).fleet(&request, budget, &cancellation).await.unwrap_err();
+        assert_eq!(error.detail, culprit_protocol::CollectionStop::InvalidPage.error().detail);
+        assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("telemetry.export.owner_matches_capture"));
+    }
 }
 
 #[tokio::test]

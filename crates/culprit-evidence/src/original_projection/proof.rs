@@ -41,9 +41,14 @@ impl OriginalOwners {
         Ok(())
     }
 
-    pub(super) fn inspect(&mut self, value: &impl EngineOwners<EngineId>) -> Result<()> {
+    /// Accumulate an authenticated header or detached claim alongside the selected rows.
+    /// No membership result is disclosed until the last value has passed its structural checks.
+    pub fn inspect(&mut self, value: &impl EngineOwners<EngineId>) -> Result<()> {
         OwnerVisitor::walk(value, &mut |id| {
             if !self.0.contains(id) {
+                if self.0.len() >= culprit_model::engine_owners::MAX_DISTINCT_OWNERS {
+                    return false;
+                }
                 self.0.push(id.clone());
             }
             true
