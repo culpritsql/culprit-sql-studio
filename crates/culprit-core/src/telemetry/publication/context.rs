@@ -107,7 +107,7 @@ pub fn observation(source: &CollectionDescription) -> Result<Value> {
         crate::retained_synthesis::collected_evidence::native_operations::selected_publication(source)
             .map_err(|error| DeliveryProblem::Integrity.error().with_diagnostic_from(&error))?
     {
-        return Ok(context);
+        return serialize(context);
     }
     let value = &source.observation;
     if let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } = value
