@@ -501,6 +501,11 @@ fn export_protocol_declarations() {
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
+    connection_control::CollectorCaptureOutcome::export(&config).unwrap();
+    connection_control::CollectorConnectionDescription::export(&config).unwrap();
+    connection_control::CollectorConnectionNativeLink::export(&config).unwrap();
+    connection_control::CollectorConnectionObservation::export(&config).unwrap();
+    connection_control::CollectorConnectionOriginalEvidence::export(&config).unwrap();
     recipes::RecipeSubject::export(&config).unwrap();
     recipes::BuiltinRecipeSafety::<()>::export(&config).unwrap();
     recipes::RecipeAdmission::<(), (), ()>::export(&config).unwrap();

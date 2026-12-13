@@ -1,5 +1,6 @@
 //! Bounded source observations. Export completeness describes reads, never atomicity or proven source continuity.
 
+use culprit_protocol::connection_control::CollectorConnectionObservation;
 #[cfg(test)]
 export_bindings!(CollectionRequest, TelemetryRecord,);
 
@@ -785,8 +786,3 @@ mod contracts_tests;
 mod connection_control;
 #[cfg(test)]
 mod read_connection_tests;
-pub use connection_control::{
-    COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
-    CollectorConnectionNativeLink, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
-    MAX_CONNECTION_CONTROL_BYTES,
-};

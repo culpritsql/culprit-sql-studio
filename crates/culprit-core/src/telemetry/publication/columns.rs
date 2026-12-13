@@ -1,11 +1,12 @@
 //! Project from authenticated Rust records. Only opaque native details use the recovery wire.
+use culprit_protocol::connection_control::CollectorConnectionObservation;
 mod activity;
 mod derived;
 mod queries;
 mod samples;
 
 use super::prepared;
-use crate::telemetry::{CollectionDescription, CollectorConnectionObservation, TelemetryRecord};
+use crate::telemetry::{CollectionDescription, TelemetryRecord};
 use culprit_evidence::analytical::schema::{
     ProjectedRow, cell, control,
     facts::{Deadlock, ObjectVersion},

@@ -42,8 +42,6 @@ CollectedTempdbMetadataMemoryAnalysis.ts CollectedTuningAnalysis.ts CollectedWai
 CollectedWindowSection.ts
 CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
-CollectorCaptureOutcome.ts CollectorConnectionDescription.ts
-CollectorConnectionNativeLink.ts CollectorConnectionObservation.ts CollectorConnectionOriginalEvidence.ts
 CommitPipelineFact.ts
 CompilationAdmissionMembership.ts
 CompilationSnapshot.ts

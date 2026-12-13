@@ -1,12 +1,12 @@
 //! Controlled collector control records, never claimed as native DB availability or measured qualification.
-use super::{
-    COLLECTOR_CONNECTION_SOURCE, CollectionDescription, CollectorCaptureOutcome, CollectorConnectionDescription,
-    CollectorConnectionObservation, CollectorConnectionOriginalEvidence, ConfiguredConnectionIdentityExt,
-    SourceObservation, TelemetryRecord,
-};
+use super::{CollectionDescription, ConfiguredConnectionIdentityExt, SourceObservation, TelemetryRecord};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, error_detail::CollectionStop, identity::ConfiguredConnectionIdentity,
     plan::digest, time::SourceContinuity,
+};
+use culprit_protocol::connection_control::{
+    COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
+    CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
 };
 use culprit_protocol::{
     CollectionStatus, CollectionTarget, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionStage,

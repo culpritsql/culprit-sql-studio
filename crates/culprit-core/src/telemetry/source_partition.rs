@@ -1,13 +1,14 @@
 //! A source declares whether facts belong to its target or one connected native compute member. Routing intent,
 //! replica role and observation clocks never supply member identity or a native process/counter generation.
 use super::{
-    ActivityCaptureHeader, COLLECTOR_CONNECTION_SOURCE, CollectionDescription, FocusedSnapshotHeader,
-    MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, SourceReadExecutionScope, TelemetryCollection, same_time,
+    ActivityCaptureHeader, CollectionDescription, FocusedSnapshotHeader, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
+    PagedCaptureHeader, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope,
+    TelemetryCollection, same_time,
 };
 use crate::telemetry::NativeDataset;
 use culprit_model::{coverage::StateSourceCoverage, identity::SharedResourceKind, valid_digest};
 use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
+use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
 use culprit_protocol::{ActivityPopulation, CollectionTarget, SampleHistoryHeader, SourcePartition};
 
 impl CollectionDescription {
@@ -71,7 +72,7 @@ impl CollectionDescription {
             || matches!(self.observation, SourceObservation::CollectorConnection(_))
             || self.source == COLLECTOR_CONNECTION_SOURCE
         {
-            return matches!(&self.observation, SourceObservation::CollectorConnection(header) if header.matches_source(self));
+            return self.connection_attempt_header().is_some();
         }
         if let Some(range) = self.observation.file_feed_range() {
             return self.source == range.source_id()

@@ -137,7 +137,7 @@ impl TelemetryRecord {
                 })?;
             }
             Self::CollectorConnection(row) => {
-                require_rule(row.fits_source(source), || {
+                require_rule(source.accepts_connection_attempt(row), || {
                     locate_error!(invalid_page(), "telemetry.export.collector_connection_matches_source")
                 })?;
             }

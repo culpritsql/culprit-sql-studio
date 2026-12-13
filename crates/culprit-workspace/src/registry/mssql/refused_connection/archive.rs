@@ -15,6 +15,7 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::{CaptureIdentity, error::Result, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::connection_control::{CollectorCaptureOutcome, CollectorConnectionOriginalEvidence};
 use culprit_protocol::{
     CollectorConnectionOutcome, DeliveryEntry, OutboxCaptureState, OutboxLimits, SourceWorkState,
     collector_fleet::DiagnosticAttemptReceipt,

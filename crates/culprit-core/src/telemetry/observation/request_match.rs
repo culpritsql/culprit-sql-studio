@@ -1,15 +1,16 @@
 //! Ordered admission rules for a source description and its collection request.
 use super::{
     ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityRequestFocus, ActivitySnapshotDescription,
-    CaptureIdentity, CollectionDescription, CollectionSelection, CollectionStop, CollectorConnectionDescription,
-    DerivedDiagnosisDescription, DiagnosticCaptureDescription, DiagnosticCaptureRef, FocusedRequestResult,
-    FocusedSnapshotHeader, PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader,
-    SnapshotDataset, SnapshotSelectionFocus, SourceObservation, SourcePartition, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadQuestion, StateSnapshotDescription, TelemetryCollection,
+    CaptureIdentity, CollectionDescription, CollectionSelection, CollectionStop, DerivedDiagnosisDescription,
+    DiagnosticCaptureDescription, DiagnosticCaptureRef, FocusedRequestResult, FocusedSnapshotHeader,
+    PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset,
+    SnapshotSelectionFocus, SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, StateSnapshotDescription, TelemetryCollection,
 };
 use crate::telemetry::{CollectionRequest, invalid_page, require_rule};
 use culprit_model::locate_error;
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::{SampleHistoryHeader, SourceReadHeader, TelemetryRange};
 
 impl CollectionDescription {
@@ -295,7 +296,7 @@ impl CollectionDescription {
         description: &CollectorConnectionDescription,
         attempt: &CaptureIdentity,
     ) -> Result<()> {
-        require_rule(description.matches_source(self), || {
+        require_rule(self.connection_attempt_header() == Some(description), || {
             locate_error!(invalid_page(), "telemetry.request.connection_source_matches")
         })?;
         require_rule(&description.attempt == attempt, || {
