@@ -312,3 +312,72 @@ fn current_format_preserves_a_native_suspect_pages_witness() {
     cleared.clear_mssql_suspect_pages();
     assert!(serde_json::to_value(cleared).unwrap().get("suspect_pages").is_none());
 }
+
+fn published(source: &CollectionDescription) -> culprit_model::Result<serde_json::Value> {
+    use culprit_evidence::analytical::publication::{PublicationDomain, PublicationSource};
+    crate::evidence::NativePublication.observation(PublicationSource::new(source))
+}
+
+#[test]
+fn publication_and_selected_replay_require_the_same_original_authority() {
+    let source = fixture_source();
+    let original = serde_json::to_vec(&source).unwrap();
+    let sample = row(point());
+    let public = published(&source).unwrap();
+    assert_eq!(
+        public,
+        serde_json::json!({
+            "kind": "suspect-pages-context",
+            "data": {"snapshot": source.observation.snapshot().unwrap(), "database_writable": true}
+        })
+    );
+    let read = retained_suspect_pages(&source, &[&sample], true).unwrap();
+    assert_eq!(read.rows, [point()]);
+    assert_eq!(serde_json::to_vec(&source).unwrap(), original);
+
+    let reject = |source: CollectionDescription| {
+        assert!(retained_suspect_pages(&source, &[&sample], true).is_err());
+        assert!(published(&source).is_err());
+    };
+    let mut foreign_target = source.clone();
+    let CollectionTarget::Database(target) = &mut foreign_target.target else { unreachable!() };
+    target.engine = culprit_portable_roster::engine_ids::POSTGRES;
+    reject(foreign_target);
+    reject(CollectionDescription { source: "another-capture".into(), ..source.clone() });
+    reject(CollectionDescription { partition: SourcePartition::Target, ..source.clone() });
+    let mut foreign_dataset = source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut foreign_dataset.observation else { unreachable!() };
+    snapshot.dataset = SnapshotDataset::Operational;
+    reject(foreign_dataset);
+    let mut wrong_role = source;
+    let SourceObservation::Snapshot {
+        scope:
+            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope { database_writable, .. })),
+        ..
+    } = &mut wrong_role.observation
+    else {
+        unreachable!()
+    };
+    *database_writable = false;
+    reject(wrong_role);
+}
+
+#[test]
+fn unavailable_history_can_publish_without_a_row_but_an_empty_aggregate_is_not_a_measurement() {
+    let mut source = fixture_source();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.records = 0;
+    snapshot.sources[0] = StateSourceCoverage::unavailable(
+        crate::source_id::SUSPECT_PAGES.into(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
+    let public = published(&source).unwrap();
+    assert_eq!(public["data"]["snapshot"], serde_json::to_value(source.observation.snapshot().unwrap()).unwrap());
+    assert!(retained_suspect_pages(&source, &[], true).unwrap().rows.is_empty());
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.sources[0] = StateSourceCoverage::collected(crate::source_id::SUSPECT_PAGES.into(), 0);
+    assert_eq!(snapshot.sources[0].state, SourceState::Empty);
+    assert!(retained_suspect_pages(&source, &[], true).is_err());
+    assert!(published(&source).is_err());
+}
