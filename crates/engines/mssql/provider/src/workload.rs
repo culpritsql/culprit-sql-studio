@@ -1,5 +1,4 @@
-//! Open the driver-owned plan-cache read with the same bounds as its native session.
-use crate::read::NativeRead;
+//! Driver fixtures exercising the declared native workload reads.
 #[cfg(test)]
 use culprit_model::Coverage;
 use culprit_model::snapshot_options::SnapshotOptions;
@@ -10,11 +9,11 @@ pub(crate) use culprit_mssql_knowledge::query_store::reads::workload::{
 pub(crate) use culprit_mssql_knowledge::query_store::reads::workload::{
     verify_runtime_window, waits_grant, waits_not_captured,
 };
-#[cfg(any(test, feature = "native-test-support"))]
 use culprit_mssql_knowledge::scan_workload::Workload;
 
+#[cfg(test)]
 pub(crate) async fn from_plan_cache(
-    client: &mut impl NativeRead,
+    client: &mut impl crate::read::NativeRead,
     options: &SnapshotOptions,
     current_types: bool,
 ) -> culprit_model::Result<WorkloadResult> {
@@ -26,7 +25,6 @@ pub(crate) async fn from_plan_cache(
     )
     .await
 }
-#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn demo_workload() -> Workload {
     // The saved demo names wait categories for display. Native acquisition carries their typed classes.
     let mut snapshot: serde_json::Value =
@@ -63,7 +61,6 @@ mod window_tests;
 
 /// Workload from Query Store over the scan's window. Query Store keeps runtime stats per interval (often an
 /// hour), so the window reaches back to the start of the interval its edge falls in.
-#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn from_query_store<R: crate::read::NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
     options: &SnapshotOptions,

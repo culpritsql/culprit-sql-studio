@@ -160,6 +160,7 @@ mod version_store;
 mod waits;
 #[cfg(test)]
 mod words;
+#[cfg(any(test, feature = "native-test-support"))]
 mod workload;
 
 use culprit_model::{
