@@ -164,8 +164,14 @@ fn all_two_hundred_original_native_rows_can_enter_one_bounded_manifest_and_immut
         .diagnostic_input(&fixture.input.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
         .unwrap();
     assert_eq!(restored.checkpoint.as_ref().unwrap().episodes[0].report, expected);
-    let pinned =
-        super::super::journal::checkpoint_references(restored.checkpoint.as_ref().unwrap()).collect::<Vec<_>>();
+    let pinned = restored
+        .checkpoint
+        .as_ref()
+        .unwrap()
+        .episodes
+        .iter()
+        .flat_map(super::super::journal::episode_references)
+        .collect::<Vec<_>>();
     assert!(expected.as_ref().unwrap().references().all(|reference| pinned.contains(&reference)));
     assert_eq!(fixture.files.journal.debts().unwrap(), 0);
 }

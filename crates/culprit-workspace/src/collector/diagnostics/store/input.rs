@@ -207,17 +207,9 @@ impl CaptureStore {
             referenced_rows(&parent, &source, rows, investigation.as_ref())?
         };
         let key = controller_key(&parent, controller_target(&source, investigation.as_ref())?, controller_version)?;
-        let head: Option<(String, String)> = self.journal.with_conn(|conn| stored::active_checkpoint(conn, &key))?;
-        let (expected_head, checkpoint) = match head {
-            Some((capture, json)) => {
-                let checkpoint: DiagnosticCheckpoint = decode(&json)?;
-                if !checkpoint.is_valid() || checkpoint.key()? != key {
-                    return Err(locate_error!(integrity()));
-                }
-                (Some(capture), Some(checkpoint))
-            }
-            None => (None, None),
-        };
+        let head = self.journal.with_conn(|conn| stored::saved_checkpoint::<DiagnosticEpisode>(conn, &key))?;
+        let (expected_head, checkpoint) =
+            head.map(|(receipt, checkpoint)| (receipt.capture.observation_id, checkpoint)).unzip();
         let original_history = stored.original_history.as_deref().map(decode).transpose()?;
         Ok(DiagnosticInput {
             original_history,
@@ -639,13 +631,7 @@ impl CaptureStore {
         }
         let key = checkpoint.key()?;
         self.journal.with_accounted_tx(|tx| {
-            let existing = stored::saved_checkpoint(tx, &key)?;
-            if let Some((receipt, json)) = existing {
-                let before: DiagnosticCaptureRef = decode(&receipt)?;
-                let previous: DiagnosticCheckpoint = decode(&json)?;
-                if !before.is_valid() || !previous.is_valid() || previous.key()? != key {
-                    return Err(locate_error!(integrity()));
-                }
+            if let Some((before, previous)) = stored::saved_checkpoint::<DiagnosticEpisode>(tx, &key)? {
                 let prior = before.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
                 let current = reference.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
                 if prior.outbox_id != current.outbox_id {
@@ -668,7 +654,7 @@ impl CaptureStore {
                     std::cmp::Ordering::Greater => {}
                 }
             }
-            super::journal::replace_checkpoint(tx, &key, &checkpoint, &reference)
+            stored::replace_checkpoint(tx, &key, &checkpoint, &reference)
         })
     }
 }

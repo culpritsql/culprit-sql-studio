@@ -246,8 +246,7 @@ impl Files {
         {
             return Err(locate_error!(integrity()));
         }
-        let checkpoint_key = update.checkpoint.key()?;
-        self.journal.with_conn(|conn| super::journal::validate_transition(conn, &checkpoint_key, update))?;
+        super::journal::validate_transition(current.checkpoint.as_ref(), update)?;
         let intent = current.investigation_intent()?;
         if let Some(intent) = &intent {
             self.verify_investigation_intent(intent)?;

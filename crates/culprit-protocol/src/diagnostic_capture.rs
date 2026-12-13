@@ -280,6 +280,21 @@ pub struct DiagnosticCheckpoint<Episode> {
     pub episodes: Vec<Episode>,
 }
 impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
+    /// Pin or retain exactly the evidence behind the current episodes. The checkpoint input
+    /// and the controller output have their own lifetimes and are tracked by the caller.
+    pub fn visit_episode_captures(&self, mut visit: impl FnMut(&str) -> Result<()>) -> Result<()> {
+        for episode in &self.episodes {
+            for link in RevisionEvidence::episode_links(episode)? {
+                let capture = match link.target {
+                    crate::DiagnosticAncestryTarget::Record(row) => &row.capture,
+                    crate::DiagnosticAncestryTarget::Capture(capture) => &capture.capture,
+                };
+                visit(&capture.observation_id)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Validate the complete observation even when no episode needs a revision.
     pub fn check_observation(
         previous: Option<&Self>,

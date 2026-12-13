@@ -60,7 +60,7 @@ pub struct Inventory<D: CaptureDomain> {
     pub next_cursor: Option<String>,
 }
 
-const JOURNAL_VERSION: i64 = 39;
+const JOURNAL_VERSION: i64 = 40;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
 const _: () = assert!(MAX_REQUEST_BYTES == 131_072);

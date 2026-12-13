@@ -560,12 +560,13 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     .unwrap();
     cold_again.recover().unwrap();
     cold_again.restore_diagnostic_checkpoint(recovered).unwrap();
-    let count: i64 = cold_again
+    let (_, reopened) = cold_again
         .journal
-        .test_conn()
-        .query_row("SELECT count(*) FROM diagnostic_episodes", [], |row| row.get(0))
+        .with_conn(|conn| stored::saved_checkpoint::<DiagnosticEpisode>(conn, &expected.key()?))
+        .unwrap()
         .unwrap();
-    assert_eq!(count, 2);
+    assert_eq!(reopened, expected);
+    assert_eq!(reopened.episodes.len(), 2);
 }
 
 #[test]
