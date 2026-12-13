@@ -33,15 +33,14 @@ fn portable_query_handle(q: &culprit_model::workload::QueryStat) -> String {
     query_handle_of(q).words()
 }
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> RegressionDiagnosis {
+pub(crate) fn bind() -> RegressionDiagnosis {
     RegressionDiagnosis::bind(
         culprit_model::CheckId::parse("regression").expect("declared check ID"),
-        crate::analysis::portable::application_queries(source, base),
         portable_query_handle,
     )
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {
-    let diagnosis = bind(source, scan.base());
+    let diagnosis = bind();
     culprit_check_kit::run_diagnosis(&diagnosis, scan).map(|findings| findings.into_iter().map(Finding::from).collect())
 }

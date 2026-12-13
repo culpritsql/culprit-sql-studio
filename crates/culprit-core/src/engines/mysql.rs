@@ -98,7 +98,7 @@ impl NativeEngineSpec for Mysql {
         let base = catalog.base();
         Ok(vec![
             Box::new(cluster_health::bind(source, base)),
-            Box::new(row_lock_waits::bind(source, base)),
+            Box::new(row_lock_waits::bind()),
             Box::new(missing_histogram::bind(source, base)),
         ])
     }

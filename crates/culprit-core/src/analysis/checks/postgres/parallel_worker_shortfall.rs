@@ -5,7 +5,7 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SnapshotBase, t};
+use culprit_model::{CheckId, t};
 use culprit_postgres_knowledge::worker_shortfall::ParallelWorkerShortfallDiagnosis;
 
 const ID: &str = "parallel-worker-shortfall";
@@ -27,17 +27,13 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::ParallelWorkers)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> ParallelWorkerShortfallDiagnosis {
+pub(crate) fn bind() -> ParallelWorkerShortfallDiagnosis {
     ParallelWorkerShortfallDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::portable::application_queries(source, base),
         crate::analysis::support::query_handle_of,
     )
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
-        .into_iter()
-        .map(Finding::from)
-        .collect())
+    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind()])?.into_iter().map(Finding::from).collect())
 }

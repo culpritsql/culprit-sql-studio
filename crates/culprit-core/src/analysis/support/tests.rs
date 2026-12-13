@@ -496,6 +496,28 @@ fn application_reads_survive_catalog_literals_aliases_and_mixed_statements() {
 }
 
 #[test]
+fn application_positions_belong_to_the_admitted_scan_and_keep_the_original_queries() {
+    let owner = culprit_portable_roster::engine_ids::POSTGRES;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
+    let mut snapshot = crate::analysis::waits::snapshot_with(owner);
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.queries.truncate(4);
+    for (index, query) in workload.queries.iter_mut().enumerate() {
+        query.text = if index % 2 == 0 { "SELECT * FROM pg_class" } else { "SELECT 'pg_class' FROM products" }.into();
+    }
+    let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+    let supplied = culprit_check_kit::Contributions::default();
+    let scan = inputs.scan(&supplied).unwrap();
+    let ids = || scan.application_queries().map(|(position, query)| (position, query.id.as_str())).collect::<Vec<_>>();
+    let original = snapshot.queries();
+    let expected = [(1, original[1].id.as_str()), (3, original[3].id.as_str())];
+    assert_eq!(scan.application_queries().next().map(|(index, query)| (index, query.id.as_str())), Some(expected[0]));
+    assert_eq!(ids(), expected);
+    assert_eq!(scan.base().queries().len(), 4);
+}
+
+#[test]
 fn native_internal_catalog_reads_are_not_application_queries() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
     let workload = s.workload.as_mut().unwrap();

@@ -4,7 +4,7 @@ use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
 };
 use culprit_model::{
-    EngineRefusal, Fix, MetricKey, Platform, Result, Severity, Unit,
+    Fix, MetricKey, Platform, Result, Severity, Unit,
     finding::{Category, Confidence, SubjectKind},
     format, key,
     resources::signal_id,
@@ -43,13 +43,12 @@ pub fn declaration() -> CheckDecl {
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
 
 pub struct MemoryQueueDiagnosis {
-    positions: Contributed<Vec<usize>>,
     point: Contributed<Option<QueuePoint>>,
 }
 
 impl MemoryQueueDiagnosis {
-    pub fn bind(positions: Contributed<Vec<usize>>, point: Contributed<Option<QueuePoint>>) -> Self {
-        Self { positions, point }
+    pub fn bind(point: Contributed<Option<QueuePoint>>) -> Self {
+        Self { point }
     }
 }
 
@@ -59,16 +58,12 @@ impl Diagnosis for MemoryQueueDiagnosis {
         &DECLARATION
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let positions = scan.contribution(&self.positions)?;
         let point = scan.contribution(&self.point)?;
         let fields = scan.base().fields();
         let workload = fields.workload.as_ref();
-        let mut windowed = false;
-        for position in positions {
-            let query =
-                workload.and_then(|workload| workload.queries.get(*position)).ok_or(EngineRefusal::InvalidSource)?;
-            windowed |= query.waits.iter().any(|wait| wait.wait_ms.is_some_and(|ms| ms > 0.0));
-        }
+        let windowed = scan
+            .application_queries()
+            .any(|(_, query)| query.waits.iter().any(|wait| wait.wait_ms.is_some_and(|ms| ms > 0.0)));
         let profile = scan.engine().spec();
         let engine_label =
             profile.product(&scan.server().product).map_or_else(|| profile.label(), |product| product.label);

@@ -1,23 +1,22 @@
 //! A requested worker that did not launch is evidence of a shortfall, independent of elapsed time.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload, query_stopped},
     statement_handle::{Handle, capitalize},
     work_comparison::WorkComparison,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{CheckId, EngineRefusal, Fix, Result, Severity, t};
+use culprit_model::{CheckId, Fix, Result, Severity, t};
 
 pub struct ParallelWorkerShortfallDiagnosis {
     declaration: CheckDecl,
-    application_queries: Contributed<Vec<usize>>,
     handle: fn(&QueryStat) -> Handle,
 }
 
 impl ParallelWorkerShortfallDiagnosis {
-    pub fn bind(id: CheckId, application_queries: Contributed<Vec<usize>>, handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind(id: CheckId, handle: fn(&QueryStat) -> Handle) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.requires = &[Requirement::Observed(|scan| {
@@ -34,7 +33,7 @@ impl ParallelWorkerShortfallDiagnosis {
                     })
             })
         })];
-        Self { declaration, application_queries, handle }
+        Self { declaration, handle }
     }
 }
 
@@ -55,13 +54,11 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let positions = scan.contribution(&self.application_queries)?;
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
         let complete = complete_workload(workload, &fields.sources);
         let mut decisions = Vec::new();
-        for position in positions {
-            let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
+        for (_, query) in scan.application_queries() {
             let Some((requested, launched)) = query
                 .costs
                 .as_ref()

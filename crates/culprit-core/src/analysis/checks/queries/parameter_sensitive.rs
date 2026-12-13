@@ -32,7 +32,6 @@ pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &'a SnapshotBa
     ParameterSensitiveDiagnosis::bind(
         base,
         CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::portable::application_queries(source, base),
         crate::analysis::support::query_handle_of,
         snapshot.setting("long_query_time").and_then(|setting| threshold_ms(&setting.value)),
         move |position| {

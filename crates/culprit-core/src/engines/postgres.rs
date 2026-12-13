@@ -145,12 +145,12 @@ impl NativeEngineSpec for Postgres {
         let base = catalog.base();
         Ok(vec![
             Box::new(xid_age::bind(source, base)),
-            Box::new(jit_overhead::bind(source, base)),
+            Box::new(jit_overhead::bind()),
             Box::new(culprit_postgres_knowledge::hot_updates::HotUpdatesDiagnosis::default()),
             Box::new(table_bloat::bind(source, base)),
             Box::new(multixact_age::bind(source, base)),
             Box::new(dead_rows::bind(source, base)),
-            Box::new(parallel_worker_shortfall::bind(source, base)),
+            Box::new(parallel_worker_shortfall::bind()),
         ])
     }
 
