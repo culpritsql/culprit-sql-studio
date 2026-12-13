@@ -85,7 +85,7 @@ impl ChecksSynthesizer {
         self.inner.rules_version()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "collector"))]
     pub(super) fn pipeline(&self) -> &Arc<culprit_core::analysis::Pipeline> {
         self.inner.pipeline()
     }

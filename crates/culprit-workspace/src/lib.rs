@@ -789,7 +789,7 @@ pub mod capture_fixtures;
 #[doc(hidden)]
 pub mod fixture_admission;
 
-#[cfg(all(test, feature = "evidence"))]
+#[cfg(all(test, feature = "collector"))]
 pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_model::Roster> {
     std::sync::Arc::new(culprit_portable_roster::builtin_roster())
 }
