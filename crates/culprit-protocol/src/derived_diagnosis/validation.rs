@@ -8,14 +8,11 @@ use culprit_model::{
     valid_digest,
 };
 use serde::Serialize;
-use std::collections::HashSet;
 
 /// An empty list denotes a capture-wide answer. A row-specific answer must
 /// additionally require a nonempty list at its own boundary.
 pub fn valid_receipts(receipts: &[DiagnosticEvidenceRef]) -> bool {
-    let mut unique = HashSet::new();
-    receipts.len() <= MAX_DERIVED_REFERENCES
-        && receipts.iter().all(|receipt| receipt.is_valid() && unique.insert(receipt))
+    receipts.len() <= MAX_DERIVED_REFERENCES && DiagnosticEvidenceRef::are_distinct(receipts)
 }
 
 pub fn valid_context(

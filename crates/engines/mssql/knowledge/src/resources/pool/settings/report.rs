@@ -2,7 +2,8 @@
 use culprit_model::{Error, Result, SourceState, StateSourceCoverage, format, i18n::Message, locate_error, message, t};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
 
-use super::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership};
+use super::PoolSettingsRows;
+use culprit_protocol::settings::SettingObservation;
 
 pub use culprit_mssql_portable::reports::capacity::PoolSettingField;
 
@@ -14,20 +15,13 @@ pub type PoolSettingsReport = culprit_mssql_portable::reports::capacity::PoolSet
     culprit_protocol::ObservationReadContext,
 >;
 
-pub struct PoolSettingInput<'a> {
-    pub name: &'a str,
-    pub value: Option<&'a str>,
-    pub unit: Option<&'a str>,
-}
-
 pub fn explain_read(
     target: CollectionTarget,
     context: NativeReadContext,
     source: StateSourceCoverage,
-    membership: &MssqlPoolSettingsMembership,
-    observations: &[PoolSettingInput<'_>],
-    read_complete: bool,
+    observations: PoolSettingsRows<'_>,
 ) -> Result<PoolSettingsReport> {
+    let PoolSettingsRows { membership, rows, read_complete } = observations;
     let mut report = unavailable(&message!("view.pool_settings.unavailable"));
     report.target = Some(target);
     report.elastic_pool = membership.elastic_pool.clone();
@@ -38,7 +32,7 @@ pub fn explain_read(
     report.source_state = if !read_complete && source.records > 0 { SourceState::Partial } else { source.state };
     report.native_rows = source.records;
     report.native_source = Some(source);
-    report.observed_rows = observations.len() as u32;
+    report.observed_rows = rows.iter().flatten().count() as u32;
     report.read_complete = read_complete;
     report.observed_at = membership.point.as_ref().map(|point| point.observed_at.clone());
     report.limitations = limitations();
@@ -60,10 +54,8 @@ pub fn explain_read(
             native = format::digits(report.native_rows.to_string())
         )
     };
-    for name in MSSQL_POOL_SETTING_NAMES {
-        if let Some(row) = observations.iter().find(|row| row.name == name) {
-            report.fields.push(field(row)?);
-        }
+    for row in rows.into_iter().flatten() {
+        report.fields.push(field(row)?);
     }
     Ok(report)
 }
@@ -100,8 +92,8 @@ fn limitations() -> Vec<String> {
     ]
 }
 
-fn field(row: &PoolSettingInput<'_>) -> Result<PoolSettingField> {
-    let (label, explanation) = match row.name {
+fn field(row: &SettingObservation) -> Result<PoolSettingField> {
+    let (label, explanation) = match row.name.as_str() {
         "min_cpu" => (t!("view.pool_settings.field.min_cpu"), t!("view.pool_settings.meaning.min_cpu")),
         "max_cpu" => (t!("view.pool_settings.field.max_cpu"), t!("view.pool_settings.meaning.max_cpu")),
         "cap_cpu" => (t!("view.pool_settings.field.cap_cpu"), t!("view.pool_settings.meaning.cap_cpu")),
@@ -112,6 +104,7 @@ fn field(row: &PoolSettingInput<'_>) -> Result<PoolSettingField> {
     };
     let value = row
         .value
+        .as_deref()
         .map(|value| {
             if row.name == "pool_max_io" {
                 Ok(t!("view.pool_settings.iops", value = format::digits(value.to_owned())))
@@ -124,10 +117,10 @@ fn field(row: &PoolSettingInput<'_>) -> Result<PoolSettingField> {
         })
         .transpose()?;
     Ok(PoolSettingField {
-        key: row.name.to_owned(),
+        key: row.name.clone(),
         label,
-        native_value: row.value.map(str::to_owned),
-        unit: row.unit.ok_or_else(|| locate_error!(invalid()))?.to_owned(),
+        native_value: row.value.clone(),
+        unit: row.unit.clone().ok_or_else(|| locate_error!(invalid()))?,
         value,
         explanation,
     })
@@ -140,7 +133,13 @@ pub fn invalid() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resources::pool::settings::{MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsPoint};
+    use crate::resources::pool::settings::{
+        MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership, MssqlPoolSettingsPoint,
+    };
+    use crate::{
+        catalog::settings::{SettingRow, SettingsCatalog},
+        query_store::options::OptionNature,
+    };
     use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceKind};
     use culprit_model::{ErrorCode, SharedResourceIdentity};
     use culprit_protocol::SourcePartition;
@@ -181,32 +180,53 @@ mod tests {
             database_writable: Some(true),
         };
         let point = Some(MssqlPoolSettingsPoint { database_id: 5, observed_at: "2020-01-01T00:00:02Z".into() });
-        let inputs = [
-            PoolSettingInput { name: "min_cpu", value: Some("10"), unit: Some("percent") },
-            PoolSettingInput { name: "pool_max_io", value: Some("500"), unit: Some("io-operations-per-second") },
-        ];
-        let coverage = StateSourceCoverage::collected(MSSQL_POOL_SETTINGS_SOURCE.into(), 6);
-        let partial = explain_read(
-            target.clone(),
-            ctx.clone(),
-            coverage.clone(),
-            &membership(Some(pool.clone()), point.clone()),
-            &inputs,
-            false,
-        )
-        .unwrap();
+        let inputs = MSSQL_POOL_SETTING_NAMES.map(|name| {
+            SettingObservation::from(SettingRow {
+                catalog: SettingsCatalog::Pool,
+                name: name.into(),
+                nature: OptionNature::Configuration,
+                value: match name {
+                    "min_cpu" => Some("10".into()),
+                    "pool_max_io" => Some("500".into()),
+                    _ => None,
+                },
+                value_in_use: None,
+                value_for_secondary: None,
+                native_is_default: None,
+                engine_default: None,
+            })
+        });
+        let original = membership(Some(pool.clone()), point.clone());
+        let [minimum, .., maximum_io] = &inputs;
+        let subset = [maximum_io, minimum];
+        assert!(original.checked_rows(subset, true).is_none());
+        assert!(original.checked_rows([minimum, minimum], false).is_none());
+        let mut changed = minimum.clone();
+        changed.unit = Some("ms".into());
+        assert!(original.checked_rows([&changed], false).is_none());
+        let coverage = StateSourceCoverage::collected(MSSQL_POOL_SETTINGS_SOURCE.into(), inputs.len() as u32);
+        let partial =
+            explain_read(target.clone(), ctx.clone(), coverage.clone(), original.checked_rows(subset, false).unwrap())
+                .unwrap();
         assert_eq!(partial.source_state, SourceState::Partial);
         assert_eq!(partial.fields.len(), 2);
         assert_eq!(partial.fields[0].value, Some(format::percent_value(10.0)));
         assert_eq!(partial.fields[1].value, Some(t!("view.pool_settings.iops", value = format::digits("500".into()))));
 
-        let unpooled =
-            explain_read(target.clone(), ctx.clone(), coverage, &membership(None, point), &inputs, true).unwrap();
+        let unpooled = explain_read(
+            target.clone(),
+            ctx.clone(),
+            coverage,
+            membership(None, point).checked_rows(&inputs, true).unwrap(),
+        )
+        .unwrap();
         assert_eq!(unpooled.summary, t!("view.pool_settings.summary.unpooled"));
 
         let missing_cov =
             StateSourceCoverage::unavailable(MSSQL_POOL_SETTINGS_SOURCE.into(), ErrorCode::Unsupported, None);
-        let no_point = explain_read(target, ctx, missing_cov, &membership(Some(pool), None), &[], true).unwrap();
+        let no_point =
+            explain_read(target, ctx, missing_cov, membership(Some(pool), None).checked_rows([], true).unwrap())
+                .unwrap();
         assert_eq!(no_point.summary, t!("view.pool_settings.unavailable"));
         assert!(no_point.fields.is_empty());
     }

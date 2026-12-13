@@ -8,7 +8,6 @@ ActivityReferenceCoverage.ts ActivityRequestMemoryFocusResult.ts
 ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
-BlockNode.ts Blocking.ts BlockingChain.ts
 BlockingReport.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
@@ -110,8 +109,6 @@ NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservati
 OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
 OutputBlockingReport.ts
-PageServerReadEntry.ts PageServerReadEntryIdentity.ts
-PageServerReadReport.ts
 PageTaskHolderFocus.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 ParallelWorkerCounts.ts
@@ -146,7 +143,7 @@ ReplicationObservation.ts
 ReplicationPressurePoint.ts ReplicationPressureTrigger.ts ReplicationReference.ts ReplicationReport.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts RequestMemoryMembership.ts
 ResourceDiscoveryRequest.ts
-ResourceMeasurement.ts ResourceSample.ts ResourceSampleRecord.ts
+ResourceSampleRecord.ts
 RetainedActualPlan.ts
 RetainedFailureReport.ts
 RunsSaid.ts RuntimeDistribution.ts

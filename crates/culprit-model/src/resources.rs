@@ -143,9 +143,57 @@ impl ResourceMetricSample {
     }
 }
 
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct ResourceMeasurement<Role> {
+    pub data_io_accounting: DataIoAccounting,
+    /// Native UTC timestamp. The collection window selects samples without prorating their values.
+    pub at: String,
+    /// Native replica identity only when the source binds this historical row to that member. A role code or
+    /// the current reader's ReplicaID does not establish this relationship; a pool sample invents neither.
+    pub replica_id: Option<String>,
+    /// The source-reported role observed while reading this row, not proof of the role at its historical timestamp.
+    /// Missing never supplies a primary, member identity or ownership.
+    pub replica_role: Option<Role>,
+    pub metrics: Vec<ResourceMetricSample>,
+}
+impl<Role> ResourceMeasurement<Role> {
+    pub fn is_valid(&self) -> bool {
+        valid_resource_measurement(&self.at, self.replica_id.as_deref(), &self.metrics)
+    }
+
+    fn chart_values(&self) -> [Option<f64>; 5] {
+        [
+            ("cpu", ResourceStatistic::Mean),
+            ("data-io", ResourceStatistic::Mean),
+            ("log-write", ResourceStatistic::Mean),
+            ("memory", ResourceStatistic::Mean),
+            ("workers", ResourceStatistic::Maximum),
+        ]
+        .map(|(key, statistic)| {
+            self.metrics
+                .iter()
+                .find(|metric| {
+                    metric.key == key
+                        && metric.scope == crate::MeasurementScope::Database
+                        && metric.unit == ResourceUnit::Percent
+                        && metric.statistic == statistic
+                        && metric.limit_basis == ResourceLimitBasis::DatabaseLimit
+                })
+                .and_then(|metric| metric.value)
+        })
+    }
+}
+
+/// The portable chart has no retained evidence. A native snapshot binds the optional
+/// measurement by its original position and checks that every displayed value agrees.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct ResourceSample {
+pub struct ResourceSample<Measurement = ()> {
+    #[serde(default)]
+    pub measurement: Measurement,
     pub data_io_accounting: DataIoAccounting,
     pub at: String,
     pub cpu_pct: Option<f64>,
@@ -155,7 +203,50 @@ pub struct ResourceSample {
     pub workers_pct: Option<f64>,
 }
 
-impl ResourceSample {
+impl<Role> ResourceSample<Option<Box<ResourceMeasurement<Role>>>> {
+    /// Chart dimensions use the canonical metric contract, not native names or a provider identity. Other native
+    /// scopes and dimensions remain in the original measurement and cannot replace database utilization.
+    pub fn from_measurement(measurement: ResourceMeasurement<Role>) -> Self {
+        let [cpu_pct, data_io_pct, log_write_pct, memory_pct, workers_pct] = measurement.chart_values();
+        Self {
+            at: measurement.at.clone(),
+            data_io_accounting: measurement.data_io_accounting,
+            measurement: Some(Box::new(measurement)),
+            cpu_pct,
+            data_io_pct,
+            log_write_pct,
+            memory_pct,
+            workers_pct,
+        }
+    }
+
+    pub fn has_consistent_measurement(&self) -> bool {
+        self.measurement.as_deref().is_none_or(|measurement| self.matches_measurement(measurement))
+    }
+}
+
+impl<Measurement> ResourceSample<Measurement> {
+    pub fn matches_measurement<Role>(&self, measurement: &ResourceMeasurement<Role>) -> bool {
+        measurement.is_valid()
+            && self.at == measurement.at
+            && self.data_io_accounting == measurement.data_io_accounting
+            && [self.cpu_pct, self.data_io_pct, self.log_write_pct, self.memory_pct, self.workers_pct]
+                == measurement.chart_values()
+    }
+
+    pub fn map_measurement<T>(self, project: impl FnOnce(Measurement) -> T) -> ResourceSample<T> {
+        ResourceSample {
+            measurement: project(self.measurement),
+            data_io_accounting: self.data_io_accounting,
+            at: self.at,
+            cpu_pct: self.cpu_pct,
+            data_io_pct: self.data_io_pct,
+            log_write_pct: self.log_write_pct,
+            memory_pct: self.memory_pct,
+            workers_pct: self.workers_pct,
+        }
+    }
+
     /// Only measured data-I/O values participate in the accounting population. Unknown is explicit; different
     /// known bases cannot be pooled into one utilization verdict.
     pub fn common_data_io_accounting(samples: &[Self]) -> Option<DataIoAccounting> {

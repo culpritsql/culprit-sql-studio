@@ -615,6 +615,9 @@ fn export_protocol_declarations() {
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
+    blocking::BlockNode::<()>::export(&config).unwrap();
+    blocking::BlockingChain::<()>::export(&config).unwrap();
+    blocking::Blocking::<()>::export(&config).unwrap();
 }
 
 #[test]

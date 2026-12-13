@@ -31,7 +31,8 @@ pub fn render<'a, Ref: Clone + 'a, Read, Description>(
     capture: Option<(WaitCaptureState, WaitCaptureCoverage)>,
 ) -> Result<QueryWaitFragmentReport<Ref, Read, Description>> {
     let observed = rows.len();
-    let source_state = read.source_state(observed)?;
+    let source_state =
+        fragments::source_state(read.selected_rows, observed, read.read_complete, read.references_complete)?;
     let limited = observed > MAX_FRAGMENT_ENTRIES;
     let mut limitations = vec![
         t!("view.query_wait_fragments.limit.fragments"),

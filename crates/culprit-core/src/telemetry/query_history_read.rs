@@ -19,12 +19,6 @@ pub enum QueryHistoryFragment {
     Waits(Box<WaitMeasurement>),
 }
 impl QueryHistoryFragment {
-    pub fn stream(&self) -> TelemetryStream {
-        match self {
-            Self::Runtime(_) => TelemetryStream::QueryRuntime,
-            Self::Waits(_) => TelemetryStream::QueryWaits,
-        }
-    }
     pub fn runtime(&self) -> Option<&RuntimeMeasurement> {
         match self {
             Self::Runtime(row) => Some(row),

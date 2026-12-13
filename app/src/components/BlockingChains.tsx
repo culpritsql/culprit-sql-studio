@@ -1,8 +1,6 @@
 import { ChevronDown, ChevronRight, Lock } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { BlockNode } from "../gen/BlockNode";
-import type { Blocking } from "../gen/Blocking";
-import type { BlockingChain } from "../gen/BlockingChain";
+import type { LiveState } from "../gen/LiveState";
 import type { MaintenanceKind } from "../gen/MaintenanceKind";
 import type { SessionAction } from "../gen/SessionAction";
 import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
@@ -11,6 +9,10 @@ import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { duration, oneLine } from "../lib/format";
 import { t } from "../lib/i18n";
 import { SessionActionControls } from "./SessionActionControls";
+
+type Blocking = NonNullable<LiveState["blocking"]>;
+type BlockingChain = Blocking["chains"][number];
+type BlockNode = BlockingChain["tree"];
 
 type Props = {
   blocking: Blocking;
