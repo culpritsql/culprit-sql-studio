@@ -502,11 +502,12 @@ impl DeadlockCaptureBuffer {
                 culprit_core::evidence::OriginalProjectionRecord::new(row, current, row.payload_sha256().unwrap())
             })
             .collect();
-        RetainedDeadlockProjection { buffer: self, rows }
+        RetainedDeadlockProjection { buffer: self, rows, gaps: vec![] }
     }
 }
 
 struct RetainedDeadlockProjection<'a> {
+    gaps: Vec<culprit_protocol::EvidenceGap>,
     buffer: &'a DeadlockCaptureBuffer,
     rows: Vec<culprit_core::evidence::OriginalProjectionRecord<'a>>,
 }
@@ -531,7 +532,7 @@ impl OriginalProjection<NativeProjection> for RetainedDeadlockProjection<'_> {
             .collection()
             .streams()
             .contains(&stream)
-            .then(|| self.rows.iter().filter(|row| row.row().record.stream() == stream).count() as u32)
+            .then(|| self.buffer.exported.iter().filter(|row| row.record.stream() == stream).count() as u32)
     }
     fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_> {
         Box::new(self.buffer.source.observation.collection().streams().iter().copied())
@@ -543,7 +544,7 @@ impl OriginalProjection<NativeProjection> for RetainedDeadlockProjection<'_> {
         "2020-01-01T12:00:01Z"
     }
     fn gaps(&self) -> &[culprit_protocol::EvidenceGap] {
-        &[]
+        &self.gaps
     }
 }
 
@@ -606,6 +607,75 @@ fn sample_deadlock_record() -> TelemetryRecord {
     };
     event.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
     TelemetryRecord::Deadlock(event)
+}
+
+fn complete_deadlock_history(until: &str) -> DeadlockCaptureBuffer {
+    let (base, _) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let from = "2020-01-01T11:55:00Z";
+    let source = CollectionDescription {
+        target: base.target,
+        partition: SourcePartition::Target,
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::event_history(EventHistoryDescription {
+            from: from.into(),
+            until: until.into(),
+            observed_at: "2020-01-01T12:00:00Z".into(),
+            retained_from: Some(from.into()),
+            history_complete: true,
+            unavailable_error: None,
+        }),
+    };
+    let TelemetryRecord::Deadlock(mut second) = sample_deadlock_record() else { unreachable!() };
+    second.graph_ordinal = 1;
+    DeadlockCaptureBuffer::new(
+        source,
+        "db-deadlock-complete",
+        vec![sample_deadlock_record(), TelemetryRecord::Deadlock(second)],
+    )
+}
+
+fn replay_deadlocks(proof: &RetainedDeadlockProjection<'_>) -> culprit_model::deadlock::DeadlockReport {
+    let roster = crate::fixture_admission::fixture_roster();
+    let result = crate::collected_evidence::analyze_operational_original_in(
+        proof,
+        &crate::collected_evidence::catalogs::CatalogContext::default(),
+        &culprit_core::analysis::Pipeline::builtin(),
+        roster,
+        roster.require(&proof.source().target.engine()).unwrap(),
+    )
+    .unwrap();
+    result.report.snapshot.deadlocks.as_ref().unwrap().clone()
+}
+
+#[test]
+fn retained_deadlocks_keep_the_positive_native_window_to_the_nanosecond() {
+    for (until, seconds) in [("2020-01-01T11:55:00.000000001Z", 1e-9), ("2020-01-01T11:55:01.250Z", 1.25)] {
+        let buffer = complete_deadlock_history(until);
+        let history = replay_deadlocks(&buffer.projection());
+        assert_eq!(history.since_hours, seconds / 3600.0);
+        assert!(!history.recent_only);
+        assert_eq!(history.deadlocks.len(), 2);
+        assert_ne!(history.deadlocks[0].id, history.deadlocks[1].id);
+    }
+}
+
+#[test]
+fn retained_deadlocks_keep_observed_graphs_without_claiming_a_complete_count_over_a_gap() {
+    let buffer = complete_deadlock_history("2020-01-01T11:56:00Z");
+    let mut proof = buffer.projection();
+    let complete = replay_deadlocks(&proof);
+    proof.rows.pop();
+    proof.gaps.push(culprit_protocol::EvidenceGap {
+        stream: Some(TelemetryStream::DeadlockEvents),
+        batch_id: None,
+        row_ordinal: Some(2),
+        reason: culprit_protocol::EvidenceGapReason::MissingRows,
+    });
+    let partial = replay_deadlocks(&proof);
+    assert_eq!(partial.deadlocks.len(), 1);
+    assert_eq!(partial.deadlocks[0].id, complete.deadlocks[0].id);
+    assert!(partial.recent_only);
 }
 
 #[test]
