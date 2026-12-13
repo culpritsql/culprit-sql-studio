@@ -1383,10 +1383,9 @@ impl SweepWarehouse {
             caller: None,
             evidence: vec![ref_a.clone()],
         };
-        let messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/incident-history.sample.messages.json"
-        )))
+        let messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages = serde_json::from_str(
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incident-history.sample.messages.json")),
+        )
         .unwrap();
         let incident = IncidentReadReport {
             database: selector.database.clone(),

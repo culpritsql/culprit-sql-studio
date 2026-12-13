@@ -125,8 +125,8 @@ pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
 pub use crate::coverage::source_id;
 pub use crate::dashboard::DashboardLive;
 pub use crate::derived_diagnosis::{
-    DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentMessages,
-    DerivedIncidentQuery, DerivedQueryIdentity,
+    DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
+    DerivedQueryIdentity,
 };
 pub use crate::events::ChangeEvent;
 pub use crate::facts::EngineFact;

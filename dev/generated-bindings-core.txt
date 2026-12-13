@@ -65,7 +65,7 @@ DerivedCaller.ts
 DerivedChange.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
-DerivedIncident.ts DerivedIncidentMessages.ts DerivedIncidentQuery.ts IncidentEvidenceMessages.ts
+DerivedIncident.ts DerivedIncidentQuery.ts
 DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts

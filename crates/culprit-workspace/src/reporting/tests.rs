@@ -832,7 +832,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
             "at" | "precision" => wrong.at = value,
             _ => unreachable!(),
         }
-        assert!(reference.is_valid());
+        assert!(reference.verified().is_ok());
         assert_ne!(wrong, event, "{field}");
         report.evidence.as_mut().unwrap().recorded_changes = vec![wrong];
         reports::save(&directory, &report).unwrap();

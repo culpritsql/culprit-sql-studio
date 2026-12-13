@@ -156,7 +156,7 @@ pub(super) async fn scenario() -> Scenario {
             developer_action: entry.next_step.to_string(),
             verification: entry.next_step.to_string(),
             caller: None,
-            messages: culprit_core::DerivedIncidentMessages::for_entry(
+            messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages::for_entry(
                 entry,
                 None,
                 None,

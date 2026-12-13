@@ -60,7 +60,7 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/incident-history.sample.json")
     });
     let ongoing = &cases["ongoing"].entries[0];
-    let messages = culprit_core::DerivedIncidentMessages::for_entry(
+    let messages = culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages::for_entry(
         ongoing,
         None,
         None,
