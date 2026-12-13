@@ -851,14 +851,11 @@ mod tests {
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
     }
 
-    #[test]
-    fn lock_clock_exclusions_follow_the_exact_recorded_measurement() {
+    fn mixed_lock_clock_snapshot() -> Snapshot {
         use culprit_model::catalog::Setting;
         use culprit_model::waits::WaitClass;
         use culprit_portable_roster::engine_ids::MYSQL;
         let mut snapshot = crate::analysis::waits::snapshot_with(MYSQL);
-        let owner = culprit_portable_roster::builtin_roster().require(&MYSQL).unwrap();
-        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
         snapshot.server.product = "MariaDB 11.8.9".into();
         snapshot.settings = [("slow_query_log", "on"), ("long_query_time", "1"), ("log_output", "NOT_A_TABLE")]
             .into_iter()
@@ -884,7 +881,32 @@ mod tests {
         query.max_time_ms = Some(60.0);
         snapshot.workload.as_mut().unwrap().queries = vec![logged, query];
         snapshot.notes.clear();
+        snapshot
+    }
 
+    #[test]
+    fn prepare_respects_an_empty_registry_instead_of_importing_a_native_clock_rule() {
+        use culprit_model::waits::WaitClass;
+        let mut snapshot = mixed_lock_clock_snapshot();
+        snapshot.settings[2].value = "FILE, TABLE".into();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let analyze = |pipeline: Pipeline| pipeline.run_admitted(snapshot.clone(), &roster, owner).unwrap();
+        let native = analyze(Pipeline::builtin());
+        let custom = analyze(Pipeline::builtin().with_policies(Arc::default()));
+        assert_eq!(native.snapshot.queries()[0].observed_wait_ms(WaitClass::Lock), None);
+        assert_eq!(native.snapshot.queries()[1].observed_wait_ms(WaitClass::Lock), Some(50.0));
+        assert_eq!(custom.snapshot.queries().len(), 2);
+        assert!(custom.snapshot.queries().iter().all(|q| q.observed_wait_ms(WaitClass::Lock) == Some(50.0)));
+    }
+
+    #[test]
+    fn lock_clock_exclusions_follow_the_exact_recorded_measurement() {
+        use culprit_model::waits::WaitClass;
+        use culprit_portable_roster::engine_ids::MYSQL;
+        let mut snapshot = mixed_lock_clock_snapshot();
+        let owner = culprit_portable_roster::builtin_roster().require(&MYSQL).unwrap();
+        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
         super::lock_time_that_counts_the_run(&mut snapshot, access);
         assert!(snapshot.notes.is_empty());
         assert!(snapshot.queries().iter().all(|q| q.observed_wait_ms(WaitClass::Lock) == Some(50.0)));
