@@ -81,7 +81,7 @@ impl TryFrom<DerivedIncidentWire> for DerivedIncident {
             caller: wire.caller,
             messages: wire.messages,
         };
-        row.has_recorded_wording().then_some(row).ok_or_else(invalid)
+        row.is_valid().then_some(row).ok_or_else(invalid)
     }
 }
 
