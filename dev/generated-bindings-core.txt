@@ -208,7 +208,7 @@ WarehouseRecovery.ts WindowActivityPoint.ts WindowJobsPoint.ts
 WindowMemoryClerkPoint.ts WindowMemoryGrantKind.ts WindowMemoryGrantPoint.ts
 WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts
 WindowReplicationPoint.ts WindowResourceCapture.ts WindowSchemaCatalog.ts
-WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts WindowWaitDelta.ts WindowWaitInterval.ts
+WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts
 Workload.ts WorkloadDependency.ts
 clickhouse-observation-sources.json
 source-ids.json
