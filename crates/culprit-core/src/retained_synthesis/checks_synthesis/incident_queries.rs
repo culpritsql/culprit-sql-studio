@@ -154,6 +154,27 @@ mod tests {
     }
 
     #[test]
+    fn an_individually_valid_detail_in_the_wrong_role_cannot_hide_beyond_the_budget() {
+        let misplaced = |cause| {
+            let mut rows = (0..MAX_DERIVED_QUERIES).map(|id| query(id, cause)).collect::<Vec<_>>();
+            // This actor is independently valid, but belongs to another group.
+            rows.push(query(999, !cause));
+            rows
+        };
+        let mut accepted = Vec::new();
+        for (role, mut affected, mut culprits, mut candidates) in [
+            ("affected", misplaced(false), vec![], vec![]),
+            ("culprit", vec![], misplaced(true), vec![]),
+            ("candidate", vec![], vec![], misplaced(false)),
+        ] {
+            if limit_details(&mut affected, &mut culprits, &mut candidates).is_ok() {
+                accepted.push(role);
+            }
+        }
+        assert!(accepted.is_empty(), "accepted invalid query groups: {accepted:?}");
+    }
+
+    #[test]
     fn an_invalid_unselected_detail_is_still_refused_before_truncation() {
         let mut affected = vec![query(0, false)];
         let mut candidates = (1..45).map(|id| query(id, false)).collect::<Vec<_>>();
