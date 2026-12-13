@@ -3,13 +3,13 @@
 use culprit_model::derived_diagnosis::{DerivedCatalogProvenance, DerivedCatalogTime, DerivedInputRole};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::reports::jobs::JobExecutionAssessment;
-use culprit_model::time::canonical_time;
 use culprit_model::{NativeQueryIdentity, ObservationBounds};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
+mod changes;
 mod description;
 mod evaluation;
 pub mod messages;
@@ -28,9 +28,13 @@ pub const MAX_DERIVED_CHECK_STATES: usize = 512;
 /// A local synthesis owner, never a native acquisition source.
 pub const DERIVED_DIAGNOSIS_SOURCE: &str = "culprit.derived-diagnosis";
 
+fn derived_instant(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let instant = culprit_model::parse_utc_instant(value).ok()?;
+    (chrono::DateTime::parse_from_rfc3339(value).ok()?.offset().local_minus_utc() == 0).then_some(instant)
+}
+
 pub fn valid_derived_utc(value: &str) -> bool {
-    canonical_time(value).is_ok()
-        && chrono::DateTime::parse_from_rfc3339(value).is_ok_and(|time| time.offset().local_minus_utc() == 0)
+    derived_instant(value).is_some()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -89,17 +93,7 @@ impl DerivedChangeEvaluation {
     pub fn is_valid_for(&self, inputs: &[DerivedInputReference]) -> bool {
         match self {
             Self::Settings { previous_input, current_input, observed_after, observed_until } => {
-                let catalog = |index: u16| {
-                    inputs
-                        .get(usize::from(index))
-                        .is_some_and(|input| input.role == DerivedInputRole::Catalog && input.catalog.is_some())
-                };
-                previous_input != current_input
-                    && catalog(*previous_input)
-                    && catalog(*current_input)
-                    && valid_derived_utc(observed_after)
-                    && valid_derived_utc(observed_until)
-                    && ObservationBounds::new(observed_after, observed_until).is_some()
+                changes::valid_settings_window(inputs, *previous_input, *current_input, observed_after, observed_until)
             }
             Self::Replication { previous_input, current_input, observed_after, observed_until } => {
                 let observed = |index: u16| {
@@ -110,8 +104,8 @@ impl DerivedChangeEvaluation {
                     && observed(*current_input)
                     && valid_derived_utc(observed_after)
                     && valid_derived_utc(observed_until)
-                    && observed_after != observed_until
-                    && ObservationBounds::new(observed_after, observed_until).is_some()
+                    && ObservationBounds::new(observed_after, observed_until)
+                        .is_some_and(|bounds| bounds.has_positive_duration())
             }
             Self::JobExecutions { input, assessment } => {
                 inputs.get(usize::from(*input)).is_some_and(|input| input.role == DerivedInputRole::Observation)
