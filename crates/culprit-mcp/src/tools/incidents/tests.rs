@@ -238,10 +238,9 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
     let original =
         entry.original.clone().or_else(|| entry.evidence.iter().find_map(|row| row.reference.clone())).unwrap();
     entry.original = Some(original.clone());
-    let mut messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/incident-history.sample.messages.json"
-    )))
+    let mut messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages = serde_json::from_str(
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incident-history.sample.messages.json")),
+    )
     .unwrap();
     messages.victim_summary = culprit_model::message!(
         "view.incident_history.revision",

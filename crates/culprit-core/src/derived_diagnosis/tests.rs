@@ -1,7 +1,7 @@
 use super::{
     ChangeEvent, CollectionDescription, DIAGNOSTICS_SOURCE, DatabaseIdentityExt, DerivedCaller, DerivedChange,
-    DerivedDiagnosis, DerivedIncident, DerivedIncidentMessages, DerivedIncidentQuery, DerivedQueryIdentity,
-    ExportedRecord, IncidentHistoryEntry, SourceObservation, TelemetryCollection, TelemetryRecord,
+    DerivedDiagnosis, DerivedIncident, DerivedIncidentQuery, DerivedQueryIdentity, ExportedRecord,
+    IncidentHistoryEntry, SourceObservation, TelemetryCollection, TelemetryRecord,
 };
 use culprit_model::{
     ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
@@ -21,6 +21,7 @@ use culprit_model::{
     identity::DatabaseIdentity,
 };
 use culprit_postgres_knowledge::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE;
+use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
     IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,

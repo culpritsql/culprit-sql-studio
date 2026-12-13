@@ -12,6 +12,7 @@ use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 mod description;
 mod evaluation;
+pub mod messages;
 pub use description::DerivedDiagnosisDescription;
 pub use evaluation::{DerivedFindingAssessment, DerivedFindingEvaluations, DerivedFindingScope};
 

@@ -1,9 +1,10 @@
 //! A saved diagnosis is authenticated before a reader selects a language or disclosure level.
-use super::{DerivedIncident, DerivedIncidentMessages, capture, incident};
+use super::{DerivedIncident, capture, incident};
 use culprit_model::{
     i18n::{Message, MessageValue, scope},
     message,
 };
+use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 
 fn recorded() -> DerivedIncident {
@@ -54,6 +55,23 @@ fn every_display_field_requires_its_own_recipe_on_read() {
         let mut absent = saved.clone();
         absent["messages"].as_object_mut().unwrap().remove(field);
         assert!(serde_json::from_value::<DerivedIncident>(absent).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn language_refresh_never_shifts_original_evidence_or_reasons() {
+    let row = recorded();
+    for missing_link in [true, false] {
+        let mut messages = row.messages.clone();
+        let mut entry = row.entry.clone();
+        messages.title = row.messages.verification.clone();
+        if missing_link {
+            messages.evidence.pop().unwrap();
+        } else {
+            messages.reasons.pop().unwrap();
+        }
+        assert!(messages.render_history(&mut entry).is_err());
+        assert_eq!(entry, row.entry);
     }
 }
 
