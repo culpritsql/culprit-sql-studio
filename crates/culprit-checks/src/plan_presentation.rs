@@ -1,5 +1,6 @@
 //! Generic capture and presentation adapters over admitted plans and caller-supplied plan registrations.
 
+pub mod cached;
 use culprit_model::engine_access::PlanView;
 use culprit_model::plan::view::{PlanMeasurementRef, PlanRunContext, PlanView as PresentedPlanView, PlanViewContext};
 use culprit_model::plan::{NativePlanFacts, NoNativePlanFacts, PlanAdmission, PlanNode, PlanRegistration, PlanWire};

@@ -3,26 +3,16 @@ use super::super::{
     CollectionDescription, DeliveryProblem, EvidenceCapture, NativeRetainedPlan, ObjectDefinitionFact,
     ObjectDefinitionRecord, Result, SnapshotDataset, SourceObservation, invalid,
 };
-use crate::engines::PlanView;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::telemetry::NativeDataset;
-use crate::{
-    CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
-    CollectedCachedPlanAnalysis,
-};
-use culprit_core::analysis::plan_presentation::PlanInput;
+use crate::{CachedPlanEntry, CachedPlanIdentity, CollectedCachedPlanAnalysis};
+use culprit_checks::plan_presentation::cached;
 use culprit_evidence::original_projection::state::CapturedRows;
-use culprit_model::Roster;
-use culprit_model::message;
-use culprit_model::plan::DefinitionPayload;
-use culprit_model::{
-    format, locate_error,
-    plan::{PlanKind, facts::RelationalInputKind},
-};
-use culprit_mssql::synthesis::cached_plans::{CachedPlanPayloadKind, payload_unavailable_explanation};
+use culprit_model::{Roster, locate_error, plan::DefinitionPayload};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
+use culprit_protocol::reports::cached_plans::CachedPlanPayload;
 use std::collections::BTreeSet;
 
 pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedCachedPlanAnalysis> {
@@ -53,24 +43,11 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
         }
     }
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
-    let mut entries = selected
+    let entries = selected
         .into_iter()
         .map(|definition| explain_definition(capture.source(), native.dataset, definition, engine))
         .collect::<Result<Vec<_>>>()?;
-    entries.sort_by(|left, right| {
-        (&left.source, &left.definition_key, &left.definition_version).cmp(&(
-            &right.source,
-            &right.definition_key,
-            &right.definition_version,
-        ))
-    });
-    let report = CachedPlanReport {
-        sources,
-        title: culprit_model::t!("engine.cached_plans.title"),
-        summary: culprit_model::t!("engine.cached_plans.summary", count = format::count(entries.len() as f64)),
-        limitations: vec![culprit_model::t!("engine.cached_plans.limitation.population")],
-        entries,
-    };
+    let report = cached::report(sources, entries);
     Ok(CollectedCachedPlanAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
@@ -142,14 +119,17 @@ fn explain_definition(
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         ) => {
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
-            payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
-            if payload_available(&native.estimated_plan.payload, CachedPlanPayload::EstimatedPlan, &mut entry) {
+            cached::payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
+            if cached::payload_available(&native.estimated_plan.payload, CachedPlanPayload::EstimatedPlan, &mut entry) {
                 #[cfg(any(test, feature = "native-plan-codecs"))]
                 {
                     engine.require_parser("showplan-xml")?;
-                    attach_mssql(&mut entry, || {
-                        culprit_core::analysis::mssql_plan_capture::parse_cached_definition(native, source)
-                    })?;
+                    cached::parsed(
+                        &mut entry,
+                        parsed_statement(culprit_core::analysis::mssql_plan_capture::parse_cached_definition(
+                            native, source,
+                        ))?,
+                    );
                 }
                 #[cfg(not(any(test, feature = "native-plan-codecs")))]
                 return Err(culprit_model::EngineRefusal::ParserNotInstalled { id: source.target.engine() }.into());
@@ -162,14 +142,17 @@ fn explain_definition(
             SnapshotDataset::RetainedPlans,
         ) => {
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
-            payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
-            if payload_available(&native.batch_plan.payload, CachedPlanPayload::RetainedPlan, &mut entry) {
+            cached::payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
+            if cached::payload_available(&native.batch_plan.payload, CachedPlanPayload::RetainedPlan, &mut entry) {
                 #[cfg(any(test, feature = "native-plan-codecs"))]
                 {
                     engine.require_parser("showplan-xml")?;
-                    attach_mssql(&mut entry, || {
-                        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, source)
-                    })?;
+                    cached::parsed(
+                        &mut entry,
+                        parsed_statement(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(
+                            native, source,
+                        ))?,
+                    );
                 }
                 #[cfg(not(any(test, feature = "native-plan-codecs")))]
                 return Err(culprit_model::EngineRefusal::ParserNotInstalled { id: source.target.engine() }.into());
@@ -181,44 +164,13 @@ fn explain_definition(
             | SnapshotDataset::RetainedPlans,
         ) => {
             entry.identity = Some(CachedPlanIdentity::Native(native.definition.identity.clone()));
-            if payload_available(&native.definition.plan, CachedPlanPayload::RetainedPlan, &mut entry) {
-                attach_native(&mut entry, native, engine)?;
+            if cached::payload_available(&native.definition.plan, CachedPlanPayload::RetainedPlan, &mut entry) {
+                cached::parsed(&mut entry, parsed_native(native, engine)?);
             }
         }
-        _ => add_limit(&mut entry, CachedPlanLimit::UnsupportedDefinition),
+        _ => {}
     }
-    if let Some(plan) = &mut entry.plan {
-        plan.facts_mut().constants_redacted = true;
-        let policy = engine.owner().plan_policy();
-        use culprit_plans::insights::{PlanInsights, coverage_note_in};
-        let input = PlanInput::from_view(PlanView::open(plan, policy)?);
-        let insights = PlanInsights {
-            scan_context: Some(false),
-            items: culprit_core::analysis::plan_presentation::insights_in(input)?.items,
-            note: coverage_note_in(input.portable()),
-        };
-        plan.edit_portable(|plan| {
-            plan.insights = Some(insights);
-            Ok(())
-        })?;
-        // A captured definition has no current schema, indexes or settings. Withhold executable changes.
-        culprit_protocol::synthesis_archived_advice::withhold_plan_sql(plan);
-        let view = culprit_core::analysis::plan_presentation::plan_view_resolved(PlanView::open(plan, policy)?)?;
-        plan.edit_portable(|plan| {
-            plan.view = Some(view);
-            plan.raw = None;
-            plan.statement = None;
-            Ok(())
-        })?;
-        if plan.kind != PlanKind::Actual {
-            add_limit(&mut entry, CachedPlanLimit::MissingActualMeasurements);
-        }
-        if entry.plan.as_ref().is_some_and(has_unknown_input) {
-            add_limit(&mut entry, CachedPlanLimit::UnknownRelationalInput);
-        }
-        add_limit(&mut entry, CachedPlanLimit::MissingCurrentPrerequisites);
-    }
-    Ok(entry)
+    cached::present(entry, engine.owner().plan_policy(), culprit_portable_roster::PLAN_REGISTRATIONS)
 }
 
 fn require_mssql(source: &CollectionDescription) -> Result<()> {
@@ -228,71 +180,24 @@ fn require_mssql(source: &CollectionDescription) -> Result<()> {
     Ok(())
 }
 
-fn payload_available(payload: &DefinitionPayload, field: CachedPlanPayload, entry: &mut CachedPlanEntry) -> bool {
-    match payload {
-        DefinitionPayload::Available { .. } => true,
-        DefinitionPayload::Unavailable { reason } => {
-            add_limit(entry, CachedPlanLimit::PayloadUnavailable { payload: field, reason: *reason });
-            false
-        }
-    }
-}
-
 #[cfg(any(test, feature = "native-plan-codecs"))]
-fn attach_mssql(entry: &mut CachedPlanEntry, parse: impl FnOnce() -> Result<Plan>) -> Result<()> {
-    match parse() {
-        Ok(plan) => entry.plan = Some(plan),
+fn parsed_statement(parsed: Result<Plan>) -> Result<Option<Plan>> {
+    match parsed {
+        Ok(plan) => Ok(Some(plan)),
         Err(error) if error.detail == Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)) => {
-            return Err(error);
+            Err(error)
         }
-        Err(_) => add_limit(entry, CachedPlanLimit::UnusablePlan),
+        Err(_) => Ok(None),
     }
-    Ok(())
 }
 
-fn attach_native(entry: &mut CachedPlanEntry, native: &NativeRetainedPlan, engine: RetainedAccess<'_>) -> Result<()> {
-    let DefinitionPayload::Available { text, .. } = &native.definition.plan else { return Ok(()) };
-    let Some(format) = engine.detect(text)? else {
-        add_limit(entry, CachedPlanLimit::UnusablePlan);
-        return Ok(());
-    };
-    // A generic batch XML has no SQL Server statement-offset context. Its heaviest statement cannot stand in for
-    // this native definition; the source-owned SQL Server definition above supplies strict selection instead.
+fn parsed_native(native: &NativeRetainedPlan, engine: RetainedAccess<'_>) -> Result<Option<Plan>> {
+    let DefinitionPayload::Available { text, .. } = &native.definition.plan else { return Ok(None) };
+    let Some(format) = engine.detect(text)? else { return Ok(None) };
+    // A generic batch has no SQL Server statement-offset proof. Its heaviest statement
+    // cannot stand in for the selected definition.
     if format.tag == "showplan-xml" {
-        add_limit(entry, CachedPlanLimit::UnusablePlan);
-        return Ok(());
+        return Ok(None);
     }
-    match engine.parse(text)? {
-        Some(plan) => entry.plan = Some(plan),
-        None => add_limit(entry, CachedPlanLimit::UnusablePlan),
-    }
-    Ok(())
-}
-
-fn has_unknown_input(plan: &Plan) -> bool {
-    plan.nodes().iter().any(|node| {
-        node.facts().relational_input.is_some_and(|input| input.qualified_kind() == RelationalInputKind::Unknown)
-    })
-}
-
-fn add_limit(entry: &mut CachedPlanEntry, reason: CachedPlanLimit) {
-    if entry.limitations.iter().any(|limit| limit.reason == reason) {
-        return;
-    }
-    let explanation = match reason {
-        CachedPlanLimit::UnsupportedDefinition => message!("engine.cached_plans.limit.unsupported"),
-        CachedPlanLimit::PayloadUnavailable { payload, reason } => {
-            let payload = match payload {
-                CachedPlanPayload::Statement => CachedPlanPayloadKind::Statement,
-                CachedPlanPayload::EstimatedPlan => CachedPlanPayloadKind::EstimatedPlan,
-                CachedPlanPayload::RetainedPlan => CachedPlanPayloadKind::RetainedPlan,
-            };
-            payload_unavailable_explanation(payload, reason)
-        }
-        CachedPlanLimit::UnusablePlan => message!("engine.cached_plans.limit.unusable"),
-        CachedPlanLimit::MissingActualMeasurements => message!("engine.cached_plans.limit.actual"),
-        CachedPlanLimit::UnknownRelationalInput => message!("engine.cached_plans.limit.input"),
-        CachedPlanLimit::MissingCurrentPrerequisites => message!("engine.cached_plans.limit.prerequisites"),
-    };
-    entry.limitations.push(CachedPlanLimitation { reason, explanation: explanation.into() });
+    engine.parse(text)
 }

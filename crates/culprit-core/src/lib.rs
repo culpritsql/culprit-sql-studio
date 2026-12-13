@@ -141,8 +141,7 @@ pub use crate::recipe_qualification::{
 };
 pub use crate::reports::blocking_report::{BlockingReport, MetadataQueueReport, OutputBlockingReport};
 pub use crate::reports::cached_plan_report::{
-    CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
-    CollectedCachedPlanAnalysis,
+    CachedPlanEntry, CachedPlanIdentity, CachedPlanReport, CollectedCachedPlanAnalysis,
 };
 pub type IndexConfigurationReport =
     culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport<crate::telemetry::NativeDataset>;

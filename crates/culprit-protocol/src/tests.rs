@@ -599,6 +599,11 @@ fn export_protocol_declarations() {
     reports::connection_outcome_report::ConnectionOutcomeMetric::export(&config).unwrap();
     reports::connection_outcome_report::ConnectionOutcomeEntry::export(&config).unwrap();
     reports::connection_outcome_report::ConnectionOutcomeReport::export(&config).unwrap();
+    reports::cached_plans::CachedPlanReport::<(), ()>::export(&config).unwrap();
+    reports::cached_plans::CachedPlanEntry::<(), ()>::export(&config).unwrap();
+    reports::cached_plans::CachedPlanLimit::export(&config).unwrap();
+    reports::cached_plans::CachedPlanLimitation::export(&config).unwrap();
+    reports::cached_plans::CachedPlanPayload::export(&config).unwrap();
     reports::current_request_work_report::CurrentRequestWorkEntry::export(&config).unwrap();
     reports::current_request_work_report::CurrentRequestWorkReport::export(&config).unwrap();
     reports::session_census_report::SessionCensusField::export(&config).unwrap();
