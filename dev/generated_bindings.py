@@ -417,6 +417,7 @@ def binding_owners():
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition
+            ContentionBaseline EscalationBaseline
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
             ReadPhaseAccounting MssqlQualificationReadWork
