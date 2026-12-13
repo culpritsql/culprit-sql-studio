@@ -7,8 +7,6 @@ use culprit_model::plan::{PlanKind, PlanNode};
 #[cfg(test)]
 mod page_server_io;
 
-pub use crate::facts::mssql::explain_page_server_reads;
-
 pub type QueryProgress = culprit_protocol::query_progress::QueryProgress<
     culprit_portable_roster::BuiltinPlan,
     crate::telemetry::CurrentRequestWorkSnapshot,

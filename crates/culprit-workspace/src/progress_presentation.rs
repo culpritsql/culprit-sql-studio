@@ -100,8 +100,7 @@ pub(super) fn present_in(
         progress.request_key = None;
     }
     explain_current_work(&mut progress, engine.spec())?;
-    culprit_core::actual::explain_page_server_reads(&mut progress)?;
-    progress.summarize_nodes();
+    culprit_core::facts::present_progress(&mut progress)?;
     if progress.running != Some(true) {
         progress.request_key = None;
         progress.plan = None;

@@ -336,7 +336,7 @@ pub fn bind_progress(
 }
 
 /// A page count has request scope only on the owning engine's running native request.
-pub fn explain_page_server_reads(progress: &mut crate::QueryProgress) -> culprit_model::Result<()> {
+pub(super) fn explain_page_server_reads(progress: &mut crate::QueryProgress) -> culprit_model::Result<()> {
     progress.page_server_reads_report = None;
     if progress.running != Some(true) || progress.session_context.is_some() {
         progress.page_server_reads = None;
