@@ -126,7 +126,6 @@ mod tests {
     use super::*;
     use crate::{
         query_store::{Reader, replicas::tests::row as replica, window_sql::tests::layout_row},
-        read::NativeRead,
         resources::test_support::{FakeRead, replace},
         value::{Rec, Val},
     };

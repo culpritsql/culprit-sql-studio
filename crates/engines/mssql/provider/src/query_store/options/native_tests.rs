@@ -1,5 +1,6 @@
 //! Changed projection correctness on the existing disposable fixture; this is not cost or automatic admission.
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     local_source::Context,
     read::{NativeRead, measurement::shutdown_state},

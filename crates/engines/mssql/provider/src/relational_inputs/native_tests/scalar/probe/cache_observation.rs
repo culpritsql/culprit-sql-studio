@@ -1,7 +1,7 @@
 //! Explicit fixture cache observations grant no replacement reuse or cache-removal authority.
 use super::*;
 use crate::{
-    read::{NativeRead, SqlServerSession},
+    read::SqlServerSession,
     test_support::{owned_case, save_cost_receipt},
 };
 use culprit_model::Result;

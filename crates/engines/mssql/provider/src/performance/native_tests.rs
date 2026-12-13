@@ -1,6 +1,7 @@
 //! Qualification experiments execute the shipped performance statement on one explicitly owned endpoint.
 //! They establish neither Hyperscale compatibility nor production cost approval.
 use super::*;
+use crate::read::SqlServerSession;
 use crate::read::measurement::MeasuredRead;
 use crate::read::measurement::assert_no_followup;
 use crate::read::measurement::shutdown_state;

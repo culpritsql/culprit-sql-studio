@@ -380,7 +380,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_borrowed_read_stops_each_followup_dispatch_and_preserves_original_unconfirmed_close() {
-        use crate::read::NativeRead;
         let cancellation = CollectionCancellation::default();
         let mut native = crate::resources::test_support::FakeRead::new(vec![Ok(vec![])]);
         native.shutdown = SourceShutdown::Unconfirmed;

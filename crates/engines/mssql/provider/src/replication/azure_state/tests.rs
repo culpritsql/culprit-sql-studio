@@ -1,5 +1,6 @@
 use super::super::authority::tests::{layout, owner};
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     read::ReadError,
     resources::test_support::{FakeRead, replace},

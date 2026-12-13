@@ -80,9 +80,9 @@ pub mod scripted {
         recorder.snapshot().unwrap()
     }
 
-    pub use crate::read::ReadError as ScriptError;
     pub use crate::read::scripted::{ScanHandler, provider, provider_in_environment, scan_provider};
     pub use crate::read::scripted_input::{Call, traced::ReadTrace};
+    pub use culprit_mssql_knowledge::session::ReadError as ScriptError;
 }
 
 pub use crate::activity::page_targets::native_tests::ag_redo_blocking::{

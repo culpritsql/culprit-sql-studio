@@ -1,6 +1,7 @@
 //! Exercise native identity and variant enrichment through the real runtime-to-workload producer.
 use super::identity_tests::{complete_replies, length_row, options, plan_row, runtime_replies};
 use super::*;
+use crate::read::SqlServerSession;
 use crate::{
     query_store::{
         Reader,

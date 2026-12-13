@@ -18,7 +18,7 @@ pub(crate) async fn layout<R: NativeRead>(reader: &mut R, major: u32) -> Result<
 }
 
 fn decode_layout(rows: &[crate::value::Rec], major: u32) -> Result<Layout> {
-    Layout::decode(rows.iter().map(std::ops::Deref::deref), major)
+    Layout::decode(rows.iter(), major)
 }
 pub(crate) struct Read {
     pub observed_at: String,

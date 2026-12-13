@@ -7,7 +7,6 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations};
-use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourceShutdown};
 use std::collections::BTreeMap;
 
@@ -290,7 +289,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl SqlServerSession for Reader {
+    impl crate::read::SqlServerSession for Reader {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             crate::conn::standalone_owner()
         }
