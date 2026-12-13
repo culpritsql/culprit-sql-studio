@@ -441,6 +441,34 @@ fn recovery_keeps_original_evidence_and_pending_analysis_and_recurrence_is_a_new
 }
 
 #[test]
+fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_resolved_episode() {
+    let first = observe(&frame(1, vec![actor()], true), None);
+    let later = observe(&frame(3, vec![actor()], true), Some(&first.checkpoint));
+    let before = &later.checkpoint.episodes[0];
+    let rejected = |original: &DiagnosticEpisode, changed: DiagnosticEpisode| {
+        assert!(changed.is_valid(), "each proposed episode must be individually admissible");
+        assert!(super::DiagnosticRevision::between(Some(original), changed, "2020-01-01T01:00:00Z").is_err());
+    };
+    let mut rewritten = before.clone();
+    rewritten.first_seen_at = "2020-01-01T00:02:00Z".into();
+    rejected(before, rewritten);
+    let mut regressed = before.clone();
+    regressed.latest = first.checkpoint.episodes[0].latest.clone();
+    regressed.last_seen_at = before.first_seen_at.clone();
+    rejected(before, regressed);
+    let mut freshened = before.clone();
+    freshened.last_seen_at = "2020-01-01T00:04:00Z".into();
+    rejected(before, freshened);
+
+    let closed = observe(&frame(4, vec![], true), Some(&later.checkpoint));
+    let resolved = &closed.checkpoint.episodes[0];
+    let mut reopened = resolved.clone();
+    reopened.lifecycle = DiagnosticLifecycle::Active;
+    reopened.recovery = None;
+    rejected(resolved, reopened);
+}
+
+#[test]
 fn partial_absence_never_resolves_and_later_qualified_evidence_can_finish_recovery() {
     let first = observe(&frame(1, vec![actor()], true), None);
     let partial = observe(&frame(2, vec![], false), Some(&first.checkpoint));

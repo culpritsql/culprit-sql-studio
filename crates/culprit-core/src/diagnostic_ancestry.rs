@@ -6,7 +6,7 @@ use crate::telemetry::{
 use culprit_model::Result;
 use culprit_protocol::{
     DiagnosticAncestryRole as Role,
-    diagnostic_revision::{RevisionEpisode, RevisionEvent, RevisionEvidence},
+    diagnostic_revision::{EpisodeHistory, RevisionEpisode, RevisionEvent, RevisionEvidence},
 };
 
 impl RevisionEvent<DiagnosticEpisode> for DiagnosticInvestigationEvent {
@@ -27,11 +27,25 @@ impl RevisionEpisode<DiagnosticInvestigationEvent> for DiagnosticEpisode {
         Self::is_valid(self)
     }
 
-    fn accepts_successor(&self, next: &Self) -> bool {
-        self.id == next.id
-            && self.first == next.first
-            && self.signal == next.signal
-            && self.accepts_source_read_transition(next)
+    type Source = crate::telemetry::DiagnosticSourceKind;
+    type Signal = crate::telemetry::DiagnosticSignal;
+
+    fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal> {
+        EpisodeHistory {
+            id: &self.id,
+            scope: &self.scope,
+            signal: &self.signal,
+            first_seen_at: &self.first_seen_at,
+            last_seen_at: &self.last_seen_at,
+            first: &self.first,
+            latest: &self.latest,
+            lifecycle: self.lifecycle,
+            recovery: self.recovery.as_ref(),
+        }
+    }
+
+    fn accepts_read_transition(&self, next: &Self) -> bool {
+        self.accepts_source_read_transition(next)
     }
 
     fn revision(&self) -> &str {

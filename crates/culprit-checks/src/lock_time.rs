@@ -1,10 +1,11 @@
 //! Assess admitted statement lock measurements without assigning a blocker or elapsed share.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording,
     Words,
+    engine_policy::AnalysisPolicies,
     evidence::{
         LockAdvice, Requirement, assesses_all_queries, complete_workload, lock_advice, query_stopped, rate_per_day,
         severity_for_share,
@@ -15,7 +16,7 @@ use culprit_check_kit::{
     workload_finding::number,
 };
 use culprit_model::{
-    CheckId, EngineRefusal, Fix, Result, Severity, Unit, UtcInstant,
+    CheckId, Fix, ResolvedServer, Result, Severity, Unit, UtcInstant,
     finding::{Category, Confidence, FindingFacts, FindingLockWait, FindingRole, QueryRef, Subject, SubjectKind},
     format, key, t,
     waits::WaitClass,
@@ -28,25 +29,19 @@ const MIN_RECORDED_LOCK_MS: f64 = 10_000.0;
 const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
 const MAX_LOCK_FINDINGS: usize = 5;
 
-#[derive(Clone, Copy, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct LockReading {
-    pub times_out: bool,
-    pub counts_run: bool,
-    pub versioning_candidate: bool,
-}
-
-pub struct LockTimeDiagnosis {
+pub struct LockTimeDiagnosis<'a> {
     declaration: CheckDecl,
-    readings: Contributed<BTreeMap<usize, LockReading>>,
+    policies: &'a AnalysisPolicies,
+    versioning_candidates: Contributed<BTreeSet<usize>>,
     log_waits: CaptureWords,
     handle: fn(&culprit_model::workload::QueryStat) -> Handle,
 }
 
-impl LockTimeDiagnosis {
+impl<'a> LockTimeDiagnosis<'a> {
     pub fn bind(
         id: CheckId,
-        readings: Contributed<BTreeMap<usize, LockReading>>,
+        policies: &'a AnalysisPolicies,
+        versioning_candidates: Contributed<BTreeSet<usize>>,
         log_waits: CaptureWords,
         handle: fn(&culprit_model::workload::QueryStat) -> Handle,
     ) -> Self {
@@ -55,7 +50,7 @@ impl LockTimeDiagnosis {
         declaration.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.measured_wait_ms(WaitClass::Lock).is_some())
         })];
-        Self { declaration, readings, log_waits, handle }
+        Self { declaration, policies, versioning_candidates, log_waits, handle }
     }
 }
 
@@ -70,7 +65,7 @@ pub struct LockWait<'s> {
     versioning_candidate: bool,
 }
 
-impl Diagnosis for LockTimeDiagnosis {
+impl Diagnosis for LockTimeDiagnosis<'_> {
     type Case<'s> = LockWait<'s>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -78,22 +73,26 @@ impl Diagnosis for LockTimeDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let readings = scan.contribution(&self.readings)?;
+        let candidates = scan.contribution(&self.versioning_candidates)?;
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
         let total_runtime = Some(workload.total_time_ms).filter(|total| total.is_finite() && *total > 0.0);
         let complete = complete_workload(workload, &fields.sources);
         let mut cases = Vec::new();
-        for (position, reading) in readings {
-            let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
-            if reading.times_out || reading.counts_run {
-                continue;
-            }
+        let policy = self.policies.statements_for(scan.engine());
+        let server = ResolvedServer::open(scan.server(), scan.engine())?;
+        let timing = (policy.inflated_lock_time)(server, &fields.settings);
+        for (position, query) in scan.application_queries() {
             let Some(recorded_ms) = query.observed_wait_ms(WaitClass::Lock) else { continue };
             if recorded_ms < MIN_RECORDED_LOCK_MS
                 || (query.total_time_ms.is_finite()
                     && query.total_time_ms > 0.0
                     && recorded_ms < query.total_time_ms * MATERIAL_LOCK_RUNTIME_RATIO)
+            {
+                continue;
+            }
+            if timing.as_ref().is_some_and(|rule| rule.counts_run(query))
+                || crate::failing_query::diagnoses_lock_timeout(policy.failures, scan.engine().spec(), query)
             {
                 continue;
             }
@@ -122,7 +121,7 @@ impl Diagnosis for LockTimeDiagnosis {
                     .max(culprit_check_kit::severity_score(severity)),
                 no_rate: daily_ms.is_none(),
                 complete: query.measured_wait_ms(WaitClass::Lock).is_some(),
-                versioning_candidate: reading.versioning_candidate,
+                versioning_candidate: candidates.contains(&position),
             });
         }
         cases.sort_by(|a, b| b.ranking_score.total_cmp(&a.ranking_score));
@@ -144,7 +143,7 @@ impl Diagnosis for LockTimeDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(LockTimeDiagnosis);
+culprit_check_kit::diagnose!(LockTimeDiagnosis<'_>);
 
 fn decision(case: LockWait<'_>, complete: bool) -> Decision<LockWait<'_>> {
     let LockWait { ref question, recorded_ms, per_execution_ms, versioning_candidate, ranking_score, .. } = case;

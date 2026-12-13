@@ -1,41 +1,36 @@
 //! Diagnose material recorded statement failures and preserve source-specific advice.
 
-use std::collections::BTreeMap;
-
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict,
-    Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict, Wording, Words,
+    engine_policy::AnalysisPolicies,
     evidence::{Requirement, assesses_all_queries, complete_workload, lock_advice, query_stopped},
-    lock_advice::{CaptureWords, LockHolder},
-    query_health::{LockQuestion, NativeFailure, StatementError, per_execution},
+    lock_advice::CaptureWords,
+    query_health::{ErrorAdvice, FailureSource, LockQuestion, NativeFailure, StatementError, per_execution},
     statement_handle::{Handle, capitalize},
     workload_finding::{number, statement_evidence, workload_at_least, workload_ran_phrase},
 };
 use culprit_model::{
-    CheckId, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, Unit,
+    CheckId, Fix, MetricKey, Profile, Result, ServerInfo, Severity, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Subject, SubjectKind},
     format, key, t,
     workload::{QueryCosts, QueryStat},
 };
 
-type NativeErrorWords = fn(Option<&str>, StatementError, Option<LockHolder>) -> Fix;
+const MIN_UNFINISHED_RUNS: f64 = 5.0;
+const MIN_UNFINISHED_SHARE: f64 = 0.01;
 
-pub struct FailureDiagnosis {
+pub struct FailureDiagnosis<'a> {
     declaration: CheckDecl,
-    queries: Contributed<BTreeMap<usize, NativeFailure>>,
-    capture_errors: fn(&ServerInfo) -> Fix,
+    policies: &'a AnalysisPolicies,
     capture_waits: CaptureWords,
-    native_error: NativeErrorWords,
     handle: fn(&QueryStat) -> Handle,
 }
 
-impl FailureDiagnosis {
+impl<'a> FailureDiagnosis<'a> {
     pub fn bind(
         id: CheckId,
-        queries: Contributed<BTreeMap<usize, NativeFailure>>,
-        capture_errors: fn(&ServerInfo) -> Fix,
+        policies: &'a AnalysisPolicies,
         capture_waits: CaptureWords,
-        native_error: NativeErrorWords,
         handle: fn(&QueryStat) -> Handle,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
@@ -47,7 +42,7 @@ impl FailureDiagnosis {
                 query.costs.as_ref().and_then(QueryCosts::unfinished).is_some()
             })
         })];
-        Self { declaration, queries, capture_errors, capture_waits, native_error, handle }
+        Self { declaration, policies, capture_waits, handle }
     }
 }
 
@@ -67,11 +62,28 @@ pub struct FailingRuns<'s> {
 #[derive(Clone, Copy)]
 enum FailingFix {
     Timeout,
-    CaptureErrors,
-    Error(StatementError),
+    CaptureErrors(fn(&ServerInfo) -> Fix),
+    Error(StatementError, ErrorAdvice),
 }
 
-impl Diagnosis for FailureDiagnosis {
+/// A lock timeout displaces the generic lock-wait finding only if enough failures
+/// were recorded to support the more specific diagnosis.
+fn material_failures(query: &QueryStat) -> Option<(&QueryCosts, f64, f64)> {
+    let costs = query.costs.as_ref()?;
+    let unfinished = costs.unfinished()?;
+    let rate = per_execution(unfinished, query.executions);
+    (unfinished >= MIN_UNFINISHED_RUNS && rate >= MIN_UNFINISHED_SHARE).then_some((costs, unfinished, rate))
+}
+
+pub(crate) fn diagnoses_lock_timeout(source: Option<FailureSource>, profile: &Profile, query: &QueryStat) -> bool {
+    let Some(FailureSource::NativeCodes { classify, .. }) = source else { return false };
+    profile.check_support().failing_query
+        && material_failures(query).is_some_and(|(costs, _, _)| {
+            classify(profile, costs.top_error.as_deref()) == NativeFailure::Error(StatementError::LockWaitTimeout)
+        })
+}
+
+impl Diagnosis for FailureDiagnosis<'_> {
     type Case<'s> = FailingRuns<'s>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -79,30 +91,17 @@ impl Diagnosis for FailureDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let queries = scan.contribution(&self.queries)?;
+        let Some(source) = self.policies.statements_for(scan.engine()).failures else { return Ok(Vec::new()) };
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else {
             return Ok(Vec::new());
         };
         let profile = scan.engine().spec();
-        let windowed = profile.failing_query_windowed_aborts_without_codes();
+        let windowed = matches!(source, FailureSource::WindowedAborts { .. });
         let complete = complete_workload(workload, &fields.sources);
         let mut decisions = Vec::new();
-        for (position, native) in queries {
-            let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
-            let NativeFailure::Error(code) = *native else {
-                continue;
-            };
-            let Some(costs) = query.costs.as_ref() else {
-                continue;
-            };
-            let Some(unfinished) = costs.unfinished() else {
-                continue;
-            };
-            let rate = per_execution(unfinished, query.executions);
-            if !(unfinished >= 5.0 && rate >= 0.01) {
-                continue;
-            }
+        for (_, query) in scan.application_queries() {
+            let Some((costs, unfinished, rate)) = material_failures(query) else { continue };
             let aborted = costs.aborted.unwrap_or(0.0);
             let failed = costs.failed.unwrap_or(0.0);
             let timeout = client_timeout(aborted, failed, costs.aborted_mean_ms);
@@ -118,10 +117,18 @@ impl Diagnosis for FailureDiagnosis {
             } else {
                 Severity::Low
             };
-            let fix = if windowed {
-                if timeout.is_some() || aborted > failed { FailingFix::Timeout } else { FailingFix::CaptureErrors }
-            } else {
-                FailingFix::Error(code)
+            let fix = match source {
+                FailureSource::WindowedAborts { capture } => {
+                    if timeout.is_some() || aborted > failed {
+                        FailingFix::Timeout
+                    } else {
+                        FailingFix::CaptureErrors(capture)
+                    }
+                }
+                FailureSource::NativeCodes { classify, advise } => {
+                    let NativeFailure::Error(code) = classify(profile, costs.top_error.as_deref()) else { continue };
+                    FailingFix::Error(code, advise)
+                }
             };
             let waits = costs.failed.filter(|count| *count > 0.0);
             let question = LockQuestion {
@@ -136,7 +143,7 @@ impl Diagnosis for FailureDiagnosis {
             let mut evidence = statement_evidence(workload, query, severity);
             evidence.metrics = metrics(&case);
             let mut facts = culprit_model::finding::FindingFacts::default();
-            facts.advice.diagnostic_cleanup = matches!(fix, FailingFix::CaptureErrors);
+            facts.advice.diagnostic_cleanup = matches!(fix, FailingFix::CaptureErrors(_));
             facts.advice.running_totals_explained = !workload.is_windowed();
             let tense =
                 if query_stopped(workload, query, complete).is_some() { Tense::Historical } else { Tense::Current };
@@ -173,7 +180,7 @@ impl Diagnosis for FailureDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(FailureDiagnosis);
+culprit_check_kit::diagnose!(FailureDiagnosis<'_>);
 
 fn metrics(runs: &FailingRuns<'_>) -> Vec<MetricEvidence> {
     let q = runs.question.query;
@@ -212,7 +219,7 @@ pub(crate) fn client_timeout(aborted: f64, failed: f64, mean_ms: Option<f64>) ->
     [15.0, 30.0, 60.0, 120.0].into_iter().find(|s| (mean_ms / 1000.0 - s).abs() <= s * 0.1)
 }
 
-fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagnosis) -> Words {
+fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagnosis<'_>) -> Words {
     let FailingRuns { question, costs, unfinished, rate, aborted, failed, timeout, .. } = runs;
     let q = question.query;
     let (unfinished, rate, aborted, failed, timeout) = (*unfinished, *rate, *aborted, *failed, *timeout);
@@ -349,11 +356,11 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
             sql: None,
             cost: None,
         },
-        FailingFix::CaptureErrors => (diagnosis.capture_errors)(wording.server()),
-        FailingFix::Error(code) => {
+        FailingFix::CaptureErrors(capture) => capture(wording.server()),
+        FailingFix::Error(code, advise) => {
             let holder =
                 (code == StatementError::LockWaitTimeout).then(|| question.word(wording, diagnosis.capture_waits));
-            (diagnosis.native_error)(q.query_hash.as_deref(), code, holder)
+            advise(q.query_hash.as_deref(), code, holder)
         }
     });
     // On running totals the failures hold every run from before the change: two scans show it.
@@ -371,7 +378,7 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     let engine = profile.product(&wording.server().product).map_or_else(|| profile.label(), |product| product.label);
     if !runs.recent {
         f.caveats.push(t!("check.failing_query.caveat.maybe_old", engine = engine));
-    } else if !profile.failing_query_windowed_aborts_without_codes() {
+    } else if matches!(runs.fix, FailingFix::Error(..)) {
         f.caveats.push(t!("check.failing_query.caveat.since_entry", engine = engine));
     }
     f

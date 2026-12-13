@@ -1,27 +1,27 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, DerivedCaller, DerivedFinding, DerivedIncidentQuery, DerivedQueryIdentity,
-    FindingContext, ResolvedSnapshot, Result, TelemetryRecord, finding_rows, invalid,
+    ActivityFrameEvidence, ActivityFrameRow, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity, FindingContext,
+    Result, TelemetryRecord, invalid,
 };
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
 use culprit_evidence::original_projection::{
     OriginalProjection,
+    analysis::AnalysisBudget,
     finding::FindingEvidence,
     references::{reference_at, verified_range},
     window::history::index::HistoryInput,
 };
 use culprit_model::locate_error;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_protocol::IncidentDatabaseSelector;
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub(super) fn findings(
     selection: &super::SelectedOriginals<'_, NativeProjection>,
     catalogs: &crate::retained_synthesis::collected_evidence::catalogs::CatalogContext,
     context: &mut FindingContext<'_>,
-) -> Result<Vec<DerivedFinding>> {
+) -> Result<()> {
     let original = selection.primary();
     let key = original.original().key()?;
-    let mut redacted = Vec::new();
     let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
     let analyses = crate::retained_synthesis::collected_evidence::analyze_history(
         &history,
@@ -29,38 +29,29 @@ pub(super) fn findings(
         context.pipeline,
         catalogs,
         context.engine.roster(),
-        &mut |report| {
-            let snapshot = ResolvedSnapshot::open(&report.snapshot, context.engine.roster(), context.engine.owner())?;
-            redacted.push(
-                report
-                    .findings
-                    .iter()
-                    .map(|finding| crate::redact::redact_finding_in(finding, &snapshot))
-                    .collect::<Result<Vec<_>>>()?,
-            );
-            Ok(())
+        |checked| {
+            context.project(
+                DerivedFindingScope::QueryHistory { population: checked.population.clone() },
+                checked.report,
+                checked.limitations,
+                catalogs.inputs(),
+                |finding| {
+                    let FindingEvidence { query, inputs } =
+                        history.finding(checked.population, checked.query_inputs, &finding.queries)?;
+                    let inputs =
+                        catalogs.provenance.complete_inputs(selection.all(), &finding.facts.catalog_refs, inputs)?;
+                    Ok(FindingEvidence { query, inputs })
+                },
+            )
         },
     )?;
-    let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-    let mut findings = finding_rows::FindingRows::new();
-    if analyses.len() != redacted.len() {
-        return Err(locate_error!(invalid()));
+    let mut budget = AnalysisBudget::for_populations();
+    for analysis in analyses {
+        budget.admit(&analysis?)?;
     }
-    for (analysis, words) in analyses.iter().zip(redacted) {
-        context.assess_query_history(analysis, catalogs.inputs())?;
-        if analysis.findings.len() != words.len() {
-            return Err(locate_error!(invalid()));
-        }
-        for (finding, redacted) in analysis.findings.iter().zip(words) {
-            let FindingEvidence { query, inputs } =
-                history.finding(&analysis.population, &analysis.query_inputs, &finding.queries)?;
-            let inputs = catalogs.provenance.complete_inputs(selection.all(), &finding.facts.catalog_refs, inputs)?;
-            let mut derived = context.finding(database.clone(), redacted, inputs, query);
-            derived.project_links(context.engine.owner().spec());
-            findings.admit_projected(finding, derived, context.budget)?;
-        }
-    }
-    Ok(findings.finish())
+    // A verified, empty query history is still an evaluated capture.
+    context.evaluated = true;
+    Ok(())
 }
 
 /// A diagnostic receipt proves one payload. Only the original stream proves that

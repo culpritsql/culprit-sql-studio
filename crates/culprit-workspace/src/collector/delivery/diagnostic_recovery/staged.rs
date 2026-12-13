@@ -513,29 +513,35 @@ fn validate_foreign_parent_intent(
 }
 
 fn validate_original_transition(before: &DiagnosticEpisode, current: &DiagnosticRevision) -> Result<()> {
-    let next = &current.episode;
-    if current.previous_revision.as_ref() != Some(&before.revision) {
-        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.original_previous_revision_matches"));
-    }
-    if next.id != before.id {
-        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.original_episode_id_matches"));
-    }
-    if next.first != before.first {
-        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.original_first_reference_matches"));
-    }
-    if next.scope != before.scope {
-        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.original_scope_matches"));
-    }
-    if next.signal != before.signal {
-        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.original_signal_matches"));
-    }
-    if next.first_seen_at != before.first_seen_at {
-        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.original_first_seen_matches"));
-    }
-    if !before.accepts_source_read_transition(next) {
-        return Err(locate_error!(invalid(), "delivery.staged_diagnostics.original_source_read_transition_valid"));
-    }
-    Ok(())
+    use culprit_protocol::diagnostic_revision::TransitionViolation;
+    current.check_predecessor(Some(before)).map_err(|violation| match violation {
+        TransitionViolation::PreviousRevision => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_previous_revision_matches")
+        }
+        TransitionViolation::EpisodeId => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_episode_id_matches")
+        }
+        TransitionViolation::FirstObservation => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_first_reference_matches")
+        }
+        TransitionViolation::Scope => locate_error!(invalid(), "delivery.staged_diagnostics.original_scope_matches"),
+        TransitionViolation::Signal => locate_error!(invalid(), "delivery.staged_diagnostics.original_signal_matches"),
+        TransitionViolation::FirstSeen => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_first_seen_matches")
+        }
+        TransitionViolation::LastSeen => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_last_seen_advances")
+        }
+        TransitionViolation::Recovery => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_recovery_preserved")
+        }
+        TransitionViolation::SourceRead => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_source_read_transition_valid")
+        }
+        TransitionViolation::Investigation => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_investigation_matches")
+        }
+    })
 }
 
 #[cfg(test)]

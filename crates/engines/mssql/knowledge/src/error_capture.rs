@@ -1,9 +1,16 @@
 //! SQL Server error capture advice scoped to the selected database.
 
+use culprit_check_kit::query_health::{FailureSource, StatementPolicy};
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Result, SensitiveKind, ServerInfo, SuggestedSql, t};
 use culprit_mssql_portable::{advice_fragments as sql, quote_event_session_identifier, quote_unicode_string};
 
-pub fn capture_errors(server: &ServerInfo) -> Fix {
+pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
+    failures: Some(FailureSource::WindowedAborts { capture: capture_errors }),
+    read_versioning_disabled: |settings| crate::catalog::settings::read_committed_snapshot(settings) == Some(false),
+    ..StatementPolicy::EMPTY
+};
+
+fn capture_errors(server: &ServerInfo) -> Fix {
     let azure = server.on(culprit_model::Platform::AzureSqlDatabase);
     let sql = event_session_sql("culprit_errors", azure, Capture::Errors(&server.database))
         .and_then(|start| {

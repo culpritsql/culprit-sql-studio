@@ -1,7 +1,7 @@
 //! Each question retains its own answer while the episode keeps one original identity.
 use super::{
-    CollectionDescription, ExportedRecord, Result, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStage, SourceReadStageState, invalid, postgres::PostgresQuestionReceipts,
+    CollectionDescription, ExportedRecord, Result, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    SourceReadStage, SourceReadStageState, invalid, postgres::PostgresQuestionReceipts,
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticReport,
@@ -88,7 +88,9 @@ impl DiagnosticEpisode {
         if !self.is_valid() || !focus.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(self.source_reads.needs_admission(focus, self.lifecycle) && self.source_read_context_reuse(focus).is_none())
+        Ok(self.source_reads.needs_admission(focus, self.lifecycle)
+            && focus.qualifies_for_enrollment(self)
+            && self.source_read_context_reuse(focus).is_none())
     }
 
     /// Reuse the exact caller-authenticated original receipt for this selected question.
@@ -138,17 +140,10 @@ impl DiagnosticEpisode {
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) })))
     }
     pub fn enroll_source_read(&self, focus: SourceReadFocus) -> Result<Self> {
-        if !self.is_valid() {
+        if !self.is_valid() || !focus.is_valid() || !focus.qualifies_for_enrollment(self) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let stage = SourceReadStage { focus, state: SourceReadStageState::Pending };
-        if !stage.matches_episode(self)
-            || self.source_reads.get_focus(&stage.focus).is_none()
-                && matches!(&stage.focus.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original())
-                && stage.focus.basis.as_ref() != &self.latest
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         let mut next = self.clone();
         next.source_reads.enroll(stage, self.lifecycle)?;
         if !next.is_valid() {

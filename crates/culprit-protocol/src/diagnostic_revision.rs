@@ -11,13 +11,19 @@ mod focus;
 pub use focus::{DiagnosticFocusUpdate, FocusIntent, FocusedCheckpoint};
 mod receipts;
 pub use receipts::RevisionEvidence;
+mod history;
+pub use history::{EpisodeHistory, TransitionViolation};
 
 pub trait RevisionEpisode<Event>: PartialEq + Serialize {
     const CONTROLLER_VERSION: u32;
     const MAX_INPUTS: usize;
 
     fn is_valid(&self) -> bool;
-    fn accepts_successor(&self, next: &Self) -> bool;
+    type Source: crate::diagnostic_scope::DiagnosticSource;
+    type Signal: PartialEq;
+
+    fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal>;
+    fn accepts_read_transition(&self, next: &Self) -> bool;
     fn revision(&self) -> &str;
     fn advance_to(&mut self, revision: u64);
     fn event_key(&self) -> Option<&str>;
@@ -139,7 +145,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
         if let Some(before) = before {
-            if !before.is_valid() || !before.accepts_successor(&next) {
+            if !before.is_valid() {
                 return Err(culprit_model::locate_error!(invalid_page()));
             }
             if before == &next {
@@ -169,6 +175,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             analyzed_at: at.into(),
             investigation,
         };
+        revision.check_predecessor(before).map_err(|_| culprit_model::locate_error!(invalid_page()))?;
         revision.id = revision.expected_id()?;
         if !revision.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));

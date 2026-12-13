@@ -1,12 +1,12 @@
 //! Pure portable pipeline stages: snapshot preparation, check-evidence gating, and post-refinement ranking.
 
+use culprit_check_kit::query_health::InflatedLockTime;
 use culprit_model::catalog::IndexStat;
 use culprit_model::check_evidence::{CheckAssessment, CheckEvidence, CheckStatus};
 use culprit_model::finding::{Actionability, CheckInfo, Finding, LockedCheck};
-use culprit_model::i18n::Message;
 use culprit_model::time::MeasurementContext;
 use culprit_model::waits::{RecordedWait, WaitClass};
-use culprit_model::workload::{QueryStat, RuntimePopulationCatalog, Workload};
+use culprit_model::workload::{RuntimePopulationCatalog, Workload};
 use culprit_model::{
     Capability, CollectorNote, IndexState, LocalizedText, MeasurementScope, Profile, ServerInfo, Severity, SourceId,
     SourceOutcome, SourceState, WorkloadKind, message, t,
@@ -94,35 +94,30 @@ pub fn prepare_index_states<'a>(
     }
 }
 
-/// Withdraw lock-wait measurements on queries where the host predicate reports that the source counted the whole run
-/// as lock time, clearing slow-log lock waits and recording the host-supplied collector note.
+/// Withdraw only actual measurements rejected by the source's timing rule.
+/// Two recorded rows can share a statement identifier and still have different timings.
 pub fn invalidate_inflated_lock_waits<P, C, V, W: RecordedWait, Wait>(
     workload: Option<&mut Workload<P, C, V, W>>,
     waits: &mut Vec<Wait>,
     notes: &mut Vec<CollectorNote>,
-    counts_run: impl Fn(&QueryStat<P, C, V, W>) -> bool,
+    timing: &InflatedLockTime,
     wait_category: impl Fn(&Wait) -> &str,
-    note_message: impl FnOnce(usize) -> Message,
 ) {
     let Some(workload) = workload else { return };
-    let logged_runs = workload.kind() == Some(WorkloadKind::SlowLog);
-    let inflated: Vec<String> = workload
-        .queries
-        .iter()
-        .filter(|q| counts_run(q))
-        .filter(|q| q.observed_wait_ms(WaitClass::Lock).is_some())
-        .map(|q| q.id.clone())
-        .collect();
-    if inflated.is_empty() {
+    let mut withdrawn = 0;
+    for query in &mut workload.queries {
+        if timing.counts_run(query) {
+            query.invalidate_wait_class(WaitClass::Lock);
+            withdrawn += 1;
+        }
+    }
+    if withdrawn == 0 {
         return;
     }
-    for q in workload.queries.iter_mut().filter(|q| inflated.contains(&q.id)) {
-        q.invalidate_wait_class(WaitClass::Lock);
-    }
-    if logged_runs {
+    if workload.kind() == Some(WorkloadKind::SlowLog) {
         waits.retain(|w| WaitClass::from_label(wait_category(w)) != Some(WaitClass::Lock));
     }
-    notes.push(CollectorNote::recorded("workload", note_message(inflated.len())));
+    notes.push(CollectorNote::recorded("workload", (timing.note)(withdrawn)));
 }
 
 /// Build the unavailable assessment and locked-check entry when a check's required capabilities were not collected.

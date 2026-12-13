@@ -510,7 +510,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         storage_comparison: StorageWaitComparison::LogAndStorage,
     },
     connection_churn_spec,
-    failing_query_windowed_aborts_without_codes: false,
     replica_lag_kind: ReplicaLagKind::BinlogRelay,
     replica_table_write_counters_unavailable: false,
     storage_file_grouping: StorageFileGrouping::NamedFiles,
