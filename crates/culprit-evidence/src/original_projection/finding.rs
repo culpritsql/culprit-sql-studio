@@ -1,6 +1,7 @@
 //! Preserve every available receipt for a check's named queries. A single measured
 //! contribution cannot supply the SQL of a finding about several queries.
 use super::{OriginalProjection, OriginalProjectionTypes, invalid, references::reference_at};
+use culprit_model::{FindingId, Profile, derived_diagnosis::DerivedGuidance};
 use culprit_model::{
     Result,
     error_detail::DeliveryProblem,
@@ -11,6 +12,11 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
     derived_diagnosis::{DerivedQuery, MAX_DERIVED_REFERENCES},
+};
+use culprit_protocol::{
+    IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedDiagnosisDescription, DerivedFinding, RecordedFinding},
+    synthesis_output_budget::OutputBudget,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,6 +45,61 @@ impl FindingEvidence {
         }
         let query = if let [single] = queries { sole(single)? } else { None };
         Ok(Self { query, inputs })
+    }
+}
+
+/// Preserve input order across reports and populations. Two findings with
+/// the same identity must agree both before disclosure and after attaching
+/// their original evidence. Redaction alone cannot establish equivalence.
+pub struct FindingRows<'a, F> {
+    description: &'a DerivedDiagnosisDescription,
+    database: Option<IncidentDatabaseSelector>,
+    profile: &'a Profile,
+    budget: &'a mut OutputBudget,
+    identities: BTreeMap<FindingId, (F, usize)>,
+    rows: Vec<DerivedFinding<F>>,
+}
+
+impl<'a, F: RecordedFinding + Clone> FindingRows<'a, F> {
+    pub fn new(
+        description: &'a DerivedDiagnosisDescription,
+        database: Option<IncidentDatabaseSelector>,
+        profile: &'a Profile,
+        budget: &'a mut OutputBudget,
+    ) -> Self {
+        Self { description, database, profile, budget, identities: BTreeMap::new(), rows: Vec::new() }
+    }
+
+    pub fn admit(&mut self, original: &F, finding: F, evidence: FindingEvidence) -> Result<()> {
+        if finding.id != original.id || finding.check != original.check {
+            return Err(locate_error!(invalid()));
+        }
+        let mut projected = DerivedFinding {
+            analysis_id: self.description.analysis_id.clone(),
+            database: self.database.clone(),
+            display: self.description.display.clone(),
+            advice_engine: None,
+            finding,
+            inputs: evidence.inputs,
+            query: evidence.query,
+            cause: None,
+            guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
+        };
+        projected.project_links(self.profile);
+        if let Some((previous, position)) = self.identities.get(&original.id) {
+            if previous != original || self.rows[*position] != projected {
+                return Err(locate_error!(invalid()));
+            }
+            return Ok(());
+        }
+        self.budget.admit(&projected)?;
+        self.identities.insert(original.id.clone(), (original.clone(), self.rows.len()));
+        self.rows.push(projected);
+        Ok(())
+    }
+
+    pub fn finish(self) -> Vec<DerivedFinding<F>> {
+        self.rows
     }
 }
 

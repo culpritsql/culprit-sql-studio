@@ -2,10 +2,13 @@
 use crate::evidence::NativeProjection;
 use culprit_model::resources::OpenTransaction;
 mod mssql;
-use super::{DerivedFinding, Finding, FindingContext, Result, finding_rows};
+use super::{Finding, FindingContext, Result};
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
-use culprit_evidence::original_projection::{OriginalProjection, finding::OperationalEvidence};
-use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector, derived_diagnosis::DerivedFindingScope};
+use culprit_evidence::original_projection::{
+    OriginalProjection,
+    finding::{FindingEvidence, OperationalEvidence},
+};
+use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::DerivedFindingScope};
 
 pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
     crate::retained_synthesis::collected_evidence::supports_operational(original)
@@ -16,7 +19,7 @@ pub(super) fn findings(
     catalogs: &CatalogContext,
     meaning: Option<&dyn crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection>,
     context: &mut FindingContext<'_>,
-) -> Result<Vec<DerivedFinding>> {
+) -> Result<()> {
     let primary = selection.primary();
     let analysis = crate::retained_synthesis::collected_evidence::analyze_operational_original_registered(
         primary,
@@ -26,24 +29,20 @@ pub(super) fn findings(
         context.engine.owner(),
         meaning,
     )?;
-    context.assess_report(
+    let cleanup = analysis.report.snapshot.pressure.as_ref().and_then(|pressure| pressure.oldest_transaction.as_ref());
+    context.project(
         DerivedFindingScope::Operational,
         &analysis.report,
         &analysis.limitations,
         catalogs.inputs(),
-    )?;
-    let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
-    let cleanup = analysis.report.snapshot.pressure.as_ref().and_then(|pressure| pressure.oldest_transaction.as_ref());
-    let mut findings = finding_rows::FindingRows::new();
-    for finding in &analysis.report.findings {
-        let holder = cleanup.filter(|owner| finding.facts.cleanup_holder.as_ref() == Some(&owner.session));
-        let inputs = references(primary, finding, meaning, holder, &analysis.measured)?;
-        let query = meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten();
-        let inputs = catalogs.provenance.complete_inputs(selection.all(), &finding.facts.catalog_refs, inputs)?;
-        let derived = context.finding(database.clone(), finding.clone(), inputs, query);
-        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, context.engine, context.budget)?;
-    }
-    Ok(findings.finish())
+        |finding| {
+            let holder = cleanup.filter(|owner| finding.facts.cleanup_holder.as_ref() == Some(&owner.session));
+            let inputs = references(primary, finding, meaning, holder, &analysis.measured)?;
+            let query = meaning.map(|projection| projection.representative(primary, finding)).transpose()?.flatten();
+            let inputs = catalogs.provenance.complete_inputs(selection.all(), &finding.facts.catalog_refs, inputs)?;
+            Ok(FindingEvidence { query, inputs })
+        },
+    )
 }
 
 fn references(

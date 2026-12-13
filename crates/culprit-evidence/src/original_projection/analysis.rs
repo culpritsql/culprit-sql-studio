@@ -18,30 +18,39 @@ pub const MAX_RETAINED_ANALYSIS_BYTES: usize = 256 * 1024 * 1024;
 /// between adjacent rows consume the remainder of this same serialized budget.
 pub struct AnalysisBudget {
     remaining: usize,
+    has_rows: bool,
 }
 
 impl AnalysisBudget {
     pub fn for_capture(envelope: &impl Serialize, limit: usize) -> Result<Self> {
         let header = output_bytes(envelope, limit)?;
-        Ok(Self { remaining: limit - header })
+        Ok(Self { remaining: limit - header, has_rows: false })
     }
 
     pub fn for_populations() -> Self {
-        Self { remaining: MAX_RETAINED_ANALYSIS_BYTES - b"[]".len() }
+        Self { remaining: MAX_RETAINED_ANALYSIS_BYTES - b"[]".len(), has_rows: false }
+    }
+
+    /// Streaming replay releases each population after projecting its evidence.
+    /// It pays the same exact array cost as a retained, combined result.
+    pub fn admit(&mut self, row: &impl Serialize) -> Result<()> {
+        let available = self
+            .remaining
+            .checked_sub(usize::from(self.has_rows))
+            .ok_or_else(|| output_size_error(JsonSizeError::LimitExceeded))?;
+        self.remaining = available - output_bytes(row, available)?;
+        self.has_rows = true;
+        Ok(())
     }
 
     pub fn collect<Row: Serialize>(mut self, rows: impl IntoIterator<Item = Result<Row>>) -> Result<Vec<Row>> {
-        let mut results = Vec::new();
-        for row in rows {
-            let row = row?;
-            let available = self
-                .remaining
-                .checked_sub(usize::from(!results.is_empty()))
-                .ok_or_else(|| output_size_error(JsonSizeError::LimitExceeded))?;
-            self.remaining = available - output_bytes(&row, available)?;
-            results.push(row);
-        }
-        Ok(results)
+        rows.into_iter()
+            .map(|row| {
+                let row = row?;
+                self.admit(&row)?;
+                Ok(row)
+            })
+            .collect()
     }
 }
 

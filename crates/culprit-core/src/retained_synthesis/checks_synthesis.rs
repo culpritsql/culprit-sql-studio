@@ -22,6 +22,7 @@ use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
     catalog::{CatalogSource, selection::CatalogInputs},
+    finding::FindingRows,
     settings::ComparisonPlan,
 };
 use std::sync::Arc;
@@ -31,6 +32,7 @@ mod changes;
 mod finding_context;
 use finding_context::FindingContext;
 pub mod explanations;
+#[cfg(test)]
 mod finding_rows;
 mod job_executions;
 mod operational;
@@ -47,7 +49,7 @@ use crate::retained_synthesis::{
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
 use culprit_protocol::{
-    EvaluationSink, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
+    EvaluationSink, IncidentDatabaseSelector, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
     synthesis_output_budget::OutputBudget,
 };
 #[cfg(test)]
@@ -232,25 +234,25 @@ impl SynthesisProjection for NativeReplay<'_> {
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
-        let mut context = FindingContext { description, pipeline: builder, engine, budget, evaluations };
+        let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+        let rows = FindingRows::new(description, database, engine.owner().spec(), budget);
+        let mut context = FindingContext { pipeline: builder, engine, rows, evaluations, evaluated: false };
         let meaning = native_meaning.for_original(primary.source())?;
-        let findings = if primary.source().query_history().is_some() {
-            Some(queries::findings(&selection, &catalogs, &mut context)?)
+        if primary.source().query_history().is_some() {
+            queries::findings(&selection, &catalogs, &mut context)?;
         } else if statement_counters::supports(primary) {
-            statement_counters::project(primary, originals, &catalogs, &mut context)?
+            statement_counters::project(primary, originals, &catalogs, &mut context)?;
         } else if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some())
         {
-            Some(operational::findings(&selection, &catalogs, meaning, &mut context)?)
+            operational::findings(&selection, &catalogs, meaning, &mut context)?;
         } else if let Some(analysis) = standalone_catalog {
-            Some(catalog_findings::project(primary, originals, *analysis, &mut context)?)
+            catalog_findings::project(originals, *analysis, &mut context)?;
         } else if let Some(projection) = primary_settings {
-            Some(settings::findings(*projection, &mut context)?)
-        } else {
-            None
-        };
-        if let Some(findings) = findings {
-            result.findings = Some(findings.len());
-            output.findings = findings;
+            settings::findings(*projection, &mut context)?;
+        }
+        if context.evaluated {
+            output.findings = context.rows.finish();
+            result.findings = Some(output.findings.len());
         }
         output.changes = match changes.comparison {
             Some(settings) => changes::project_in(settings, description, builder, engine, budget)?,

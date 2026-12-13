@@ -1,27 +1,20 @@
 //! Ordinary configuration findings use native settings, the installed Pipeline and the common Gold rows.
-use super::{DerivedFinding, Finding, FindingContext, Result, SubjectKind, TelemetryRecord, finding_rows};
+use super::{Finding, FindingContext, Result, SubjectKind, TelemetryRecord};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector, derived_diagnosis::DerivedFindingScope};
+use culprit_evidence::original_projection::finding::FindingEvidence;
+use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::DerivedFindingScope};
 
-pub(super) fn findings(
-    projection: SettingsProjection<'_>,
-    context: &mut FindingContext<'_>,
-) -> Result<Vec<DerivedFinding>> {
+pub(super) fn findings(projection: SettingsProjection<'_>, context: &mut FindingContext<'_>) -> Result<()> {
     let original = projection.original();
     let analysis = projection.analyze(context.pipeline, context.engine)?;
-    context.assess_report(DerivedFindingScope::Settings, &analysis.report, &analysis.limitations, &[])?;
-    let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let native = crate::engines::native_spec(context.engine.owner());
-    let mut findings = finding_rows::FindingRows::new();
-    for finding in &analysis.report.findings {
-        let inputs = references(original, finding, native)?;
-        let derived = context.finding(database.clone(), finding.clone(), inputs, None);
-        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, context.engine, context.budget)?;
-    }
-    Ok(findings.finish())
+    context.project(DerivedFindingScope::Settings, &analysis.report, &analysis.limitations, &[], |finding| {
+        Ok(FindingEvidence { inputs: references(original, finding, native)?, query: None })
+    })
 }
+
 fn references(
     original: &dyn OriginalProjection<NativeProjection>,
     finding: &Finding,
