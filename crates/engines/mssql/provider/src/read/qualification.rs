@@ -1,9 +1,9 @@
 //! One explicitly admitted qualification lifetime. Ordinary sources never construct this reader.
-use super::{
-    observed_session::{self, PreparedSession, Sample},
-    *,
-};
+use super::*;
 use culprit_model::{NativeActivityIdentity, ObservationBounds};
+use culprit_mssql_knowledge::resources::session_read::observation::{
+    self as observed_session, PreparedSession, Sample,
+};
 use culprit_mssql_knowledge::resources::session_read::{
     MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue,
     qualification::{Phase, Qualification},
