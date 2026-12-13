@@ -45,6 +45,7 @@ mod tests {
     fn registered_statement_work_keeps_exact_counts_on_replay() {
         use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
         use crate::synthesis_report::RetainedReportParts;
+        use culprit_model::{Counter, workload::StatementTemporaryWork};
 
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -71,11 +72,11 @@ mod tests {
         let observe = |snapshot: &mut crate::SnapshotDraft, written, requested, launched| {
             let workload = snapshot.workload.as_mut().unwrap();
             let query = workload.queries.iter_mut().find(|query| query.id == "9065391607317686058").unwrap();
-            query.temporary_work = Some(crate::StatementTemporaryWork::BlockIo {
+            query.temporary_work = Some(StatementTemporaryWork::BlockIo {
                 source: "pg_stat_statements".into(),
                 bytes_per_block: Some(8192),
-                read_blocks: Some("0".into()),
-                written_blocks: Some(String::from(written)),
+                read_blocks: Some(Counter::new(0)),
+                written_blocks: Some(Counter::new(written)),
                 read_time_ms: None,
                 write_time_ms: None,
             });
@@ -85,13 +86,13 @@ mod tests {
                     launched: String::from(launched),
                 });
         };
-        observe(&mut snapshot, "18446744073709551615", "8", "3");
+        observe(&mut snapshot, u64::MAX, "8", "3");
         let observed = project(&live(snapshot.clone()));
         assert!(observed.iter().any(|finding| finding["check"] == "parallel-worker-shortfall"));
         assert!(observed.iter().any(|finding| finding["check"] == "temp-spill"
             && finding["metrics"].as_array().unwrap().iter().any(|metric| metric["text"] == "18446744073709551615")));
         assert_eq!(observed, project(&replay(snapshot.clone())));
-        observe(&mut snapshot, "0", "0", "0");
+        observe(&mut snapshot, 0, "0", "0");
         assert!(project(&replay(snapshot)).iter().all(|finding| {
             !finding["queries"].as_array().unwrap().iter().any(|query| query["id"] == "9065391607317686058")
         }));

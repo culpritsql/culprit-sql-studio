@@ -4,10 +4,10 @@
 
 use culprit_core::{Finding, PlanVariant, QueryStat, SnapshotDraft as Snapshot, WaitStat};
 use culprit_model::{
-    Severity, Unit,
+    Counter, Severity, Unit,
     catalog::Setting,
     plan::{NodeKind, PlanWarning},
-    workload::{QueryFamily, Spread},
+    workload::{QueryFamily, Spread, StatementTemporaryWork},
 };
 use culprit_mssql::workload_advice::{ForcedPlan, TuningAdvice, TuningRecommendation};
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -1641,7 +1641,7 @@ fn a_statement_quiet_since_the_first_scan_may_have_stopped_earlier() {
 fn temporary_source_metadata_does_not_complete_an_unmeasured_check() {
     let mut s = snapshot("postgres-demo.json");
     for q in &mut s.workload.as_mut().unwrap().queries {
-        q.temporary_work = Some(culprit_core::StatementTemporaryWork::BlockIo {
+        q.temporary_work = Some(StatementTemporaryWork::BlockIo {
             source: "native".into(),
             bytes_per_block: Some(8192),
             read_blocks: None,
@@ -1660,8 +1660,8 @@ fn temporary_source_metadata_does_not_complete_an_unmeasured_check() {
     assert_eq!(assessment.status, culprit_model::check_evidence::CheckStatus::InsufficientEvidence);
     assert!(assessment.assessed_queries.is_empty());
     for q in &mut s.workload.as_mut().unwrap().queries {
-        if let Some(culprit_core::StatementTemporaryWork::BlockIo { written_blocks, .. }) = &mut q.temporary_work {
-            *written_blocks = Some("0".into());
+        if let Some(StatementTemporaryWork::BlockIo { written_blocks, .. }) = &mut q.temporary_work {
+            *written_blocks = Some(Counter::new(0));
         }
     }
     let report = {
@@ -1682,11 +1682,11 @@ const ORDERS_SORT: &str = "9065391607317686058";
 fn temporary_work_does_not_estimate_delay_from_an_assumed_disk_speed() {
     let mut s = snapshot("postgres-demo.json");
     let q = query(&mut s, ORDERS_SORT);
-    q.temporary_work = Some(culprit_core::StatementTemporaryWork::BlockIo {
+    q.temporary_work = Some(StatementTemporaryWork::BlockIo {
         source: "pg_stat_statements".into(),
         bytes_per_block: Some(8192),
         read_blocks: None,
-        written_blocks: Some(format!("{:.0}", 2.0 * q.executions)),
+        written_blocks: Some(Counter::parse(&format!("{:.0}", 2.0 * q.executions)).unwrap()),
         read_time_ms: None,
         write_time_ms: None,
     });
@@ -1776,11 +1776,11 @@ fn native_disk_table_counts_do_not_prove_memory_exhaustion_or_a_required_limit_c
 #[test]
 fn native_table_and_sort_pass_counts_preserve_exact_values_without_time_allocation() {
     let mut s = snapshot("mysql-demo.json");
-    query(&mut s, GROUP_BY).temporary_work = Some(culprit_core::StatementTemporaryWork::TableCreation {
+    query(&mut s, GROUP_BY).temporary_work = Some(StatementTemporaryWork::TableCreation {
         source: "performance_schema.events_statements_summary_by_digest".into(),
-        created_tables: Some("18446744073709551615".into()),
-        disk_tables: Some("9007199254740993".into()),
-        sort_merge_passes: Some("0".into()),
+        created_tables: Some(Counter::new(u64::MAX)),
+        disk_tables: Some(Counter::new(9_007_199_254_740_993)),
+        sort_merge_passes: Some(Counter::new(0)),
     });
     let report = {
         let snapshot = s;

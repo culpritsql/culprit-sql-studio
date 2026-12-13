@@ -14,8 +14,8 @@ use culprit_model::workload::{PER_DAY_MIN_HOURS, StatementCost, Workload};
 use culprit_model::{Capability, Profile, Severity, message};
 
 /// Borrowed portable inputs needed to assemble a [`Summary`] without binding to Core's snapshot wrapper.
-pub struct SummaryInput<'a, P, C, V, W, T> {
-    pub workload: Option<&'a Workload<P, C, V, W, T>>,
+pub struct SummaryInput<'a, P, C, V, W> {
+    pub workload: Option<&'a Workload<P, C, V, W>>,
     pub options: Option<&'a SnapshotOptions>,
     pub profile: &'static Profile,
     pub interval_window_key: Option<CatalogKey<'static>>,
@@ -30,8 +30,8 @@ pub struct SummaryInput<'a, P, C, V, W, T> {
 }
 
 /// Assemble the report's summary from portable findings and precomputed catalog projections.
-pub fn summarize<'a, P, C, V, W, T, Facts: 'a>(
-    input: SummaryInput<'a, P, C, V, W, T>,
+pub fn summarize<'a, P, C, V, W, Facts: 'a>(
+    input: SummaryInput<'a, P, C, V, W>,
     findings: impl IntoIterator<Item = &'a Finding<Facts>> + Clone,
 ) -> Summary {
     let items: Vec<&'a Finding<Facts>> = findings.clone().into_iter().collect();
@@ -131,7 +131,7 @@ pub fn summarize<'a, P, C, V, W, T, Facts: 'a>(
 }
 
 /// What Culprit's scans measured of the statements they did (`Summary::over_scans`), as every surface states it.
-pub fn over_scans<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>) -> Vec<StatementCost> {
+pub fn over_scans<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>) -> Vec<StatementCost> {
     let Some(w) = workload else { return Vec::new() };
     w.queries
         .iter()
@@ -142,7 +142,7 @@ pub fn over_scans<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>) -> 
 
 /// The statements whose runs a rate a day would misstate (`Summary::runs_said`), said as the brief says them: a burst
 /// by when it ran, fewer runs than the window has days as a count.
-pub fn runs_said<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>) -> Vec<RunsSaid> {
+pub fn runs_said<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>) -> Vec<RunsSaid> {
     let Some(w) = workload else { return Vec::new() };
     w.queries
         .iter()

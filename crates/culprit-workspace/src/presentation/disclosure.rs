@@ -18,10 +18,11 @@ use culprit_core::{NativeDetail, Report, ReportSection, ResolvedReport, SectionS
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, Summary};
+use culprit_model::i18n::ReportText;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::server::typed_numeric_version;
 use culprit_model::workload::{StatementActivity, StatementCost};
-use culprit_model::{NativeQueryIdentity, SensitiveKind};
+use culprit_model::{NativeQueryIdentity, SectionHeader, SensitiveKind};
 use culprit_model::{
     check_evidence::CheckAssessment,
     error::Result,
@@ -44,13 +45,23 @@ fn mask_string(value: &mut String, policy: SqlDisclosure) {
     *value = policy.opaque(value).into();
 }
 
-fn project_source_reason(
-    reason: &mut Option<culprit_model::i18n::ReportText>,
+/// An admitted single-source detail stores its recipes in the header. Project
+/// each recipe once, then keep the display-only wire fields in step with it.
+fn project_detail_coverage(
+    header: &mut SectionHeader,
+    title: &mut ReportText,
+    source_reason: &mut Option<ReportText>,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) {
-    if let Some(text) = reason {
-        *text = project_report_text(text, policy, masker);
+    project_section_header(header, policy, masker);
+    *title = ReportText::from(&header.title);
+    if let Some(reason) = source_reason {
+        *reason = match (header.limitations.as_slice(), header.unavailable_reasons.as_slice()) {
+            ([limitation], []) => ReportText::from(limitation),
+            ([], [unavailable]) => ReportText::from(&unavailable.message),
+            _ => project_report_text(reason, policy, masker),
+        };
     }
 }
 
@@ -165,10 +176,14 @@ fn project_query_store_statement(
     mask_string(explanation, policy);
 }
 
-fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+fn project_task_space(
+    header: &mut SectionHeader,
+    report: &mut TaskSpaceReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
     let TaskSpaceReport { source_state: _, source_reason, title, summary, limitations, entries } = report;
-    project_source_reason(source_reason, policy, masker);
-    *title = project_report_text(title, policy, masker);
+    project_detail_coverage(header, title, source_reason, policy, masker);
     *summary = project_report_text(summary, policy, masker);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -202,11 +217,15 @@ fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, maske
     }
 }
 
-fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+fn project_page_waits(
+    header: &mut SectionHeader,
+    report: &mut PageWaitReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
     let PageWaitReport { source_state: _, source_reason, title, summary, recorded_incident, limitations, entries } =
         report;
-    project_source_reason(source_reason, policy, masker);
-    *title = project_report_text(title, policy, masker);
+    project_detail_coverage(header, title, source_reason, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -256,7 +275,12 @@ fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker
     }
 }
 
-fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+fn project_query_compilation(
+    header: &mut SectionHeader,
+    report: &mut CompilationReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
     let CompilationReport {
         source_state: _,
         source_reason,
@@ -267,8 +291,7 @@ fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosu
         definition_read,
         comparison,
     } = report;
-    project_source_reason(source_reason, policy, masker);
-    *title = project_report_text(title, policy, masker);
+    project_detail_coverage(header, title, source_reason, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -303,7 +326,12 @@ fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosu
     }
 }
 
-fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+fn project_page_server_reads(
+    header: &mut SectionHeader,
+    report: &mut PageServerReadReport,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
     let PageServerReadReport {
         source,
         availability: _,
@@ -322,8 +350,7 @@ fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDiscl
         definition_read,
     } = report;
     mask_string(source, policy);
-    project_source_reason(source_reason, policy, masker);
-    *title = project_report_text(title, policy, masker);
+    project_detail_coverage(header, title, source_reason, policy, masker);
     mask_string(summary, policy);
     mask_strings(limitations, policy);
     *runtime_read = None;
@@ -477,42 +504,39 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
                 | SharedDetail::Cleanup(_)
                 | SharedDetail::JobHistory(_) => return false,
             },
-            ReportSection::Native { header, detail } => {
-                match detail {
-                    NativeDetail::TaskSpace(value) => project_task_space(value, policy, masker),
-                    NativeDetail::PageWaits(value) => project_page_waits(value, policy, masker),
-                    NativeDetail::QueryCompilation(value) => project_query_compilation(value, policy, masker),
-                    NativeDetail::PageServerReads(value) => project_page_server_reads(value, policy, masker),
-                    NativeDetail::IndexConfiguration(_)
-                    | NativeDetail::IndexedViews(_)
-                    | NativeDetail::NumaNodes(_)
-                    | NativeDetail::RuntimeFragments(_)
-                    | NativeDetail::QueryWaitFragments(_)
-                    | NativeDetail::TableFullText(_)
-                    | NativeDetail::TableTemporal(_)
-                    | NativeDetail::InstanceResources(_)
-                    | NativeDetail::Storage(_)
-                    | NativeDetail::PerformanceCounters(_)
-                    | NativeDetail::MemoryClerks(_)
-                    | NativeDetail::TempdbMetadataMemory(_)
-                    | NativeDetail::TableMemory(_)
-                    | NativeDetail::GroupReplication(_)
-                    | NativeDetail::Galera(_)
-                    | NativeDetail::FullTextPopulations(_)
-                    | NativeDetail::DatabaseProperties(_)
-                    | NativeDetail::PoolSettings(_)
-                    | NativeDetail::ManagedInstanceResources(_)
-                    | NativeDetail::CompletedSpills(_)
-                    | NativeDetail::MemoryFailures(_)
-                    | NativeDetail::RequestMemory(_)
-                    | NativeDetail::SessionMemory(_)
-                    | NativeDetail::CompilerAdmission(_)
-                    | NativeDetail::HyperscaleLogComponents(_)
-                    | NativeDetail::Cdc(_)
-                    | NativeDetail::ChangeFeed(_) => return false,
-                }
-                project_section_header(header, policy, masker);
-            }
+            ReportSection::Native { header, detail } => match detail {
+                NativeDetail::TaskSpace(value) => project_task_space(header, value, policy, masker),
+                NativeDetail::PageWaits(value) => project_page_waits(header, value, policy, masker),
+                NativeDetail::QueryCompilation(value) => project_query_compilation(header, value, policy, masker),
+                NativeDetail::PageServerReads(value) => project_page_server_reads(header, value, policy, masker),
+                NativeDetail::IndexConfiguration(_)
+                | NativeDetail::IndexedViews(_)
+                | NativeDetail::NumaNodes(_)
+                | NativeDetail::RuntimeFragments(_)
+                | NativeDetail::QueryWaitFragments(_)
+                | NativeDetail::TableFullText(_)
+                | NativeDetail::TableTemporal(_)
+                | NativeDetail::InstanceResources(_)
+                | NativeDetail::Storage(_)
+                | NativeDetail::PerformanceCounters(_)
+                | NativeDetail::MemoryClerks(_)
+                | NativeDetail::TempdbMetadataMemory(_)
+                | NativeDetail::TableMemory(_)
+                | NativeDetail::GroupReplication(_)
+                | NativeDetail::Galera(_)
+                | NativeDetail::FullTextPopulations(_)
+                | NativeDetail::DatabaseProperties(_)
+                | NativeDetail::PoolSettings(_)
+                | NativeDetail::ManagedInstanceResources(_)
+                | NativeDetail::CompletedSpills(_)
+                | NativeDetail::MemoryFailures(_)
+                | NativeDetail::RequestMemory(_)
+                | NativeDetail::SessionMemory(_)
+                | NativeDetail::CompilerAdmission(_)
+                | NativeDetail::HyperscaleLogComponents(_)
+                | NativeDetail::Cdc(_)
+                | NativeDetail::ChangeFeed(_) => return false,
+            },
         }
         true
     });

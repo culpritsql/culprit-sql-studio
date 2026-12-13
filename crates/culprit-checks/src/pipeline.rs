@@ -96,11 +96,11 @@ pub fn prepare_index_states<'a>(
 
 /// Withdraw lock-wait measurements on queries where the host predicate reports that the source counted the whole run
 /// as lock time, clearing slow-log lock waits and recording the host-supplied collector note.
-pub fn invalidate_inflated_lock_waits<P, C, V, W: RecordedWait, T, Wait>(
-    workload: Option<&mut Workload<P, C, V, W, T>>,
+pub fn invalidate_inflated_lock_waits<P, C, V, W: RecordedWait, Wait>(
+    workload: Option<&mut Workload<P, C, V, W>>,
     waits: &mut Vec<Wait>,
     notes: &mut Vec<CollectorNote>,
-    counts_run: impl Fn(&QueryStat<P, C, V, W, T>) -> bool,
+    counts_run: impl Fn(&QueryStat<P, C, V, W>) -> bool,
     wait_category: impl Fn(&Wait) -> &str,
     note_message: impl FnOnce(usize) -> Message,
 ) {

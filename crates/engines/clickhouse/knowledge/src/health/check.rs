@@ -95,8 +95,8 @@ pub(crate) fn verdict(case: &Case) -> Verdict {
     }
 }
 
-pub(crate) fn select_cases<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
+pub(crate) fn select_cases<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
     points: &[&ClickHouseObservation],
 ) -> Vec<Case> {
     let resource_points = points
@@ -112,9 +112,9 @@ pub(crate) fn select_cases<P, C, V, W, T>(
         .map(|case| select_context(case, workload, points, &resource_points))
         .collect()
 }
-fn select_context<P, C, V, W, T>(
+fn select_context<P, C, V, W>(
     group: super::Case<'_>,
-    workload: Option<&Workload<P, C, V, W, T>>,
+    workload: Option<&Workload<P, C, V, W>>,
     points: &[&ClickHouseObservation],
     resource_points: &Arc<[ClickHouseObservation]>,
 ) -> Case {

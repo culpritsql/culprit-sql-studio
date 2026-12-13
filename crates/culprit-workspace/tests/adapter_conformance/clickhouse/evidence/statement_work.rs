@@ -69,7 +69,7 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
             let expected = records.iter().map(sample).find(|expected| expected.identity == native.identity).unwrap();
             assert_eq!(native.totals, expected.totals);
             assert_eq!(native.observed_at, expected.observed_at);
-            let work = statement_temporary_work(native, &source.source).unwrap();
+            let work = native.temporary_work(&source.source).unwrap();
             missing_work |= work.is_empty();
             for counter in &native.totals {
                 if matches!(

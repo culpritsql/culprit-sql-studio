@@ -86,8 +86,8 @@ fn spill_covering_sort<F: RefinableFinding>(proved: &BTreeSet<(&str, u32)>, sort
 }
 
 /// Native node IDs are local to the selected plan; a query-wide spill or an estimated operator is not this proof.
-fn spilling_sort_proofs<'a, F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+fn spilling_sort_proofs<'a, F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'_, P, C, V, W, Tb>,
     findings: &'a [F],
     plans: Option<CheckPlans<'_>>,
 ) -> BTreeSet<(&'a str, u32)> {
@@ -102,8 +102,8 @@ fn spilling_sort_proofs<'a, F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: 
         .collect()
 }
 
-fn selected_spilling_sort<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    s: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+fn selected_spilling_sort<P: RefinePlan, C, V, W, Tb: RefineTable>(
+    s: &RefineSnapshot<'_, P, C, V, W, Tb>,
     reference: &QueryRef,
     plans: Option<CheckPlans<'_>>,
 ) -> bool {
@@ -124,9 +124,9 @@ fn selected_spilling_sort<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     matching.next().is_none() && node.kind == NodeKind::Sort && node.warnings.contains(&PlanWarning::Spill)
 }
 
-pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> Vec<Decision> {
     let s = &cx.snapshot;
@@ -208,9 +208,9 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     out
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut Vec<F>,
 ) -> Vec<RefinementDecision> {
     let decisions = decide(policy, cx, findings);
@@ -243,8 +243,8 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     trace
 }
 
-fn heavy_causes<F: RefinableFinding, P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
+fn heavy_causes<F: RefinableFinding, P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
     matched_tuning_population: bool,
     findings: &[F],
 ) -> BTreeMap<String, Vec<(usize, Severity, f64)>> {

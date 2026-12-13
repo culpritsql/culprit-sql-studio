@@ -15,8 +15,8 @@ use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
     DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
     ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus,
-    ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStageState,
-    SourceReadStages, TS, TelemetryRecord, exact_counter, replication_scope_complete, valid_utc_instant,
+    ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
+    TelemetryRecord, exact_counter, replication_scope_complete, valid_utc_instant,
 };
 use crate::telemetry::valid_key;
 use culprit_model::coverage::SourceState;
@@ -1064,46 +1064,18 @@ impl DiagnosticRevision {
             (Some(now), Some(before), Some(_)) => before.checked_add(1) == Some(now),
             _ => false,
         };
-        let mut unique = BTreeSet::new();
         self.controller_version > 0
             && self.episode.is_valid()
             && ordered
             && valid_utc_instant(&self.analyzed_at)
-            && !self.inputs.is_empty()
-            && self.inputs.len() <= MAX_DIAGNOSTIC_INPUTS
-            && self.inputs.iter().all(|reference| reference.key().is_ok_and(|key| unique.insert(key)))
-            && self
-                .episode
-                .recovery
-                .as_ref()
-                .and_then(DiagnosticRecoveryProof::observation)
-                .is_none_or(|reference| self.inputs.contains(reference))
-            && self.episode.signal.references().all(|reference| self.inputs.contains(reference))
-            && self.episode.source_reads.iter().all(|stage| {
-                stage.focus.references().all(|reference| self.inputs.contains(reference))
-                    && match &stage.state {
-                        SourceReadStageState::Answered { answer } => {
-                            answer.references().all(|reference| self.inputs.contains(reference))
-                        }
-                        _ => true,
-                    }
-            })
             && self.investigation.as_ref().is_none_or(|event| {
                 event.matches_episode(&self.episode)
                     && event.key().ok().as_deref() == self.episode.investigation_event.as_deref()
-                    && event.intent.focus.references().all(|reference| self.inputs.contains(reference))
-                    && match &event.intent.execution {
-                        DiagnosticExecutionBinding::Database | DiagnosticExecutionBinding::NativeRead { .. } => true,
-                        DiagnosticExecutionBinding::Shared { owner } => self.inputs.contains(owner),
-                    }
             })
             && (self.previous_revision.is_some()
                 || self.investigation.is_some()
                 || self.episode.investigation_event.is_none())
-            && (self.episode.analysis != DiagnosticAnalysisStatus::Analyzed || self.episode.report.is_some())
-            && self.episode.report.as_ref().is_none_or(|report| {
-                report.is_valid() && report.references().all(|reference| self.inputs.contains(reference))
-            })
+            && self.inputs_are_valid()
             && self.expected_id().is_ok_and(|expected| expected == self.id)
     }
     pub fn expected_id(&self) -> Result<String> {

@@ -404,16 +404,16 @@ pub fn logged_errors_tile(total: f64, findings: &[TileFindingRef<'_>]) -> Tile {
 
 pub type UnfinishedRunCounts<'a, Query> = Vec<(&'a Query, f64)>;
 
-pub struct FailuresTileInput<'a, P, C, V, W, T> {
-    pub workload: Option<&'a Workload<P, C, V, W, T>>,
+pub struct FailuresTileInput<'a, P, C, V, W> {
+    pub workload: Option<&'a Workload<P, C, V, W>>,
     pub server: &'a ServerInfo,
     pub profile: &'a Profile,
-    pub counted_queries: UnfinishedRunCounts<'a, QueryStat<P, C, V, W, T>>,
+    pub counted_queries: UnfinishedRunCounts<'a, QueryStat<P, C, V, W>>,
     pub worst_finding: Option<TileFindingRef<'a>>,
     pub finding_for_query: &'a dyn Fn(&str) -> Option<TileFindingRef<'a>>,
 }
 
-pub fn failures<P, C, V, W, T>(input: FailuresTileInput<'_, P, C, V, W, T>) -> Tile {
+pub fn failures<P, C, V, W>(input: FailuresTileInput<'_, P, C, V, W>) -> Tile {
     let family = family_in(input.server, input.profile);
     let Some(w) = input.workload else {
         return no_workload(TileKey::Failures, t!("view.dashboard.no_workload.failures"));
@@ -492,9 +492,9 @@ pub struct LockedCheckSummary<'a> {
     pub missing: &'a [Capability],
 }
 
-pub struct StatisticsTileInput<'a, P, C, V, W, T> {
+pub struct StatisticsTileInput<'a, P, C, V, W> {
     pub server: &'a ServerInfo,
-    pub workload: Option<&'a Workload<P, C, V, W, T>>,
+    pub workload: Option<&'a Workload<P, C, V, W>>,
     pub profile: &'a Profile,
     pub planned_count: usize,
     pub stats_findings: &'a [TileFindingRef<'a>],
@@ -504,7 +504,7 @@ pub struct StatisticsTileInput<'a, P, C, V, W, T> {
     pub slow_log_note: Option<String>,
 }
 
-pub fn statistics<P, C, V, W, T>(input: StatisticsTileInput<'_, P, C, V, W, T>) -> Tile {
+pub fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Tile {
     let profile = input.profile;
     let locked = input.locked.len();
     let mut tile = match input.workload {

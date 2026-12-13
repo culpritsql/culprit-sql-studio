@@ -3,13 +3,14 @@ use super::{analyze_window, capture, case, standard, window};
 use crate::capture_fixtures::query_cohorts::QueryCohortCase;
 use crate::capture_fixtures::window::{move_interval, rebind};
 use culprit_core::telemetry::{CollectionDescription, SourceObservation, TelemetryRecord};
-use culprit_core::{CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison};
+use culprit_core::{CollectedQueryWindowAnalysis, CollectedWindowComparison};
 use culprit_model::derived_diagnosis::{CollectedQueryPopulation, CollectedRuntimeTimeTotal};
 use culprit_model::workload::TimelineSource;
 use culprit_model::{
     runtime_measurement::{MeasurementValue, RuntimeMetricKey},
     time::canonical_time,
 };
+use culprit_protocol::CollectedComparisonGap;
 use culprit_protocol::{CollectionTarget, QueryHistoryPopulationBinding};
 
 fn scale_duration(rows: &mut [TelemetryRecord], factor: f64) {

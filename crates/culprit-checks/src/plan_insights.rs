@@ -19,9 +19,9 @@ use culprit_model::{Capability, CheckId, EngineOwners, EngineRefusal, Fix, Resul
 
 pub const MIN_SHARE: f64 = 0.01;
 
-pub fn material_plan_share<P, C, V, W, T>(
-    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
-    query: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+pub fn material_plan_share<P, C, V, W>(
+    workload: &culprit_model::workload::Workload<P, C, V, W>,
+    query: &culprit_model::workload::QueryStat<P, C, V, W>,
 ) -> bool {
     workload.statement_share(query).min(1.0) >= MIN_SHARE
 }
