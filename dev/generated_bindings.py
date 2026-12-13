@@ -297,7 +297,7 @@ def binding_owners():
             MaintenanceCommand MaintenanceProgressSnapshot
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
-            HypertableChunk HypertableStorage PostgresFact
+            HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact
             PostgresErrorInterval PostgresErrorReading
             PostgresReadableSecondaryRecoveryPoint PostgresRecoveryEndpoint PostgresRecoveryProcess
             PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
