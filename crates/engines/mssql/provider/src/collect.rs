@@ -163,7 +163,7 @@ pub(crate) fn plan_cache_unreadable(outcome: &mut Outcome, probe: &Probe) {
         Capability::PlanCache,
         culprit_model::message!("provider.mssql.capability.plan_cache_unreadable"),
     );
-    outcome.recorded(&sources::PLAN_CACHE, culprit_model::SourceState::Unavailable, missing.reason.clone().into());
+    outcome.recorded(&sources::PLAN_CACHE, culprit_model::SourceState::Unavailable, missing.reason.message());
     outcome.missing_capability(missing);
 }
 
