@@ -1,6 +1,6 @@
+use crate::analysis::indexes::IndexCatalogRows;
 use crate::{ChangeEvent, SnapshotDraft as Snapshot};
-use culprit_check_kit::index_definition::IndexDefinitionMatch;
-use culprit_checks::views::history_diff::{HistoryDiffInput, HistoryIndex, HistorySnapshot, HistoryTable};
+use culprit_checks::views::history_diff::{HistoryDiffInput, HistorySnapshot};
 use culprit_model::Capability;
 
 pub fn same_database(p: &Snapshot, c: &Snapshot) -> bool {
@@ -32,26 +32,13 @@ pub fn diff_with_policies(
         recorded.extend(events);
     }
 
-    let prev_tables = previous.map(build_tables);
-    let prev_indexes = previous.map(build_indexes);
-    let prev_snap = previous
-        .map(|p| build_snapshot(p, prev_tables.as_deref().unwrap_or(&[]), prev_indexes.as_deref().unwrap_or(&[])));
-    let curr_tables = build_tables(current);
-    let curr_indexes = build_indexes(current);
-    let curr_snap = build_snapshot(current, &curr_tables, &curr_indexes);
+    let prev_snap = previous.map(build_snapshot);
+    let curr_snap = build_snapshot(current);
 
     let non_config_settings = policies.non_config_settings_for(engine.resolved());
     let foreign_key_sources =
         &[culprit_model::coverage::sources::FOREIGN_KEYS, culprit_model::coverage::sources::CATALOG];
     let constraint_sources = &[crate::source_id::CONSTRAINTS, culprit_model::coverage::sources::CATALOG];
-    let compare_sharding =
-        |pi: usize, ci: usize| match (previous.and_then(|p| p.indexes.get(pi)), current.indexes.get(ci)) {
-            (Some(a), Some(b)) if a.key_layout().same(b.key_layout()) => IndexDefinitionMatch::Same,
-            (Some(a), Some(b)) if a.docdb.is_none() || b.docdb.is_none() => IndexDefinitionMatch::Unknown,
-            (Some(_), Some(_)) => IndexDefinitionMatch::Different,
-            _ => IndexDefinitionMatch::Unknown,
-        };
-
     culprit_checks::views::history_diff::diff(
         HistoryDiffInput {
             previous: prev_snap.as_ref(),
@@ -62,61 +49,13 @@ pub fn diff_with_policies(
             non_config_settings,
             foreign_key_sources,
             constraint_sources,
-            compare_sharding: &compare_sharding,
         },
         recorded,
         current.workload.as_ref(),
     )
 }
 
-fn build_tables(s: &Snapshot) -> Vec<HistoryTable<'_>> {
-    s.tables
-        .iter()
-        .map(|t| HistoryTable {
-            schema: &t.schema,
-            name: &t.name,
-            seq_scans: t.seq_scans,
-            index_scans: t.index_scans,
-            inserts: t.inserts,
-            updates: t.updates,
-            deletes: t.deletes,
-            last_analyze: t.last_analyze.as_deref(),
-            triggers: t.storage.as_ref().map(|st| st.parsed_options().triggers().collect()).unwrap_or_default(),
-        })
-        .collect()
-}
-
-fn build_indexes(s: &Snapshot) -> Vec<HistoryIndex<'_>> {
-    s.indexes
-        .iter()
-        .map(|i| HistoryIndex {
-            schema: &i.schema,
-            table: &i.table,
-            name: &i.name,
-            kind: &i.kind,
-            columns: &i.columns,
-            opclasses: i.opclasses.as_deref(),
-            include: &i.include,
-            filter: i.filter.as_deref(),
-            has_filter_facts: i.filter_facts.is_some(),
-            is_unique: i.is_unique,
-            is_primary_key: i.is_primary_key,
-            is_disabled: i.is_disabled,
-            definition: i.definition.as_deref(),
-            reads: i.reads,
-            writes: i.writes,
-            seeks: i.seeks,
-            scans: i.scans,
-            lookups: i.lookups,
-        })
-        .collect()
-}
-
-fn build_snapshot<'a>(
-    s: &'a Snapshot,
-    tables: &'a [HistoryTable<'a>],
-    indexes: &'a [HistoryIndex<'a>],
-) -> HistorySnapshot<'a> {
+fn build_snapshot(s: &Snapshot) -> HistorySnapshot<'_> {
     HistorySnapshot {
         taken_at: &s.taken_at,
         product: &s.server.product,
@@ -125,9 +64,8 @@ fn build_snapshot<'a>(
         has_index_usage: s.server.has(Capability::IndexUsage),
         uptime_hours: s.pressure.as_ref().and_then(|p| p.uptime_hours),
         sources: &s.sources,
-        tables,
+        catalog: IndexCatalogRows::from_snapshot(s).comparison(),
         columns: &s.columns,
-        indexes,
         foreign_keys: &s.foreign_keys,
         constraints: &s.constraints,
         settings: &s.settings,

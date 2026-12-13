@@ -3,10 +3,9 @@
 use crate::analysis::indexes::IndexCatalogRows;
 use crate::analysis::support::supports_online_index_in;
 use crate::{IndexStat, Report, SnapshotDraft as Snapshot};
-use culprit_check_kit::index_definition::IndexDefinitionMatch;
 #[cfg(test)]
 use culprit_checks::views::drift::same_type;
-use culprit_checks::views::drift::{DriftIndex, DriftInput, DriftSideId, DriftSnapshot, DriftTable};
+use culprit_checks::views::drift::{DriftInput, DriftSideId, DriftSnapshot};
 use culprit_model::reports::drift::Drift;
 
 pub fn drift_in(
@@ -26,20 +25,10 @@ pub fn drift_with_policies(
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Drift {
     let (sa, sb) = (&a.snapshot, &b.snapshot);
-    let a_tables = build_tables(sa);
-    let b_tables = build_tables(sb);
-    let a_indexes = build_indexes(sa);
-    let b_indexes = build_indexes(sb);
-    let snap_a = build_snapshot(sa, &a_tables, &a_indexes);
-    let snap_b = build_snapshot(sb, &b_tables, &b_indexes);
+    let snap_a = build_snapshot(sa);
+    let snap_b = build_snapshot(sb);
 
     let non_config_settings = policies.non_config_settings_for(a_engine.resolved());
-    let compare_sharding = |ai: usize, bi: usize| match (sa.indexes.get(ai), sb.indexes.get(bi)) {
-        (Some(i), Some(j)) if i.key_layout().same(j.key_layout()) => IndexDefinitionMatch::Same,
-        (Some(i), Some(j)) if i.docdb.is_none() || j.docdb.is_none() => IndexDefinitionMatch::Unknown,
-        (Some(_), Some(_)) => IndexDefinitionMatch::Different,
-        _ => IndexDefinitionMatch::Unknown,
-    };
     let create_index_sql = |source_side: DriftSideId, index_pos: usize| match source_side {
         DriftSideId::A => sa.indexes.get(index_pos).and_then(|ix| create_sql(sb, ix, b_engine)),
         DriftSideId::B => sb.indexes.get(index_pos).and_then(|ix| create_sql(sa, ix, a_engine)),
@@ -50,57 +39,11 @@ pub fn drift_with_policies(
         b: &snap_b,
         profiles: (a_engine.profile(), b_engine.profile()),
         non_config_settings,
-        compare_sharding: &compare_sharding,
         create_index_sql: &create_index_sql,
     })
 }
 
-fn build_tables(s: &Snapshot) -> Vec<DriftTable<'_>> {
-    s.tables
-        .iter()
-        .map(|t| DriftTable {
-            schema: &t.schema,
-            name: &t.name,
-            rows: t.rows,
-            triggers: t.storage.as_ref().map(|st| st.parsed_options().triggers().collect()).unwrap_or_default(),
-        })
-        .collect()
-}
-
-fn build_indexes(s: &Snapshot) -> Vec<DriftIndex<'_>> {
-    s.indexes
-        .iter()
-        .map(|i| DriftIndex {
-            schema: &i.schema,
-            table: &i.table,
-            name: &i.name,
-            kind: &i.kind,
-            columns: &i.columns,
-            key_names: i.key_names(),
-            opclasses: i.opclasses.as_deref(),
-            include: &i.include,
-            filter: i.filter.as_deref(),
-            has_filter_facts: i.filter_facts.is_some(),
-            is_unique: i.is_unique,
-            is_primary_key: i.is_primary_key,
-            is_clustered: i.is_clustered,
-            is_disabled: i.is_disabled,
-            sharding_clause: i.docdb.as_ref().map(|native| {
-                if native.hash_columns.is_empty() {
-                    " RANGE SHARDED".into()
-                } else {
-                    format!(" HASH ({})", native.hash_columns.join(", "))
-                }
-            }),
-        })
-        .collect()
-}
-
-fn build_snapshot<'a>(
-    s: &'a Snapshot,
-    tables: &'a [DriftTable<'a>],
-    indexes: &'a [DriftIndex<'a>],
-) -> DriftSnapshot<'a> {
+fn build_snapshot(s: &Snapshot) -> DriftSnapshot<'_> {
     DriftSnapshot {
         connection: &s.connection,
         environment: s.environment,
@@ -109,9 +52,8 @@ fn build_snapshot<'a>(
         version: &s.server.version,
         database: &s.server.database,
         taken_at: &s.taken_at,
-        tables,
+        catalog: IndexCatalogRows::from_snapshot(s).comparison(),
         columns: &s.columns,
-        indexes,
         foreign_keys: &s.foreign_keys,
         constraints: &s.constraints,
         settings: &s.settings,

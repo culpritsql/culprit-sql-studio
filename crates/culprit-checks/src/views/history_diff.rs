@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_check_kit::index_definition::{
-    IndexDefinition, IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition,
-};
+use super::comparison::{Catalog, ForeignKeyDefinition, TableKey, key};
+use crate::indexes::catalog::SearchIndex;
+use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
     Profile, SourceOutcome, SourceState,
-    catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo},
+    catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
     events::{ChangeEvent, EventAction, EventKind, EventSource, reconcile_records},
     i18n::Message,
@@ -32,67 +32,6 @@ const MAX_STATISTICS: usize = 200;
 /// Setting changes in one scan beyond this are folded into one event.
 const MAX_SETTINGS: usize = 12;
 
-pub struct HistoryTable<'a> {
-    pub schema: &'a str,
-    pub name: &'a str,
-    pub seq_scans: Option<f64>,
-    pub index_scans: Option<f64>,
-    pub inserts: Option<f64>,
-    pub updates: Option<f64>,
-    pub deletes: Option<f64>,
-    pub last_analyze: Option<&'a str>,
-    pub triggers: Vec<(&'a str, &'a str)>,
-}
-
-impl HistoryTable<'_> {
-    fn qualified(&self) -> String {
-        format!("{}.{}", self.schema, self.name)
-    }
-}
-
-pub struct HistoryIndex<'a> {
-    pub schema: &'a str,
-    pub table: &'a str,
-    pub name: &'a str,
-    pub kind: &'a str,
-    pub columns: &'a [String],
-    pub opclasses: Option<&'a [String]>,
-    pub include: &'a [String],
-    pub filter: Option<&'a str>,
-    pub has_filter_facts: bool,
-    pub is_unique: bool,
-    pub is_primary_key: bool,
-    pub is_disabled: bool,
-    pub definition: Option<&'a str>,
-    pub reads: Option<f64>,
-    pub writes: Option<f64>,
-    pub seeks: Option<f64>,
-    pub scans: Option<f64>,
-    pub lookups: Option<f64>,
-}
-
-impl<'a> HistoryIndex<'a> {
-    fn qualified_table(&self) -> String {
-        format!("{}.{}", self.schema, self.table)
-    }
-
-    fn as_definition(&self) -> IndexDefinition<'a> {
-        IndexDefinition {
-            schema: self.schema,
-            table: self.table,
-            kind: self.kind,
-            is_unique: self.is_unique,
-            is_primary_key: self.is_primary_key,
-            is_disabled: self.is_disabled,
-            columns: self.columns,
-            opclasses: self.opclasses,
-            filter: self.filter,
-            has_filter_facts: self.has_filter_facts,
-            include: self.include,
-        }
-    }
-}
-
 pub struct HistorySnapshot<'a> {
     pub taken_at: &'a str,
     pub product: &'a str,
@@ -101,9 +40,8 @@ pub struct HistorySnapshot<'a> {
     pub has_index_usage: bool,
     pub uptime_hours: Option<f64>,
     pub sources: &'a [SourceOutcome],
-    pub tables: &'a [HistoryTable<'a>],
+    pub catalog: Catalog<'a>,
     pub columns: &'a [ColumnInfo],
-    pub indexes: &'a [HistoryIndex<'a>],
     pub foreign_keys: &'a [ForeignKey],
     pub constraints: &'a [ConstraintIssue],
     pub settings: &'a [Setting],
@@ -114,10 +52,6 @@ pub struct HistorySnapshot<'a> {
 impl HistorySnapshot<'_> {
     fn setting(&self, name: &str) -> Option<&Setting> {
         self.settings.iter().find(|s| s.name.eq_ignore_ascii_case(name))
-    }
-
-    fn table(&self, schema: &str, name: &str) -> Option<&HistoryTable<'_>> {
-        self.tables.iter().find(|t| t.schema.eq_ignore_ascii_case(schema) && t.name.eq_ignore_ascii_case(name))
     }
 
     fn source_outcome(&self, name: &str) -> Option<&SourceOutcome> {
@@ -135,8 +69,6 @@ pub struct HistoryDiffInput<'a> {
     pub non_config_settings: &'a [&'a str],
     pub foreign_key_sources: &'a [&'a str],
     pub constraint_sources: &'a [&'a str],
-    /// Engine-native sharding comparison for two indexes `(previous_index_pos, current_index_pos)`.
-    pub compare_sharding: &'a dyn Fn(usize, usize) -> IndexDefinitionMatch,
 }
 
 /// A scan can date a change only inside the admitted comparison window. Native job
@@ -153,16 +85,7 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
     let mut out = Vec::new();
     if let Some(p) = previous {
         let at = (p.taken_at, current.taken_at);
-        schema(
-            p,
-            current,
-            at,
-            &mut out,
-            input.profile.grammar(),
-            input.foreign_key_sources,
-            input.constraint_sources,
-            input.compare_sharding,
-        );
+        schema(p, current, at, &mut out, input.profile.grammar(), input.foreign_key_sources, input.constraint_sources);
         settings(p, current, at, input.non_config_settings, &mut out);
         version(p, current, at, &mut out);
         usage_reset(p, current, at, &mut out);
@@ -257,15 +180,10 @@ fn explains<Identity>(recorded: &ChangeEvent<Identity>, start: f64, e: &ChangeEv
         }
 }
 
-fn key(schema: &str, name: &str) -> String {
-    format!("{}.{}", schema.to_ascii_lowercase(), name.to_ascii_lowercase())
-}
-
 fn scans<Identity>(event: ChangeEvent<Identity>, after: &str) -> ChangeEvent<Identity> {
     event.between(after)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn schema<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
@@ -274,15 +192,11 @@ fn schema<Identity>(
     grammar: &GrammarProfile,
     foreign_key_sources: &[&str],
     constraint_sources: &[&str],
-    compare_sharding: &dyn Fn(usize, usize) -> IndexDefinitionMatch,
 ) {
-    if p.tables.is_empty() || c.tables.is_empty() {
+    if p.catalog.tables.is_empty() || c.catalog.tables.is_empty() {
         return;
     }
-    let tables = |s: &HistorySnapshot<'_>| -> BTreeMap<String, String> {
-        s.tables.iter().map(|t| (key(t.schema, t.name), t.qualified())).collect()
-    };
-    let (ta, tb) = (tables(p), tables(c));
+    let (ta, tb) = (p.catalog.table_names(), c.catalog.table_names());
     let gone = ta.keys().filter(|k| !tb.contains_key(*k)).count();
     if ta.len() > 20 && gone * 2 > ta.len() {
         return;
@@ -319,12 +233,12 @@ fn schema<Identity>(
             ));
         }
     }
-    let common: BTreeMap<&String, &String> = tb.iter().filter(|(k, _)| ta.contains_key(*k)).collect();
+    let common: BTreeMap<&TableKey, &String> = tb.iter().filter(|(k, _)| ta.contains_key(*k)).collect();
     if !p.columns.is_empty() && !c.columns.is_empty() {
         columns(p, c, &common, (after, at), out);
     }
-    if !p.indexes.is_empty() || !c.indexes.is_empty() {
-        indexes(p, c, &common, (after, at), out, grammar, compare_sharding);
+    if !p.catalog.indexes.is_empty() || !c.catalog.indexes.is_empty() {
+        indexes(p, c, &common, (after, at), out, grammar);
     }
     if !p.foreign_keys.is_empty() || !c.foreign_keys.is_empty() {
         foreign_keys(p, c, &common, (after, at), foreign_key_sources, out);
@@ -338,12 +252,12 @@ fn schema<Identity>(
 fn columns<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&String, &String>,
+    common: &BTreeMap<&TableKey, &String>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
     let by_table = |s: &HistorySnapshot<'_>| {
-        let mut map: BTreeMap<String, BTreeMap<String, (String, String, bool)>> = BTreeMap::new();
+        let mut map: BTreeMap<TableKey, BTreeMap<String, (String, String, bool)>> = BTreeMap::new();
         for col in s.columns {
             map.entry(key(&col.schema, &col.table))
                 .or_default()
@@ -397,15 +311,15 @@ fn columns<Identity>(
     }
 }
 
-fn describe(i: &HistoryIndex<'_>) -> String {
-    if let Some(definition) = i.definition.filter(|d| !d.is_empty()) {
+fn describe(i: &IndexStat) -> String {
+    if let Some(definition) = i.definition.as_deref().filter(|d| !d.is_empty()) {
         return definition.to_string();
     }
     let mut text = format!("({})", i.columns.join(", "));
     if !i.include.is_empty() {
         text.push_str(&format!(" INCLUDE ({})", i.include.join(", ")));
     }
-    if let Some(filter) = i.filter {
+    if let Some(filter) = &i.filter {
         text.push_str(&format!(" WHERE {filter}"));
     }
     if i.is_unique {
@@ -416,58 +330,62 @@ fn describe(i: &HistoryIndex<'_>) -> String {
 
 fn index_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&String, &String>,
-) -> BTreeMap<(String, String), (usize, &'a HistoryIndex<'a>)> {
-    s.indexes
+    common: &BTreeMap<&TableKey, &String>,
+) -> BTreeMap<(TableKey, String), &'a SearchIndex<'a>> {
+    s.catalog
+        .indexes
         .iter()
-        .enumerate()
-        .filter(|(_, i)| common.contains_key(&key(i.schema, i.table)))
-        .map(|(pos, i)| ((key(i.schema, i.table), i.name.to_ascii_lowercase()), (pos, i)))
+        .filter_map(|row| {
+            let index = row.index;
+            let table = key(&index.schema, &index.table);
+            common.contains_key(&table).then(|| ((table, index.name.to_ascii_lowercase()), row))
+        })
         .collect()
 }
 
 fn indexes<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&String, &String>,
+    common: &BTreeMap<&TableKey, &String>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
     grammar: &GrammarProfile,
-    compare_sharding: &dyn Fn(usize, usize) -> IndexDefinitionMatch,
 ) {
     let (ia, ib) = (index_map(p, common), index_map(c, common));
-    let compare = |(ai, a): (usize, &HistoryIndex<'_>), (bi, b): (usize, &HistoryIndex<'_>)| {
-        compare_index_definition(
-            grammar,
-            &a.as_definition(),
-            &b.as_definition(),
-            compare_sharding(ai, bi),
-            RedactedFilterComparison::History,
-        )
-    };
-    let created: Vec<(usize, &HistoryIndex<'_>)> =
-        ib.iter().filter(|(k, _)| !ia.contains_key(*k)).map(|(_, i)| *i).collect();
-    let mut dropped: Vec<(usize, &HistoryIndex<'_>)> =
-        ia.iter().filter(|(k, _)| !ib.contains_key(*k)).map(|(_, i)| *i).collect();
-    let event = |i: &HistoryIndex<'_>, title: Message, action: EventAction| {
+    let mut dropped: BTreeMap<&TableKey, Vec<&SearchIndex<'_>>> = BTreeMap::new();
+    for (identity, &index) in &ia {
+        if !ib.contains_key(identity) {
+            dropped.entry(&identity.0).or_default().push(index);
+        }
+    }
+    let event = |i: &IndexStat, title: Message, action: EventAction| {
         let table = i.qualified_table();
         scans(
             ChangeEvent::new(EventKind::Index, EventSource::Scans, &format!("{table}.{}", i.name), at, title)
                 .action(action)
                 .table(table)
-                .object(i.name.to_string()),
+                .object(i.name.clone()),
             after,
         )
     };
-    for (bi, i) in created {
+    for (identity, &current) in &ib {
+        if ia.contains_key(identity) {
+            continue;
+        }
+        let i = current.index;
         let table = i.qualified_table();
-        // The same definition under a new name: a rename, which doesn't change plans.
-        if let Some(pos) = dropped.iter().position(|&(ai, d)| compare((ai, d), (bi, i)) == IndexDefinitionMatch::Same) {
-            let (_, old) = dropped.remove(pos);
+        // Renames consume one unmatched definition on the same table.
+        if let Some(candidates) = dropped.get_mut(&identity.0)
+            && let Some(pos) = candidates.iter().position(|old| {
+                old.compare_definition(current, grammar, RedactedFilterComparison::History)
+                    == IndexDefinitionMatch::Same
+            })
+        {
+            let old = candidates.remove(pos).index;
             out.push(
                 event(
                     i,
-                    message!("engine.history.index.renamed", old = old.name, table = &table, new = i.name),
+                    message!("engine.history.index.renamed", old = &old.name, table = &table, new = &i.name),
                     EventAction::Changed,
                 )
                 .minor(),
@@ -475,29 +393,32 @@ fn indexes<Identity>(
             continue;
         }
         out.push(
-            event(i, message!("engine.history.index.created", index = i.name, table = &table), EventAction::Created)
+            event(i, message!("engine.history.index.created", index = &i.name, table = &table), EventAction::Created)
                 .detail(describe(i)),
         );
     }
-    for (_, i) in dropped {
+    for i in dropped.into_values().flatten().map(|old| old.index) {
         let table = i.qualified_table();
         out.push(
-            event(i, message!("engine.history.index.dropped", index = i.name, table = &table), EventAction::Dropped)
+            event(i, message!("engine.history.index.dropped", index = &i.name, table = &table), EventAction::Dropped)
                 .detail(describe(i)),
         );
     }
-    for (k, &(bi, b)) in &ib {
-        let Some(&(ai, a)) = ia.get(k) else { continue };
+    for (identity, &current) in &ib {
+        let Some(&previous) = ia.get(identity) else { continue };
+        let (a, b) = (previous.index, current.index);
         let table = b.qualified_table();
         if a.is_disabled != b.is_disabled {
             let (title, action) = if b.is_disabled {
-                (message!("engine.history.index.disabled", index = b.name, table = &table), EventAction::Dropped)
+                (message!("engine.history.index.disabled", index = &b.name, table = &table), EventAction::Dropped)
             } else {
-                (message!("engine.history.index.enabled", index = b.name, table = &table), EventAction::Created)
+                (message!("engine.history.index.enabled", index = &b.name, table = &table), EventAction::Created)
             };
             out.push(event(b, title, action));
-        } else if compare((ai, a), (bi, b)) == IndexDefinitionMatch::Different {
-            let title = message!("engine.history.index.redefined", index = b.name, table = &table);
+        } else if previous.compare_definition(current, grammar, RedactedFilterComparison::History)
+            == IndexDefinitionMatch::Different
+        {
+            let title = message!("engine.history.index.redefined", index = &b.name, table = &table);
             out.push(event(b, title, EventAction::Changed).detail(format!("{} → {}", describe(a), describe(b))));
         }
     }
@@ -525,29 +446,19 @@ fn describe_fk(fk: &ForeignKey) -> String {
 
 fn fk_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&String, &String>,
-) -> BTreeMap<(String, String, String, String), &'a ForeignKey> {
+    common: &BTreeMap<&TableKey, &String>,
+) -> BTreeMap<ForeignKeyDefinition, &'a ForeignKey> {
     s.foreign_keys
         .iter()
         .filter(|fk| common.contains_key(&key(&fk.schema, &fk.table)))
-        .map(|fk| {
-            (
-                (
-                    key(&fk.schema, &fk.table),
-                    fk.columns.join(",").to_ascii_lowercase(),
-                    key(&fk.ref_schema, &fk.ref_table),
-                    fk.ref_columns.join(",").to_ascii_lowercase(),
-                ),
-                fk,
-            )
-        })
+        .map(|fk| (ForeignKeyDefinition::from(fk), fk))
         .collect()
 }
 
 fn foreign_keys<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&String, &String>,
+    common: &BTreeMap<&TableKey, &String>,
     (after, at): (&str, &str),
     sources: &[&str],
     out: &mut Vec<ChangeEvent<Identity>>,
@@ -610,8 +521,8 @@ fn foreign_keys<Identity>(
 
 fn con_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&String, &String>,
-) -> BTreeMap<(String, String), &'a ConstraintIssue> {
+    common: &BTreeMap<&TableKey, &String>,
+) -> BTreeMap<(TableKey, String), &'a ConstraintIssue> {
     s.constraints
         .iter()
         .filter(|con| common.contains_key(&key(&con.schema, &con.table)))
@@ -622,7 +533,7 @@ fn con_map<'a>(
 fn constraints<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&String, &String>,
+    common: &BTreeMap<&TableKey, &String>,
     (after, at): (&str, &str),
     sources: &[&str],
     out: &mut Vec<ChangeEvent<Identity>>,
@@ -717,18 +628,18 @@ fn describe_trigger_events(events: &str) -> String {
 fn triggers<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&String, &String>,
+    common: &BTreeMap<&TableKey, &String>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
-    let tr_map = |s: &HistorySnapshot<'_>| -> BTreeMap<(String, String), (String, String, String)> {
+    let tr_map = |s: &HistorySnapshot<'_>| -> BTreeMap<(TableKey, String), (String, String, String)> {
         let mut m = BTreeMap::new();
-        for t in s.tables {
+        for t in &s.catalog.tables {
             let tk = key(t.schema, t.name);
             if !common.contains_key(&tk) {
                 continue;
             }
-            for &(name, events) in &t.triggers {
+            for (name, events) in t.options.triggers() {
                 m.insert(
                     (tk.clone(), name.to_ascii_lowercase()),
                     (t.qualified(), name.to_string(), events.to_string()),
@@ -944,12 +855,19 @@ fn usage_reset<Identity>(
             _ => false,
         })
     };
-    let before: BTreeMap<(String, String), &HistoryIndex<'_>> =
-        p.indexes.iter().map(|i| ((key(i.schema, i.table), i.name.to_ascii_lowercase()), i)).collect();
+    let before: BTreeMap<_, _> = p
+        .catalog
+        .indexes
+        .iter()
+        .map(|row| {
+            let i = row.index;
+            ((key(&i.schema, &i.table), i.name.to_ascii_lowercase()), i)
+        })
+        .collect();
     let (mut counted, mut started_over) = (0usize, 0usize);
-    let mut tables: BTreeMap<String, String> = BTreeMap::new();
-    for i in c.indexes {
-        let Some(b) = before.get(&(key(i.schema, i.table), i.name.to_ascii_lowercase())) else { continue };
+    let mut tables = BTreeMap::new();
+    for i in c.catalog.indexes.iter().map(|row| row.index) {
+        let Some(b) = before.get(&(key(&i.schema, &i.table), i.name.to_ascii_lowercase())) else { continue };
         let pairs =
             [(b.reads, i.reads), (b.writes, i.writes), (b.seeks, i.seeks), (b.scans, i.scans), (b.lookups, i.lookups)];
         if pairs.iter().all(|(before, _)| before.unwrap_or(0.0) <= 0.0) {
@@ -958,11 +876,15 @@ fn usage_reset<Identity>(
         counted += 1;
         if fell(&pairs) {
             started_over += 1;
-            tables.insert(key(i.schema, i.table), i.qualified_table());
+            tables.insert(key(&i.schema, &i.table), i.qualified_table());
         }
     }
-    for t in c.tables {
-        let Some(b) = p.table(t.schema, t.name) else { continue };
+    let mut earlier = BTreeMap::new();
+    for table in &p.catalog.tables {
+        earlier.entry(key(table.schema, table.name)).or_insert(table);
+    }
+    for t in &c.catalog.tables {
+        let Some(b) = earlier.get(&key(t.schema, t.name)) else { continue };
         let pairs = [
             (b.seq_scans, t.seq_scans),
             (b.index_scans, t.index_scans),
@@ -1065,15 +987,15 @@ fn statistics<Identity, P, C, V, W>(
     if used.is_empty() {
         return;
     }
-    let latest = |s: &HistorySnapshot<'_>| -> BTreeMap<String, (String, String)> {
-        let mut map: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let latest = |s: &HistorySnapshot<'_>| -> BTreeMap<TableKey, (String, String)> {
+        let mut map: BTreeMap<TableKey, (String, String)> = BTreeMap::new();
         let mut keep = |schema: &str, table: &str, at: &str| {
             let entry = map.entry(key(schema, table)).or_insert_with(|| (format!("{schema}.{table}"), at.to_string()));
             if epoch(at) > epoch(&entry.1) {
                 entry.1 = at.to_string();
             }
         };
-        for t in s.tables {
+        for t in &s.catalog.tables {
             if let Some(at) = t.last_analyze {
                 keep(t.schema, t.name, at);
             }
@@ -1088,7 +1010,7 @@ fn statistics<Identity, P, C, V, W>(
     let before = p.map(latest).unwrap_or_default();
     let mut found: Vec<ChangeEvent<Identity>> = latest(c)
         .into_iter()
-        .filter(|(k, _)| used.contains(k.rsplit('.').next().unwrap_or(k)))
+        .filter(|(k, _)| used.contains(k.1.rsplit('.').next().unwrap_or(&k.1)))
         .filter(|(k, (_, at))| epoch(at).is_some_and(|t| t > since) && before.get(k).is_none_or(|(_, b)| b != at))
         .map(|(_, (table, at))| {
             ChangeEvent::new(
