@@ -133,7 +133,13 @@ impl MssqlSessionContext {
     }
 }
 
+impl culprit_protocol::activity::SingleEngineSession for MssqlSessionContext {}
+
 impl NativeSessionDetails for MssqlSessionContext {
+    fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
+        engine == &crate::ID
+    }
+
     fn is_valid_in(&self, context: &ActivitySessionContext<Self>, key: &ActivityKey, idle: bool) -> bool {
         self.is_valid_for(context, key, idle)
     }
@@ -235,7 +241,7 @@ mod tests {
             open_transactions: None,
             session_counters: ActivityCounters::default(),
             request_counters: None,
-            session: session.map(Box::new),
+            session_context: session.map(Box::new),
             key: ActivityKey {
                 session: NativeActivityIdentity { id: "42".into(), generation: generation.into() },
                 request: None,

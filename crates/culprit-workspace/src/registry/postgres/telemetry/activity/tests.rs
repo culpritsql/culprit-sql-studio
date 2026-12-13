@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::read_adapter::FrozenObservation;
+use culprit_core::telemetry::CapturedActivity;
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity,
     error::{Error, ErrorCode, Result},

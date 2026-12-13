@@ -3,7 +3,9 @@ use super::{
     DiagnosticEpisode, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, SnapshotDataset,
     TelemetryStream, reference,
 };
-use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSourceKind, TelemetryCollection};
+use crate::telemetry::{
+    DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, ReplicationIncident, TelemetryCollection,
+};
 use culprit_model::{
     EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
 };
@@ -84,4 +86,52 @@ fn a_digest_only_schedule_is_eligible_for_original_diagnostics() {
     let supports = |dataset| DiagnosticSourceKind::supports_collection(TelemetryCollection::Snapshot(dataset));
     assert!(supports(SnapshotDataset::StatementCounters));
     assert!(!supports(SnapshotDataset::StatementDefinitions));
+}
+
+fn accepts_native_row(incident: ProviderIncident, native_key: NativeRecordIdentity) -> bool {
+    DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, native_key }
+        .is_valid()
+}
+
+#[test]
+fn a_job_failure_cannot_borrow_a_different_run_from_the_same_history() {
+    let run_matches = |run: &str, row: &str| {
+        accepts_native_row(
+            ProviderIncident::AgentJobFailed { job: "aa100000-0000-0000-0000-000000000001".into(), run: run.into() },
+            NativeRecordIdentity::Operational {
+                source: culprit_mssql::agent_jobs::HISTORY.into(),
+                key: culprit_model::plan::digest(row.as_bytes()),
+            },
+        )
+    };
+    assert!(run_matches("431", "431"));
+    assert!(!run_matches("431", "441"));
+    assert!(!run_matches("2147483648", "2147483648"));
+}
+
+#[test]
+fn suspended_movement_requires_its_exact_group_database_and_replica() {
+    let group = "aa100000-0000-0000-0000-000000000001";
+    let database = "bb200000-0000-0000-0000-000000000002";
+    let replica = "cc300000-0000-0000-0000-000000000003";
+    let matches = |a, b, c| {
+        accepts_native_row(
+            ProviderIncident::Replication {
+                problem: ReplicationIncident::MovementSuspended {
+                    group: group.into(),
+                    database: database.into(),
+                    replica: replica.into(),
+                    reason: None,
+                },
+            },
+            NativeRecordIdentity::Replication {
+                source: culprit_mssql::replication::samples::AVAILABILITY_STATE_SOURCE.into(),
+                key: format!("ag:{a}:{b}:{c}"),
+            },
+        )
+    };
+    assert!(matches(group, database, replica));
+    assert!(!matches(database, database, replica));
+    assert!(!matches(group, group, replica));
+    assert!(!matches(group, database, database));
 }

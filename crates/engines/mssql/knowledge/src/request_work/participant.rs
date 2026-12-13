@@ -1,19 +1,12 @@
 //! Evidence shared by the SQL Server participant and its published activity observation.
-use crate::activity::session_context::MssqlSessionContext;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, dialect::GrammarProfile, identity::SessionLifecycle,
-    plan::DefinitionPayload,
+    ActivityKey, ActivityScopeBasis, NativeIdentity, dialect::GrammarProfile, plan::DefinitionPayload,
 };
 
-/// Native SQL Server session context carried by a request observation for owner-enforced generation authority.
-pub enum MssqlSessionContextRef<'a> {
-    /// Session context or native SQL Server details were absent.
-    Absent { lifecycle: Option<SessionLifecycle> },
-    /// Captured SQL Server native session details.
-    Native { lifecycle: SessionLifecycle, details: &'a MssqlSessionContext },
-    /// Native session details belong to another engine and never establish SQL Server authority.
-    ForeignEngine,
-}
+use culprit_protocol::activity::{ActivityLock, ActivityPoint, ActivitySessionContext, NativeSessionDetails};
+
+/// The captured and live participants share one structural and owner check.
+pub type RequestPoint<N, L> = ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>;
 
 pub trait RequestObservation {
     fn is_valid(&self) -> bool;
@@ -27,12 +20,12 @@ pub trait RequestObservation {
     fn statement_identity(&self) -> Option<&NativeIdentity>;
     fn fits_database(&self, database: &str) -> bool;
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile);
-    fn mssql_session_context(&self) -> MssqlSessionContextRef<'_>;
+    fn has_established_session(&self) -> bool;
 }
 
-impl RequestObservation for crate::activity::MssqlActivityPoint {
+impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoint<N, L> {
     fn is_valid(&self) -> bool {
-        culprit_protocol::activity::ActivityFrameParticipant::is_valid(self)
+        self.is_valid()
     }
     fn key(&self) -> &ActivityKey {
         &self.key
@@ -47,19 +40,12 @@ impl RequestObservation for crate::activity::MssqlActivityPoint {
         self.statement_identity.as_ref()
     }
     fn fits_database(&self, database: &str) -> bool {
-        self.scope != ActivityScopeBasis::RequestDatabase
-            || self.database.as_deref().is_none_or(|observed| observed == database)
+        self.database_context_is_consistent(database)
     }
     fn redact_for_grammar(&mut self, grammar: &GrammarProfile) {
-        culprit_protocol::request_work::redact_request_statement(&mut self.statement, grammar);
+        self.redact_for_grammar(grammar);
     }
-    fn mssql_session_context(&self) -> MssqlSessionContextRef<'_> {
-        match self.session.as_deref() {
-            None => MssqlSessionContextRef::Absent { lifecycle: None },
-            Some(context) => match context.native.as_deref() {
-                Some(details) => MssqlSessionContextRef::Native { lifecycle: context.lifecycle, details },
-                None => MssqlSessionContextRef::Absent { lifecycle: Some(context.lifecycle) },
-            },
-        }
+    fn has_established_session(&self) -> bool {
+        self.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE)
     }
 }

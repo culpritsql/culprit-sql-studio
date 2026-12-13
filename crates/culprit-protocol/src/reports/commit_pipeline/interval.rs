@@ -1,12 +1,11 @@
 //! Native counter intervals are independent context, never execution attribution or continuous role proof.
 use super::{CommitPipelineCounterKind, Deserialize, Serialize, TS};
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_model::{identity::NativeIdentity, runtime_measurement::MeasurementValue};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 pub enum CommitPipelineIntervalScope {
     /// Exact shared server/member/process counters; no database or primary/standby role is attributed.
     SharedServerIndependentOfDatabaseRole,
@@ -16,7 +15,6 @@ pub enum CommitPipelineIntervalScope {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct CommitPipelineIntervalValue {
     pub kind: CommitPipelineCounterKind,
     pub value: MeasurementValue,
@@ -26,7 +24,6 @@ pub struct CommitPipelineIntervalValue {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CommitPipelineIntervalMechanism {
     NativeBufferFullWrites,
     NativeLogBufferWaits,
@@ -37,7 +34,6 @@ pub enum CommitPipelineIntervalMechanism {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct CommitPipelineInterval {
     pub before: DiagnosticEvidenceRef,
     pub after: DiagnosticEvidenceRef,
@@ -57,7 +53,6 @@ pub struct CommitPipelineInterval {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CommitPipelineIntervalIssue {
     MissingEndpoint,
     AmbiguousEndpoint,
@@ -81,7 +76,6 @@ pub enum CommitPipelineIntervalIssue {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 pub struct CommitPipelineIntervalGap {
     /// Capture authority survives genuine zero-row/failed endpoints; no dummy row is substituted.
     pub before_capture: Option<DiagnosticCaptureRef>,

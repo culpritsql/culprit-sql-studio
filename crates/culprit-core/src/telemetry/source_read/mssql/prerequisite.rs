@@ -2,6 +2,7 @@ use super::{
     CurrentExecutionPrerequisite, NativeQueryIdentity, TelemetryRecord, cleanup_attention,
     retains_query_compilation_record,
 };
+use crate::telemetry::CapturedActivity;
 use crate::telemetry::mssql::worker_starvation;
 use crate::telemetry::source_read::{basis_is_activity, basis_is_operational};
 use crate::telemetry::{

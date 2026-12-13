@@ -125,6 +125,8 @@ impl MysqlSessionContext {
         key.is_valid() && positive(&key.session.generation)
     }
 }
+impl culprit_protocol::activity::SingleEngineSession for MysqlSessionContext {}
+
 impl culprit_protocol::activity::ActivitySession for MysqlSessionContext {
     fn is_valid(&self, key: &ActivityKey, idle: bool) -> bool {
         self.is_valid_for(Self::lifecycle(idle, key.request.is_some()), key, idle)

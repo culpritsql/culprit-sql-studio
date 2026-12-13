@@ -6,10 +6,15 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 
 use super::YB_SERVERS_METRICS_SOURCE;
 
-pub fn owns_operational_source(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> bool {
-    target.database().is_some_and(|database| database.engine == culprit_yugabyte_portable::ID)
+pub fn incident_measurement(
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    source: &str,
+) -> Option<MeasurementScope> {
+    (target.database().is_some_and(|database| database.engine == culprit_yugabyte_portable::ID)
         && *partition == SourcePartition::Target
-        && super::ysql_operational_node(source).is_some()
+        && super::ysql_operational_node(source).is_some())
+    .then_some(MeasurementScope::Node)
 }
 
 /// A peer returned by the YSQL connection has its own node and read clocks.

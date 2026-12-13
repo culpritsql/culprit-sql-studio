@@ -1,4 +1,5 @@
 use super::fixture::Fixture;
+use culprit_core::telemetry::CapturedActivity;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 use culprit_protocol::{CollectionTarget, TelemetryStream, collector_fleet::ActivityPolicy};

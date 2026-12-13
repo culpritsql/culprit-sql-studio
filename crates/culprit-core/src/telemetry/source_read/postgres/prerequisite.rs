@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, Result, SourceReadFocus,
     SourceReadQuestion, TransactionMetadataContinuation,
 };
+use crate::telemetry::CapturedActivity;
 use crate::telemetry::source_read::{basis_is_activity, invalid};
 use crate::telemetry::{ActivityRequestFocus, TelemetryRecord};
 use culprit_model::i18n::Message;

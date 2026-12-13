@@ -1,6 +1,7 @@
 //! The archive and the directly supplied proof path have identical ownership and receipt requirements.
 
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 
 use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source};
 use crate::capture_fixtures::ReadOnlyFixture;
@@ -263,7 +264,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
                     thread_name: None,
                 })
             } else {
-                SessionNativeContext::Postgres(PostgresSessionContext {
+                SessionNativeContext::Postgres(BackendSample {
                     database_oid: Some("42".into()),
                     database_name: Some("db".into()),
                     backend_type: Some("client backend".into()),

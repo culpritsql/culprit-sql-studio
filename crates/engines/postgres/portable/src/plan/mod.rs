@@ -26,18 +26,26 @@ pub use portable_facts::claim_portable_plan;
 
 pub type OwnerFacts = NoNativePlanFacts;
 
-/// Display labels for PostgreSQL's engine-specific plan rules.
-#[cfg(feature = "native-profile")]
-pub const PLAN_RULE_LABELS: &[(culprit_model::plan::PlanRuleId, culprit_model::i18n::CatalogKey<'static>)] = &[
-    (
-        culprit_model::plan::PlanRuleId::from_static("partition-filtering"),
-        catalog_key!("insight.partition_filtering.rule"),
-    ),
-    (culprit_model::plan::PlanRuleId::from_static("heap-fetches"), catalog_key!("insight.heap_fetches.rule")),
-    (culprit_model::plan::PlanRuleId::from_static("lossy-bitmap"), catalog_key!("insight.lossy_bitmap.rule")),
-    (culprit_model::plan::PlanRuleId::from_static("workers-short"), catalog_key!("insight.workers_short.rule")),
-    (culprit_model::plan::PlanRuleId::from_static("jit"), catalog_key!("insight.jit.rule")),
-];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostgresPlanRule {
+    PartitionFiltering,
+    HeapFetches,
+    LossyBitmap,
+    WorkersShort,
+    Jit,
+}
+
+impl PostgresPlanRule {
+    pub const fn id(self) -> culprit_model::PlanRuleId {
+        culprit_model::PlanRuleId::from_static(match self {
+            Self::PartitionFiltering => "partition-filtering",
+            Self::HeapFetches => "heap-fetches",
+            Self::LossyBitmap => "lossy-bitmap",
+            Self::WorkersShort => "workers-short",
+            Self::Jit => "jit",
+        })
+    }
+}
 
 pub const CODEC_POSTGRES_JSON: CodecRegistration<OwnerFacts> = CodecRegistration {
     tag: "postgres-json",

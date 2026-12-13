@@ -47,6 +47,7 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 
 static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        insight_rules: culprit_postgres_knowledge::plan_labels::PLAN_RULES,
         hypertable_chunk_table_kind: Some(portable::CHUNK_TABLE_KIND),
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
     };
@@ -126,10 +127,6 @@ impl NativeEngineSpec for Postgres {
 
     fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
         portable::SIGNAL_RULES
-    }
-
-    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
-        portable::plan::PLAN_RULE_LABELS
     }
 
     fn preserved_plan_table_kinds(&self) -> &'static [&'static str] {
@@ -293,17 +290,15 @@ impl NativeEngineSpec for Postgres {
         source: &str,
         set: &culprit_model::native_counters::NativeCounterSet,
         counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<crate::CommitPipelineCounterKind> {
-        commit_pipeline::counter_kind(source, set, counter)
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
+        culprit_postgres_knowledge::commit_evidence::counter_kind(source, set, counter)
     }
 
-    fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
-        commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
-            Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
-                Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
-            }
-            _ => None,
-        })
+    fn commit_wait_stage(
+        &self,
+        native_type: &str,
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineStage> {
+        culprit_postgres_knowledge::commit_evidence::wait_stage(native_type)
     }
 
     fn wait_display_labels(&self) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
@@ -432,5 +427,3 @@ impl NativeEngineSpec for Postgres {
         notes
     }
 }
-
-mod commit_pipeline;

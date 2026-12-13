@@ -112,8 +112,8 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 
 static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
     culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        insight_rules: culprit_mssql::plan_labels::PLAN_RULES,
         advice_downgrade_rules: portable::plan::ADVICE_DOWNGRADE_RULES,
-        missing_index_hint_rule: Some(portable::plan::MssqlPlanRule::MissingIndexHint.id()),
         statistics_maintenance_operation: |statement| {
             portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
         },
@@ -192,10 +192,6 @@ impl NativeEngineSpec for Mssql {
         portable::SIGNAL_RULES
     }
 
-    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
-        portable::plan::PLAN_RULE_LABELS
-    }
-
     fn synthetic_plan_column_prefixes(&self) -> &'static [&'static str] {
         portable::plan::SYNTHETIC_COLUMN_PREFIXES
     }
@@ -238,10 +234,6 @@ impl NativeEngineSpec for Mssql {
             Box::new(lock_escalations::bind(source, base)),
         ]);
         Ok(checks)
-    }
-
-    fn key_lookup_rule(&self) -> Option<culprit_model::plan::PlanRuleId> {
-        Some(culprit_mssql_portable::plan::MssqlPlanRule::KeyLookups.id())
     }
 
     fn interval_history_policy(&self) -> culprit_check_kit::recorded_waits::IntervalHistoryPolicy {
@@ -445,17 +437,15 @@ impl NativeEngineSpec for Mssql {
         source: &str,
         set: &culprit_model::native_counters::NativeCounterSet,
         counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<crate::CommitPipelineCounterKind> {
-        commit_pipeline::counter_kind(source, set, counter)
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
+        culprit_mssql::commit_evidence::counter_kind(source, set, counter)
     }
 
-    fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
-        commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
-            Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
-                Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
-            }
-            _ => None,
-        })
+    fn commit_wait_stage(
+        &self,
+        native_type: &str,
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineStage> {
+        culprit_mssql::commit_evidence::wait_stage(native_type)
     }
 
     fn statistics_storage_warning(
@@ -604,8 +594,6 @@ impl NativeEngineSpec for Mssql {
 }
 
 use culprit_mssql::query_store::QueryStoreReadMode;
-
-mod commit_pipeline;
 
 fn mssql_widening(change: &ExistingIndexChange<'_>) -> culprit_model::error::Result<ExistingIndexAdvice> {
     use culprit_model::SqlIdent;

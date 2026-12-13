@@ -177,7 +177,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ActivityBlockingStatus ActivityCondition ActivityDetailStatus ActivityPopulation ActivityProgress ActivitySnapshotDescription
     ActivityWaitClass ActivityWaitOwner BlockingObservation TransactionWaitOwner UnknownWaitOwner
     BlockingClosureDescription BlockingClosureStatus
-    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
+    ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityPoint ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
     ReadQueryMetrics ReadStopCount
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
@@ -216,6 +216,10 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedDiagnosisDescription DerivedFindingAssessment DerivedFindingEvaluations DerivedFindingScope
     DerivedInputReference DerivedChangeEvaluation DerivedChange DerivedQuery DerivedCause
     DerivedIncidentMessages IncidentEvidenceMessages DiagnosticInputIneligibility
+    CommitPipelineContextBinding CommitPipelineCounter CommitPipelineCounterKind CommitPipelineCoverage
+    CommitPipelineIncrease CommitPipelineInterval CommitPipelineIntervalGap CommitPipelineIntervalIssue
+    CommitPipelineIntervalMechanism CommitPipelineIntervalScope CommitPipelineIntervalValue
+    CommitPipelineOriginal CommitPipelineProducerActor CommitPipelineReport CommitPipelineStage
     HeadKind
 """.split())
 
@@ -298,7 +302,7 @@ def binding_owners():
     return {
         "core": frozenset(names),
         "postgres-family-knowledge": frozenset(name + ".ts" for name in """
-            MaintenanceCommand MaintenanceProgressSnapshot
+            BackendSample MaintenanceCommand MaintenanceProgressSnapshot
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact

@@ -13,9 +13,6 @@ use crate::collector::{
 use crate::registry::postgres::PostgresBinding;
 use culprit_core::TelemetryProvider;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::{
-    CommitPipelineCounterKind, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage,
-};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -28,6 +25,9 @@ use culprit_model::{
 };
 use culprit_model::{MeasurementScope, limits::OperationGuard};
 use culprit_postgres_provider::native_test_support::{self as owned, COMMIT_INTERVENTION_ROWS, CommitPipelineFixture};
+use culprit_protocol::reports::commit_pipeline::{
+    CommitPipelineCounterKind, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage,
+};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget,
     CollectionStatus, CollectionSubject, activity::ActivityCounters, collector_fleet::ActivityPolicy,

@@ -571,11 +571,10 @@ pub fn bind_mysql_catalog(row: RetainedCatalogRow) -> Result<TelemetryRecord> {
 pub fn bind_mysql_activity_point(
     point: culprit_mysql_knowledge::activity::MysqlActivityPoint,
 ) -> crate::telemetry::ActivityObservation {
-    use crate::telemetry::{ActivityObservation, ActivitySessionContext, SessionNativeContext};
+    use crate::telemetry::{ActivitySessionContext, SessionNativeContext};
     use culprit_mysql_knowledge::session_context::MysqlSessionContext;
     let lifecycle = MysqlSessionContext::lifecycle(point.idle, point.key.request.is_some());
-    ActivityObservation::from_point(
-        point,
+    point.map_native(
         |native| {
             Some(Box::new(ActivitySessionContext {
                 lifecycle,

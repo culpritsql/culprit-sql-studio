@@ -1,25 +1,13 @@
 //! Render the temporary index evidence SQLite attaches to its operators.
 use culprit_model::plan::{ContributionInput, InsightArea, InsightDraft, PlanContributions, PlanInsight, PortablePlan};
 use culprit_model::sql::clean_identifier;
-use culprit_model::{PlanRuleId, Result, t};
+use culprit_model::{Result, t};
 use culprit_model::{i18n::MessageValue, message};
 
-use super::OwnerFacts;
+use super::{OwnerFacts, SqlitePlanRule};
 
 pub(super) static CONTRIBUTIONS: PlanContributions<OwnerFacts> =
     PlanContributions { compare_runtime_inputs: None, insights, view: |_, _, _| Ok(()) };
-
-enum SqlitePlanRule {
-    AutomaticIndex,
-}
-
-impl SqlitePlanRule {
-    fn id(self) -> PlanRuleId {
-        PlanRuleId::from_static(match self {
-            Self::AutomaticIndex => "automatic-index",
-        })
-    }
-}
 
 fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<PlanInsight>) -> Result<()> {
     let grammar = input.policy.grammar();

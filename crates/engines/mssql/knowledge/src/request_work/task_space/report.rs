@@ -13,7 +13,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
     t,
 };
-use culprit_protocol::{CollectionStop, activity::ActivityFrameParticipant};
+use culprit_protocol::CollectionStop;
 
 use super::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation};
 use crate::request_work::participant::RequestObservation;
@@ -26,15 +26,12 @@ pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.task_space.title"));
 
 pub trait TaskSpaceRequest: RequestObservation {
-    fn has_session_generation_authority(&self) -> bool;
     fn client(&self) -> Option<&ActivityClient>;
 }
 
-impl TaskSpaceRequest for crate::activity::MssqlActivityPoint {
-    fn has_session_generation_authority(&self) -> bool {
-        ActivityFrameParticipant::has_session_generation_authority(self)
-    }
-
+impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock> TaskSpaceRequest
+    for crate::request_work::participant::RequestPoint<N, L>
+{
     fn client(&self) -> Option<&ActivityClient> {
         self.client.as_ref()
     }
@@ -137,7 +134,7 @@ pub(crate) fn refused_sessions<'a, R: TaskSpaceRequest + 'a>(
         if !request.is_valid() {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        if !request.has_session_generation_authority() {
+        if !request.has_established_session() {
             refused.insert(request.key().session.clone());
         }
     }
@@ -152,7 +149,7 @@ pub(crate) fn checked_request<'a, R: TaskSpaceRequest>(
         return None;
     }
     let request = row.request.as_ref()?;
-    if !request.has_session_generation_authority() || refused.contains(&request.key().session) {
+    if !request.has_established_session() || refused.contains(&request.key().session) {
         return None;
     }
     Some(request)

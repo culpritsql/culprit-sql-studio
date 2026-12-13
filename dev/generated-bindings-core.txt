@@ -3,7 +3,7 @@
 Actionability.ts ActivityBlockingFocusResult.ts
 ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts
 ActivityEvent.ts ActivityHistory.ts
-ActivityObservation.ts ActivityPeriod.ts
+ActivityPeriod.ts
 ActivityReferenceCoverage.ts ActivityRequestFocus.ts ActivityRequestMemoryFocusResult.ts
 ActivityWaitFocus.ts ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts
@@ -45,11 +45,7 @@ CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
 CollectorCaptureOutcome.ts CollectorConnectionDescription.ts
 CollectorConnectionNativeLink.ts CollectorConnectionObservation.ts CollectorConnectionOriginalEvidence.ts
-CommitPipelineContextBinding.ts
-CommitPipelineCounter.ts CommitPipelineCounterKind.ts CommitPipelineCoverage.ts CommitPipelineFact.ts
-CommitPipelineIncrease.ts CommitPipelineInterval.ts CommitPipelineIntervalGap.ts CommitPipelineIntervalIssue.ts
-CommitPipelineIntervalMechanism.ts CommitPipelineIntervalScope.ts CommitPipelineIntervalValue.ts
-CommitPipelineOriginal.ts CommitPipelineProducerActor.ts CommitPipelineReport.ts CommitPipelineStage.ts
+CommitPipelineFact.ts
 CompilationAdmissionMembership.ts
 CompilationSnapshot.ts
 CompilerAdmissionSnapshot.ts
@@ -129,7 +125,6 @@ PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
 PostgresPrerequisite.ts
-PostgresSessionContext.ts
 Pressure.ts
 ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
 ProviderIncident.ts ProviderIncidentSource.ts ProviderReadCoverage.ts ProviderReadDisposition.ts

@@ -60,10 +60,16 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = &crate::source_id::ordered_archive_sources
     { culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES.len() + crate::source_id::ARCHIVE_FRAMEWORK_SOURCES.len() },
 >(&culprit_sqlite_knowledge::reads::ARCHIVE_SOURCES);
 
+static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
+    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        insight_rules: culprit_sqlite_knowledge::plan_labels::PLAN_RULES,
+        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
+    };
+
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
-        plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
+        plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &[],
         short_plan_rule_labels: &[],
@@ -73,10 +79,6 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
 impl NativeEngineSpec for Sqlite {
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn plan_rule_labels(&self) -> &'static [culprit_check_kit::plan_rule_labels::RuleLabel] {
-        culprit_sqlite_portable::plan::PLAN_RULE_LABELS
     }
 
     fn local_wait_words(&self) -> Option<fn() -> String> {
