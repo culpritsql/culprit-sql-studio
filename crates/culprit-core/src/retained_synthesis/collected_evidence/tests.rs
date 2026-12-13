@@ -1406,6 +1406,40 @@ async fn borrowed_catalogs_require_the_issued_scope_and_payload_in_both_roles() 
     assert!(accepted.is_empty(), "accepted invalid catalog receipts: {accepted:?}");
 }
 
+#[tokio::test]
+async fn a_catalog_cannot_displace_a_valid_head_or_hide_behind_the_primary_with_a_substituted_receipt() {
+    use culprit_model::derived_diagnosis::DerivedContextIssue;
+
+    let (source, rows) = captures::orders_history();
+    let left = column_catalog(source.target.clone(), "order_id", 479).await;
+    let right = column_catalog(source.target.clone(), "customer_id", 480).await;
+    let query =
+        ReadOnlyFixture::capture_selected(source, rows, 481, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let query = query.verified_original().unwrap();
+    let left = left.verified_original().unwrap();
+    let right = right.verified_original().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut candidate = BorrowedProjection::from_proof(&right);
+
+    let tied = catalogs::CatalogContext::from_originals_in(&query, &[&left, &candidate], &roster).unwrap();
+    assert!(tied.inputs().is_empty());
+    assert_eq!(tied.issues(), [DerivedContextIssue::AmbiguousCatalog]);
+    let standalone = catalogs::CatalogContext::from_catalog_primary_in(&left, &[&left, &candidate], &roster).unwrap();
+    assert_eq!(standalone.inputs(), [0]);
+
+    let row = &right.records()[0];
+    candidate.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated column"));
+    let refused = [
+        catalogs::CatalogContext::from_originals_in(&query, &[&left, &candidate], &roster),
+        catalogs::CatalogContext::from_originals_in(&query, &[&candidate, &left], &roster),
+        catalogs::CatalogContext::from_catalog_primary_in(&left, &[&left, &candidate], &roster),
+    ]
+    .map(|result| result.err().and_then(|error| error.detail));
+    assert_eq!(refused, std::array::from_fn(|_| DeliveryProblem::Integrity.error().detail));
+}
+
 async fn settings_interval(target: CollectionTarget, hour: u8, sequence: u64) -> EvidenceCapture {
     let (mut source, rows) = captures::settings();
     let SourceObservation::Snapshot {
