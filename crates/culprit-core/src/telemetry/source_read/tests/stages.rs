@@ -92,8 +92,14 @@ fn exact_focus_transition_preserves_siblings_and_rejects_same_question_rebinding
     );
     assert!(stages.enroll(pending(&foreign), DiagnosticLifecycle::Active).is_err());
     assert_eq!(stages, before);
-    assert!(stages.accepts_transition(&before, DiagnosticLifecycle::Active));
-    assert!(!stages.accepts_transition(&SourceReadStages::new(), DiagnosticLifecycle::Active));
+    // Only the original episode can authorize this question. Test replay against its actual owner.
+    let enrolled = compiler.episode.enroll_source_read(compiler.focus.clone()).unwrap();
+    let collecting = enrolled.transition_source_read(&compiler.focus, SourceReadStageState::Collecting).unwrap();
+    let restored: DiagnosticEpisode = serde_json::from_slice(&serde_json::to_vec(&collecting).unwrap()).unwrap();
+    assert!(enrolled.accepts_source_read_transition(&restored));
+    assert!(collecting.accepts_source_read_transition(&restored));
+    assert!(!collecting.accepts_source_read_transition(&compiler.episode));
+    assert!(!collecting.accepts_source_read_transition(&enrolled));
 }
 #[test]
 fn terminal_sibling_cannot_hide_or_rewind_another_admitted_question_after_roundtrip() {
