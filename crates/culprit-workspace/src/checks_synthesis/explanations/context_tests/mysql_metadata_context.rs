@@ -127,6 +127,31 @@ async fn canonical_partial_changed_ended_unknown_or_other_object_context_cannot_
     }
 }
 #[tokio::test]
+async fn detached_metadata_lock_candidates_require_the_same_native_tickets_as_live_reads() {
+    let (_, _, _, answer) = scenario(Case::Mariadb, 983_030).await;
+    assert!(answer.is_valid());
+    assert_eq!(answer.evidence.candidates.len(), 1);
+    let mut changed = answer.clone();
+    changed.evidence.candidates[0].requested_mode = "UNKNOWN".into();
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    changed.evidence.candidates[0].granted_holders[0].modes[0] = "UNKNOWN".into();
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    changed.evidence.candidates[0].pending_exclusive[0].durations[0] = "UNKNOWN".into();
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    changed.evidence.candidates[0].granted_holders[0].requesting_events[0] = "00".into();
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    changed.evidence.status = culprit_model::blocking::MetadataQueueStatus::Observed;
+    assert!(!changed.is_valid());
+    let mut changed = answer;
+    changed.evidence.issues.clear();
+    assert!(!changed.is_valid());
+}
+
+#[tokio::test]
 async fn detached_metadata_lock_answers_preserve_native_owner_and_row_order() {
     let (_, _, _, answer) = scenario(Case::Mysql, 983_020).await;
     let detached: MetadataLockContextAnswer = serde_json::from_slice(&serde_json::to_vec(&answer).unwrap()).unwrap();
