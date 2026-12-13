@@ -226,12 +226,12 @@ impl SynthesisProjection for NativeReplay<'_> {
         let mut context = FindingContext { description, pipeline: builder, engine, budget, evaluations };
         let meaning = native_meaning.for_original(primary.source())?;
         let findings = if primary.source().query_history().is_some() {
-            Some(queries::findings(primary, &catalogs, &mut context)?)
+            Some(queries::findings(&selection, &catalogs, &mut context)?)
         } else if statement_counters::supports(primary) {
             statement_counters::project(primary, originals, &catalogs, &mut context)?
         } else if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some())
         {
-            Some(operational::findings(primary, &catalogs, meaning, &mut context)?)
+            Some(operational::findings(&selection, &catalogs, meaning, &mut context)?)
         } else if let Some(analysis) = standalone_catalog {
             Some(catalog_findings::project(primary, originals, *analysis, &mut context)?)
         } else if settings::supports(primary) {
