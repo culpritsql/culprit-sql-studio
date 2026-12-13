@@ -135,6 +135,24 @@ async fn application_reuses_probe_options_and_reports_each_failed_source() {
     );
 }
 #[tokio::test]
+async fn unconfirmed_close_discards_every_provisional_native_setting_and_its_coverage() {
+    let mut reader = FakeRead::new(vec![Ok(vec![database()]), Ok(vec![scoped()]), Ok(vec![server()])]);
+    reader.shutdown = SourceShutdown::Unconfirmed;
+    let mut coverage = Coverage::default();
+    let values =
+        collect_with(&mut reader, target(), false, &QueryStoreProbe::UnsupportedVersion, &mut coverage, "test grant")
+            .await;
+    assert_eq!(reader.calls.len(), 3);
+    assert_eq!(reader.closed, 1);
+    assert!(values.settings.is_empty());
+    assert!(values.database_properties.as_ref().unwrap().observation.is_none());
+    for kind in [Kind::Database, Kind::Scoped, Kind::Server] {
+        let outcome = coverage.outcomes().iter().find(|row| row.source == kind.source().name).unwrap();
+        assert_eq!(outcome.state, SourceState::Unavailable);
+    }
+}
+
+#[tokio::test]
 async fn uncertain_cancellation_blocks_further_native_reads_and_cannot_mark_the_family_complete() {
     let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))]);
     reader.shutdown = SourceShutdown::Unconfirmed;
