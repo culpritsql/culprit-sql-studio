@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_protocol::SourceShutdown;
 
 pub(crate) fn row() -> Rec {
     Rec::of(&[("native_rows", Val::Int(1)), ("known_rows", Val::Int(1)), ("reserved_space_kb", Val::Int(0))])

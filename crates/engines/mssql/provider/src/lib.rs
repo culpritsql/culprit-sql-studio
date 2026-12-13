@@ -26,8 +26,6 @@ mod cached_payload;
 mod cached_runtime;
 mod cached_statements;
 #[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::catalog::reads::{constraints, visibility as catalog_visibility};
-#[cfg(test)]
 mod cdc {
     pub(crate) mod tests;
 }

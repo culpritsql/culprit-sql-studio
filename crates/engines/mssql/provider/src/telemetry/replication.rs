@@ -49,7 +49,9 @@ impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
         // Azure keeps its native pressure fence. This source-specific route does not relax the generic state
         // adapter's platform/role policy, and boxed SQL/MI never parse an Azure-only pressure view here.
         if before.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
-            crate::resources::admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
+            culprit_mssql_knowledge::resources::reads::admission::admit_resources(&mut self.io)
+                .await
+                .map_err(ReadError::into_error)?;
         }
         let mut observed = crate::replication::read_selected(&mut self.io, before.activity.edition, self.limit).await?;
         let scope = if before.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
