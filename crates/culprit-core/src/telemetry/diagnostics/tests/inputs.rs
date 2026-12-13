@@ -176,7 +176,7 @@ fn report_and_revision_inputs_cannot_reassign_a_capture_position_or_record() {
 fn native_revision_transitions_are_idempotent_and_reject_counter_overflow() {
     let mut before = episode();
     assert!(DiagnosticRevision::between(Some(&before), before.clone(), ANALYZED_AT).unwrap().is_none());
-    before.revision = u64::MAX.to_string();
+    before.revision = u64::MAX.to_string().parse().unwrap();
     assert!(before.is_valid());
     let mut next = before.clone();
     next.latest = reference("later");
