@@ -1467,8 +1467,8 @@ def installed_streamed_datasets(root, engine, rust, family):
     )
     if any(not re.search(pattern, source) for source, pattern in route):
         return set()
-    transfer = (r"\bbind_catalog_capture\(native,\s*request,\s*read,",) if family == "catalog" else (
-        r"\bCacheBinding::admit\(request,\s*read,", r"\bbinding\.bind\(reader,\s*request\)")
+    transfer = (r"\bbind_catalog_capture\(native,\s*request,\s*read\s*,?\s*\)",) if family == "catalog" else (
+        r"\bCacheBinding::admit\(request,\s*read\s*,?\s*\)", r"\bbinding\.bind\(reader,\s*request\s*,?\s*\)")
     if any(not re.search(pattern, delegate) for pattern in transfer):
         return set()
 
@@ -1678,21 +1678,33 @@ def native_frozen_frame(syntax, provider, opening):
 
 
 def frozen_projection_mapper(projection, binding, frame):
-    signature = rf"\bfn {binding}(?:<[^;{{}}]+?>)?\s*\(\s*reader:\s*Box<dyn (?:\w+::)*NativeFrozenCapture<Frame\s*=\s*{frame}\b"
+    signature = (
+        rf"\bfn {binding}\s*\(\s*reader:\s*Box<dyn (?:\w+::)*NativeFrozenCapture<"
+        rf"\s*Frame\s*=\s*{frame}\s*,\s*Work\s*=\s*SourceReadMetrics\s*,?\s*>\s*>\s*,"
+        r"\s*request:\s*&(?:\w+::)*CollectionRequest\s*,?\s*\)"
+    )
     if not re.search(signature, projection):
         return ""
     publish = rust_function_body(projection, binding)
-    mapping = re.search(r"BoundFrozenReader::new\(\s*reader,\s*(\w+),", publish)
-    if mapping:
-        return mapping[1]
-    forwarded = re.search(r"BoundFrozenReader::new\(\s*reader,\s*\|(\w+),\s*_\|\s*(\w+)\(\1\),", publish)
+    constructors = list(re.finditer(r"\bBoundFrozenReader::new\s*\(", publish))
+    if len(constructors) != 1:
+        return ""
+    # Only the frame projection is supplied by the binding. Accounting is fixed by the native reader.
+    start = constructors[0].end()
+    end = after_balanced(publish, start, PARENTHESES, "(")
+    reader, _, callback_argument = publish[start:end - 1].partition(",")
+    if reader.strip() != "reader":
+        return ""
+    mapper = callback_argument.strip().removesuffix(",").strip()
+    if re.fullmatch(r"\w+", mapper):
+        return mapper
+    forwarded = re.fullmatch(r"\|(\w+),\s*_\|\s*(\w+)\(\1\)", mapper)
     if forwarded:
         return forwarded[2]
-    closure = re.search(r"BoundFrozenReader::new\(\s*reader,\s*\|(\w+),\s*\w+\|\s*\{", publish)
-    if not closure:
+    closure = re.match(r"\|(\w+),\s*\w+\|\s*\{", mapper)
+    if not closure or after_balanced(mapper, closure.end(), BRACES, "{") != len(mapper):
         return ""
-    end = after_balanced(publish, closure.end(), BRACES, "{")
-    callback = publish[closure.end():end - 1]
+    callback = mapper[closure.end():-1]
     bound = re.match(rf"\s*let (\w+)\s*=\s*(\w+)\({closure[1]}\)\?;", callback)
     if bound and re.search(rf"\bOk\({bound[1]}\)\s*$", callback):
         return bound[2]
@@ -1789,7 +1801,9 @@ def installed_frozen_datasets(root, engine, rust):
         opening = re.search(r"let (\w+)\s*=\s*self\.0\.(open_\w+)\(", body)
         if not opening:
             continue
-        binding = re.search(rf"\b(bind_\w+)\(\s*{opening[1]},\s*&?request,", body[opening.end():])
+        binding = re.search(
+            rf"\b(bind_\w+)\(\s*{opening[1]},\s*&?request\s*,?\s*\)", body[opening.end():]
+        )
         if not binding or not (frame := native_frozen_frame(syntax, provider, opening[2])):
             continue
         dataset = selected[1]
