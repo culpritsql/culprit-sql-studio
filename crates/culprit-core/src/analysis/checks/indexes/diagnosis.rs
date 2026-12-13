@@ -312,6 +312,7 @@ mod tests {
         let admitted = admitted_catalog(resolved, &scan).unwrap();
         let size = scan.base().fields().indexes.len();
         assert!(admitted.covered_or_rebuilt([0, size].into_iter()).is_err());
+        assert_eq!(admitted.covered_drop(size), None);
         let mut incomplete = snapshot.clone();
         assert!(incomplete.indexes.pop().is_some());
         let incomplete = crate::ResolvedSnapshot::resolve(&incomplete, &roster).unwrap();

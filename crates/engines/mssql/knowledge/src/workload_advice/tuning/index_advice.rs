@@ -592,6 +592,7 @@ pub struct DropIndex<'s> {
     ix: &'s RecommendedIndex,
     existing: &'s IndexStat,
     disable_sql: Option<culprit_model::SuggestedSql>,
+    period: CounterPeriod,
 }
 
 pub(super) fn drop_index_advice<'s>(
@@ -601,23 +602,23 @@ pub(super) fn drop_index_advice<'s>(
 ) -> Option<DropIndex<'s>> {
     let name = ix.name.as_deref()?;
     // Already gone, or the unused- and duplicate-index findings already say to drop it.
-    let existing = input.fields.indexes.iter().find(|i| {
+    let (position, existing) = input.fields.indexes.iter().enumerate().find(|(_, i)| {
         i.schema.eq_ignore_ascii_case(&ix.schema)
             && i.table.eq_ignore_ascii_case(&ix.table)
             && i.name.eq_ignore_ascii_case(name)
     })?;
-    if input.evidence.covered_drop(existing) {
+    if input.evidence.covered_drop(position)? {
         return None;
     }
     let disable_sql = (input.evidence.all_index_read_members()
         && input.evidence.can_change_index(&ix.schema, &ix.table))
     .then(|| disable_sql(input.server, r, existing))
     .flatten();
-    Some(DropIndex { r, ix, existing, disable_sql })
+    Some(DropIndex { r, ix, existing, disable_sql, period: input.evidence.index_counter_period() })
 }
 
-pub(super) fn drop_index_words<'a>(d: &DropIndex<'a>, taken_at: &str, evidence: &dyn Measurements<'a>) -> Words {
-    let DropIndex { r, ix, existing, disable_sql } = d;
+pub(super) fn drop_index_words(d: &DropIndex<'_>, taken_at: &str) -> Words {
+    let DropIndex { r, ix, existing, disable_sql, period } = d;
     let mut f = Words {
         title: t!("check.tuning_advice.drop.title", index = &existing.name, table = &ix.table),
         ..Words::default()
@@ -638,7 +639,7 @@ pub(super) fn drop_index_words<'a>(d: &DropIndex<'a>, taken_at: &str, evidence: 
             .reads
             .map(culprit_model::i18n::MessageValue::Count)
             .unwrap_or_else(|| culprit_model::i18n::MessageValue::Text(String::new())),
-        counted_since = existing.reads.map(|_| evidence.index_counter_period()).unwrap_or_default()
+        counted_since = existing.reads.map(|_| period.say()).unwrap_or_default()
     );
     f.summary = summary_message.render();
     if reason.is_some() {

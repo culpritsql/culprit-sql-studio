@@ -3,16 +3,15 @@ use crate::analysis::checks::indexes;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{self, query_handle_of};
 use crate::{CheckEngines, Finding, ResolvedSnapshot};
+use culprit_check_kit::counter_period::CounterPeriod;
 use culprit_check_kit::statement_handle::Handle;
+use culprit_checks::indexes::AdmittedCatalog;
 use culprit_model::catalog::IndexStat as PortableIndex;
+use culprit_model::engine_access::{CheckPlans, EngineAccess};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::plan::{PlanNode, PortablePlan};
 use culprit_model::workload::QueryStat as PortableQuery;
 use culprit_model::{Capability, Result, t};
-use culprit_model::{
-    SnapshotBase,
-    engine_access::{CheckPlans, EngineAccess},
-};
 use culprit_mssql::workload_advice::{RecommendedIndex, tuning as owner};
 use owner::{Measurements, QueryImpact, TuningCheck};
 
@@ -35,13 +34,13 @@ check!(
 );
 
 fn run(source: ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> Result<Vec<Finding>> {
-    let diagnosis = bind(source, scan.base())?;
+    let diagnosis = bind(source, indexes::diagnosis::admitted_catalog(source, scan)?)?;
     Ok(culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind<'a>(
     source: ResolvedSnapshot<'a>,
-    base: &'a SnapshotBase,
+    catalog: AdmittedCatalog<'a>,
 ) -> Result<TuningCheck<'a, impl Measurements<'a>>> {
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
@@ -53,24 +52,25 @@ pub(crate) fn bind<'a>(
         taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at)?,
     };
     let tuning = snapshot.tuning.as_ref().map(|tuning| culprit_check_kit::Contributed::new(origin, tuning));
-    Ok(TuningCheck::bind(base, tuning, PairedMeasurements { snapshot, access, plans, base }))
+    Ok(TuningCheck::bind(catalog.base(), tuning, PairedMeasurements { snapshot, access, plans, catalog }))
 }
 
 struct PairedMeasurements<'a> {
     snapshot: &'a crate::SnapshotDraft,
     access: EngineAccess,
     plans: CheckPlans<'a>,
-    base: &'a SnapshotBase,
+    catalog: AdmittedCatalog<'a>,
 }
 
 impl<'a> PairedMeasurements<'a> {
     fn native_query(&self, query: &PortableQuery) -> Option<&'a crate::QueryStat> {
-        let index = self.base.fields().workload.as_ref()?.queries.iter().position(|row| std::ptr::eq(row, query))?;
+        let index =
+            self.catalog.base().fields().workload.as_ref()?.queries.iter().position(|row| std::ptr::eq(row, query))?;
         self.snapshot.queries().get(index)
     }
 
     fn native_index(&self, index: &PortableIndex) -> Option<&'a crate::IndexStat> {
-        let position = self.base.fields().indexes.iter().position(|row| std::ptr::eq(row, index))?;
+        let position = self.catalog.base().fields().indexes.iter().position(|row| std::ptr::eq(row, index))?;
         self.snapshot.indexes.get(position)
     }
 }
@@ -119,9 +119,14 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
         equality: &[String],
         keys: &[String],
     ) -> Option<&'a PortableIndex> {
-        let index = indexes::leading_index(self.snapshot, schema, table, equality, keys)?;
-        let position = self.snapshot.indexes.iter().position(|row| std::ptr::eq(row, index))?;
-        self.base.fields().indexes.get(position)
+        let position = culprit_checks::indexes::filtered_scan::leading_index(
+            &indexes::IndexCatalogRows::from_snapshot(self.snapshot),
+            schema,
+            table,
+            equality,
+            keys,
+        )?;
+        self.catalog.base().fields().indexes.get(position)
     }
 
     fn compared_queries(&self, index: &RecommendedIndex) -> Vec<&'a PortableQuery> {
@@ -150,7 +155,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
                 )
             })
         })
-        .filter_map(|row| self.base.queries().get(row.position))
+        .filter_map(|row| self.catalog.base().queries().get(row.position))
         .collect::<Vec<_>>();
         queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
         queries
@@ -171,17 +176,12 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
         })
     }
 
-    fn covered_drop(&self, index: &PortableIndex) -> bool {
-        self.native_index(index).is_some_and(|index| {
-            indexes::is_unused_in(self.snapshot, index, self.access.profile())
-                || indexes::redundant_indexes_in(self.snapshot, self.access)
-                    .iter()
-                    .any(|(redundant, _)| std::ptr::eq(*redundant, index))
-        })
+    fn covered_drop(&self, position: usize) -> Option<bool> {
+        self.catalog.covered_drop(position)
     }
 
     fn all_index_read_members(&self) -> bool {
-        indexes::index_usage_covers_all_read_members(self.snapshot)
+        self.catalog.usage().all_read_members
     }
 
     fn can_change_index(&self, schema: &str, table: &str) -> bool {
@@ -192,7 +192,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
         culprit_check_kit::index_filter::readable_filter(predicate)
     }
 
-    fn index_counter_period(&self) -> String {
-        support::since_phrase_in(self.snapshot, self.access)
+    fn index_counter_period(&self) -> CounterPeriod {
+        self.catalog.reading().period
     }
 }

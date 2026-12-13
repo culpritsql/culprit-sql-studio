@@ -234,6 +234,29 @@ fn index_recommendation(kind: &str) -> TuningRecommendation {
 }
 
 #[test]
+fn native_drop_only_adds_advice_for_an_index_the_catalog_does_not_already_cover() {
+    use crate::operations::IndexUsageScope;
+    let mut snapshot = snapshot();
+    snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
+    snapshot.tuning.as_mut().unwrap().recommendations = vec![index_recommendation("DropIndex")];
+    let row = snapshot.indexes.iter_mut().find(|index| index.name == "ix_orders_channel").unwrap();
+    row.reads = Some(5.0);
+    let mut keeper = row.clone();
+    keeper.name = "ix_orders_channel_keep".into();
+    keeper.reads = Some(20.0);
+    let advised = |scan: &Snapshot| {
+        findings(scan).iter().any(|finding| finding.id == "tuning-advice:drop-index:shop.orders.ix_orders_channel")
+    };
+    assert!(advised(&snapshot));
+    snapshot.indexes.push(keeper);
+    assert!(!advised(&snapshot));
+    snapshot.indexes.reverse();
+    assert!(!advised(&snapshot));
+    snapshot.indexes[0].schema = "another_schema".into();
+    assert!(advised(&snapshot));
+}
+
+#[test]
 fn database_wide_index_recommendations_do_not_borrow_selected_group_queries_or_costs() {
     let mut snapshot = snapshot();
     snapshot.tuning.as_mut().unwrap().plan_scope = QueryStoreScope::Unknown;

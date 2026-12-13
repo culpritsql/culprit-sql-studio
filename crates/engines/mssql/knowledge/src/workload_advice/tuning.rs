@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement,
-    statement_handle::Handle,
+    CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
+    counter_period::CounterPeriod, evidence::Requirement, statement_handle::Handle,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{
@@ -59,11 +59,11 @@ pub trait Measurements<'a>: Send + Sync {
     fn compared_queries(&self, index: &RecommendedIndex) -> Vec<&'a QueryStat>;
     fn matches_filter(&self, index: &IndexStat, query: &QueryStat) -> bool;
     fn covered_create(&self, index: &RecommendedIndex) -> bool;
-    fn covered_drop(&self, index: &IndexStat) -> bool;
+    fn covered_drop(&self, position: usize) -> Option<bool>;
     fn all_index_read_members(&self) -> bool;
     fn can_change_index(&self, schema: &str, table: &str) -> bool;
     fn readable_filter(&self, predicate: &str) -> String;
-    fn index_counter_period(&self) -> String;
+    fn index_counter_period(&self) -> CounterPeriod;
 }
 
 pub struct TuningCheck<'a, M> {
@@ -801,7 +801,7 @@ impl<'a> TuningCase<'a> {
             TuningFinding::CreateIndex(create) => {
                 index_advice::create_index_words(create, taken_at, evidence, self.server)
             }
-            TuningFinding::DropIndex(drop) => index_advice::drop_index_words(drop, taken_at, evidence),
+            TuningFinding::DropIndex(drop) => index_advice::drop_index_words(drop, taken_at),
             TuningFinding::ForcePlan(plan) => force_plan_words(
                 plan,
                 evidence,

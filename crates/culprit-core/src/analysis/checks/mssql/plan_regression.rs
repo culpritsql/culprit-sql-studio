@@ -328,7 +328,8 @@ mod tests {
         let slots = inputs.contributions(&supplied).unwrap();
         let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
         let regression = bind(resolved, inputs.base());
-        let advice = super::super::tuning_advice::bind(resolved, inputs.base()).unwrap();
+        let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
+        let advice = super::super::tuning_advice::bind(resolved, catalog).unwrap();
         let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap();
         assert_eq!(portable.iter().filter(|f| f.id == "tuning-advice:force:7").count(), 1);
         assert!(portable.iter().any(|f| f.id == "plan-regression:8" && f.facts.plan_change.is_some()));
