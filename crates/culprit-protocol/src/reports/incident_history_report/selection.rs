@@ -68,6 +68,17 @@ mod tests {
     }
 
     #[test]
+    fn only_a_canonical_revision_number_can_establish_a_predecessor() {
+        for number in ["0", "+1", "01", " 1", "", "18446744073709551616"] {
+            let row = Revision { controller: 2, episode: "a", number, value: &() };
+            let Err(error) = ordered([Ok(row)].into_iter()) else {
+                panic!("noncanonical revision {number:?} was accepted")
+            };
+            assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+        }
+    }
+
+    #[test]
     fn a_conflicting_receipt_is_not_an_idempotent_repeat() {
         let copies = [("body", "one"), ("body", "two")];
         let rows = copies.iter().map(|value| Ok(Revision { controller: 2, episode: "a", number: "1", value }));
