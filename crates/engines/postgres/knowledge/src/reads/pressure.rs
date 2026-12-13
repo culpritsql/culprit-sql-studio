@@ -1,17 +1,17 @@
-//! Driver execution for PostgreSQL pressure signals and live wait sampling; SQL and scoring live in Knowledge.
+//! PostgreSQL pressure observations and paced sampling over the same bounded session.
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use super::sources;
 use crate::probe::Probe;
-use crate::read::{QueryRead, query, query_one};
-use crate::sources;
-use culprit_model::{Coverage, Result, t, waits::WaitSample};
-use culprit_postgres_knowledge::{
+use crate::{
     connection_outcomes::DatabaseOutcomes,
     scan::pressure::{self as knowledge, ScanPressure as Pressure},
 };
+use culprit_model::{Coverage, Result, t, waits::WaitSample};
+use culprit_protocol::text_query::{QueryRead, query, query_one};
 
-/// The pressure counters, each source read through `Coverage::read` (`crate::sources`).
+/// The pressure counters, each source read through `Coverage::read` (`crate::scan_sources`).
 pub async fn collect(
     client: &mut impl QueryRead,
     probe: &Probe,
@@ -22,7 +22,7 @@ pub async fn collect(
     // One existing database-counter statement also retains session outcomes. A database reset belongs to this
     // point; it is never replaced by a shared writer/archiver reset or published as table/index counter authority.
     let from = std::time::SystemTime::now();
-    let acquired = crate::native::sessions::acquire(client, target.clone()).await;
+    let acquired = crate::reads::native::sessions::acquire(client, target.clone()).await;
     match acquired {
         Ok(read) => {
             coverage.completed(&sources::DATABASE_STATS, read.observation.as_slice().len());
@@ -40,7 +40,7 @@ pub async fn collect(
                     target: target.into(),
                     context,
                     source: culprit_model::StateSourceCoverage::unavailable(
-                        crate::native::sessions::SOURCE.into(),
+                        crate::reads::native::sessions::SOURCE.into(),
                         error.code,
                         error.detail.as_ref().map(|_| culprit_protocol::CollectionStop::from_error(&error)),
                     ),
@@ -49,15 +49,13 @@ pub async fn collect(
             }
         }
     }
-    let checkpoints = query_one(client, culprit_postgres_knowledge::maintenance::checkpoints_sql(probe.version_num))
+    let checkpoints = query_one(client, crate::maintenance::checkpoints_sql(probe.version_num))
         .await
         .and_then(|row| row.as_ref().map(knowledge::checkpoint_counts).transpose());
-    if let Some(Some(counts)) =
-        coverage.read(&culprit_postgres_knowledge::PostgresRead::Checkpoints.source(), checkpoints)
-    {
+    if let Some(Some(counts)) = coverage.read(&crate::PostgresRead::Checkpoints.source(), checkpoints) {
         knowledge::push_checkpoint_signals(&counts, &mut p);
     }
-    if let Some(sql) = culprit_postgres_knowledge::maintenance::wal_sql(probe.version_num)
+    if let Some(sql) = crate::maintenance::wal_sql(probe.version_num)
         && let Ok(Some(r)) = query_one(client, sql).await
     {
         knowledge::push_wal_buffers_full_signal(&r, &mut p);
@@ -74,10 +72,10 @@ async fn cleanup_holders(
     client: &mut impl QueryRead,
     probe: &Probe,
     coverage: &mut Coverage,
-) -> culprit_postgres_knowledge::retention::RetentionSnapshot {
+) -> crate::retention::RetentionSnapshot {
+    use crate::retention::read::{self as cleanup, Kind};
+    use crate::retention::{MAX_RETENTION_HOLDERS, RetentionSnapshot, RetentionSourceCoverage};
     use culprit_model::SourceState;
-    use culprit_postgres_knowledge::retention::read::{self as cleanup, Kind};
-    use culprit_postgres_knowledge::retention::{MAX_RETENTION_HOLDERS, RetentionSnapshot, RetentionSourceCoverage};
     use culprit_protocol::CollectionStop;
     let mut holders = vec![];
     let mut native_sources = vec![];
@@ -114,11 +112,15 @@ async fn cleanup_holders(
 }
 
 /// Sessions sampled every second for `seconds`: each observation of a busy session counts as one second of its time.
-pub async fn sample(client: &mut impl QueryRead, seconds: u32) -> Result<WaitSample> {
+pub async fn sample<F: std::future::Future<Output = ()>>(
+    client: &mut impl QueryRead,
+    seconds: u32,
+    pause: impl Fn(Duration) -> F,
+) -> Result<WaitSample> {
     let started = Instant::now();
     let taken_at =
         query_one(client, &knowledge::sample_now_sql()).await?.and_then(|r| r.text("now")).unwrap_or_default();
-    let commits = |r: Option<crate::rows::Row>| r.and_then(|r| r.number("commits"));
+    let commits = |r: Option<culprit_protocol::text_query::Row>| r.and_then(|r| r.number("commits"));
     let before = commits(query_one(client, knowledge::SAMPLE_COMMITS_SQL).await?);
     let mut observed: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut samples = 0.0;
@@ -135,7 +137,7 @@ pub async fn sample(client: &mut impl QueryRead, seconds: u32) -> Result<WaitSam
             *observed.entry(key).or_default() += n;
         }
         if tick + 1 < ticks {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            pause(Duration::from_secs(1)).await;
         }
     }
     let after = commits(query_one(client, knowledge::SAMPLE_COMMITS_SQL).await?);
@@ -150,9 +152,9 @@ mod tests {
 
     #[test]
     fn database_counter_period_does_not_become_a_global_or_index_counter_epoch() {
-        let mut values = crate::native::sessions::tests::values();
+        let mut values = crate::reads::native::sessions::tests::values();
         values["stats_reset"] = serde_json::Value::Null;
-        let read = crate::native::sessions::tests::snapshot(values);
+        let read = crate::reads::native::sessions::tests::snapshot(values);
         let mut pressure = Pressure::default();
         knowledge::database_signals(&read, &mut pressure);
         assert!(pressure.base.uptime_hours.is_none());
@@ -179,7 +181,7 @@ mod tests {
             0.0,
             "actual measured zero remains a fact"
         );
-        let read = crate::native::sessions::tests::snapshot(crate::native::sessions::tests::values());
+        let read = crate::reads::native::sessions::tests::snapshot(crate::reads::native::sessions::tests::values());
         let mut pressure = Pressure::default();
         knowledge::database_signals(&read, &mut pressure);
         assert!(pressure.base.uptime_hours.is_none(), "the source period is not an index/shared counter lifetime");
@@ -191,11 +193,11 @@ mod tests {
 
     #[test]
     fn unavailable_database_counters_are_omitted_not_healthy_zeros() {
-        let mut values = crate::native::sessions::tests::values();
+        let mut values = crate::reads::native::sessions::tests::values();
         for key in ["blks_hit", "blks_read", "temp_bytes", "deadlocks", "xact_commit", "xact_rollback"] {
             values[key] = serde_json::Value::Null;
         }
-        let read = crate::native::sessions::tests::snapshot(values);
+        let read = crate::reads::native::sessions::tests::snapshot(values);
         let mut pressure = Pressure::default();
         knowledge::database_signals(&read, &mut pressure);
         assert!(pressure.base.signals.is_empty());
@@ -208,9 +210,9 @@ mod tests {
 
     #[test]
     fn recovery_coverage_retains_native_rows_and_explains_the_missing_cluster_boundary() {
+        use crate::retention::*;
         use culprit_model::SourceState;
-        use culprit_postgres_knowledge::retention::*;
-        let row = crate::rows::Row::from_fields([
+        let row = culprit_protocol::text_query::Row::from_fields([
             ("native_source".into(), Some("pg_stat_activity".into())),
             (
                 "native_values".into(),
@@ -224,8 +226,8 @@ mod tests {
                 ),
             ),
         ]);
-        let reading = culprit_postgres_knowledge::retention::read::Reading {
-            holders: vec![culprit_postgres_knowledge::retention::read::decode(&row).unwrap()],
+        let reading = crate::retention::read::Reading {
+            holders: vec![crate::retention::read::decode(&row).unwrap()],
             truncated: false,
         };
         let mut coverage = Coverage::default();

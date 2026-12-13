@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod freshness;
 pub mod native;
 pub mod operations;
+pub mod pressure;
 pub mod progress;
 pub mod recorded;
 pub mod signals;

@@ -11,6 +11,9 @@ pub mod reader;
 pub(crate) mod test_support;
 pub(crate) mod vacuum;
 
+#[cfg(feature = "native-test-support")]
+pub use {copy::read as read_copy, maintenance::read as read_maintenance};
+
 // One owned setup, two database/member bounds, two actor points and at most four selected progress views.
 const MAX_PROGRESS_QUERIES: u32 = 11;
 const MAX_LIVE_PROGRESS_QUERIES: u32 = MAX_PROGRESS_QUERIES + 1;

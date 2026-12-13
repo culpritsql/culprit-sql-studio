@@ -26,6 +26,7 @@ pub fn parsed_tls_verification(spec: &ConnectionSpec) -> culprit_model::Result<(
 }
 
 use crate::read::{NativeRead, QueryRead, ReadSession};
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown, connection::ConnectionSpec};
 pub use maintenance::{
     AutomaticCase, MaintenanceFixture, RelationQueueCase, RelationQueueRole, TransactionMetadataRole,

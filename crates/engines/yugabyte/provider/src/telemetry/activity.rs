@@ -2,6 +2,7 @@
 use crate::native::{self, metadata};
 use culprit_model::{ErrorCode, MeasurementScope, Result, StateSourceCoverage, time::canonical_time};
 use culprit_pgwire_host::{Connector, NativeRead, NoticeRead, ReadSession};
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, SourcePartition, SourceShutdown,
     activity::{ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},

@@ -192,10 +192,15 @@ async fn unknown_owner_self_and_native_false_are_explicit_failures() {
 
 #[test]
 fn json_and_flat_native_timestamps_keep_the_same_microsecond_generation_without_rounding() {
-    assert_eq!(native::activity::generation_timestamp("2026-11-15T10:00:00.000001+02:00").unwrap(), BACKEND);
-    assert_eq!(native::activity::generation_timestamp(BACKEND).unwrap(), BACKEND);
-    assert!(native::activity::generation_timestamp("2026-11-15T08:00:00.000001001Z").is_err());
-    assert!(native::activity::generation_timestamp("not-a-native-time").is_err());
+    assert_eq!(
+        culprit_postgres_knowledge::family::activity::generation_timestamp("2026-11-15T10:00:00.000001+02:00").unwrap(),
+        BACKEND
+    );
+    assert_eq!(culprit_postgres_knowledge::family::activity::generation_timestamp(BACKEND).unwrap(), BACKEND);
+    assert!(
+        culprit_postgres_knowledge::family::activity::generation_timestamp("2026-11-15T08:00:00.000001001Z").is_err()
+    );
+    assert!(culprit_postgres_knowledge::family::activity::generation_timestamp("not-a-native-time").is_err());
 }
 
 #[tokio::test]
