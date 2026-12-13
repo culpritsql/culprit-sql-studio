@@ -29,7 +29,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         batch_id: batch_id(id, TelemetryStream::ActivityObservations).unwrap(),
         capture,
         manifest_sha256: digest(b"original manifest"),
-        source_scope_id: digest(b"native scope"),
+        source_scope_id: activity_scope().receipt_scope_id().unwrap(),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T07:00:42.1533333".into() },
@@ -53,25 +53,28 @@ fn page_signal(reference: &DiagnosticEvidenceRef, resource: &str) -> DiagnosticS
         },
     })
 }
+fn activity_scope() -> DiagnosticScope {
+    DiagnosticScope {
+        partition: culprit_protocol::SourcePartition::Target,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
+        source: "activity".into(),
+        native_epoch: Some("native-start".into()),
+        population: DiagnosticPopulation::Activity {
+            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+        },
+        measurement_scope: culprit_model::MeasurementScope::Database,
+    }
+}
 fn episode() -> DiagnosticEpisode {
     DiagnosticEpisode::start(
-        DiagnosticScope {
-            partition: culprit_protocol::SourcePartition::Target,
-            target: culprit_model::identity::DatabaseIdentity::server(
-                culprit_portable_roster::engine_ids::MSSQL,
-                "db",
-                "fixture.invalid",
-                1433,
-                None,
-            )
-            .into(),
-            source: "activity".into(),
-            native_epoch: Some("native-start".into()),
-            population: DiagnosticPopulation::Activity {
-                population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-            },
-            measurement_scope: culprit_model::MeasurementScope::Database,
-        },
+        activity_scope(),
         page_signal(&reference("baseline"), "5:1:42"),
         culprit_model::UtcInstant::parse("2026-11-14T08:00:00Z").unwrap(),
         reference("baseline"),
@@ -109,6 +112,15 @@ fn latest_and_peak_must_still_belong_to_the_original_scope_after_round_trip() {
     changed.peak.as_mut().unwrap().source_scope_id = digest(b"foreign-scope");
     assert!(changed.peak.as_ref().unwrap().is_valid());
     assert!(!changed.is_valid());
+}
+
+#[test]
+fn matching_each_other_does_not_bind_observations_to_a_different_activity_population() {
+    let mut episode = episode();
+    episode.scope.native_epoch = Some("different-native-start".into());
+    episode.id = episode.expected_id().unwrap();
+    assert_eq!(episode.first, episode.latest);
+    assert!(!episode.is_valid());
 }
 
 #[test]

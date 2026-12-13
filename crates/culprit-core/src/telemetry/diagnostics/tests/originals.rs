@@ -20,22 +20,24 @@ fn database_queue(
     partition: SourcePartition,
 ) -> culprit_model::Result<DiagnosticEpisode> {
     let source = culprit_mssql::source_read::WORKER_QUEUE_SOURCE;
+    let scope = DiagnosticScope {
+        target: DatabaseIdentity::server(owner, "db", "fixture.invalid", 1433, None).into(),
+        source: source.into(),
+        native_epoch: partition.native_epoch().map(str::to_owned),
+        partition,
+        population: DiagnosticPopulation::Source {
+            source: DiagnosticSourceKind::WorkerQueues,
+            range: TelemetryRange::Current,
+        },
+        measurement_scope: measurement,
+    };
     let mut point = reference("queue");
+    point.source_scope_id = scope.receipt_scope_id()?;
     point.stream = TelemetryStream::OperationalSamples;
     point.batch_id = batch_id("queue", point.stream).unwrap();
     point.native_key = NativeRecordIdentity::Operational { source: source.into(), key: "scheduler-1".into() };
     DiagnosticEpisode::start(
-        DiagnosticScope {
-            target: DatabaseIdentity::server(owner, "db", "fixture.invalid", 1433, None).into(),
-            source: source.into(),
-            native_epoch: partition.native_epoch().map(str::to_owned),
-            partition,
-            population: DiagnosticPopulation::Source {
-                source: DiagnosticSourceKind::WorkerQueues,
-                range: TelemetryRange::Current,
-            },
-            measurement_scope: measurement,
-        },
+        scope,
         DiagnosticSignal::OriginalObservation {
             condition: DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue),
             native_key: point.native_key.clone(),

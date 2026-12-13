@@ -13,6 +13,23 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 pub(crate) fn first() -> DiagnosticRevision {
+    let scope = DiagnosticScope {
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "private-db",
+            "private-host",
+            1433,
+            None,
+        )
+        .into(),
+        partition: SourcePartition::Target,
+        source: "activity".into(),
+        population: DiagnosticPopulation::Activity {
+            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+        },
+        measurement_scope: culprit_model::MeasurementScope::Database,
+        native_epoch: Some("native-process".into()),
+    };
     let reference = DiagnosticEvidenceRef {
         capture: CaptureIdentity {
             observation_id: "native-first".into(),
@@ -24,7 +41,7 @@ pub(crate) fn first() -> DiagnosticRevision {
         },
         batch_id: batch_id("native-first", TelemetryStream::ActivityObservations).unwrap(),
         manifest_sha256: digest(b"manifest"),
-        source_scope_id: digest(b"native-scope"),
+        source_scope_id: scope.receipt_scope_id().unwrap(),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: "login".into() },
@@ -38,23 +55,7 @@ pub(crate) fn first() -> DiagnosticRevision {
     };
     let NativeRecordIdentity::Activity(key) = &reference.native_key else { unreachable!() };
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope {
-            target: culprit_model::identity::DatabaseIdentity::server(
-                culprit_portable_roster::engine_ids::MSSQL,
-                "private-db",
-                "private-host",
-                1433,
-                None,
-            )
-            .into(),
-            partition: SourcePartition::Target,
-            source: "activity".into(),
-            population: DiagnosticPopulation::Activity {
-                population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-            },
-            measurement_scope: culprit_model::MeasurementScope::Database,
-            native_epoch: Some("native-process".into()),
-        },
+        scope,
         DiagnosticSignal::Activity {
             key: key.clone(),
             condition: ActivityCondition::LongRunning,
