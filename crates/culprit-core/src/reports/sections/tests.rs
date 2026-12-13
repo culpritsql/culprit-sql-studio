@@ -44,6 +44,40 @@ fn a_typed_detail_title_is_bound_and_checked_across_display_only_replay() {
 }
 
 #[test]
+fn legacy_display_only_sections_round_trip_without_inventing_message_recipes() {
+    let source = LocalizedText::raw("original native wording");
+    let mut legacy = serde_json::to_value(counters(SourceState::Partial, source)).unwrap();
+    legacy["header"]["title"].as_object_mut().unwrap().remove("source");
+    let reloaded = reload(legacy.clone()).unwrap();
+    let section = reloaded.iter().next().unwrap();
+    assert!(section.header().title.source().is_none());
+    assert_eq!(serde_json::to_value(section).unwrap(), legacy);
+}
+
+#[test]
+fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
+    use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
+    let first = message!("view.performance_counters.summary.unavailable");
+    let second = message!("view.performance_counters.sharing_withheld");
+    let reports = vec![
+        crate::analysis::performance_counters::unavailable(PerformanceCounterPopulation::SharedServer, &first),
+        crate::analysis::performance_counters::unavailable(PerformanceCounterPopulation::SelectedDatabase, &second),
+    ];
+    let section = NativeDetail::PerformanceCounters(reports).bind(origin()).unwrap();
+    let mut wire = serde_json::to_value(section).unwrap();
+    let restored = reload(wire.clone()).unwrap();
+    let header = restored.iter().next().unwrap().header();
+    assert_eq!(header.title.source(), Some(&message!("view.performance_counters.title")));
+    let reasons = &header.unavailable_reasons;
+    assert_eq!(reasons.len(), 2);
+    assert_eq!(reasons[0].source, reasons[1].source);
+    assert_eq!(reasons[0].message.source(), Some(&first));
+    assert_eq!(reasons[1].message.source(), Some(&second));
+    wire["header"]["unavailable_reasons"].as_array_mut().unwrap().reverse();
+    assert!(reload(wire).is_err());
+}
+
+#[test]
 fn recorded_source_reasons_survive_display_only_detail_replay() {
     let reason = message!("view.performance_counters.summary.unavailable");
     for state in [SourceState::Partial, SourceState::Unavailable] {
@@ -69,9 +103,11 @@ fn coverage_rejects_stale_words_hidden_arguments_and_mismatched_metadata() {
     let mut hidden = saved.clone();
     hidden["header"]["unavailable_reasons"][0]["message"]["source"]["arguments"]["unexpected"] =
         json!({"kind": "text", "value": "hidden-argument"});
+    let mut stale = saved.clone();
+    stale["header"]["title"]["source"] = serde_json::to_value(message!("view.performance_counters.title")).unwrap();
     let mut owner = saved;
     owner["header"]["unavailable_reasons"][0]["source"] = json!("foreign source");
-    for forged in [wording, hidden, owner] {
+    for forged in [wording, hidden, stale, owner] {
         assert!(reload(forged).is_err());
     }
 }
