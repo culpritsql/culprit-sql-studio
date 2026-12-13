@@ -1,8 +1,8 @@
 //! Compose two existing explanations without treating a later native graph as historical lock ownership.
 
 use crate::{MaintenanceBlockingReport, maintenance_blocking_report::maintenance_blocking_focus, telemetry::*};
-use culprit_model::{Result, locate_error, t};
-use culprit_model::{error_detail::CollectionStop, identity::FocusedRequestBinding};
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::{Result, locate_error};
 use culprit_protocol::DiagnosticEvidenceRef;
 
 /// Storage authentication stays with the reader. The optional receipt must identify the exact retained point.
@@ -28,25 +28,12 @@ pub fn explain(
     let rows = blocking.rows().collect::<Vec<_>>();
     let closure =
         super::focused_blocking::explain_in_roster(blocking.source(), &rows, blocking.read_complete(), roster)?;
-    let mut limitations = vec![
-        t!("view.maintenance_blocking.limit.separate"),
-        t!("view.maintenance_blocking.limit.owner"),
-        t!("view.maintenance_blocking.limit.outcome"),
-    ];
-    if maintenance.binding == FocusedRequestBinding::UnverifiedOriginalScope
-        || closure.binding == FocusedRequestBinding::UnverifiedOriginalScope
-    {
-        limitations.push(t!("view.blocking.limit.original_scope"));
-    }
-    Ok(MaintenanceBlockingReport {
-        original: focus.parent.clone(),
-        maintenance_observation: progress.observation.cloned(),
-        maintenance: Box::new(maintenance),
-        blocking: Box::new(closure),
-        title: t!("view.maintenance_blocking.title"),
-        summary: t!("view.maintenance_blocking.summary"),
-        limitations,
-    })
+    Ok(culprit_checks::views::focused_blocking::paired_report(
+        focus.parent.clone(),
+        progress.observation.cloned(),
+        maintenance,
+        closure,
+    ))
 }
 
 fn validate_progress(progress: &MaintenanceProgressEvidence<'_>) -> Result<()> {

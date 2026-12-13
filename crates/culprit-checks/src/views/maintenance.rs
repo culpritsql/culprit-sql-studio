@@ -1,7 +1,7 @@
 //! The session generation determines whether a maintenance request can be related to a lock wait.
 use super::activity::ActivityRead;
 use culprit_model::{MaintenanceKind, Metric, NativeActivityIdentity, SourceState, format, key, t};
-use culprit_protocol::activity::{ActivityCounters, ActivityFrameEntry};
+use culprit_protocol::activity::{ActivityCounters, ActivityFrameEntry, ActivityLock, ActivityPoint, ActivitySession};
 use culprit_protocol::maintenance::{
     MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, MaintenanceClassification, MaintenanceDirection,
     MaintenanceParticipation, MaintenanceReference, MaintenanceRelationIssue, MaintenanceReport,
@@ -9,21 +9,14 @@ use culprit_protocol::maintenance::{
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub struct MaintenanceRequest<'a, Row> {
-    pub row: &'a Row,
-    pub classification: MaintenanceClassification,
-    pub blocking_status: ActivityBlockingStatus,
-    pub waiting_on_lock: Option<bool>,
-    pub elapsed_ms: Option<&'a str>,
-    pub counters: Option<&'a ActivityCounters>,
-}
+type Dependents<'a, Row> = BTreeMap<NativeActivityIdentity, RelatedRequests<'a, Row>>;
 
 /// Iterate the original presentation order. The frame index includes every captured participant,
 /// even when that participant falls outside the displayed maintenance population.
-pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
-    frame: ActivityRead<'_, 'a, Row>,
-    requests: impl IntoIterator<Item = MaintenanceRequest<'a, Row>>,
-) -> MaintenanceReport {
+pub fn explain<'a, S: ActivitySession + 'a, L: ActivityLock + 'a>(
+    frame: ActivityRead<'_, 'a, ActivityPoint<S, L>>,
+    requests: impl IntoIterator<Item = &'a ActivityPoint<S, L>>,
+) -> culprit_model::Result<MaintenanceReport> {
     let native = frame.native;
     let read_complete = frame.read_complete;
     let qualified = frame.qualified;
@@ -32,14 +25,14 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
     let mut maintenance_observations = 0u32;
     let mut unclassified_requests = 0u32;
     for request in requests {
-        let key = request.row.activity_key();
+        let key = request.activity_key();
         let waiting = key.request.is_some()
             && request.waiting_on_lock == Some(true)
             && frame.index.has_session_generation_authority(&key.session);
         if qualified && waiting && request.blocking_status == ActivityBlockingStatus::Known {
-            record_dependents(request.row, &frame, &mut dependents);
+            record_dependents(request, &frame, &mut dependents);
         }
-        match request.classification {
+        match MaintenanceClassification::from_activity(request) {
             MaintenanceClassification::Maintenance { kind } => {
                 maintenance_observations += 1;
                 if maintenance.len() < MAX_MAINTENANCE_ENTRIES {
@@ -54,12 +47,7 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
         .into_iter()
         .map(|(request, kind, waiting)| render(request, kind, waiting, &frame, &dependents))
         .collect();
-    let source_state = if !read_complete && matches!(native.coverage.state, SourceState::Collected | SourceState::Empty)
-    {
-        SourceState::Partial
-    } else {
-        native.coverage.state
-    };
+    let source_state = frame.outcome()?.state;
     let mut limitations = vec![
         t!("view.maintenance.limit.session"),
         t!("view.maintenance.limit.population"),
@@ -88,7 +76,7 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
         limitations
             .push(t!("view.maintenance.limit.entries", count = format::digits(MAX_MAINTENANCE_ENTRIES.to_string())));
     }
-    MaintenanceReport {
+    Ok(MaintenanceReport {
         source: frame.source.to_owned(),
         context: frame.context,
         native_epoch: native.epoch.clone(),
@@ -104,7 +92,7 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a>(
         title: t!("view.maintenance.title"),
         summary: t!("view.maintenance.summary", count = format::digits(maintenance_observations.to_string())),
         limitations,
-    }
+    })
 }
 
 struct RelatedRequests<'a, Row> {
@@ -128,7 +116,7 @@ impl<'a, Row> RelatedRequests<'a, Row> {
 fn record_dependents<'a, Row: ActivityFrameEntry>(
     row: &'a Row,
     frame: &ActivityRead<'_, 'a, Row>,
-    dependents: &mut BTreeMap<NativeActivityIdentity, RelatedRequests<'a, Row>>,
+    dependents: &mut Dependents<'a, Row>,
 ) {
     let owners = row.blocking_owners().iter().filter_map(ActivityWaitOwner::session).collect::<BTreeSet<_>>();
     for owner in owners {
@@ -146,16 +134,15 @@ fn record_dependents<'a, Row: ActivityFrameEntry>(
     }
 }
 
-fn render<'a, Row: ActivityFrameEntry>(
-    request: MaintenanceRequest<'a, Row>,
+fn render<'a, S: ActivitySession, L: ActivityLock>(
+    row: &'a ActivityPoint<S, L>,
     kind: MaintenanceKind,
     waiting: bool,
-    frame: &ActivityRead<'_, 'a, Row>,
-    dependents: &BTreeMap<NativeActivityIdentity, RelatedRequests<'a, Row>>,
+    frame: &ActivityRead<'_, 'a, ActivityPoint<S, L>>,
+    dependents: &Dependents<'a, ActivityPoint<S, L>>,
 ) -> MaintenanceParticipation {
-    let row = request.row;
     let key = row.activity_key();
-    let reference = |other: &Row| MaintenanceReference {
+    let reference = |other: &ActivityPoint<S, L>| MaintenanceReference {
         activity: other.activity_key().clone(),
         statement: other.current_statement_identity().cloned(),
         evidence: frame.references.get(other.activity_key()).copied().cloned(),
@@ -238,7 +225,7 @@ fn render<'a, Row: ActivityFrameEntry>(
         issues,
         title: t!("view.maintenance.entry.title", kind = kind_label(kind), session = key.session.id.as_str()),
         explanation: details.join(" "),
-        metrics: metrics(request.elapsed_ms, request.counters),
+        metrics: metrics(row.elapsed_ms.as_deref(), row.request_counters.as_ref()),
         investigation: match direction {
             MaintenanceDirection::BlockingSession => t!("view.maintenance.investigate.blocking"),
             MaintenanceDirection::Both => t!("view.maintenance.investigate.both"),
