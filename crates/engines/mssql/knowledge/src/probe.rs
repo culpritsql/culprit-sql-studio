@@ -1,4 +1,5 @@
 //! Interpret SQL Server probe rows and their permission and Query Store evidence.
+pub mod reads;
 use crate::platform::{Deployment, ENGINE_EDITION_AZURE_SQL_DATABASE, supports_current_type_schema};
 use crate::query_store::QueryStoreReadMode;
 use crate::row::NativeRow;

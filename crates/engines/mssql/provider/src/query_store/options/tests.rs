@@ -43,7 +43,7 @@ pub(crate) fn row(wait_capture: bool, capture_policy: bool) -> Rec {
 #[test]
 fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_escaping() {
     let statements = std::cell::RefCell::new(Vec::new());
-    let ordinary = options::query("", "", super::super::layout::columns!(), |statement| {
+    let ordinary = options::query("", "", super::super::layout::COLUMNS, |statement| {
         let marked = crate::statement_origin::monitoring_batch(statement);
         statements.borrow_mut().push(marked.clone());
         marked

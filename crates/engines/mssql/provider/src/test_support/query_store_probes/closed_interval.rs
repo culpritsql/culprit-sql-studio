@@ -17,16 +17,21 @@ const CONFIGURE: &str = concat!(
 );
 #[cfg(feature = "native-test-support")]
 const FLUSH: &str = "EXEC /* culprit */ sys.sp_query_store_flush_db";
-const WINDOW: &str = concat!(
-    "SELECT TOP(2) /* culprit */ ",
-    crate::query_store::catalog_sql::query_identity_columns!("q.query_id"),
-    ",i.runtime_stats_interval_id AS id,CONVERT(varchar(40),i.start_time,127) AS starts,CONVERT(varchar(40),i.end_time,127) AS ends,",
-    "DATEDIFF_BIG(millisecond,SYSDATETIMEOFFSET(),i.end_time) AS remaining_ms ",
-    "FROM sys.query_store_query q CROSS APPLY(SELECT TOP(1) i.* FROM sys.query_store_runtime_stats_interval i ",
-    "WHERE EXISTS(SELECT 1 FROM sys.query_store_runtime_stats r JOIN sys.query_store_plan p ON p.plan_id=r.plan_id ",
-    "WHERE p.query_id=q.query_id AND r.runtime_stats_interval_id=i.runtime_stats_interval_id) ORDER BY i.end_time DESC,i.runtime_stats_interval_id DESC)i ",
-    "WHERE q.query_id=@P1 OPTION(MAXDOP 1)"
-);
+fn window_sql() -> String {
+    format!(
+        concat!(
+            "SELECT TOP(2) /* culprit */ ",
+            "{}",
+            ",i.runtime_stats_interval_id AS id,CONVERT(varchar(40),i.start_time,127) AS starts,CONVERT(varchar(40),i.end_time,127) AS ends,",
+            "DATEDIFF_BIG(millisecond,SYSDATETIMEOFFSET(),i.end_time) AS remaining_ms ",
+            "FROM sys.query_store_query q CROSS APPLY(SELECT TOP(1) i.* FROM sys.query_store_runtime_stats_interval i ",
+            "WHERE EXISTS(SELECT 1 FROM sys.query_store_runtime_stats r JOIN sys.query_store_plan p ON p.plan_id=r.plan_id ",
+            "WHERE p.query_id=q.query_id AND r.runtime_stats_interval_id=i.runtime_stats_interval_id) ORDER BY i.end_time DESC,i.runtime_stats_interval_id DESC)i ",
+            "WHERE q.query_id=@P1 OPTION(MAXDOP 1)"
+        ),
+        crate::query_store::catalog_sql::QUERY_IDENTITY_COLUMNS
+    )
+}
 struct Window {
     interval: TelemetryInterval,
     wait: Duration,
@@ -86,7 +91,11 @@ pub async fn seed_closed_interval<M: serde::Serialize>(
         let original = originals.into_values().next().ok_or_else(invalid_data)?;
         let rows = until_cancelled(cancellation, async {
             reader
-                .query(WINDOW, vec![Parameter::Integer(original.query_id.parse().map_err(|_| invalid_data())?)], 2)
+                .query(
+                    &window_sql(),
+                    vec![Parameter::Integer(original.query_id.parse().map_err(|_| invalid_data())?)],
+                    2,
+                )
                 .await
                 .map_err(ReadError::into_error)
         })
@@ -172,8 +181,8 @@ mod tests {
         ] {
             assert!(Window::decode(&replace(&row, &changes), &original).is_err());
         }
-        assert!(!WINDOW.contains("DISTINCT"));
-        assert!(WINDOW.contains("EXISTS(SELECT 1 FROM sys.query_store_runtime_stats"));
+        assert!(!window_sql().contains("DISTINCT"));
+        assert!(window_sql().contains("EXISTS(SELECT 1 FROM sys.query_store_runtime_stats"));
         let tagged = crate::statement_origin::monitoring_batch(CONFIGURE);
         assert!(tagged.contains("INTERVAL_LENGTH_MINUTES=1"));
         assert!(tagged.contains("WAITFOR /* culprit */ DELAY '00:00:00.250'"));

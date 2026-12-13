@@ -3,7 +3,7 @@
 /// (`(@p0 nvarchar(7),@p1 int)SELECT …` → `SELECT …`): the declarations end at the first `)` followed by neither `,`
 /// nor another `)`. `{text}` is the T-SQL expression of the text. Hashed on its first 4,000 characters (HASHBYTES takes
 /// 8,000 bytes before SQL Server 2016).
-pub(crate) fn body_sql(text: &str) -> String {
+pub fn body_sql(text: &str) -> String {
     format!(
         "CASE WHEN {text} LIKE N'(@%' AND PATINDEX(N'%)[^,)]%', {text}) > 0
               THEN SUBSTRING({text}, PATINDEX(N'%)[^,)]%', {text}) + 1, 2147483647) ELSE {text} END"
@@ -15,7 +15,7 @@ pub(crate) fn body_sql(text: &str) -> String {
 /// once its parameter declarations are set aside: the same statement sent with `nvarchar(7)` and `nvarchar(9)`
 /// parameters (ADO.NET's AddWithValue sizes them to each value) or written into several procedures shares a
 /// query_hash, but has no literal baked in. Culprit's own statements are left out.
-pub(crate) fn sql() -> String {
+pub fn sql() -> String {
     const MINIMUM_VARIANTS: usize = 10;
     // Freeze the sample with its runtime membership. Ranking must not fetch text again after Query Store cleanup.
     format!(
