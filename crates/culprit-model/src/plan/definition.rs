@@ -1,4 +1,4 @@
-//! A portable redacted definition and its digest, independent of capture identity.
+//! A definition and its digest, independent of capture identity. Redact native text before storage or export.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -79,12 +79,7 @@ impl DefinitionPayload {
         #[cfg(culprit_browser_catalog)]
         let recompile_on_execution = None;
         let text = crate::sql::redact_sql_with_grammar(raw, grammar);
-        Self::Available {
-            sha256: Digest::sha256(text.as_bytes()),
-            text,
-            redaction_version: REDACTION_VERSION,
-            recompile_on_execution,
-        }
+        Self::available(text, recompile_on_execution)
     }
 
     /// Re-redact an existing SQL payload idempotently while preserving an already-derived ingress fact.
@@ -115,12 +110,23 @@ impl DefinitionPayload {
         Self::from_redacted_text(crate::sql::redact_expression_for_grammar(raw, grammar))
     }
 
+    /// Preserve original non-statement text for a private, live view. A valid digest
+    /// establishes byte integrity only. Storage and export must still redact it.
+    #[cfg(not(culprit_browser_catalog))]
+    pub fn for_native_display(text: String) -> Self {
+        Self::available(text, None)
+    }
+
     pub fn from_redacted_text(text: String) -> Self {
+        Self::available(text, None)
+    }
+
+    fn available(text: String, recompile_on_execution: Option<bool>) -> Self {
         Self::Available {
             sha256: Digest::sha256(text.as_bytes()),
             text,
             redaction_version: REDACTION_VERSION,
-            recompile_on_execution: None,
+            recompile_on_execution,
         }
     }
 
