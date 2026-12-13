@@ -4,10 +4,10 @@ use culprit_model::plan::digest;
 
 /// Bind the compiled statements, resolved drivers and fixed server settings to a recipe. Group lengths and field lengths
 /// are encoded independently, so changing a boundary between two inputs changes the fingerprint.
-pub fn declared_read_fingerprint(
+pub fn declared_read_fingerprint<'a>(
     drivers: &[(&str, &str)],
     settings: &[(&str, &str)],
-    statements: impl IntoIterator<Item = &'static str>,
+    statements: impl IntoIterator<Item = &'a str>,
 ) -> String {
     let mut bytes = b"culprit-declared-read-v2".to_vec();
     for pairs in [drivers, settings] {

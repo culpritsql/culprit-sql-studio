@@ -4588,7 +4588,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_clickhouse_provider_cannot_restore_an_inline_or_included_read(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            provider = root / BOUNDARIES.clickhouse_safety_inputs.PROVIDER / "src/lib.rs"
+            provider = root / BOUNDARIES.driver_safety_inputs.provider("clickhouse") / "src/lib.rs"
             provider.parent.mkdir(parents=True)
             for statement in (
                 'r#"/* culprit */\nSELECT 1"#',
@@ -4603,7 +4603,7 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_clickhouse_driver_cannot_rebuild_snapshot_or_decode_declared_rows(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            provider = root / BOUNDARIES.clickhouse_safety_inputs.PROVIDER / "src/lib.rs"
+            provider = root / BOUNDARIES.driver_safety_inputs.provider("clickhouse") / "src/lib.rs"
             provider.parent.mkdir(parents=True)
             for expression in (
                 "SnapshotBase::assemble(fields, coverage)",
@@ -4631,23 +4631,53 @@ class SemanticBoundaryTests(unittest.TestCase):
                         BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
 
     def test_clickhouse_safety_versions_follow_resolved_edges_only(self):
-        inputs = BOUNDARIES.clickhouse_safety_inputs
+        inputs = BOUNDARIES.driver_safety_inputs
         lock = [
-            {"name": inputs.PACKAGE, "dependencies": ["ureq 3.0", "ring"]},
+            {"name": "culprit-clickhouse-provider", "dependencies": ["ureq 3.0", "ring"]},
             {"name": "ureq", "version": "2.0"},
             {"name": "ureq", "version": "3.0", "dependencies": ["ureq-proto", "rustls"]},
             {"name": "ureq-proto", "version": "1.0"},
             {"name": "rustls", "version": "0.1"},
             {"name": "ring", "version": "0.2"},
         ]
-        original = inputs.driver_source(lock)
+        original = inputs.driver_source(lock, "clickhouse")
         lock[1]["version"] = "2.1"
-        self.assertEqual(inputs.driver_source(lock), original)
+        self.assertEqual(inputs.driver_source(lock, "clickhouse"), original)
         lock[3]["version"] = "1.1"
-        self.assertNotEqual(inputs.driver_source(lock), original)
+        self.assertNotEqual(inputs.driver_source(lock, "clickhouse"), original)
         lock[0]["dependencies"] = ["ureq", "ring"]
         with self.assertRaisesRegex(RuntimeError, "ambiguous locked dependency on ureq"):
-            inputs.driver_source(lock)
+            inputs.driver_source(lock, "clickhouse")
+
+    def test_declared_drivers_follow_the_native_transport_chain(self):
+        inputs = BOUNDARIES.driver_safety_inputs
+        for engine, (direct, *dependencies) in inputs.TRANSPORTS.items():
+            package = f"culprit-{engine}-provider"
+            edges = dict([(package, direct), *dependencies])
+            names = {package, *(name for children in edges.values() for name in children)}
+            lock = [{"name": name, "version": "1.0", "dependencies": list(edges.get(name, []))}
+                    for name in sorted(names)]
+            with self.subTest(engine=engine):
+                initial = inputs.driver_source(lock, engine)
+                self.assertNotIn(package, initial)
+                self.assertEqual(inputs.driver_source(list(reversed(lock)), engine), initial)
+                for driver in lock:
+                    name = driver["name"]
+                    driver["version"] = "2.0"
+                    changed = inputs.driver_source(lock, engine)
+                    self.assertEqual(initial == changed, name.startswith("culprit-"), name)
+                    driver["version"] = "1.0"
+                lock.append({"name": package})
+                with self.assertRaisesRegex(RuntimeError, "expected exactly one"):
+                    inputs.driver_source(lock, engine)
+
+    def test_read_fingerprint_resolves_the_selected_package_source_and_refuses_missing_edges(self):
+        inputs = BOUNDARIES.driver_safety_inputs
+        locked = [{"name": "driver", "version": "2.0", "source": source} for source in ("one", "two")]
+        host = {"name": "host", "dependencies": ["driver 2.0 (two)"]}
+        self.assertEqual(inputs.dependency(locked, host, "driver"), locked[1])
+        with self.assertRaisesRegex(RuntimeError, "exactly one edge"):
+            inputs.dependency(locked, host, "unrelated")
 
     def test_check_registrations_require_kit_and_evidence(self):
         owner = Path("crates/culprit-core/src/analysis/checks/mod.rs")
