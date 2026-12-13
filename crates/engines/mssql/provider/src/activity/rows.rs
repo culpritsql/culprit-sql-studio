@@ -15,22 +15,10 @@ use culprit_protocol::{
     activity::{ActivityCounters, ActivityFrameParticipant, ActivityWait},
 };
 
-pub(super) fn value<'a>(row: &'a Rec, name: &str) -> Result<&'a Val> {
-    row.columns().find(|(column, _)| *column == name).map(|(_, value)| value).ok_or_else(invalid_data)
-}
+pub(super) use culprit_mssql_knowledge::activity::reads::fields::{age, value};
 
 fn generation(row: &Rec, name: &str) -> Result<String> {
     native_time(&text(row, name)?)
-}
-pub(super) fn age(row: &Rec, start: &str) -> Result<Option<String>> {
-    let Some(start) = optional_text(row, start)? else {
-        return Ok(None);
-    };
-    let parse =
-        |value: &str| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").map_err(|_| invalid_data());
-    let now = parse(&text(row, "native_observed_at")?)?;
-    let start = parse(&start)?;
-    Ok((start <= now).then(|| (now - start).num_milliseconds().to_string()))
 }
 fn counters(row: &Rec, prefix: &str) -> Result<ActivityCounters> {
     Ok(ActivityCounters {

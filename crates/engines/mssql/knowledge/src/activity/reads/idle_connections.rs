@@ -1,11 +1,9 @@
 //! Optional census-only connection context. The ordinary Live/incident frame is unchanged.
-use super::{IdentityDetail, page_server_reads::Availability, sql};
-use crate::{
-    read::{invalid_data, optional_boolean, optional_text},
-    value::Rec,
-};
+use super::page_server_reads::Availability;
+use super::{IdentityDetail, sql};
+use crate::activity::session_context::MssqlIdleSessionConnection;
+use crate::row::{NativeRow, invalid_data, optional_boolean, optional_text};
 use culprit_model::Result;
-use culprit_mssql_knowledge::activity::session_context::MssqlIdleSessionConnection;
 
 const COLUMNS: &str =
     ",@idle_connection_scope AS idle_connection_scope,@idle_connection_visibility AS idle_connection_visibility,
@@ -34,11 +32,7 @@ const RELATION: &str = r#"
  ) candidate
  ) pc"#;
 
-pub(super) fn query(
-    identity: IdentityDetail,
-    availability: Availability,
-    scope: &super::census_scope::CensusScope,
-) -> String {
+pub fn query(identity: IdentityDetail, availability: Availability, scope: &super::census_scope::CensusScope) -> String {
     let select = |columns, relation| {
         let rows = sql::census_rows(availability, columns, relation, scope);
         sql::request_frame_select_with_context(&rows, identity, sql::QueryPolicy::Activity, "")
@@ -53,7 +47,7 @@ pub(super) fn query(
     )
 }
 
-pub(super) fn decode(row: &Rec, eligible: bool) -> Result<Option<MssqlIdleSessionConnection>> {
+pub fn decode(row: &NativeRow, eligible: bool) -> Result<Option<MssqlIdleSessionConnection>> {
     // The existing ordinary frame deliberately has no optional connection columns.
     if !row.columns().any(|(name, _)| name == "idle_connection_visibility") {
         return Ok(None);
@@ -74,7 +68,7 @@ pub(super) fn decode(row: &Rec, eligible: bool) -> Result<Option<MssqlIdleSessio
         empty_candidates(row)?;
         return Ok(Some(MssqlIdleSessionConnection::VisibilityUnavailable { permitted }));
     }
-    let count = crate::read::integer(row, "idle_connection_candidates")?;
+    let count = crate::row::integer(row, "idle_connection_candidates")?;
     let connection = optional_text(row, "idle_connection_id")?;
     let connected = optional_text(row, "idle_connected_without_offset")?;
     Ok(Some(match count {
@@ -88,10 +82,10 @@ pub(super) fn decode(row: &Rec, eligible: bool) -> Result<Option<MssqlIdleSessio
     }))
 }
 
-fn empty_candidates(row: &Rec) -> Result<()> {
+fn empty_candidates(row: &NativeRow) -> Result<()> {
     if ["idle_connection_candidates", "idle_connection_id", "idle_connected_without_offset"]
         .iter()
-        .any(|name| !row.columns().any(|(column, value)| column == *name && matches!(value, crate::value::Val::Null)))
+        .any(|name| !row.columns().any(|(column, value)| column == *name && matches!(value, crate::row::Val::Null)))
     {
         return Err(invalid_data());
     }

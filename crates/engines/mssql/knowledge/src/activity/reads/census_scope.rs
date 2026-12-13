@@ -1,33 +1,34 @@
 //! One selected census population shares the native query, row decoder and before/final authority.
-use super::{ActivityFrame, ActivityRecord, database_context::Context};
+use super::ActivityContext;
+use crate::local_source::Context;
 use culprit_model::{ActivityScopeBasis, Error, ErrorCode, Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) enum CensusScope {
+pub enum CensusScope {
     Database,
     Instance(Box<SharedResourceIdentity>),
 }
 impl CensusScope {
-    pub(crate) fn from_subject(subject: &CollectionSubject) -> Result<Self> {
+    pub fn from_subject(subject: &CollectionSubject) -> Result<Self> {
         subject.validate()?;
         match subject {
             CollectionSubject::Database => Ok(Self::Database),
             CollectionSubject::Shared { resource }
-                if resource.engine == culprit_mssql_knowledge::ID && resource.kind == SharedResourceKind::Instance =>
+                if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance =>
             {
                 Ok(Self::Instance(Box::new(resource.clone())))
             }
             _ => Err(unsupported()),
         }
     }
-    pub(super) fn is_database(&self) -> bool {
+    pub fn is_database(&self) -> bool {
         matches!(self, Self::Database)
     }
-    pub(super) fn native_parameter(&self) -> i64 {
+    pub fn native_parameter(&self) -> i64 {
         if self.is_database() { super::CURRENT_DATABASE_SCOPE } else { 0 }
     }
-    pub(super) fn validate_authority(&self, context: Option<&Context>, generation: Option<u64>) -> Result<()> {
+    pub fn validate_authority(&self, context: Option<&Context>, generation: Option<u64>) -> Result<()> {
         let Self::Instance(expected) = self else { return Ok(()) };
         let context = context.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         if !crate::instance::supports_profile(context.activity.edition, context.activity.major) {
@@ -43,24 +44,24 @@ impl CensusScope {
         }
         Ok(())
     }
-    pub(super) fn validate_rows(&self, rows: &[ActivityRecord]) -> Result<()> {
+    pub fn validate_rows<'a>(&self, rows: impl IntoIterator<Item = &'a ActivityScopeBasis>) -> Result<()> {
         let instance_population = !self.is_database();
-        if rows.iter().any(|row| (row.facts.scope == ActivityScopeBasis::InstanceMember) != instance_population) {
-            return Err(crate::read::invalid_data());
+        if rows.into_iter().any(|scope| (*scope == ActivityScopeBasis::InstanceMember) != instance_population) {
+            return Err(crate::row::invalid_data());
         }
         Ok(())
     }
-    pub(super) fn validate_initial_frame(&self, context: Option<&Context>, frame: &ActivityFrame) -> Result<()> {
+    pub fn validate_initial_frame(&self, context: Option<&Context>, frame: &ActivityContext) -> Result<()> {
         if self.is_database() {
             return Ok(());
         }
         let context = context.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-        if !context.matches_frame(&frame.context) {
+        if !context.matches_frame(frame) {
             return Err(CollectionStop::SourceChanged.error());
         }
         Ok(())
     }
-    pub(super) fn native_context(&self, before: &Context, after: &Context) -> Result<NativeReadContext> {
+    pub fn native_context(&self, before: &Context, after: &Context) -> Result<NativeReadContext> {
         let mut context = before.completed(after)?;
         let Self::Instance(expected) = self else { return Ok(context) };
         self.validate_authority(Some(before), before.connection_generation())?;
@@ -77,7 +78,7 @@ impl CensusScope {
         };
         context.database_writable = None;
         if !context.has_qualified_local_owner() {
-            return Err(crate::read::invalid_data());
+            return Err(crate::row::invalid_data());
         }
         Ok(context)
     }

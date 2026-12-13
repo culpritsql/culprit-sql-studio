@@ -5,8 +5,14 @@ use culprit_model::time::canonical_time;
 use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result};
 use culprit_protocol::CollectionStop;
 
+pub const CURRENT_DATABASE_SCOPE: i64 = 1;
+pub mod census_scope;
+pub mod fields;
+mod idle_connections;
 pub mod page_server_reads;
+pub mod session_context;
 pub mod sql;
+pub mod visibility;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IdentityDetail {
     Endpoint,
