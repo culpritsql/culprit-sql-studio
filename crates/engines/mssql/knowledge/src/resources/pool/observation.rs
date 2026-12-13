@@ -215,6 +215,20 @@ impl MssqlPoolNativeAuthority {
     }
 }
 impl MssqlPoolCurrentAuthority {
+    pub fn accepts_tempdb_capacity(
+        &self,
+        space: &crate::resources::space::OperationalSpace,
+        bounds: &culprit_model::ObservationBounds,
+    ) -> bool {
+        self.native.as_ref().and_then(|native| native.before.observed()).is_some()
+            && space.population == crate::resources::space::StoragePopulation::SharedTempdbDataFiles
+            && space.kind == culprit_model::FileKind::Temp
+            && space.scope == FileScope::Server
+            && space.database.is_none()
+            && space.native_name.is_none()
+            && bounds.contains(&space.observed_at)
+    }
+
     pub fn accepts_file_io(&self, file: &FileIoCounters) -> bool {
         let Some((_, members)) = self.native.as_ref().and_then(|native| native.before.observed()) else {
             return false;

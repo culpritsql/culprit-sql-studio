@@ -38,6 +38,7 @@ pub fn date_new_indexes(
         counters_since(history, snapshot, now, &mut inputs, engine).unwrap_or_else(|| snapshot.taken_at.clone())
     });
     for index in &mut snapshot.indexes {
+        let index = &mut index.base;
         let dates = ages::index_dates(
             &index.qualified_table(),
             &index.name,

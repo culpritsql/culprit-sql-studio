@@ -89,7 +89,7 @@ fn catalog_contribution(
     Ok(kit::Contributed::new(
         origin,
         culprit_checks::indexes::CatalogFacts {
-            layouts: snapshot.indexes.iter().map(layout).collect(),
+            layouts: snapshot.indexes.iter().map(IndexStat::key_layout).collect(),
             catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
             usage: usage(snapshot, access.profile()),
             reading,
