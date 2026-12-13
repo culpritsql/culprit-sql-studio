@@ -1,5 +1,5 @@
 import english from "../../../locales/en.json" with { type: "json" };
-import type { CompilationReport } from "../gen/CompilationReport";
+import type { CompilationReport } from "../views/mssql/reports";
 import type { CompilationSnapshot } from "../gen/CompilationSnapshot";
 import type { MssqlCompilationStage } from "../gen/MssqlCompilationStage";
 import type { Observation } from "../gen/Observation";

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { PoolSettingsReport } from "../../gen/PoolSettingsReport";
+import type { PoolSettingsReport } from "./reports";
 import { contextPreview } from "../../lib/context-preview";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";

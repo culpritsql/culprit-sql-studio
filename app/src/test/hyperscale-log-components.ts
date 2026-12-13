@@ -1,4 +1,4 @@
-import type { HyperscaleLogComponentReport } from "../gen/HyperscaleLogComponentReport";
+import type { HyperscaleLogComponentReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { partial } from "./fixtures";
 import { t } from "../lib/i18n";

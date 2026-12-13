@@ -1,4 +1,4 @@
-import type { TableMemoryReport } from "../gen/TableMemoryReport";
+import type { TableMemoryReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
 import { healthReportFixture, nativeSection } from "./health-report";

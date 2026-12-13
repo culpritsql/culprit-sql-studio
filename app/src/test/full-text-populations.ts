@@ -1,4 +1,4 @@
-import type { FullTextPopulationReport } from "../gen/FullTextPopulationReport";
+import type { FullTextPopulationReport } from "../views/mssql/reports";
 import { t } from "../lib/i18n";
 import { tableMemoryReport } from "./table-memory";
 

@@ -1,4 +1,4 @@
-import type { DatabasePropertiesReport } from "../gen/DatabasePropertiesReport";
+import type { DatabasePropertiesReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";

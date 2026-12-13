@@ -1,5 +1,4 @@
-import type { CdcReport } from "../../gen/CdcReport";
-import type { ChangeFeedReport } from "../../gen/ChangeFeedReport";
+import type { CdcReport, ChangeFeedReport } from "./reports";
 import type { ChangeCaptureEntry } from "../../gen/ChangeCaptureEntry";
 import type { SourceOutcome } from "../../gen/SourceOutcome";
 import { SOURCE_IDS } from "../../lib/health-sources";
