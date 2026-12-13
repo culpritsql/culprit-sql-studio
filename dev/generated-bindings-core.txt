@@ -29,7 +29,7 @@ CollectedMaintenanceBlockingAnalysis.ts CollectedMaintenanceProgressAnalysis.ts
 CollectedManagedInstanceResourceAnalysis.ts CollectedMemoryClerkAnalysis.ts
 CollectedMemoryParticipantsAnalysis.ts CollectedPageServerReadsAnalysis.ts CollectedPageTaskHolderAnalysis.ts
 CollectedPageWaitAnalysis.ts CollectedPageWaitWriterAnalysis.ts CollectedPerformanceCounterAnalysis.ts
-CollectedPoolSettingsAnalysis.ts CollectedQueryAnalysis.ts CollectedQueryAnalysisResult.ts
+CollectedPoolSettingsAnalysis.ts
 CollectedQueryWindowAnalysis.ts CollectedReplicationAnalysis.ts CollectedRetainedFailureAnalysis.ts
 CollectedRuntimeDistributionAnalysis.ts CollectedSessionCensusAnalysis.ts
 CollectedSourceOverheadAnalysis.ts CollectedStatementGrantAnalysis.ts CollectedStatementWorkAnalysis.ts
@@ -87,7 +87,7 @@ MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlPoolOperationalRead.ts
-MssqlPrerequisite.ts MssqlQualificationReadWork.ts
+MssqlPrerequisite.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
@@ -116,7 +116,6 @@ QueryHint.ts QueryHistoryFragment.ts
 QueryProgress.ts QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
-ReadPhaseAccounting.ts
 ReadableSecondaryRecoveryAnswer.ts
 RecipeCostScope.ts
 RecipeQualificationState.ts
