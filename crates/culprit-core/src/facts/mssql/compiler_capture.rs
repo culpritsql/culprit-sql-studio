@@ -5,7 +5,6 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point, bind_compiler_gateway};
 use crate::{
-    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::{NativeDataset, SnapshotInput, *},
 };
@@ -38,11 +37,8 @@ fn bind_compiler_capture_read(read: CompilerRead, request: &CollectionRequest) -
     if let Some(waiter) = waiter {
         let waiter =
             CompilerWaiterObservation { observed_at: waiter.observed_at, request: bind_activity_point(waiter.request) };
-        observations.push(Observation::engine_sample(
-            source,
-            waiter.key()?,
-            MssqlFact::CompilerWaiter(Box::new(waiter)).into(),
-        ));
+        observations
+            .push(super::operational_capture::native_sample(source, MssqlFact::CompilerWaiter(Box::new(waiter)))?);
     }
     observations.extend(gateways.into_iter().map(bind_compiler_gateway));
     if !result.matches_observations(&observations) {
@@ -50,10 +46,9 @@ fn bind_compiler_capture_read(read: CompilerRead, request: &CollectionRequest) -
     }
     let description = super::operational_capture::scoped_snapshot(
         context,
-        MssqlDataset::CompilerAdmission,
         coverage,
         MssqlFact::FocusedCompilationAdmissionScope { result: Box::new(result) },
-    );
+    )?;
     let records = observations.into_iter().map(TelemetryRecord::Operational).collect();
     Ok(FrozenObservation { description, records })
 }

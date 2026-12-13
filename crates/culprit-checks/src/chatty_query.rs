@@ -1,38 +1,39 @@
 //! Material statement round trips over the admitted workload window.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
+    ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{MEDIUM_MS_A_DAY, Requirement, complete_workload, query_stopped},
     query_health::totals_basis,
     statement_handle::{Handle, capitalize},
     workload_finding::{QueryImpact, at_least_per_day, number, query_impact, runs_of},
 };
 use culprit_model::{
-    CheckId, EngineOwners, EngineRefusal, Fix, Profile, Result, SequenceAllocationAdvice, ServerInfo, Severity, Unit,
-    WorkloadKind,
+    CheckId, CheckPlans, Fix, GrammarProfile, Profile, Result, SectionProvenance, SequenceAllocationAdvice, ServerInfo,
+    Severity, Unit, WorkloadKind,
     finding::{
         Category, Confidence, ElapsedTimeExplanation, FindingFacts, FindingRole, QueryRef, Subject, SubjectKind,
     },
     format, key, t,
     workload::{QueryStat, ScanSpan, Workload},
 };
-use std::collections::BTreeMap;
 
 use culprit_check_kit::recorded_waits::{IntervalHistoryPolicy, LockTotal, RecordedLocks, WaitSource};
 use culprit_model::i18n::CatalogKey;
 
-pub struct ChattyDiagnosis {
+pub struct ChattyDiagnosis<'a> {
     decl: CheckDecl,
-    queries: Contributed<BTreeMap<usize, WriteKind>>,
+    origin: SectionProvenance,
+    plans: CheckPlans<'a>,
     handle: fn(&QueryStat) -> Handle,
     history: IntervalHistoryPolicy,
 }
 
-impl ChattyDiagnosis {
+impl<'a> ChattyDiagnosis<'a> {
     pub fn bind(
         id: CheckId,
-        queries: Contributed<BTreeMap<usize, WriteKind>>,
+        origin: SectionProvenance,
+        plans: CheckPlans<'a>,
         handle: fn(&QueryStat) -> Handle,
         history: IntervalHistoryPolicy,
     ) -> Self {
@@ -47,17 +48,18 @@ impl ChattyDiagnosis {
                 .as_ref()
                 .is_some_and(|workload| complete_workload(workload, &fields.sources) && !workload.queries.is_empty())
         })];
-        Self { decl, queries, handle, history }
+        Self { decl, origin, plans, handle, history }
     }
 }
 
-impl Diagnosis for ChattyDiagnosis {
+impl Diagnosis for ChattyDiagnosis<'_> {
     type Case<'s> = ChattyQuery<'s>;
     fn declaration(&self) -> &CheckDecl {
         &self.decl
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        Ok(chatty_queries(scan, scan.contribution(&self.queries)?, self.history)?.into_iter().map(decision).collect())
+        scan.require_origin(&self.origin)?;
+        Ok(chatty_queries(scan, self.plans, self.history).into_iter().map(decision).collect())
     }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
@@ -72,7 +74,7 @@ impl Diagnosis for ChattyDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(ChattyDiagnosis);
+culprit_check_kit::diagnose!(ChattyDiagnosis<'_>);
 
 fn decision(case: ChattyQuery<'_>) -> Decision<ChattyQuery<'_>> {
     let subject_key = case.query.id.clone();
@@ -206,29 +208,20 @@ enum Shape {
     Read,
 }
 
-fn chatty_queries<'s>(
-    scan: &Scan<'s>,
-    input: &BTreeMap<usize, WriteKind>,
-    history: IntervalHistoryPolicy,
-) -> Result<Vec<ChattyQuery<'s>>> {
+fn chatty_queries<'s>(scan: &Scan<'s>, plans: CheckPlans<'_>, history: IntervalHistoryPolicy) -> Vec<ChattyQuery<'s>> {
     let fields = scan.base().fields();
     let Some(workload) = fields.workload.as_ref() else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     if workload.total_executions <= 0.0 {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let complete = complete_workload(workload, &fields.sources);
-    let inputs = input
+    workload
+        .queries
         .iter()
-        .map(|(position, write)| {
-            let query = workload.queries.get(*position).ok_or(EngineRefusal::InvalidSource)?;
-            Ok((query, write))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(inputs
-        .into_iter()
-        .filter(|(q, _)| {
+        .enumerate()
+        .filter(|(_, q)| {
             // Its share of the runs and its average as every surface states them: over Culprit's scans where they
             // measured it.
             let exec_share = workload.statement_runs_share(q);
@@ -237,8 +230,12 @@ fn chatty_queries<'s>(
             let small = q.rows_handled_per_execution().is_some_and(|r| r <= 2.0) && workload.statement_mean_ms(q) < 5.0;
             small && exec_share >= 0.08 && busy
         })
+        .filter_map(|(position, query)| {
+            let profile = scan.application_query_profile(position, plans)?;
+            (!culprit_model::sql::is_session_statement(&query.text)).then_some((query, profile))
+        })
         .take(4)
-        .map(|(q, write)| {
+        .map(|(q, profile)| {
             let exec_share = workload.statement_runs_share(q);
             let burst = workload.cadence(q).is_burst();
             let impact = query_impact(workload, &[q]).expect("workload present");
@@ -247,7 +244,7 @@ fn chatty_queries<'s>(
             let shape = if rows < 0.5 {
                 Shape::FindsNothing { writes: q.writes_rows() }
             } else if q.writes_rows() {
-                Shape::Write(write.clone())
+                Shape::Write(write_kind(&q.text, profile.grammar()))
             } else {
                 Shape::Read
             };
@@ -276,7 +273,7 @@ fn chatty_queries<'s>(
                 impact,
             }
         })
-        .collect())
+        .collect()
 }
 
 fn words(
@@ -510,10 +507,28 @@ enum Verb {
     Runs,
 }
 
+pub(crate) fn returned_increment(text: &str, grammar: &GrammarProfile) -> Option<culprit_model::sql::ReturnedUpdate> {
+    culprit_model::sql::returned_update_for_grammar(text, grammar).filter(|update| update.increments)
+}
+
+fn write_kind(text: &str, grammar: &GrammarProfile) -> WriteKind {
+    let main = culprit_model::sql::main_statement(text);
+    match culprit_check_kit::statement_handle::first_verb(main).map(|(_, verb)| verb) {
+        Some("update") => match returned_increment(text, grammar) {
+            Some(update) => WriteKind::Counter {
+                isolated: update.isolated,
+                column: update.column.as_str().to_owned(),
+                table: update.target.relation.as_str().to_owned(),
+            },
+            None => WriteKind::Update,
+        },
+        Some("delete") => WriteKind::Delete,
+        _ => WriteKind::Insert,
+    }
+}
+
 /// What a single-row write does, as its text says: the fix for each is different.
-#[derive(Clone, Debug, PartialEq, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum WriteKind {
+enum WriteKind {
     /// `UPDATE … SET n = n + 1` returning the new value (`OUTPUT INSERTED.n`, `RETURNING n`, MySQL's
     /// `LAST_INSERT_ID(n + 1)`): a counter handed out one number at a time.
     Counter {

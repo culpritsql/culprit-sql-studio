@@ -8,17 +8,9 @@ use culprit_model::NativeActivityIdentity;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
 
-#[tokio::test]
-async fn malformed_later_original_precedes_membership_and_any_explanation_builder() {
-    let (mut source, rows) = captures::blocking_context();
-    // Use a scheduled Activity frame so the original receipt is independent of request focus.
-    source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
-    let families = &[EvidenceFamily::ActivityObservations];
-    let first =
-        ReadOnlyFixture::capture_selected(source.clone(), rows.clone(), 590, "2020-01-01T12:00:00Z", families).await;
-    let first = first.verified_original().unwrap();
+fn opening(first: &dyn OriginalProjection<NativeProjection>) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };
-    let episode = DiagnosticEpisode::start(
+    DiagnosticEpisode::start(
         first.source().diagnostic_scope().unwrap(),
         DiagnosticSignal::Activity {
             key: actor.key.clone(),
@@ -28,7 +20,100 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         "2020-01-01T12:00:02Z".into(),
         first.reference(0).unwrap(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+async fn scheduled_activity(sequence: u64, empty: bool) -> crate::evidence::EvidenceCapture {
+    let (mut source, mut rows) = captures::blocking_context();
+    let mut frame = source.observation.activity().unwrap().clone();
+    if sequence > 1 {
+        frame.observed_from = "2020-01-01T12:00:03Z".into();
+        frame.observed_until = "2020-01-01T12:00:04Z".into();
+        frame.at = "2020-01-01T12:00:03.1Z".into();
+    }
+    if empty {
+        rows.clear();
+        frame.native_rows = 0;
+        frame.observations = 0;
+        frame.coverage = culprit_model::StateSourceCoverage::collected(frame.coverage.source, 0);
+    }
+    let at = frame.observed_from.clone();
+    source.observation = SourceObservation::plain_activity(frame);
+    ReadOnlyFixture::capture_selected(source, rows, sequence, &at, &[EvidenceFamily::ActivityObservations]).await
+}
+
+fn assert_substitution_refused(
+    first: &dyn OriginalProjection<NativeProjection>,
+    later: &dyn OriginalProjection<NativeProjection>,
+    original: &DiagnosticEpisode,
+    changed: &DiagnosticEpisode,
+) {
+    assert!(original.is_valid() && changed.is_valid());
+    let full = culprit_portable_roster::builtin_roster();
+    IncidentExplanations::new(&[first, later]).for_episode_in(original, &full).unwrap();
+    // A caller can omit an original. Reopening it makes the saved claim independently checkable.
+    IncidentExplanations::new(&[first]).for_episode_in(changed, &full).unwrap();
+    for inputs in [[first, later], [later, first]] {
+        let explanations = IncidentExplanations::new(&inputs);
+        let refusal = explanations.for_episode_in(changed, &full).err().expect("substituted original");
+        assert_eq!(
+            refusal.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Integrity,))
+        );
+        assert!(explanations.jobs.get().is_none());
+    }
+}
+
+#[tokio::test]
+async fn reopened_latest_and_peak_receipts_are_checked_even_without_a_report() {
+    let first = scheduled_activity(1, false).await;
+    let first = first.verified_original().unwrap();
+    let later = scheduled_activity(2, false).await;
+    let later = later.verified_original().unwrap();
+    let latest = later.reference(0).unwrap();
+    let mut changed = latest.clone();
+    changed.payload_sha256 = culprit_model::plan::digest(b"substituted activity receipt");
+    let mut episode = opening(&first);
+    let mut replacement = episode.clone();
+    episode.latest = latest.clone();
+    replacement.latest = changed.clone();
+    assert_substitution_refused(&first, &later, &episode, &replacement);
+
+    let mut episode = opening(&first);
+    let mut replacement = episode.clone();
+    episode.peak = Some(latest);
+    replacement.peak = Some(changed);
+    assert_substitution_refused(&first, &later, &episode, &replacement);
+}
+
+#[tokio::test]
+async fn a_capture_only_recovery_must_match_the_reopened_empty_original() {
+    use culprit_protocol::{DiagnosticLifecycle, DiagnosticRecoveryProof};
+    let first = scheduled_activity(1, false).await;
+    let first = first.verified_original().unwrap();
+    let empty = scheduled_activity(2, true).await;
+    let empty = empty.verified_original().unwrap();
+    assert!(empty.records().is_empty());
+    let mut episode = opening(&first);
+    episode.lifecycle = DiagnosticLifecycle::Resolved;
+    let mut capture = empty.original().clone();
+    episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: capture.clone() });
+    let mut replacement = episode.clone();
+    capture.manifest_sha256 = culprit_model::plan::digest(b"substituted recovery manifest");
+    replacement.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture });
+    assert_substitution_refused(&first, &empty, &episode, &replacement);
+}
+
+#[tokio::test]
+async fn malformed_later_original_precedes_membership_and_any_explanation_builder() {
+    let (mut source, rows) = captures::blocking_context();
+    // Use a scheduled Activity frame so the original receipt is independent of request focus.
+    source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
+    let families = &[EvidenceFamily::ActivityObservations];
+    let first =
+        ReadOnlyFixture::capture_selected(source.clone(), rows.clone(), 590, "2020-01-01T12:00:00Z", families).await;
+    let first = first.verified_original().unwrap();
+    let episode = opening(&first);
 
     let mut malformed = rows;
     let TelemetryRecord::Activity(actor) = &mut malformed[0] else { panic!("expected activity") };

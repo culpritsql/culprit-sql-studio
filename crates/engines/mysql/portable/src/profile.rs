@@ -938,7 +938,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     setting_text_literal: SettingTextLiteral::HexOnUnsafeBytes,
     preview_limit: PreviewLimit::TrailingLimit,
     limit_offset_comma: true,
-    counter_update_last_insert_id: true,
+    counter_return: Some(culprit_model::dialect::CounterReturn::Function("LAST_INSERT_ID")),
     implicit_statement_boundary: None,
     #[cfg(feature = "native-profile")]
     maintenance: Some(&MaintenanceGrammar {

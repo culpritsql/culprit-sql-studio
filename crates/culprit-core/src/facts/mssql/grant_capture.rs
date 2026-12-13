@@ -94,11 +94,8 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
         .into_iter()
         .map(bind_execution_grant)
         .map(|grant| {
-            Ok(TelemetryRecord::Operational(crate::Observation::engine_sample(
-                source,
-                grant.key()?,
-                super::MssqlFact::ExecutionGrant(Box::new(grant)).into(),
-            )))
+            super::operational_capture::native_sample(source, super::MssqlFact::ExecutionGrant(Box::new(grant)))
+                .map(TelemetryRecord::Operational)
         })
         .collect::<Result<_>>()?;
     Ok(FrozenObservation { description, records })
