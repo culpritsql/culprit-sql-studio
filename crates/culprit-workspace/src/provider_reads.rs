@@ -1,8 +1,14 @@
-//! Pure current-operation projection. Source/Outbox history stays a separate input and display.
+//! Observe, settle and present a single provider operation. Historical telemetry stays separate.
+use crate::ProbeRequest;
 use culprit_core::{
     ObservedProbeAttempt, OriginalProbeResult, ProbeOutcome, ProviderAttempt, ProviderReadDisposition, ServerInfo,
 };
 use culprit_model::Roster;
+use std::pin::Pin;
+
+/// The caller can schedule or cancel the native future. Workspace keeps the receipt until it settles.
+pub type ProbeTask<'a> =
+    Pin<Box<dyn Future<Output = culprit_core::Result<culprit_core::ProviderCall<ServerInfo>>> + Send + 'a>>;
 
 #[test]
 fn shared_scan_boundary_rejects_bad_windows_before_provider_work() {
@@ -33,7 +39,7 @@ pub(crate) fn bind_probe_owner(
     culprit_core::ProviderCall::completed(result, finalization, acquisition)
 }
 
-pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_core::Result<ObservedProbeAttempt> {
+fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_core::Result<ObservedProbeAttempt> {
     let (original, finalization, summary) = attempt.into_parts()?;
     let acquisition = culprit_core::analysis::provider_acquisition::explain(&summary);
     let original = match original {
@@ -61,7 +67,7 @@ pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_co
 }
 
 /// Admit any server carried in the reply after the operation has finalized.
-pub fn project_probe_attempt_in(
+fn project_probe_attempt_in(
     attempt: ProviderAttempt<ServerInfo>,
     roster: &Roster,
 ) -> culprit_core::Result<ObservedProbeAttempt> {
@@ -103,7 +109,7 @@ pub(crate) fn requested_call(
     call.map(|reports| reports.requested)
 }
 
-pub fn project_scan_attempt(
+fn project_scan_attempt(
     attempt: ProviderAttempt<Box<culprit_core::Report>>,
 ) -> culprit_core::Result<culprit_core::ObservedScanAttempt> {
     let (original, finalization, summary) = attempt.into_parts()?;
@@ -132,6 +138,33 @@ pub fn project_scan_attempt(
 }
 
 impl crate::Workspace {
+    /// Run one probe under the caller's scheduler and settle even a cancelled request before presenting it.
+    pub async fn observed_probe<'a, F>(
+        &'a self,
+        request: ProbeRequest<'a>,
+        schedule: impl FnOnce(ProbeTask<'a>) -> F,
+    ) -> culprit_core::Result<ObservedProbeAttempt>
+    where
+        F: Future<Output = culprit_core::Result<culprit_core::ProviderCall<ServerInfo>>>,
+    {
+        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
+        let operation = observation.operation()?;
+        let editing_settings = matches!(&request, ProbeRequest::Settings { .. });
+        let task = Box::pin(async move { self.connections().probe(request, operation).await });
+        let result = schedule(task).await;
+        // A disappearing connection invalidates the settings editor itself.
+        let missing = result
+            .as_ref()
+            .err()
+            .filter(|error| editing_settings && error.code == culprit_core::ErrorCode::NotFound)
+            .cloned();
+        let attempt = observation.finish_call(result);
+        if let Some(error) = missing {
+            return Err(error);
+        }
+        project_probe_attempt_in(attempt, self.roster())
+    }
+
     /// Start, settle and project one scan under the existing acquisition contract.
     pub async fn observed_scan(
         &self,
@@ -192,6 +225,31 @@ impl crate::Workspace {
         let attempt = project_probe_attempt_in(observation.finish_call(Ok(call)), self.roster())?;
         Ok((connection, attempt))
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn scheduled_probes_keep_cancellation_and_missing_settings_distinct() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace =
+        crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let settings = crate::ConnectionSettings { environment: culprit_core::Environment::Local, security: None };
+    let request = || ProbeRequest::Settings { name: "missing", settings: &settings };
+    let missing = workspace.observed_probe(request(), std::convert::identity).await.unwrap_err();
+    assert_eq!(missing.code, culprit_core::ErrorCode::NotFound);
+
+    let saved = workspace.observed_probe(ProbeRequest::Saved("missing"), std::convert::identity).await.unwrap();
+    assert!(matches!(saved.outcome, ProbeOutcome::Failed { error } if error.code == culprit_core::ErrorCode::NotFound));
+
+    let canceled = workspace
+        .observed_probe(request(), |_unstarted| async {
+            Err(culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, "cancelled before dispatch"))
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(canceled.outcome, ProbeOutcome::Failed { error } if error.code == culprit_core::ErrorCode::QueryFailed)
+    );
 }
 
 #[cfg(all(test, feature = "collector"))]

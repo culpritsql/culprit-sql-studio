@@ -8,12 +8,28 @@ use culprit_core::Secret;
 use culprit_workspace::SshConfig;
 use culprit_workspace::{
     ConnectionInfo, ConnectionSettings, ImportCandidate, ImportRequest, ImportSource, NewConnection, ParsedConnection,
-    SkippedImport,
+    ProbeRequest, SkippedImport,
 };
 use tauri::State;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 pub(crate) struct ConnectionTests(requests::WindowRequests);
+impl ConnectionTests {
+    async fn run(
+        &self,
+        workspace: &culprit_workspace::Workspace,
+        window: &str,
+        request_id: &str,
+        request: ProbeRequest<'_>,
+        asked_for: Option<bool>,
+    ) -> DesktopResult<DesktopAttempt> {
+        let reject = DesktopError::for_call(asked_for);
+        let attempt =
+            workspace.observed_probe(request, |task| self.0.run(window, request_id, task)).await.map_err(reject)?;
+        DesktopAttempt::probe(attempt, asked_for, workspace.roster()).map_err(reject)
+    }
+}
+
 impl Default for ConnectionTests {
     fn default() -> Self {
         Self(requests::WindowRequests::serialized())
@@ -52,17 +68,7 @@ pub(crate) async fn test_connection(
     request_id: String,
     asked_for: Option<bool>,
 ) -> DesktopResult<DesktopAttempt> {
-    lang.current()
-        .run_async(async {
-            let reject = DesktopError::for_call(asked_for);
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
-            let operation = observation.operation().map_err(reject)?;
-            let result = tests.0.run(window.label(), &request_id, ws.connections().test_draft(&input, operation)).await;
-            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
-                .map_err(reject)?;
-            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
-        })
-        .await
+    lang.current().run_async(tests.run(&ws, window.label(), &request_id, ProbeRequest::Draft(&input), asked_for)).await
 }
 #[tauri::command]
 pub(crate) fn begin_connection_test(
@@ -92,16 +98,7 @@ pub(crate) async fn test_ssh(
 ) -> DesktopResult<DesktopAttempt> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(async {
-            let reject = DesktopError::for_call(asked_for);
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
-            let operation = observation.operation().map_err(reject)?;
-            let result =
-                tests.0.run(window.label(), &request_id, ws.connections().test_ssh(&name, ssh, operation)).await;
-            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
-                .map_err(reject)?;
-            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
-        })
+        .run_async(tests.run(&ws, window.label(), &request_id, ProbeRequest::Ssh { name: &name, ssh }, asked_for))
         .await
 }
 #[tauri::command]
@@ -153,22 +150,13 @@ pub(crate) async fn test_connection_settings(
 ) -> DesktopResult<DesktopAttempt> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(async {
-            let reject = DesktopError::for_call(asked_for);
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
-            let operation = observation.operation().map_err(reject)?;
-            let result = tests
-                .0
-                .run(window.label(), &request_id, ws.connections().test_settings(&name, &settings, operation))
-                .await;
-            let result = match result {
-                Err(error) if error.code == culprit_core::ErrorCode::NotFound => return Err(reject(error)),
-                other => other,
-            };
-            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())
-                .map_err(reject)?;
-            DesktopAttempt::probe(attempt, asked_for, ws.roster()).map_err(reject)
-        })
+        .run_async(tests.run(
+            &ws,
+            window.label(),
+            &request_id,
+            ProbeRequest::Settings { name: &name, settings: &settings },
+            asked_for,
+        ))
         .await
 }
 #[tauri::command]

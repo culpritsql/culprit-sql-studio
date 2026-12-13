@@ -148,7 +148,7 @@ pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
-pub use connection::Connections;
+pub use connection::{Connections, ProbeRequest};
 pub use event_context::Timeline;
 pub use execution::{Execution, PreparedPlan, QueryPlanRequest};
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
@@ -817,9 +817,7 @@ pub use local_captures::LocalManagedInstanceResources;
 
 pub use local_captures::LocalIncidentHistory;
 mod provider_reads;
-pub use provider_reads::{
-    present_probe_attempt, project_probe_attempt, project_probe_attempt_in, project_scan_attempt,
-};
+pub use provider_reads::{ProbeTask, present_probe_attempt};
 
 #[cfg(feature = "evidence")]
 pub mod evidence;

@@ -110,12 +110,12 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
     ws.secrets.set("shop", &"old-server-password".into()).unwrap();
     ws.secrets.set(&shop_id, &"old-id-password".into()).unwrap();
     let _ = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().probe("shop", operation).await
+        ws.connections().probe(crate::ProbeRequest::Saved("shop"), operation).await
     })
     .await;
     ws.connections().set_password("shop", &"new-password".into()).unwrap();
     let _ = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().probe("shop", operation).await
+        ws.connections().probe(crate::ProbeRequest::Saved("shop"), operation).await
     })
     .await;
     assert_eq!(*sent.lock().unwrap(), [PasswordObservation::Absent, PasswordObservation::Matched]);
@@ -498,7 +498,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         };
         async move {
             observe_provider(workspace, culprit_core::ProviderReadKind::Probe, async |operation| {
-                workspace.connections().test_draft(&new, operation).await
+                workspace.connections().probe(crate::ProbeRequest::Draft(&new), operation).await
             })
             .await
             .unwrap_err()
@@ -526,7 +526,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         })
         .unwrap();
     let e = observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().probe("from-env", operation).await
+        ws.connections().probe(crate::ProbeRequest::Saved("from-env"), operation).await
     })
     .await
     .unwrap_err();

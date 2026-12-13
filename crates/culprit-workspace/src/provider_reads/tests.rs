@@ -200,7 +200,7 @@ async fn unsaved_probe_uses_one_actual_admission_without_inventing_a_saved_name(
     let state = Arc::new(State::default());
     let ws = workspace(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().probe(crate::ProbeRequest::Draft(&input()), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert!(attempt.acquisition().unwrap().is_valid());
     assert!(matches!(
@@ -236,7 +236,7 @@ async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes
             }
             let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
             let operation = owner.operation().unwrap();
-            let result = ws.connections().test_draft(&input(), operation).await;
+            let result = ws.connections().probe(crate::ProbeRequest::Draft(&input()), operation).await;
             let acquisition = result.as_ref().unwrap().acquisition().unwrap().clone();
             let attempt = owner.finish_call(result);
             let finalization = attempt.finalization().unwrap().as_ref().err().cloned();
@@ -946,11 +946,11 @@ async fn scoped_probe_keeps_the_legacy_server_and_refuses_an_excluded_reply() {
     let ws = workspace(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork);
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().probe(crate::ProbeRequest::Draft(&input()), owner.operation().unwrap()).await;
     let legacy = project_probe_attempt(owner.finish_call(result)).unwrap();
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().probe(crate::ProbeRequest::Draft(&input()), owner.operation().unwrap()).await;
     let scoped = project_probe_attempt_in(owner.finish_call(result), ws.roster()).unwrap();
     assert_eq!(
         serde_json::to_vec(scoped.require_connected().unwrap()).unwrap(),
@@ -959,7 +959,7 @@ async fn scoped_probe_keeps_the_legacy_server_and_refuses_an_excluded_reply() {
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().probe(crate::ProbeRequest::Draft(&input()), owner.operation().unwrap()).await;
     let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let error = project_probe_attempt_in(owner.finish_call(result), &excluded).unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");
@@ -971,7 +971,7 @@ async fn unverified_factory_is_refused_before_it_can_start_work_and_leaves_a_not
     let state = Arc::new(State::default());
     let ws = workspace(home.path(), &state, ProviderConstructionPolicy::Unverified);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.connections().test_draft(&input(), owner.operation().unwrap()).await;
+    let result = ws.connections().probe(crate::ProbeRequest::Draft(&input()), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::NotStarted);
@@ -989,7 +989,7 @@ async fn original_error_detail_survives_a_distinct_actual_unconfirmed_finalizati
     state.mode.store(2, Ordering::Release);
     let ws = saved(home.path(), &state);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.connections().probe("pilot", owner.operation().unwrap()).await;
+    let result = ws.connections().probe(crate::ProbeRequest::Saved("pilot"), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert_eq!(
         serde_json::to_value(attempt.original().expect("materialized original result").as_ref().unwrap_err()).unwrap(),
@@ -1015,13 +1015,13 @@ async fn canceled_probe_keeps_its_exact_owner_and_cannot_admit_a_replacement_fac
     let ws = saved(home.path(), &state);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let connections = ws.connections();
-    let mut work = Box::pin(connections.probe("pilot", owner.operation().unwrap()));
+    let mut work = Box::pin(connections.probe(crate::ProbeRequest::Saved("pilot"), owner.operation().unwrap()));
     tokio::select! {_ = state.entered.notified()=>(),_=&mut work=>panic!("pending original probe")};
     drop(work);
     let attempt = owner.finish_call::<ServerInfo>(Err(CollectionStop::Cancelled.error()));
     assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
     let replacement = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-    let result = ws.connections().probe("pilot", replacement.operation().unwrap()).await;
+    let result = ws.connections().probe(crate::ProbeRequest::Saved("pilot"), replacement.operation().unwrap()).await;
     assert!(replacement.finish_call(result).into_result().is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
@@ -1118,7 +1118,8 @@ async fn draft_and_doctor_publish_the_same_server_label_for_a_different_requeste
         let mut ws = saved(home.path(), &state);
         ws.roster = Arc::new(roster);
         let draft_read = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-        let draft_call = ws.connections().test_draft(&input(), draft_read.operation().unwrap()).await;
+        let draft_call =
+            ws.connections().probe(crate::ProbeRequest::Draft(&input()), draft_read.operation().unwrap()).await;
         let draft = project_probe_attempt_in(draft_read.finish_call(draft_call), ws.roster()).unwrap();
         let doctor_read = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let (info, doctor_call) =
@@ -1169,7 +1170,10 @@ async fn settings_test_hides_a_connection_replaced_during_the_probe() {
     };
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let connections = ws.connections();
-    let mut probe = Box::pin(connections.test_settings("pilot", &settings, owner.operation().unwrap()));
+    let mut probe = Box::pin(
+        connections
+            .probe(crate::ProbeRequest::Settings { name: "pilot", settings: &settings }, owner.operation().unwrap()),
+    );
     tokio::select! {
         entered = tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified()) => entered.unwrap(),
         _ = &mut probe => panic!("the original Settings Test must start"),
@@ -1208,7 +1212,12 @@ async fn settings_test_validates_the_observation_before_capturing_the_saved_row(
     let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let operation = owner.operation().unwrap();
     let expected = operation.require_kind(ProviderReadKind::Probe).unwrap_err();
-    let actual = ws.connections().test_settings("pilot", &settings, operation).await.err().unwrap();
+    let actual = ws
+        .connections()
+        .probe(crate::ProbeRequest::Settings { name: "pilot", settings: &settings }, operation)
+        .await
+        .err()
+        .unwrap();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(selected.load(Ordering::SeqCst), 0);
     crate::connection::route_change_test::after_snapshot();
@@ -1229,9 +1238,18 @@ async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gat
         };
         let result = match test {
             ConnectionTestKind::Settings => {
-                ws.connections().test_settings("pilot", &settings, owner.operation().unwrap()).await
+                ws.connections()
+                    .probe(
+                        crate::ProbeRequest::Settings { name: "pilot", settings: &settings },
+                        owner.operation().unwrap(),
+                    )
+                    .await
             }
-            ConnectionTestKind::Ssh => ws.connections().test_ssh("pilot", None, owner.operation().unwrap()).await,
+            ConnectionTestKind::Ssh => {
+                ws.connections()
+                    .probe(crate::ProbeRequest::Ssh { name: "pilot", ssh: None }, owner.operation().unwrap())
+                    .await
+            }
         };
         let attempt = owner.finish_call(result);
         assert_eq!(
@@ -1286,7 +1304,7 @@ async fn a_probe_capability_cannot_label_or_start_a_scan_and_a_scan_capability_c
     let attempt = owner.finish_call(result);
     assert!(attempt.into_result().is_err());
     let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
-    let result = ws.connections().probe("pilot", owner.operation().unwrap()).await;
+    let result = ws.connections().probe(crate::ProbeRequest::Saved("pilot"), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::NotStarted);
     assert!(attempt.into_result().is_err());
@@ -1303,7 +1321,9 @@ async fn unwinding_the_actual_provider_future_keeps_native_debt_without_publishi
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let operation = owner.operation().unwrap();
     let task_workspace = ws.clone();
-    let task = tokio::spawn(async move { task_workspace.connections().probe("pilot", operation).await });
+    let task = tokio::spawn(async move {
+        task_workspace.connections().probe(crate::ProbeRequest::Saved("pilot"), operation).await
+    });
     let Err(error) = task.await else { panic!("fixture must panic before returning a call") };
     assert!(error.is_panic());
     let attempt = owner.finish_call::<ServerInfo>(Err(Error::internal("controlled caller panic boundary")));

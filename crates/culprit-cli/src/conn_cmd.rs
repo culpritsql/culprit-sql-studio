@@ -180,9 +180,8 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             Ok(0)
         }
         ConnCommand::Test { name } => {
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-            let result = ws.connections().probe(&name, observation.operation()?).await;
-            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
+            let attempt =
+                ws.observed_probe(culprit_workspace::ProbeRequest::Saved(&name), std::convert::identity).await?;
             out.observed_probe(&attempt, ws.roster())?;
             attempt.require_connected()?;
             Ok(0)
@@ -318,9 +317,7 @@ async fn run_add_command(
         None
     } else {
         out.progress(&culprit_core::t!("cli.testing", name = &args.name));
-        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-        let result = ws.connections().test_draft(&new, observation.operation()?).await;
-        let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
+        let attempt = ws.observed_probe(culprit_workspace::ProbeRequest::Draft(&new), std::convert::identity).await?;
         if let Err(error) = attempt.require_connected() {
             out.observed_probe(&attempt, ws.roster())?;
             return Err(error);

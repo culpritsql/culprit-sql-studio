@@ -511,7 +511,7 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
             .connections()
-            .test_ssh("draft", Some(ssh("test-bastion")), operation)
+            .probe(crate::ProbeRequest::Ssh { name: "draft", ssh: Some(ssh("test-bastion")) }, operation)
             .await)
         .await
         .is_err()
@@ -581,8 +581,8 @@ async fn recovery_records_the_jump_actually_used_by_a_saved_connection_probe() {
     ] {
         let error =
             crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| match test {
-                None => ws.connections().probe("shop", operation).await,
-                Some(ssh) => ws.connections().test_ssh("shop", ssh, operation).await,
+                None => ws.connections().probe(crate::ProbeRequest::Saved("shop"), operation).await,
+                Some(ssh) => ws.connections().probe(crate::ProbeRequest::Ssh { name: "shop", ssh }, operation).await,
             })
             .await
             .unwrap_err();
@@ -654,7 +654,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
             .unwrap();
     }
     let server = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().probe("valid", operation).await
+        ws.connections().probe(crate::ProbeRequest::Saved("valid"), operation).await
     })
     .await
     .unwrap();
@@ -662,7 +662,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     let result = ws.execution().run_read("valid", "SELECT 42 AS answer", 10).await.unwrap();
     assert_eq!(result.rows[0][0], serde_json::json!(42));
     let error = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().probe("mismatch", operation).await
+        ws.connections().probe(crate::ProbeRequest::Saved("mismatch"), operation).await
     })
     .await
     .expect_err("The certificate only covers localhost, never its IP");
@@ -994,9 +994,11 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
         let settings_call = ws
             .connections()
-            .test_settings(
-                "target",
-                &crate::ConnectionSettings { environment: Environment::Production, security: None },
+            .probe(
+                crate::ProbeRequest::Settings {
+                    name: "target",
+                    settings: &crate::ConnectionSettings { environment: Environment::Production, security: None },
+                },
                 obs.operation().unwrap(),
             )
             .await
@@ -1006,9 +1008,11 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
         let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
         let ssh_call = ws
             .connections()
-            .test_ssh(
-                "target",
-                (engine != engine_ids::SQLITE).then(|| ssh("canary-bastion.invalid")),
+            .probe(
+                crate::ProbeRequest::Ssh {
+                    name: "target",
+                    ssh: (engine != engine_ids::SQLITE).then(|| ssh("canary-bastion.invalid")),
+                },
                 obs.operation().unwrap(),
             )
             .await
@@ -1029,7 +1033,8 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
             ..Default::default()
         };
         let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
-        let draft_call = ws.connections().test_draft(&draft, obs.operation().unwrap()).await.unwrap();
+        let draft_call =
+            ws.connections().probe(crate::ProbeRequest::Draft(&draft), obs.operation().unwrap()).await.unwrap();
         assert!(draft_call.into_result().is_err(), "{label}: test_connection_in must refuse");
 
         assert!(!dir.path().join("certs").exists(), "{label}: refusal must not materialize CA bundle");

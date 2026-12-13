@@ -972,7 +972,7 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
             .connections()
-            .probe("pilot", operation)
+            .probe(crate::ProbeRequest::Saved("pilot"), operation)
             .await)
         .await
         .is_err()
@@ -2358,7 +2358,8 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
         auth: Some(AuthKind::NONE),
         ..Default::default()
     };
-    let error = ws.connections().test_draft(&draft, next.operation().unwrap()).await.err().unwrap();
+    let error =
+        ws.connections().probe(crate::ProbeRequest::Draft(&draft), next.operation().unwrap()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(ws.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
