@@ -21,6 +21,17 @@ test("captured query preparation forwards recorded parameters and compiled plan 
   expect(capturedEditorInput("mssql", query)).toEqual({ engine: "mssql", text, parameters, compiled });
 });
 
+test("the editor never borrows compiled data from a different plan or truncated display properties", () => {
+  const query = partial<QueryStat>({
+    text: "SELECT @P1", plan_id: "current", parameters: null,
+    plan: { facts: {}, props: { Parameters: "@P1 = (9)" } },
+    plans: [{ id: "other", compiled: "@P1 = (1)" }, { id: "current", compiled: "@P1 = (2)" }],
+  });
+  expect(capturedEditorInput("mssql", query)?.compiled).toBe("@P1 = (2)");
+  expect(capturedEditorInput("mssql", { ...query, plan_id: "missing" })?.compiled).toBeNull();
+  expect(capturedEditorInput("mssql", { ...query, plan_id: null })?.compiled).toBeNull();
+});
+
 test("recorded multiline notes cannot escape the comment or change the prepared statement", () => {
   const body = "SELECT N'tenant-1'\nFROM [dbo].[orders]";
   const prepared = { body, parameters: "@P1\r\nint", substituted: true, placeholders: 0, can_open: true };

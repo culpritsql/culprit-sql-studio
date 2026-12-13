@@ -2,6 +2,7 @@ import type { CapturedEditorQuery } from "../gen/CapturedEditorQuery";
 import type { Engine } from "../gen/Engine";
 import type { Finding } from "../gen/Finding";
 import type { QueryStat } from "../gen/QueryStat";
+import { compiledParameters } from "./compiled-parameters";
 import { admitEngine } from "./engines";
 import { t } from "./i18n";
 
@@ -9,11 +10,7 @@ import { t } from "./i18n";
 export function capturedEditorInput(engine: Engine, query: QueryStat | string) {
   if (!admitEngine(engine)) return null;
   if (typeof query === "string") return { engine, text: query, parameters: null, compiled: null };
-  const compiled =
-    query.plan?.facts.compiled_parameters ??
-    query.plans.find((p) => p.compiled)?.compiled ??
-    query.plan?.props?.Parameters ??
-    null;
+  const compiled = compiledParameters(query);
   return { engine, text: query.text, parameters: query.parameters, compiled };
 }
 

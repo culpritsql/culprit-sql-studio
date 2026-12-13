@@ -4,6 +4,7 @@ import type { WorkloadKind } from "../gen/WorkloadKind";
 import type { RuntimeDistribution } from "../gen/RuntimeDistribution";
 import type { RuntimeQuantile } from "../gen/RuntimeQuantile";
 import { exactSamples, MAX_RUNTIME_BUCKETS, MAX_RUNTIME_DISTRIBUTIONS, quantileLower, quantileUpper, runtimeMilliseconds, sampleCount } from "../lib/runtime-distribution";
+import { compiledParameters } from "../lib/compiled-parameters";
 import { count, duration, percent } from "../lib/format";
 import { planColor } from "./Trends";
 import { serverName, statementMetrics } from "../lib/engines";
@@ -47,7 +48,7 @@ function lanes(q: QueryStat): Lane[] {
       inSentence: q.variant_family ? t("ui.runtime_spread.variant_plan_in_sentence", { id: p.id }) : t("ui.runtime_spread.plan_in_sentence", { id: p.id }),
       color: planColor(q.plans.indexOf(p)), runs: finite(p.executions) ?? undefined,
       mean: finite(p.mean_time_ms), min: finite(p.min_time_ms), max: finite(p.max_time_ms), stddev: finite(p.stddev_time_ms),
-      compiled: p.compiled ?? (q.plan_id === p.id ? q.plan?.props?.Parameters : null),
+      compiled: compiledParameters(q, p),
     }))
     : [{
       key: `statement:${q.id}`, kind: "statement", label: t("ui.runtime_spread.statement_statistics"), inSentence: "", color: planColor(0),
