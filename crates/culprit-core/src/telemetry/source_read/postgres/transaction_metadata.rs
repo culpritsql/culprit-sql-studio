@@ -1,12 +1,11 @@
 //! Bind the diagnostic source stage to PostgreSQL transaction metadata and its exact original receipts.
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, PostgresAnswer, Result,
-    SourceReadFocus, SourceReadQuestion,
+    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadQuestion,
 };
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    DiagnosticFocus, DiagnosticInvestigationIntent, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadStageState, TelemetryRecord, transaction_metadata_fits_source,
+    SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, TelemetryRecord,
+    transaction_metadata_fits_source,
 };
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -97,34 +96,5 @@ impl SourceReadFocus {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(answer)
-    }
-}
-impl DiagnosticEpisode {
-    pub fn complete_transaction_metadata_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let answer = focus.transaction_metadata_answer(original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
-            },
-        )
     }
 }

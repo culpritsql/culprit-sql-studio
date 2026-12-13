@@ -1,10 +1,8 @@
 //! An authenticated point answers one worker-resource question without declaring exclusive cause or recovery.
-use super::MssqlAnswer;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, ExportedRecord,
-    SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, SourceReadStageState, worker_point_fits_source,
+    CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadQuestion, worker_point_fits_source,
 };
 use culprit_model::error::Result;
 use culprit_mssql::request_work::workers::WorkerStarvationEvidence;
@@ -76,30 +74,5 @@ impl SourceReadFocus {
             evidence: WorkerStarvationEvidence::from_point(point)?,
         };
         answer.is_valid().then_some(answer).ok_or_else(|| culprit_model::locate_error!(invalid()))
-    }
-}
-impl DiagnosticEpisode {
-    pub fn complete_worker_starvation_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        if !intent.matches_episode(self) || !intent.matches_result_source(source) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        let answer = focus.worker_starvation_answer(original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(Box::new(answer)))),
-            },
-        )
     }
 }

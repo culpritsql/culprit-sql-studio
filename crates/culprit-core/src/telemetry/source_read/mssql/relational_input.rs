@@ -1,13 +1,12 @@
 //! One adverse request may ask about its independently observed current cached plan. The retained plan
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
 
-use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
+use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, ExportedRecord, ObjectDefinitionFact,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, retained_plan_proofs_match,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
+    DiagnosticSignal, ExportedRecord, ObjectDefinitionFact, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, retained_plan_proofs_match,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
@@ -254,33 +253,6 @@ pub(in crate::telemetry::source_read) fn current_plan_point<'a>(
         return None;
     }
     Some(CurrentPlanPoint { focus: result.focus.as_deref()?, context, from: observed_from, until: observed_until })
-}
-
-impl DiagnosticEpisode {
-    pub fn complete_relational_input_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        let answer = focus.relational_input_answer(original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
-            },
-        )
-    }
 }
 
 #[cfg(test)]

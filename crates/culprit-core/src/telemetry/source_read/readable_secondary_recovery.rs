@@ -2,10 +2,10 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext,
     NativeRecordIdentity, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourcePartition,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, TS, TelemetryRecord, TelemetryStream, invalid,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, TS, TelemetryRecord,
+    TelemetryStream, invalid,
 };
-use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticSignal};
+use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_model::ObservationBounds;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::LocalResourceReadScope;
@@ -196,35 +196,5 @@ impl ReadableSecondaryRecoveryAnswer {
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(self.observation.iter())
-    }
-}
-impl DiagnosticEpisode {
-    pub fn complete_readable_secondary_recovery(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let answer =
-            ReadableSecondaryRecoveryAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::ReadableSecondaryRecovery(Box::new(answer))),
-            },
-        )
     }
 }

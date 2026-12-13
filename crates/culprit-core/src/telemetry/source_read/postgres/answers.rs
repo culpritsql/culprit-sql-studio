@@ -4,8 +4,8 @@ use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::NativeRecordIdentity;
 
-native_answers!(PostgresAnswer, PostgresQuestion,
-    TransactionMetadata(TransactionMetadataAnswer) => TransactionMetadata,
+native_answers!(PostgresAnswer, PostgresQuestion, capture_only = [],
+    TransactionMetadata(TransactionMetadataAnswer) => TransactionMetadata(transaction_metadata_answer),
 );
 
 impl PostgresAnswer {

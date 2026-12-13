@@ -1,10 +1,10 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
-use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
+use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
-    DiagnosticSignal, ExportedRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
@@ -161,34 +161,5 @@ impl SourceReadFocus {
                 && ObservationBounds::new(&answer.basis_context.observed_from, &answer.basis_context.observed_until)
                     .is_some_and(|bounds| bounds.contains(&request.original_observed_at))
                 && request.original.wait.as_ref().and_then(|wait|wait.elapsed_ms.as_ref())==answer.original_wait_ms.as_ref())
-    }
-}
-impl DiagnosticEpisode {
-    pub fn complete_output_grant_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let answer = focus.output_grant_answer(original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(Box::new(answer)))),
-            },
-        )
     }
 }

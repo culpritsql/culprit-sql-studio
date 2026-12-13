@@ -233,6 +233,20 @@ fn prior_point_authentication_cannot_be_replaced_by_another_canonical_source_or_
     assert!(!focus.matches_prerequisite_input(&source, &row, &wrong, [(&continuation.previous, point)]));
 }
 
+fn qualified_recipe(
+    focus: &SourceReadFocus,
+    execution: &SourceReadExecutionScope,
+) -> (super::RecipeDescriptor, culprit_model::ComponentVersion) {
+    let (mut recipe, component) = super::recipe(&super::original());
+    recipe.id = "fixture.transaction-metadata".into();
+    recipe.selector = focus.question.selector();
+    let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
+    receipt.recipe_id = recipe.id.clone();
+    receipt.selector = recipe.selector.clone();
+    receipt.scope = RecipeCostScope::NativeRead(execution.clone());
+    (recipe, component)
+}
+
 #[test]
 fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third() {
     let mut trial = trial();
@@ -244,12 +258,45 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
     let answer = focus
         .transaction_metadata_answer(&source, &row, &result_source, &receipt.capture_ref(), &[(&receipt, &result)])
         .unwrap();
-    let collecting = episode
-        .enroll_source_read(focus.clone())
-        .unwrap()
-        .transition_source_read(&focus, SourceReadStageState::Collecting)
+    let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
+    let execution =
+        SourceReadExecutionScope::from_context(focus.question, &source.activity_read_context().unwrap()).unwrap();
+    let (recipe, component) = qualified_recipe(&focus, &execution);
+    let intent = DiagnosticInvestigationIntent::new_source_read(
+        &enrolled,
+        &recipe,
+        focus.clone(),
+        execution,
+        &component,
+        &CollectionBudget::default(),
+    )
+    .unwrap();
+    let collecting = enrolled.transition_source_read(&focus, SourceReadStageState::Collecting).unwrap();
+    let complete = |episode: &DiagnosticEpisode| {
+        episode.complete_source_read_from_originals(
+            &intent,
+            &source,
+            &row,
+            &result_source,
+            &receipt.capture_ref(),
+            &[(&receipt, &result)],
+        )
+    };
+    let stopped = collecting
+        .transition_source_read(
+            &focus,
+            SourceReadStageState::Stopped {
+                issue: DiagnosticAnalysisIssue::SourceUnavailable {
+                    code: None,
+                    stopped: Some(culprit_protocol::CollectionStop::Cancelled),
+                },
+            },
+        )
         .unwrap();
-    let completed = collecting
+    assert!(complete(&stopped).is_err());
+    let completed = complete(&collecting).unwrap();
+    assert!(complete(&completed).is_err());
+    let expected = collecting
         .transition_source_read(
             &focus,
             SourceReadStageState::Answered {
@@ -259,6 +306,7 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
             },
         )
         .unwrap();
+    assert_eq!(completed, expected);
     assert_eq!(completed.source_read_captures().collect::<Vec<_>>(), vec![&trial.answer.result, &answer.result]);
     let mut revision =
         DiagnosticRevision::between(Some(&collecting), completed.clone(), "2020-01-01T12:01:14Z").unwrap().unwrap();
@@ -322,13 +370,7 @@ fn actual_intent_uses_the_same_exact_observation_key_and_unqualified_or_foreign_
     let episode = episode.enroll_source_read(focus.clone()).unwrap();
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &source.activity_read_context().unwrap()).unwrap();
-    let (mut recipe, component) = super::recipe(&super::original());
-    recipe.id = "fixture.transaction-metadata".into();
-    recipe.selector = focus.question.selector();
-    let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
-    receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector.clone();
-    receipt.scope = RecipeCostScope::NativeRead(execution.clone());
+    let (mut recipe, component) = qualified_recipe(&focus, &execution);
     let intent = DiagnosticInvestigationIntent::new_source_read(
         &episode,
         &recipe,

@@ -1,12 +1,11 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
-use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
+use super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, ExportedRecord, SnapshotCaptureHeader,
-    SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState, execution_profile_fits_source,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
+    DiagnosticSignal, ExportedRecord, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, execution_profile_fits_source,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
@@ -249,32 +248,6 @@ impl SourceReadFocus {
             && current_request_origin_is_eligible(point.context.origin)
             && point.focus.matches_parent(original_source, original, &self.basis)
             && source.observation.snapshot().is_some_and(|snapshot| &snapshot.observed_until == observed_until)
-    }
-}
-impl DiagnosticEpisode {
-    pub fn complete_current_execution_profile_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        let answer = focus.current_execution_profile_answer(original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)))),
-            },
-        )
     }
 }
 

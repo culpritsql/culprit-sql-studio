@@ -179,6 +179,23 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
     .unwrap();
     assert!(intent.matches_result_source(&source));
     let answered = collecting.complete_source_read(&intent, &source, &capture).unwrap();
+    let from_originals = collecting
+        .complete_source_read_from_originals(&intent, &value.source, &value.row, &source, &capture, &[])
+        .unwrap();
+    assert_eq!(from_originals, answered);
+    assert!(
+        collecting
+            .complete_source_read_from_originals(
+                &intent,
+                &value.source,
+                &value.row,
+                &source,
+                &capture,
+                &[(&enrolled.first, &value.row)]
+            )
+            .is_err()
+    );
+    assert!(answered.complete_source_read(&intent, &source, &capture).is_err());
     assert_eq!(answered.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(answered.first, enrolled.first);
     assert_eq!(answered.source_read_captures().collect::<Vec<_>>(), vec![&capture]);
