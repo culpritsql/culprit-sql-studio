@@ -197,6 +197,31 @@ mod tests {
     use crate::message;
 
     #[test]
+    fn public_plan_operators_keep_their_ordinal_and_reject_the_obsolete_node_argument() {
+        let operator_id = "731204";
+        let current = message!(
+            "insight.parameter_context.access",
+            operator_id = MessageValue::Digits(operator_id.into()),
+            parameter = "@tenant"
+        );
+        let sentence = current.render();
+        assert!(current.matches_rendering(&sentence));
+        assert!(sentence.contains(operator_id));
+        let mut public = current.clone();
+        redact_recorded_message(&mut public, &|_| REDACTED_PLACEHOLDER.into());
+        assert!(public.matches_rendering(&public.render()));
+        assert!(public.render().contains(operator_id));
+        assert!(!public.render().contains("@tenant"));
+
+        let mut obsolete = current;
+        let (_, arguments) = obsolete.as_catalog_mut().unwrap();
+        let ordinal = arguments.remove("operator_id").unwrap();
+        arguments.insert("node".into(), ordinal);
+        assert!(!obsolete.is_catalog_message());
+        assert!(!obsolete.matches_rendering(&sentence));
+    }
+
+    #[test]
     fn identity_arguments_cannot_borrow_measurement_types_or_nested_recipes() {
         let session = "731204";
         let time = "2026-11-03T08:03:37Z";

@@ -177,7 +177,7 @@ fn exact_cached_integer_seek_and_lookup_populations_enrich_the_existing_public_l
                 parameter = parameter_label_for_test(),
                 estimated = "100",
                 actual = "10K",
-                node = "2",
+                operator_id = "2",
                 executions = "10K",
                 reads = "30K"
             ),
