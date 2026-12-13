@@ -4534,11 +4534,21 @@ CLICKHOUSE_SQL = re.compile(
 )
 
 
+CLICKHOUSE_READ_POLICY = re.compile(
+    r"\b(?:SnapshotBase(?:Fields)?|Coverage|StateSourceCoverage|ClickHouseObservation|IDENTITY_READS"
+    r"|scan_health_reads|query_rows|decode_response|decode_row|QueryFamilies)\b"
+    r"|\.\s*(?:rows|capture_health)\s*(?:\(|::)"
+)
+
+
 def verify_clickhouse_read_ownership(root, rust):
     """Keep SQL in the declaring owner and source selection out of the selected-capture host."""
     provider = root / clickhouse_safety_inputs.PROVIDER
     if (provider / "src/lib.rs").is_file():
         for path, code in rust.under(provider):
+            if match := CLICKHOUSE_READ_POLICY.search(mask_tokens(code, literals=True)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "ClickHouse read selection and decoding belong to Knowledge"))
             for literal in RUST_TOKENS.finditer(code):
                 if not literal[0].startswith(('"', "r")):
                     continue

@@ -1,7 +1,7 @@
 //! A fleet target owns one physical node. Its configured database only supplies a connection.
 use super::*;
 
-impl CaptureReader {
+impl<S: Session> CaptureReader<S> {
     pub(super) async fn node_health(
         &mut self,
         before: &Identity,
@@ -13,7 +13,7 @@ impl CaptureReader {
         }
         let started = before.clock()?;
         let window = Window::ending(started, HISTORY_MINUTES)?;
-        self.queries += 1;
+        self.charge_query()?;
         let limit = budget.max_snapshot_rows.min(reads::NodeMinutes::READ.row_limit);
         let mut captured = CapturedSamples::default();
         let read = reads::NodeMinutes::READ;
@@ -27,11 +27,10 @@ impl CaptureReader {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let partition = culprit_clickhouse_knowledge::evidence::observed_partition(before, &after)?;
+        let partition = crate::evidence::observed_partition(before, &after)?;
         if !partition.is_qualified() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        self.identity = Some(before.target(&self.host, self.port));
         Ok(OperationalCapture {
             target: CollectionTarget::Shared(node.clone()),
             partition,
@@ -57,7 +56,7 @@ impl CaptureReader {
                 return Ok(());
             }
         };
-        self.queries += 1;
+        self.charge_query()?;
         match body.capture(&self.client).await {
             Ok(capture) => captured.add(&read, capture.rows, capture.complete),
             Err(error) => captured.unavailable(&self.client, &read, error),

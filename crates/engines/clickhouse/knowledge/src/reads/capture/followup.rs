@@ -1,12 +1,12 @@
 use super::*;
-use crate::{client::invalid_response, identity::parameter};
+use crate::reads::{invalid_response, parameter};
 use chrono::{DateTime, TimeDelta, Utc};
 
 fn timestamp(us: i64) -> Result<DateTime<Utc>> {
     DateTime::from_timestamp_micros(us).ok_or_else(invalid_response)
 }
 
-impl CaptureReader {
+impl<S: Session> CaptureReader<S> {
     pub(super) async fn followup(
         &mut self,
         focus: &ClickHouseInvestigation,
@@ -18,7 +18,7 @@ impl CaptureReader {
             return Err(CollectionStop::SourceChanged.error());
         }
         let request = &focus.request;
-        self.queries += 1;
+        self.charge_query()?;
         let rows: Vec<reads::ExecutionRow> = self
             .client
             .rows(
@@ -82,12 +82,12 @@ impl CaptureReader {
 
 struct ContextRead {
     declaration: Read,
-    params: crate::client::Parameters,
+    params: reads::Parameters,
     rows: u32,
     full_window: bool,
 }
 
-impl CaptureReader {
+impl<S: Session> CaptureReader<S> {
     async fn read_plan_comparison(
         &mut self,
         out: &mut CapturedSamples,
@@ -110,8 +110,8 @@ impl CaptureReader {
             out.skipped(&declaration, stop);
             return Ok(());
         }
-        self.queries += 1;
-        match crate::recorded_plans::comparison(
+        self.charge_query()?;
+        match reads::recorded_plans::comparison(
             &self.client,
             owner,
             family,
@@ -183,7 +183,7 @@ impl CaptureReader {
             out.skipped(&read.declaration, CollectionStop::RowLimit);
             return Ok(());
         }
-        self.queries += 1;
+        self.charge_query()?;
         match self.client.rows::<T>(read.declaration.statements[0], read.params).await {
             Ok(mut rows) => {
                 let complete = rows.len() <= read.rows as usize && read.full_window;

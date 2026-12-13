@@ -1,8 +1,6 @@
-use crate::{ClickHouseProvider as Provider, identity};
-use culprit_clickhouse_knowledge::{
-    evidence::{ClickHouseAcquisition, ClickHouseNodePressure},
-    reads::{DeclaredRead, LogTimeline, Window, WorkloadLog, instant, scan_health_reads},
-};
+//! One database-scoped observation bounded by the identity of the held session.
+use super::{DeclaredRead, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads};
+use crate::evidence::{ClickHouseAcquisition, ClickHouseNodePressure};
 use culprit_model::{
     Coverage, Result, UtcInstant, message,
     snapshot::{SnapshotBase, SnapshotBaseFields},
@@ -10,25 +8,27 @@ use culprit_model::{
 };
 use std::time::Instant;
 
-pub(crate) async fn acquire(
-    provider: &Provider,
+pub async fn acquire(
+    client: &impl Session,
+    host: &str,
+    port: u16,
+    environment: culprit_model::Environment,
     connection: &str,
     options: &SnapshotOptions,
 ) -> Result<ClickHouseAcquisition> {
     options.require_default_workload_population()?;
-    let client = provider.client.session()?;
     let started = Instant::now();
-    let owner = identity::read(&client).await?;
+    let owner = Identity::read(client).await?;
     let taken = owner.clock()?;
     let window = Window::ending(taken, options.window_in_minutes())?;
     let mut coverage = Coverage::default();
-    let (tables, columns) = crate::catalog::read(&client, &owner, &mut coverage).await;
-    provider.require_settled()?;
+    let (tables, columns) = super::catalog::read(client, &owner, &mut coverage).await;
+    culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
     let workload_read = WorkloadLog::READ;
     let mut workload = coverage.read(
         &workload_read.source,
         WorkloadLog::capture(
-            &client,
+            client,
             &owner,
             &window,
             options.top_queries,
@@ -39,7 +39,7 @@ pub(crate) async fn acquire(
     );
     if let Some(data) = &mut workload {
         coverage
-            .read(&LogTimeline::READ.source, LogTimeline::attach(&client, &owner, &window, &mut data.workload).await);
+            .read(&LogTimeline::READ.source, LogTimeline::attach(client, &owner, &window, &mut data.workload).await);
         for &capability in workload_read.source.delivers {
             coverage.delivered(capability);
         }
@@ -48,8 +48,7 @@ pub(crate) async fn acquire(
     let mut points = Vec::new();
     for read in scan_health_reads() {
         let source = &read.source;
-        if let Some(capture) =
-            coverage.read(source, read.capture_health(&client, &owner, &window, read.row_limit).await)
+        if let Some(capture) = coverage.read(source, read.capture_health(client, &owner, &window, read.row_limit).await)
         {
             coverage.completed(source, capture.rows.len());
             if !capture.complete {
@@ -57,11 +56,11 @@ pub(crate) async fn acquire(
             }
             points.extend(capture.rows);
         }
-        provider.require_settled()?;
+        culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
     }
     points.extend(ClickHouseNodePressure::latest(&points, taken.timestamp(), owner.uptime_s));
-    let target = owner.target(&provider.host, provider.port);
-    if identity::read(&client).await?.target(&provider.host, provider.port) != target {
+    let target = owner.target(host, port);
+    if Identity::read(client).await?.target(host, port) != target {
         return Err(culprit_protocol::CollectionStop::SourceChanged.error());
     }
 
@@ -71,9 +70,9 @@ pub(crate) async fn acquire(
             id: taken_at.replace(['-', ':'], ""),
             taken_at: UtcInstant::parse(&taken_at)?,
             connection: connection.into(),
-            environment: provider.environment,
+            environment,
             duration_ms: started.elapsed().as_secs_f64() * 1000.0,
-            server: identity::server(&owner),
+            server: owner.server(),
             identity: Some(target),
             scan_request: Some(options.summary()),
             workload: None,

@@ -1,5 +1,4 @@
-use crate::client::Client;
-use culprit_clickhouse_knowledge::reads::{ColumnRow, Columns, DeclaredRead, Identity, TableRow, Tables};
+use super::{ColumnRow, Columns, DeclaredRead, Identity, Session, TableRow, Tables};
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::{Coverage, Result, Source, message};
 
@@ -16,7 +15,11 @@ fn bounded<T>(coverage: &mut Coverage, source: &Source, result: Result<Vec<T>>, 
     }
     rows
 }
-pub async fn read(client: &Client, owner: &Identity, coverage: &mut Coverage) -> (Vec<TableStat>, Vec<ColumnInfo>) {
+pub(super) async fn read(
+    client: &impl Session,
+    owner: &Identity,
+    coverage: &mut Coverage,
+) -> (Vec<TableStat>, Vec<ColumnInfo>) {
     let tables = Tables::READ;
     let columns = Columns::READ;
     let table_rows = client

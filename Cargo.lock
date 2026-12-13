@@ -1179,7 +1179,6 @@ name = "culprit-clickhouse-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
- "chrono",
  "culprit-clickhouse-knowledge",
  "culprit-clickhouse-portable",
  "culprit-http",

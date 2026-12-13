@@ -4543,6 +4543,23 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, r"lib\.rs:1.*ClickHouse read SQL"):
                         BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
 
+    def test_clickhouse_driver_cannot_rebuild_snapshot_or_decode_declared_rows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            provider = root / BOUNDARIES.clickhouse_safety_inputs.PROVIDER / "src/lib.rs"
+            provider.parent.mkdir(parents=True)
+            for expression in (
+                "SnapshotBase::assemble(fields, coverage)",
+                "client.rows::<TableRow>(sql, params).await",
+                "read.capture_health(session, owner, window, limit).await",
+                "decode_response(&raw)",
+                "scan_health_reads()",
+            ):
+                with self.subTest(expression=expression):
+                    provider.write_text(f"fn read() {{ let _ = {expression}; }}")
+                    with self.assertRaisesRegex(RuntimeError, r"lib\.rs:1.*ClickHouse read selection"):
+                        BOUNDARIES.verify_clickhouse_read_ownership(root, BOUNDARIES.RustSources(root))
+
     def test_selected_capture_host_cannot_reintroduce_clickhouse_source_dispatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

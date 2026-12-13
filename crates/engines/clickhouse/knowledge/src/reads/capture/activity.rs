@@ -1,6 +1,6 @@
 //! Bracket the declared process-list read on the same native session.
 use super::*;
-use culprit_clickhouse_knowledge::{
+use crate::{
     evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, CurrentRequestBinding, CurrentRequestWork},
     reads::ProcessRow,
 };
@@ -44,7 +44,7 @@ pub(super) fn partition(identity: &Identity, epoch: Option<String>) -> SourcePar
     SourcePartition::InstanceLocal { member: Some(identity.node_identity()), epoch }
 }
 
-impl CaptureReader {
+impl<S: Session> CaptureReader<S> {
     pub(super) async fn activity_capture(
         &mut self,
         before: &Identity,
@@ -71,7 +71,7 @@ impl CaptureReader {
             return Err(CollectionStop::SourceChanged.error());
         }
         let limit = if focus.is_some() { 1 } else { reads::Activity::READ.row_limit.min(budget.max_snapshot_rows) };
-        self.queries += 1;
+        self.charge_query()?;
         let mut rows: Vec<ProcessRow> = self
             .client
             .rows(
@@ -103,7 +103,6 @@ impl CaptureReader {
         };
         let capped = rows.len() > limit as usize;
         rows.truncate(limit as usize);
-        self.identity = Some(target);
         Ok(ActivityFrame { context, clocks, epoch, rows, capped })
     }
 }

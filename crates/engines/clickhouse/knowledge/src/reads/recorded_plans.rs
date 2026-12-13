@@ -1,17 +1,18 @@
-//! Terminal-plan acquisition keeps permissions and source settlement in the provider.
-use super::*;
-use crate::client::invalid_response;
-use culprit_clickhouse_knowledge::evidence::{
-    ClickHouseExecution, ClickHousePlanComparison, ClickHouseRequestIdentity,
+//! Record terminal plans only for observations proven to belong to the requested target.
+use super::{
+    DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, Parameters, PlanAvailabilityRow, PlanComparison, Session,
+    TerminalPlanRow, compare_terminal_plans, invalid_response, recorded_plan_parameters, select_terminal_plan,
 };
-use culprit_clickhouse_knowledge::reads::{
-    DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, PlanAvailabilityRow, PlanComparison, TerminalPlanRow,
-    compare_terminal_plans, recorded_plan_parameters, select_terminal_plan,
-};
+use crate::evidence::{ClickHouseExecution, ClickHousePlanComparison, ClickHouseRequestIdentity};
+use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_model::ErrorCode;
+use culprit_model::{DatabaseIdentity, Result, plan::PlanWire};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
-pub(super) async fn sample_examples(
-    provider: &ClickHouseProvider,
+pub async fn sample_examples(
+    client: &impl Session,
+    host: &str,
+    port: u16,
     target: &DatabaseIdentity,
     query_id: &str,
     examples: &[ClickHouseExecution],
@@ -26,7 +27,6 @@ pub(super) async fn sample_examples(
         return Err(invalid_response());
     }
     examples.sort_by_key(|e| std::cmp::Reverse(e.query_duration_ms));
-    let client = &provider.client;
     let Some(mut sources) =
         optional_rows::<PlanAvailabilityRow>(client, PlanComparison::READ.statements[0], vec![]).await?
     else {
@@ -37,7 +37,7 @@ pub(super) async fn sample_examples(
     }
     let source = sources.pop().ok_or_else(invalid_response)?;
     let owner = source.owner;
-    if &owner.target(&provider.host, provider.port) != target
+    if &owner.target(host, port) != target
         || examples.iter().any(|point| point.focus.database != owner.database || point.focus.node != owner.node)
     {
         return Err(CollectionStop::SourceChanged.error());
@@ -51,7 +51,7 @@ pub(super) async fn sample_examples(
 }
 
 async fn read(
-    client: &crate::client::Client,
+    client: &impl Session,
     owner: &Identity,
     family: &str,
     examples: &[&ClickHouseExecution],
@@ -67,8 +67,8 @@ async fn read(
 
 /// Both terminal rows must match their original clocks and the same normalized family.
 /// Query text, descriptions, object names and the raw plan never enter the archived comparison.
-pub(super) async fn comparison(
-    client: &crate::client::Client,
+pub(crate) async fn comparison(
+    client: &impl Session,
     owner: &Identity,
     family: &str,
     earlier: &ClickHouseRequestIdentity,
@@ -84,9 +84,9 @@ pub(super) async fn comparison(
 
 // Column visibility and permission to read the column can be granted independently.
 async fn optional_rows<T: serde::de::DeserializeOwned>(
-    client: &crate::client::Client,
+    client: &impl Session,
     sql: &'static str,
-    parameters: crate::client::Parameters,
+    parameters: Parameters,
 ) -> Result<Option<Vec<T>>> {
     match client.rows(sql, parameters).await {
         Ok(rows) => Ok(Some(rows)),

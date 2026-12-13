@@ -1,5 +1,5 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
-use culprit_clickhouse_knowledge::reads::{Session, decode_response};
+use culprit_clickhouse_knowledge::reads::{Parameters, Session, invalid_response};
 use culprit_model::{
     Error, ErrorCode, ResolvedEngine, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
@@ -11,7 +11,6 @@ use culprit_protocol::{
 };
 use culprit_read::{ReadApproval, StatementObserver};
 use ring::rand::{SecureRandom, SystemRandom};
-use serde::de::DeserializeOwned;
 use std::{
     net::{IpAddr, Ipv6Addr},
     sync::{
@@ -40,7 +39,7 @@ pub(crate) const READ_SETTINGS: &[(&str, &str)] = &[
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
-pub(crate) struct Client {
+pub struct Client {
     endpoint: Arc<Endpoint>,
     timeout: Duration,
     deadline: Option<std::time::Instant>,
@@ -79,8 +78,6 @@ pub(crate) enum QueryOutput {
     Display { rows: usize },
     PruningPlan,
 }
-
-pub(crate) use culprit_clickhouse_knowledge::reads::Parameters;
 
 impl Client {
     pub(crate) fn new(
@@ -162,19 +159,10 @@ impl Client {
         Self { timeout: self.timeout.min(timeout), ..self.clone() }
     }
 
-    pub(crate) fn remember_version(&self, version: &str) {
-        if !version.is_empty() {
-            let _ = self.endpoint.server_version.set(version.into());
-        }
-    }
-
     pub(crate) fn cached_version(&self) -> Option<&str> {
         self.endpoint.server_version.get().map(String::as_str)
     }
 
-    pub(crate) fn endpoint_labels(&self) -> &str {
-        &self.endpoint.endpoint_labels
-    }
     pub(crate) fn session(&self) -> Result<Self> {
         Ok(Self {
             session: Some(Arc::new(HttpSession { id: request_id()?, established: AtomicBool::new(false) })),
@@ -189,9 +177,6 @@ impl Client {
             ..self.session()?
         })
     }
-    pub(crate) fn profiled(&self) -> bool {
-        self.approval.is_some()
-    }
     pub(crate) fn check_admission(&self) -> Result<()> {
         if self.deadline.is_some_and(|end| std::time::Instant::now() >= end) {
             return Err(CollectionStop::TimedOut.error());
@@ -202,17 +187,7 @@ impl Client {
             Ok(())
         }
     }
-    pub(crate) fn shutdown(&self) -> SourceShutdown {
-        if self.endpoint.outstanding.load(Ordering::Acquire) {
-            SourceShutdown::Unconfirmed
-        } else {
-            SourceShutdown::Quiescent
-        }
-    }
 
-    pub(crate) async fn rows<T: DeserializeOwned>(&self, sql: &'static str, params: Parameters) -> Result<Vec<T>> {
-        decode_response(&self.query(sql, params).await?)
-    }
     pub(crate) async fn dispatch(&self, sql: String, params: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
         self.check_admission()?;
         let id = request_id()?;
@@ -246,6 +221,28 @@ impl Client {
 }
 
 impl Session for Client {
+    fn shutdown(&self) -> SourceShutdown {
+        if self.endpoint.outstanding.load(Ordering::Acquire) {
+            SourceShutdown::Unconfirmed
+        } else {
+            SourceShutdown::Quiescent
+        }
+    }
+
+    fn profiled(&self) -> bool {
+        self.approval.is_some()
+    }
+
+    fn endpoint_labels(&self) -> &str {
+        &self.endpoint.endpoint_labels
+    }
+
+    fn remember_version(&self, version: &str) {
+        if !version.is_empty() {
+            let _ = self.endpoint.server_version.set(version.into());
+        }
+    }
+
     async fn query(&self, sql: &'static str, parameters: Parameters) -> Result<Vec<u8>> {
         self.dispatch(format!("{sql}\nFORMAT JSON"), parameters, QueryOutput::Native).await
     }
@@ -323,21 +320,8 @@ fn authority(host: &str) -> Option<String> {
 #[async_trait::async_trait]
 impl culprit_protocol::SettledSession for Client {
     async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
-        self.protocol_shutdown()
+        self.shutdown()
     }
-}
-
-impl Client {
-    pub(crate) fn protocol_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        match self.shutdown() {
-            SourceShutdown::Quiescent => culprit_protocol::SourceShutdown::Quiescent,
-            SourceShutdown::Unconfirmed => culprit_protocol::SourceShutdown::Unconfirmed,
-        }
-    }
-}
-
-pub(crate) fn invalid_response() -> Error {
-    Error::new(ErrorCode::QueryFailed, message!("provider.clickhouse.response"))
 }
 
 fn load_ca_certificates(path: &std::path::Path) -> Result<Vec<ureq::tls::Certificate<'static>>> {
