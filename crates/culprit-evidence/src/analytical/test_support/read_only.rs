@@ -1,35 +1,40 @@
 //! Manufactured immutable warehouse originals for read-only conformance; no collector or native work.
 use super::{
-    BTreeMap, Blobs, CollectionDescription, Contract, ExportedRecord, JsonProjection, Recovery, Result,
-    TelemetryRecord, TelemetryStream, async_trait,
+    Blobs, JsonProjection,
+    retained::{FixtureBinding, Recovery, Row, Source},
 };
-use crate::evidence::Envelope;
-use crate::evidence::ObjectRecoveryReader;
-use crate::evidence::RangeManifest;
-use culprit_evidence::analytical::ProjectionCatalog;
-use culprit_evidence::analytical::RowProjection;
-use culprit_evidence::analytical::catalog::PhysicalCatalog;
-use culprit_evidence::analytical::indexes::ExpectedRow;
-use culprit_evidence::analytical::indexes::IndexKey;
-use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
-use culprit_evidence::analytical::projection;
-use culprit_evidence::analytical::publication;
-use culprit_evidence::analytical::read_store::AnalyticalReadPage;
-use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::delivery::object_store::state::CommitIndex;
-use culprit_evidence::delivery::object_store::state::Root;
-use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
-use culprit_evidence::delivery::recovery::RangeProof;
-use culprit_evidence::delivery::recovery::reopen;
+use crate::analytical::ProjectionCatalog;
+use crate::analytical::RowProjection;
+use crate::analytical::catalog::PhysicalCatalog;
+use crate::analytical::envelope::Envelope;
+use crate::analytical::indexes::ExpectedRow;
+use crate::analytical::indexes::IndexKey;
+use crate::analytical::indexes::ProjectionIndexWriter;
+use crate::analytical::projection;
+use crate::analytical::publication;
+use crate::analytical::read_store::AnalyticalReadPage;
+use crate::analytical::read_store::AnalyticalReadStore;
+use crate::delivery::contract::Contract;
+use crate::delivery::object_store::TypedRecoveryReader;
+use crate::delivery::object_store::state::CommitIndex;
+use crate::delivery::object_store::state::Root;
+use crate::delivery::object_store::transport::ObjectReadTransport;
+use crate::delivery::range::RangeManifest;
+use crate::delivery::recovery::RangeProof;
+use crate::delivery::recovery::reopen;
+use async_trait::async_trait;
+use culprit_model::Result;
+use culprit_protocol::{ExportedRecord, TelemetryStream};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
 
-pub struct ReadOnlyFixture {
+pub struct ReadOnlyFixture<F: FixtureBinding> {
     pub contract: Contract,
-    pub manifest: RangeManifest,
+    pub manifest: RangeManifest<F::Domain>,
     pub objects: Arc<Blobs>,
     pub store: Arc<ReadOnlyStore>,
 }
@@ -40,25 +45,26 @@ pub struct ReadOnlyStore {
     fleet_lookahead: Option<Vec<Value>>,
     fleet_queries: AtomicUsize,
 }
-impl ReadOnlyFixture {
-    pub async fn capture(source: CollectionDescription, records: Vec<TelemetryRecord>) -> Self {
+impl<F: FixtureBinding> ReadOnlyFixture<F> {
+    pub async fn capture(source: Source<F>, records: Vec<Row<F>>) -> Self {
         Self::capture_at(source, records, 770_001, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await
     }
     /// Independent originals supply their sequence and acquisition clocks before immutable proofs are created.
     pub async fn capture_at(
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
+        source: Source<F>,
+        records: Vec<Row<F>>,
         sequence: u64,
         collected_from: &str,
         collected_until: &str,
     ) -> Self {
-        Self::capture_after(None, source, records, sequence, collected_from, collected_until, Recovery::capture).await
+        Self::capture_after(None, source, records, sequence, collected_from, collected_until, Recovery::<F>::capture)
+            .await
     }
 
     /// Seal an original rejected by admitted export so the reader can check its owner.
     pub async fn capture_for_foreign_owner_refusal_at(
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
+        source: Source<F>,
+        records: Vec<Row<F>>,
         sequence: u64,
         collected_from: &str,
         collected_until: &str,
@@ -70,31 +76,39 @@ impl ReadOnlyFixture {
             sequence,
             collected_from,
             collected_until,
-            Recovery::capture_for_foreign_owner_refusal,
+            Recovery::<F>::capture_for_foreign_owner_refusal,
         )
         .await
     }
 
     pub async fn append(
         &self,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
+        source: Source<F>,
+        records: Vec<Row<F>>,
         sequence: u64,
         collected_from: &str,
         collected_until: &str,
     ) -> Self {
-        Self::capture_after(Some(self), source, records, sequence, collected_from, collected_until, Recovery::capture)
-            .await
+        Self::capture_after(
+            Some(self),
+            source,
+            records,
+            sequence,
+            collected_from,
+            collected_until,
+            Recovery::<F>::capture,
+        )
+        .await
     }
 
     async fn capture_after(
         previous: Option<&Self>,
-        source: CollectionDescription,
-        records: Vec<TelemetryRecord>,
+        source: Source<F>,
+        records: Vec<Row<F>>,
         sequence: u64,
         collected_from: &str,
         collected_until: &str,
-        seal: impl FnOnce(&str, &str, CollectionDescription, Vec<TelemetryRecord>, u64) -> Recovery,
+        seal: impl FnOnce(&str, &str, Source<F>, Vec<Row<F>>, u64) -> Recovery<F>,
     ) -> Self {
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
         let native = seal("boundary:warehouse", catalog.digest(), source, records, sequence);
@@ -136,7 +150,8 @@ impl ReadOnlyFixture {
             stored.extend(native.objects);
         }
         // Every store-bound proof uses the same committed namespace as the actual read-only owner.
-        let recovery = ObjectRecoveryReader::open(objects.clone(), manifest.contract.clone()).await.unwrap();
+        let recovery =
+            TypedRecoveryReader::<F::Domain>::open(objects.clone(), manifest.contract.clone()).await.unwrap();
         let range = reopen(&recovery, &manifest.range_id).await.unwrap();
         let indexes = ProjectionIndexWriter::new(objects.clone());
         let mut rows = previous.map(|previous| previous.store.rows.clone()).unwrap_or_default();
@@ -149,7 +164,7 @@ impl ReadOnlyFixture {
             let native = bytes
                 .split(|byte| *byte == b'\n')
                 .filter(|line| !line.is_empty())
-                .map(|line| serde_json::from_slice::<ExportedRecord>(line).unwrap())
+                .map(|line| serde_json::from_slice::<ExportedRecord<Row<F>>>(line).unwrap())
                 .collect::<Vec<_>>();
             let envelope = Envelope::committed(&range, &batch.batch_id).unwrap();
             let projected = native
@@ -249,7 +264,7 @@ impl AnalyticalReadStore for ReadOnlyStore {
     async fn fleet_candidates(
         &self,
         contract: &Contract,
-        request: &culprit_evidence::analytical::evidence::FleetResourceQuery,
+        request: &crate::analytical::evidence::FleetResourceQuery,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
         self.fleet_queries.fetch_add(1, Ordering::SeqCst);

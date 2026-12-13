@@ -2,13 +2,13 @@ use super::*;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::test_support::ReadOnlyFixture;
-use culprit_core::evidence::test_support::ReadOnlyStore;
 use culprit_core::{collected_analysis::CollectedAnalysisLimit, telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
 use culprit_evidence::analytical::evidence::PublishedResourceQuery;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::analytical::test_support::read_only::ReadOnlyStore;
 use culprit_evidence::delivery::recovery::RangeProof;
 use serde_json::{Map, Value};
 

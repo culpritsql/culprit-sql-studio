@@ -1,7 +1,6 @@
 use super::*;
 use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::Blobs;
 use culprit_core::evidence::test_support::ReadOnlyFixture;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::ProjectionCatalog;
@@ -10,6 +9,7 @@ use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::state::CommitIndex;
 use culprit_evidence::delivery::object_store::state::Root;

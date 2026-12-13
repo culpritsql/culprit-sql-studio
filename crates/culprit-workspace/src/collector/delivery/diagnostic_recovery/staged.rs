@@ -13,10 +13,7 @@ pub(in crate::collector::delivery) async fn validate_staged(
         return Ok(vec![]);
     };
     let rows = read_rows(store, manifest, None).await?;
-    let mut references = ObservationReferences::default();
-    for row in &rows {
-        references.record(&row.record);
-    }
+    let references = rows.iter().map(|row| &row.record).collect::<ObservationReferences>();
     let checkpoint = validate_checkpoint(&references, description, &manifest.source)?;
     let mut validation = StagedDiagnostics::new(store, manifest);
     validation.authenticate_investigations(&references).await?;

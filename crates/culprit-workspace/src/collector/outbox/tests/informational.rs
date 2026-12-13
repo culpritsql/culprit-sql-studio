@@ -9,13 +9,13 @@ use crate::collector::delivery::sink::VerificationBudget;
 use crate::collector::delivery::sink::verify;
 use crate::collector::delivery::{recovery::RecoveryStore, sink::TelemetrySink};
 use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::JsonProjection;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
+use culprit_evidence::analytical::test_support::JsonProjection;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
@@ -162,7 +162,8 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
             assert_eq!(row.key.row_ordinal as usize, index + 1);
         }
     }
-    let indexes = Arc::new(ProjectionIndexWriter::new(Arc::new(test_support::Blobs::default())));
+    let indexes =
+        Arc::new(ProjectionIndexWriter::new(Arc::new(culprit_evidence::analytical::test_support::Blobs::default())));
     let warehouse = Arc::new(Warehouse::new(catalog));
     let sink = AnalyticalSink::new(
         contract,

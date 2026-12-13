@@ -2,10 +2,10 @@
 mod query_helpers;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::Blobs;
-use culprit_core::evidence::test_support::Fault;
 use culprit_core::evidence::test_support::Recovery;
 use culprit_core::telemetry::*;
+use culprit_evidence::analytical::test_support::Blobs;
+use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_store_clickhouse::{
     catalog::SchemaCatalog,
@@ -357,7 +357,11 @@ async fn native_scalar_roundtrip(server: &Server) {
     }
 }
 async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
-    let first = Scenario::new(server, Recovery::new(server.client.destination(), catalog.digest())).await;
+    let first = Scenario::new(
+        server,
+        crate::adapter_conformance::sample_recovery(server.client.destination(), catalog.digest()),
+    )
+    .await;
     first.dispatch().await;
     assert_eq!(server.count("CulpritResourceSamplesV2Rows", &first.range, false).await, 0);
     first.publish().await;

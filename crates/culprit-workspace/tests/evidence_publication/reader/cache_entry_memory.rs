@@ -231,7 +231,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
 #[tokio::test]
 async fn published_and_row_metadata_keep_only_the_focus_key_without_private_selection_context() {
     let roster = culprit_portable_roster::builtin_roster();
-    let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let (mut source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
     source.target = DatabaseIdentity::server(
         culprit_core::engine_ids::MSSQL,

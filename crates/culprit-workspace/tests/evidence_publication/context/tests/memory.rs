@@ -4,7 +4,7 @@ use super::*;
 async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_immutable_owner_summary() {
     let fixture = test_support::request_memory_investigation_fixture();
     let (source, records) = test_support::focused_request_memory_evidence();
-    let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let mut recovery =
         test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_000);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
@@ -39,7 +39,7 @@ async fn memory_focus_publication_retains_only_its_key_state_coverage_and_safe_i
 async fn a_different_structurally_valid_memory_question_cannot_borrow_the_sealed_owner_envelope() {
     let fixture = test_support::request_memory_investigation_fixture();
     let (source, records) = test_support::focused_request_memory_evidence();
-    let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records, 240_000);
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let SourceObservation::Snapshot {

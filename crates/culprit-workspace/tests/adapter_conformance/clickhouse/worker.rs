@@ -12,7 +12,6 @@ fn credentials() -> Credentials {
 }
 #[tokio::test]
 async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_completion() {
-    use culprit_core::evidence::test_support::Recovery;
     use culprit_evidence::delivery::recovery::reopen;
     use culprit_workspace::collector::analytical::encoding::BatchEncoder;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -29,7 +28,7 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     let ingestion = Arc::new(ClickHouseIngestor::new(config(endpoint), credentials(), WritePolicy::default()).unwrap());
     let client = ingestion.query_transport();
     let catalog = Arc::new(culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap());
-    let recovery = Arc::new(Recovery::new(client.destination(), catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery(client.destination(), catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let encoder = BatchEncoder::new(

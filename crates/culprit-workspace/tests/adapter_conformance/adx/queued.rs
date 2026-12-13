@@ -1,6 +1,7 @@
-use super::test_support::{Blobs, Queries, Recovery, Reply, returned};
+use super::test_support::{Queries, Reply, returned};
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::{
     Result,
@@ -105,7 +106,7 @@ async fn queued_batches_and_publication_share_exact_readback_and_never_trust_que
     let queued = Arc::new(dispatcher(&server.origin));
     let scratch = tempfile::tempdir().unwrap();
     let catalog = SchemaCatalog::new().unwrap();
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let queries = Arc::new(Queries::default());
     let sink = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
@@ -176,7 +177,7 @@ async fn a_failed_upload_never_enqueues_and_a_failed_enqueue_invalidates_its_res
             let queued = dispatcher(&server.origin);
             let scratch = tempfile::tempdir().unwrap();
             let catalog = Arc::new(SchemaCatalog::new().unwrap());
-            let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+            let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
             let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
             let encoder = BatchEncoder::new(
                 catalog,
@@ -216,7 +217,7 @@ async fn cancellation_keeps_the_native_upload_owner_and_batch_until_queue_comple
     let queued = Arc::new(dispatcher(&origin));
     let scratch = tempfile::tempdir().unwrap();
     let catalog = Arc::new(SchemaCatalog::new().unwrap());
-    let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+    let recovery = Arc::new(crate::adapter_conformance::sample_recovery("adx:test", catalog.digest()));
     let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
     let encoder = BatchEncoder::new(
         catalog,

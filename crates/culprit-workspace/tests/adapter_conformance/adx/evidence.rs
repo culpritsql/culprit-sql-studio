@@ -1,11 +1,14 @@
-use crate::adapter_conformance::adx::test_support::{Blobs, Fault, Queries, Recovery, Reply, returned};
+use crate::adapter_conformance::adx::test_support::{Queries, Reply, returned};
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::test_support;
+use culprit_core::evidence::test_support::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::{ProjectionIndexWriter, ProjectionIndexes};
 use culprit_evidence::analytical::publication;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
+use culprit_evidence::analytical::test_support::Blobs;
+use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::Result;
 use culprit_store_adx::catalog::SchemaCatalog;

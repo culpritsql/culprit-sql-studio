@@ -247,8 +247,10 @@ async fn capture_envelope_keeps_admitted_lineage_without_private_scope_original_
     let restored = manifest.investigation.as_ref().unwrap().reconstruct(&intent.focus).unwrap();
     assert_eq!(restored, intent);
     let range = culprit_evidence::delivery::recovery::reopen(&recovery, &manifest.range_id).await.unwrap();
-    let catalog =
-        culprit_evidence::analytical::catalog::PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = culprit_evidence::analytical::catalog::PhysicalCatalog::<
+        culprit_evidence::analytical::test_support::JsonProjection,
+    >::new()
+    .unwrap();
     let publication = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
     let projected = wire(schema::control::published_ranges().unwrap(), &publication);
     let lineage: Value = serde_json::from_str(projected["InvestigationContext"].as_str().unwrap()).unwrap();

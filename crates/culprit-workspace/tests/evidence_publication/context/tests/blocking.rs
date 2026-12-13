@@ -4,7 +4,7 @@ use culprit_core::telemetry::MysqlQuestion;
 #[tokio::test]
 async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_without_copying_original_context() {
     for (source, records) in test_support::blocking_evidence_cases() {
-        let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+        let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
         let recovery =
             test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_020);
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
@@ -44,7 +44,7 @@ async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_wi
 #[tokio::test]
 async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounded_cohort_metadata() {
     let (source, records) = test_support::metadata_lock_context_evidence(test_support::MetadataLockContextCase::Mysql);
-    let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
+    let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let recovery =
         test_support::Recovery::capture("fixture:metadata-context", catalog.digest(), source.clone(), records, 982_921);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
