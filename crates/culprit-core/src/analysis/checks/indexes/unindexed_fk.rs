@@ -287,6 +287,50 @@ mod admitted_policy_tests {
     }
 
     #[test]
+    fn a_local_plan_step_cannot_authorize_another_relations_automatic_index_for_a_foreign_key() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
+        let fk = snapshot
+            .foreign_keys
+            .iter()
+            .find(|fk| fk.table == "orders" && fk.columns == ["customer_id"])
+            .unwrap()
+            .clone();
+        let query = snapshot.queries().iter().find(|q| q.text.contains("LEFT OUTER JOIN")).unwrap().clone();
+        let plan = query.plan.as_ref().unwrap();
+        assert!(
+            plan.nodes().iter().any(|node| node
+                .names
+                .relation
+                .as_ref()
+                .is_some_and(|r| r.relation.as_str() == "orders")
+                && node.facts.automatic_index.is_none())
+        );
+        let roster = culprit_portable_roster::builtin_roster();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let engine = access(culprit_portable_roster::engine_ids::SQLITE);
+        for (database, schema, expected) in
+            [(None, Some("main"), 1), (Some("warehouse"), Some("main"), 0), (None, Some("archive"), 0), (None, None, 0)]
+        {
+            let mut observed = query.clone();
+            crate::analysis::plan_fixture::edit(observed.plan.as_mut().unwrap(), |plan| {
+                let step = plan.root.children.iter_mut().find(|n| n.facts.automatic_index.is_some()).unwrap();
+                step.names.relation = schema.map(|name| culprit_model::PlanRelationName {
+                    catalog: database.map(|value| culprit_model::SqlIdent::new(value).unwrap()),
+                    schema: Some(culprit_model::SqlIdent::new(name).unwrap()),
+                    relation: culprit_model::SqlIdent::new("orders").unwrap(),
+                });
+            });
+            snapshot.workload.as_mut().unwrap().queries = vec![observed];
+            assert_eq!(
+                through_foreign_key_in(&snapshot, &fk, engine, plans).len(),
+                expected,
+                "{database:?} {schema:?}"
+            );
+        }
+    }
+
+    #[test]
     fn large_key_query_lookup_uses_the_admitted_grammar() {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let fk = snapshot
