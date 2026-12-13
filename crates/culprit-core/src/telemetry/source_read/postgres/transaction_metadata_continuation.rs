@@ -8,13 +8,12 @@ use crate::telemetry::{
     ActivityRequestFocus, SourceReadAnswer, SourceReadExecutionScope, SourceReadStageState, SourceReadStages,
     TelemetryRecord, transaction_metadata_fits_source,
 };
-use culprit_model::identity::BlockingRequestState;
-use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds};
-use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
-use culprit_postgres_knowledge::transaction_metadata::{POSTGRES_TRANSACTION_METADATA_SOURCE, TransactionMetadataWait};
+use culprit_model::{ActivityKey, NativeIdentity};
+use culprit_postgres_knowledge::transaction_metadata::{
+    TransactionMetadataAnswer, TransactionMetadataWait, continuation::Continuation,
+};
 use culprit_postgres_portable::capture::PostgresQuestion;
-use culprit_protocol::{DiagnosticLifecycle, LocalResourceReadScope};
-use culprit_protocol::{NativeReadContext, NativeRecordIdentity, TelemetryStream};
+use culprit_protocol::DiagnosticLifecycle;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -29,47 +28,34 @@ pub struct TransactionMetadataContinuation {
     pub mechanism: TransactionMetadataWait,
 }
 impl TransactionMetadataContinuation {
-    pub fn is_valid(&self) -> bool {
-        self.previous.is_valid()
-            && self.previous.stream == TelemetryStream::OperationalSamples
-            && matches!(&self.previous.native_key, NativeRecordIdentity::Operational { source, .. }
-                if source == POSTGRES_TRANSACTION_METADATA_SOURCE)
-            && self.request.is_valid()
-            && self.request.target.engine() == culprit_portable_roster::engine_ids::POSTGRES
-            && self.request.database_writable.is_some()
-            && self.previous.capture != self.request.parent.capture
-            && self.request.original.wait.as_ref().and_then(|wait| wait.class) == Some(self.mechanism.class())
-    }
-    fn request_context(&self) -> NativeReadContext {
-        NativeReadContext {
-            target: self.request.target.clone(),
-            partition: self.request.partition.clone(),
-            observed_from: self.request.original_observed_at.clone(),
-            observed_until: self.request.original_observed_at.clone(),
-            database_writable: self.request.database_writable,
+    fn admission(&self) -> Option<Continuation<'_>> {
+        if !self.request.is_valid() {
+            return None;
         }
+        Continuation::from_wait(
+            &self.previous,
+            &self.request.parent,
+            self.request.request_origin(),
+            self.request.original.wait.as_ref().and_then(|wait| wait.class),
+            self.mechanism,
+        )
     }
-    pub(in crate::telemetry::source_read) fn matches_first(&self, first: &TransactionMetadataAnswer) -> bool {
-        self.is_valid()
-            && first.is_valid()
-            && first.observation.as_ref() == Some(&self.previous)
-            && first.mechanism == self.mechanism
-            && first.request_end == Some(BlockingRequestState::SameStatement)
-            && matches!(
-                first.source_state,
-                culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
-            )
-            && LocalResourceReadScope::from_context(&first.result_context)
-                .is_ok_and(|scope| scope.matches_context(&self.request_context()))
-            && ObservationBounds::new(&first.result_context.observed_until, &self.request.original_observed_at)
-                .is_some_and(|bounds| bounds.has_positive_duration())
+
+    pub fn is_valid(&self) -> bool {
+        self.admission().is_some()
+    }
+
+    pub(in crate::telemetry::source_read) fn follows_first(&self, stages: &SourceReadStages) -> bool {
+        let Some(first) = initial_answer(stages) else {
+            return false;
+        };
+        self.admission().is_some_and(|admission| admission.follows(first))
     }
     pub(in crate::telemetry::source_read) fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        self.is_valid()
-            && episode.matches_recorded_request_origin(&self.request)
+        episode.matches_recorded_request_origin(&self.request)
             && matches!(&episode.signal, DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism }
                 if key == &self.request.original.key && statement == &self.request.statement_identity && *mechanism == self.mechanism)
-            && self.first_answer(&episode.source_reads).is_some()
+            && self.follows_first(&episode.source_reads)
     }
     pub(in crate::telemetry::source_read) fn matches_input<'a>(
         &self,
@@ -95,19 +81,15 @@ impl TransactionMetadataContinuation {
         let Ok(context) = SourceReadExecutionScope::context_from_source(source) else {
             return false;
         };
-        self.is_valid()
-            && rows.next().is_none()
+        let Some(admission) = self.admission() else {
+            return false;
+        };
+        rows.next().is_none()
             && self.request.parent == *focus.basis
             && self.request.matches_parent(original_source, actor, &focus.basis)
-            && reference == &self.previous
+            && admission.matches_original(reference, &context, point)
             && reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.clone())).is_ok()
             && transaction_metadata_fits_source(point, source)
-            && point.focus == self.request.original.key
-            && point.request_end == BlockingRequestState::SameStatement
-            && LocalResourceReadScope::from_context(&context)
-                .is_ok_and(|scope| scope.matches_context(&self.request_context()))
-            && ObservationBounds::new(&context.observed_until, &self.request.original_observed_at)
-                .is_some_and(|bounds| bounds.has_positive_duration())
     }
 }
 impl SourceReadFocus {
@@ -153,14 +135,7 @@ impl SourceReadFocus {
         {
             return Ok(None);
         }
-        let Some(first) = episode.source_reads.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
-        else {
-            return Ok(None);
-        };
-        let SourceReadStageState::Answered { answer } = &first.state else {
-            return Ok(None);
-        };
-        let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = answer.as_ref() else {
+        let Some(answer) = initial_answer(&episode.source_reads) else {
             return Ok(None);
         };
         let Some(previous) = &answer.observation else {
@@ -180,7 +155,7 @@ impl SourceReadFocus {
             request: Box::new(request),
             mechanism: answer.mechanism,
         };
-        if !continuation.matches_first(answer) || !continuation.matches_episode(episode) {
+        if !continuation.matches_episode(episode) {
             return Ok(None);
         }
         let focus = Self {
@@ -198,39 +173,27 @@ impl SourceReadFocus {
     }
 }
 
-impl TransactionMetadataContinuation {
-    pub(in crate::telemetry::source_read) fn first_answer<'a>(
-        &self,
-        stages: &'a SourceReadStages,
-    ) -> Option<&'a TransactionMetadataAnswer> {
-        let stage = stages.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))?;
-        let SourceReadStageState::Answered { answer } = &stage.state else { return None };
-        let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(first)) = answer.as_ref() else {
-            return None;
-        };
-        (stage.focus.observation_ordinal() == ObservationOrdinal::Initial && self.matches_first(first)).then_some(first)
+fn initial_answer(stages: &SourceReadStages) -> Option<&TransactionMetadataAnswer> {
+    let stage = stages.get(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))?;
+    if stage.focus.observation_ordinal() != ObservationOrdinal::Initial {
+        return None;
     }
-    fn due(&self, episode: &DiagnosticEpisode, cooldown_seconds: u32) -> bool {
-        let Some(first) = self.first_answer(&episode.source_reads) else {
-            return false;
-        };
-        let (Ok(first_until), Ok(fresh_at)) = (
-            chrono::DateTime::parse_from_rfc3339(&first.result_context.observed_until),
-            chrono::DateTime::parse_from_rfc3339(&self.request.original_observed_at),
-        ) else {
-            return false;
-        };
-        first_until
-            .checked_add_signed(chrono::Duration::seconds(i64::from(cooldown_seconds)))
-            .is_some_and(|after| fresh_at >= after)
-    }
+    let SourceReadStageState::Answered { answer } = &stage.state else { return None };
+    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(first)) = answer.as_ref() else {
+        return None;
+    };
+    Some(first)
 }
+
 impl SourceReadFocus {
     pub fn continuation_due(&self, episode: &DiagnosticEpisode, cooldown_seconds: u32) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) => {
-                proof.continuation().is_none_or(|continuation| continuation.due(episode, cooldown_seconds))
-            }
+            SourceReadPrerequisite::Postgres(proof) => proof.continuation().is_none_or(|continuation| {
+                let Some(first) = initial_answer(&episode.source_reads) else {
+                    return false;
+                };
+                continuation.admission().is_some_and(|admission| admission.due(first, cooldown_seconds))
+            }),
             _ => true,
         }
     }

@@ -12,6 +12,7 @@ use culprit_model::identity::BlockingRequestState;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataAnswer, TransactionMetadataWait};
 use culprit_postgres_portable::capture::PostgresQuestion;
+mod continuation;
 mod fixture;
 use fixture::*;
 
