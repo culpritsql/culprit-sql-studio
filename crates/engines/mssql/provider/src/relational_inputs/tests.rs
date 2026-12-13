@@ -184,7 +184,7 @@ async fn duplicate_unexpected_missing_and_overflowed_native_bindings_are_rejecte
         assert!(bindings.verify(&mut reader).await.is_err());
     }
     let mut empty = FakeRead::new(vec![]);
-    assert!(Bindings::default().verify(&mut empty).await.unwrap().pairs.is_empty());
+    Bindings::default().require_verified(&mut empty).await.unwrap();
     assert!(empty.calls.is_empty());
     let mut capped = Bindings::default();
     for value in 1..=MAX_BINDINGS {
@@ -205,7 +205,10 @@ async fn duplicate_unexpected_missing_and_overflowed_native_bindings_are_rejecte
     let mut unadmitted = context.clone();
     unadmitted.identity.plan_generation = (MAX_BINDINGS + 1).to_string();
     assert!(!generations.admit(&unadmitted).unwrap(), "reused handles cannot bypass the witness-state bound");
-    assert_eq!(generations.pairs.len(), 1);
+    let mut witness = FakeRead::new(vec![Ok(vec![binding_row(&context)])]);
+    generations.require_verified(&mut witness).await.unwrap();
+    assert_eq!(witness.calls.len(), 1);
+    assert_eq!(witness.calls[0].limit, 2, "one handle plus one overflow witness");
 }
 
 const VARIABLE_PLAN: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT * FROM @rows" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100" EstimatedTotalSubtreeCost="1"><TableScan><Object Table="[@rows]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;

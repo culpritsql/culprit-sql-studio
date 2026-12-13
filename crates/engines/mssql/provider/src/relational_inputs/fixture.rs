@@ -1,6 +1,6 @@
 //! Native result rows shared by the decoder and scripted cache reader.
-use super::CachedStatementContext;
 use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext;
 
 pub(crate) fn binding_row(context: &CachedStatementContext) -> Rec {
     Rec::of(&[

@@ -8,10 +8,7 @@ use crate::{
     value::Val,
 };
 use culprit_model::plan::PayloadUnavailable;
-use culprit_mssql_knowledge::plan_cache::reads::cached_statements::{
-    DATABASE_PREDICATE,
-    details::{read, sql},
-};
+use culprit_mssql_knowledge::plan_cache::reads::cached_statements::{DATABASE_PREDICATE, details::read};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 fn row(hash: &str) -> Rec {
     let sql = "SELECT 1";

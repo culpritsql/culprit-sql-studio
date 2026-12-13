@@ -1,6 +1,7 @@
 use super::*;
-use crate::value::Rec;
+use crate::{read::optional_text, value::Rec};
 use crate::{resources::test_support::replace, value::Val};
+use culprit_mssql_knowledge::plan_cache::definitions::MssqlCurrentTypeSchemaExt;
 use culprit_mssql_portable::plan::{
     MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
     MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPES, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus,
