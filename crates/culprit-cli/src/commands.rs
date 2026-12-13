@@ -60,7 +60,7 @@ pub(super) fn finish_scan<T>(
 
 pub(super) fn findings(ws: &Workspace, args: FindingsArgs, out: &Out) -> Result<u8> {
     let report = load(ws, &args.connection, args.report.as_ref())?;
-    let min: Severity = args.min_severity.map(Into::into).unwrap_or(Severity::Low);
+    let min = args.min_severity.unwrap_or(Severity::Low);
     out.findings(&culprit_workspace::resolve_report(&report, ws.roster())?, min)?;
     Ok(0)
 }

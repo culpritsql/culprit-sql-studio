@@ -3,10 +3,7 @@ use crate::{
     bounded_output,
     output::{Format, Out},
 };
-use clap::{
-    Args,
-    builder::{PossibleValuesParser, TypedValueParser},
-};
+use clap::{Args, builder::TypedValueParser};
 use culprit_core::{Error, NativeLogFormat, NativeLogLimits, Result, t};
 use culprit_workspace::native_logs::formats::INPUTS;
 use culprit_workspace::presentation::native;
@@ -31,9 +28,7 @@ pub(crate) struct LogsArgs {
 }
 
 fn input_formats() -> impl TypedValueParser<Value = NativeLogFormat> {
-    PossibleValuesParser::new(INPUTS.iter().map(|input| input.name)).map(|name| {
-        INPUTS.iter().find(|input| input.name == name).expect("clap validated a registered log format").format
-    })
+    crate::arguments::choices(INPUTS.iter().map(|input| (input.name, input.format)))
 }
 
 impl LogsArgs {

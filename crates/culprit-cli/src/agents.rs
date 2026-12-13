@@ -4,8 +4,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use clap::{Args, Subcommand, ValueEnum};
-use culprit_core::{Error, Result};
+use clap::{Args, Subcommand};
+use culprit_core::{Environment, Error, Result};
 use culprit_workspace::{AgentAccess, AuditOutcome, Workspace};
 use serde_json::json;
 
@@ -70,11 +70,11 @@ pub struct SetArgs {
     pub no_ssh: bool,
     /// What coding agents may do through `culprit mcp`: off (hidden), stats (findings, statistics, schema, estimated
     /// plans; the default), query (also read-only statements, each approved in the desktop app).
-    #[arg(long, value_enum)]
-    pub agent: Option<AgentArg>,
+    #[arg(long, value_parser = agent_permissions())]
+    pub agent: Option<AgentAccess>,
     /// The connection's environment. Production refuses session kills and asks before anything that changes data.
-    #[arg(long, value_enum)]
-    pub env: Option<EnvironmentArg>,
+    #[arg(long, value_parser = crate::arguments::environments())]
+    pub env: Option<Environment>,
     /// For a database that keeps no statement history (SQLite): the log the application's framework writes, read on
     /// every scan. Rails, Django, Entity Framework Core, Phoenix/Ecto, or JSON lines.
     #[arg(long, value_name = "FILE", conflicts_with = "no_query_log")]
@@ -84,46 +84,16 @@ pub struct SetArgs {
     pub no_query_log: bool,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub enum EnvironmentArg {
-    Production,
-    Staging,
-    Development,
-    Local,
-}
-
-impl From<EnvironmentArg> for culprit_core::Environment {
-    fn from(e: EnvironmentArg) -> culprit_core::Environment {
-        match e {
-            EnvironmentArg::Production => culprit_core::Environment::Production,
-            EnvironmentArg::Staging => culprit_core::Environment::Staging,
-            EnvironmentArg::Development => culprit_core::Environment::Development,
-            EnvironmentArg::Local => culprit_core::Environment::Local,
-        }
-    }
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub enum AgentArg {
-    Off,
-    Stats,
-    Query,
-}
-
-impl From<AgentArg> for AgentAccess {
-    fn from(a: AgentArg) -> AgentAccess {
-        match a {
-            AgentArg::Off => AgentAccess::Off,
-            AgentArg::Stats => AgentAccess::Stats,
-            AgentArg::Query => AgentAccess::Query,
-        }
-    }
+fn agent_permissions() -> impl clap::builder::TypedValueParser<Value = AgentAccess> {
+    crate::arguments::choices(
+        [AgentAccess::Off, AgentAccess::Stats, AgentAccess::Query].map(|value| (value.label(), value)),
+    )
 }
 
 fn check_saved_names(ws: &Workspace, names: &[String]) -> Result<()> {
-    let store = culprit_workspace::store::Store::new(ws.paths());
+    let connections = ws.connections();
     for name in names {
-        store.get(name)?;
+        connections.id(name)?;
     }
     Ok(())
 }
@@ -172,7 +142,7 @@ pub fn set(ws: &Workspace, args: SetArgs, out: &Out) -> Result<u8> {
         });
     }
     if let Some(env) = args.env {
-        let info = ws.connections().set_environment(&args.name, env.into())?;
+        let info = ws.connections().set_environment(&args.name, env)?;
         let environment = crate::output::environment_word(info.environment);
         out.done(&culprit_core::t!("cli.set.environment", name = &info.name, environment = environment));
     }
@@ -184,7 +154,7 @@ pub fn set(ws: &Workspace, args: SetArgs, out: &Out) -> Result<u8> {
         });
     }
     let Some(agent) = args.agent else { return Ok(0) };
-    let info = ws.set_agent_access(&args.name, agent.into())?;
+    let info = ws.set_agent_access(&args.name, agent)?;
     let message = match info.agent_access {
         AgentAccess::Off => culprit_core::t!("cli.set.agent_off", name = &info.name),
         AgentAccess::Stats => culprit_core::t!("cli.set.agent_stats", name = &info.name),

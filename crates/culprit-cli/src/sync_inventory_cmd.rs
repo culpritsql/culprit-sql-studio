@@ -1,13 +1,7 @@
 //! Cloud database discovery to sharded collector configuration (`culprit collect sync-inventory`).
 
-use crate::{
-    conn_cmd::CloudArg,
-    output::{Format, Out},
-};
-use clap::{
-    Args, ValueEnum,
-    builder::{PossibleValuesParser, TypedValueParser},
-};
+use crate::output::{Format, Out};
+use clap::{Args, ValueEnum, builder::TypedValueParser};
 use culprit_core::{Error, Result, format, t};
 use culprit_workspace::collector::fleet::onboarding::OnboardingOptions;
 use culprit_workspace::{
@@ -31,15 +25,13 @@ pub(crate) enum RenderFormatChoice {
 }
 
 fn target_kind_parser() -> impl TypedValueParser<Value = &'static OnboardingPreset> {
-    PossibleValuesParser::new(ONBOARDING_PRESETS.iter().map(OnboardingPreset::name)).map(|name| {
-        ONBOARDING_PRESETS.iter().find(|preset| preset.name() == name).expect("the parser admitted a registered preset")
-    })
+    crate::arguments::choices(ONBOARDING_PRESETS.iter().map(|preset| (preset.name(), preset)))
 }
 
 #[derive(Args)]
 pub(crate) struct SyncInventoryArgs {
-    #[arg(long, value_enum, conflicts_with = "discovered_json", required_unless_present = "discovered_json", help = culprit_core::t!("onboarding.cli.cloud"))]
-    pub cloud: Option<CloudArg>,
+    #[arg(long, value_parser = crate::arguments::clouds(), conflicts_with = "discovered_json", required_unless_present = "discovered_json", help = culprit_core::t!("onboarding.cli.cloud"))]
+    pub cloud: Option<Cloud>,
     #[arg(long, value_name = "FILE", help = culprit_core::t!("onboarding.cli.discovered_json"))]
     pub discovered_json: Option<PathBuf>,
     /// AWS region(s) to scan when `--cloud aws` is selected.
@@ -114,11 +106,7 @@ pub(crate) async fn run(
         include_production: !args.exclude_production,
         explicit_query_history: false,
     };
-    let cloud = args.cloud.map(|cloud| match cloud {
-        CloudArg::Azure => Cloud::Azure,
-        CloudArg::Aws => Cloud::Aws,
-    });
-    let PlannedInventory { plan, aws_owner } = match (&args.discovered_json, cloud) {
+    let PlannedInventory { plan, aws_owner } = match (&args.discovered_json, args.cloud) {
         (Some(path), _) => plan_discovered_inventory_with_owner_in(&read_discovery_json(path)?, &options, &roster)?,
         (None, Some(cloud)) => {
             if cloud == Cloud::Azure && !args.regions.is_empty() {
@@ -129,7 +117,7 @@ pub(crate) async fn run(
         (None, None) => return Err(Error::invalid(t!("onboarding.invalid_options"))),
     };
 
-    let preset = args.target_kind.unwrap_or_else(|| OnboardingPreset::for_discovery(cloud));
+    let preset = args.target_kind.unwrap_or_else(|| OnboardingPreset::for_discovery(args.cloud));
     let target_spec = preset.configure(
         args.pipeline,
         TargetOptions {

@@ -4,7 +4,7 @@ use culprit_core::{
     ObservedProbeAttempt, OriginalProbeResult, ProbeOutcome, ProviderAttempt, ProviderReadDisposition, ServerInfo,
 };
 use culprit_model::Roster;
-use std::pin::Pin;
+use std::{future::Future, pin::Pin};
 
 /// Scan options and the optional external query log used by file databases.
 #[derive(Clone, Copy, Debug)]

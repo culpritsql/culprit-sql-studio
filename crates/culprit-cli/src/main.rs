@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use arguments::{parse_hours, parse_window_arg, parse_window_days_arg, parse_workload_population};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand};
 use culprit_auth::SignInEvent;
 use culprit_core::analysis::QueryOrder;
 use culprit_core::{Error, Report, Severity, SnapshotOptions, t};
@@ -282,8 +282,8 @@ struct ScanArgs {
     collect_page_wait_targets: bool,
     #[arg(long, help = t!("cli.scan.task_space"))]
     collect_task_space: bool,
-    #[arg(long, value_enum, help = culprit_model::t!("cli.scan.fail_on", code = crate::EXIT_FINDINGS.to_string()))]
-    fail_on: Option<SeverityArg>,
+    #[arg(long, value_parser = crate::arguments::severities(), help = culprit_model::t!("cli.scan.fail_on", code = crate::EXIT_FINDINGS.to_string()))]
+    fail_on: Option<Severity>,
     #[arg(long, help = t!("cli.scan.full"))]
     full: bool,
     /// For a database that keeps no statement history (SQLite): a log the application's framework already writes, read
@@ -324,8 +324,8 @@ struct FindingsArgs {
     /// Read a saved report file instead of the latest one.
     #[arg(long)]
     report: Option<PathBuf>,
-    #[arg(long, value_enum)]
-    min_severity: Option<SeverityArg>,
+    #[arg(long, value_parser = arguments::severities())]
+    min_severity: Option<Severity>,
 }
 
 #[derive(Args)]
@@ -432,29 +432,8 @@ struct RunArgs {
     yes_execute_on_production: bool,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum SeverityArg {
-    Low,
-    Medium,
-    #[value(alias = "critical")]
-    High,
-}
-
 fn query_order_parser() -> impl clap::builder::TypedValueParser<Value = QueryOrder> {
-    use clap::builder::{PossibleValuesParser, TypedValueParser};
-    PossibleValuesParser::new(QueryOrder::ALL.map(QueryOrder::name)).map(|name| {
-        QueryOrder::ALL.into_iter().find(|order| order.name() == name).expect("the parser accepts only query orders")
-    })
-}
-
-impl From<SeverityArg> for Severity {
-    fn from(s: SeverityArg) -> Severity {
-        match s {
-            SeverityArg::Low => Severity::Low,
-            SeverityArg::Medium => Severity::Medium,
-            SeverityArg::High => Severity::High,
-        }
-    }
+    arguments::choices(QueryOrder::ALL.map(|order| (order.name(), order)))
 }
 
 pub(crate) const EXIT_FINDINGS: u8 = 3;
@@ -663,8 +642,8 @@ fn dispatch<'a>(command: Command, ws: Workspace, out: &'a Out) -> CommandTask<'a
     }
 }
 
-pub(crate) fn fail_code(report: &Report, fail_on: Option<SeverityArg>) -> u8 {
-    let Some(threshold) = fail_on.map(Severity::from) else { return 0 };
+pub(crate) fn fail_code(report: &Report, fail_on: Option<Severity>) -> u8 {
+    let Some(threshold) = fail_on else { return 0 };
     if report.findings.iter().any(|f| f.severity >= threshold) { EXIT_FINDINGS } else { 0 }
 }
 
