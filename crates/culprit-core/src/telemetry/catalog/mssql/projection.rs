@@ -1,7 +1,6 @@
 //! Install the owner-projected catalog into the concrete snapshot, retaining native extensions.
 use crate::{IndexStat, TableStat};
-use culprit_mssql::catalog::projection::MssqlIndexPresentation;
-use culprit_mssql::catalog::{indexes::MssqlIndexSnapshot, tables::MssqlTableSnapshot};
+use culprit_mssql::catalog::tables::MssqlTableSnapshot;
 
 use culprit_mssql::catalog::projection::{CatalogRows, ProjectedIndex, ProjectedTable};
 
@@ -73,11 +72,5 @@ impl TableStat {
 impl From<ProjectedIndex> for IndexStat {
     fn from(index: ProjectedIndex) -> Self {
         Self { mssql: index.native, contention: index.contention, ..index.row.into() }
-    }
-}
-
-impl IndexStat {
-    pub fn from_mssql_catalog(row: MssqlIndexSnapshot, presentation: MssqlIndexPresentation) -> Option<Self> {
-        row.into_index_stat(presentation).map(Self::from)
     }
 }

@@ -279,11 +279,12 @@ pub enum MssqlFact<Request, Source, Row, Session> {
     PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
 }
 
-impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
-    MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, Session>
-{
+impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
     pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
         match self {
+            Self::MssqlTable(_) => Some(culprit_protocol::DatasetFields::Tables),
+            Self::MssqlIndex(_) => Some(culprit_protocol::DatasetFields::Indexes),
+            Self::MssqlStatistics(_) => Some(culprit_protocol::DatasetFields::Statistics),
             Self::MssqlColumn(_) => Some(culprit_protocol::DatasetFields::Columns),
             Self::MssqlForeignKey(_) => Some(culprit_protocol::DatasetFields::ForeignKeys),
             Self::MssqlCheckConstraint(_) => Some(culprit_protocol::DatasetFields::CheckConstraints),
@@ -293,7 +294,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
             _ => None,
         }
     }
+}
 
+impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
+    MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, Session>
+{
     /// The scope supplies the authoritative dataset even when a restored header claims another one.
     pub fn snapshot_dataset<D: From<crate::dataset::MssqlDataset>>(
         &self,

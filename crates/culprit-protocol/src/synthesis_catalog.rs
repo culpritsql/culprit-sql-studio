@@ -131,9 +131,11 @@ impl<'a, Original: ?Sized, Dataset: Eq + Copy> CatalogHeads<'a, Original, Datase
     }
 }
 
-pub enum ProjectedCatalogRow {
-    Table(Box<TableStat>),
-    Index(Box<IndexStat>),
+/// Engines with native table or index facts keep those facts attached to the
+/// portable row. Both forms carry the positions of their original evidence.
+pub enum ProjectedCatalogRow<Table = TableStat, Index = IndexStat> {
+    Table(Box<Table>),
+    Index(Box<Index>),
     Column(ColumnInfo),
     ForeignKey(ForeignKey),
     Constraint(ConstraintIssue),
@@ -142,7 +144,10 @@ pub enum ProjectedCatalogRow {
     Sequence(SequenceCapacity),
 }
 
-impl ProjectedCatalogRow {
+impl<Table, Index> ProjectedCatalogRow<Table, Index>
+where
+    for<'a> CatalogObjectRef: From<&'a Table> + From<&'a Index>,
+{
     /// The projected name is authoritative for provenance, including reconstructed multi-row keys.
     pub fn object_reference(&self) -> CatalogObjectRef {
         match self {
@@ -174,8 +179,8 @@ impl ProjectedCatalogRow {
 
 /// Positions refer to the unchanged record order in one authenticated input. A foreign key or
 /// index can have several originals. A table and its statistics can share the same one.
-pub struct ProjectedCatalog {
-    pub rows: Vec<(Vec<usize>, ProjectedCatalogRow)>,
+pub struct ProjectedCatalog<Table = TableStat, Index = IndexStat> {
+    pub rows: Vec<(Vec<usize>, ProjectedCatalogRow<Table, Index>)>,
     pub complete: bool,
 }
 
@@ -188,10 +193,12 @@ impl ProjectedCatalog {
     ) -> Self {
         Self::from_records(rows, |row| project(row).map(|value| [value]))
     }
+}
 
+impl<Table, Index> ProjectedCatalog<Table, Index> {
     /// A valid source record may support more than one object, or no issue at all.
     /// Only a refused record makes the dataset incomplete.
-    pub fn from_records<T, R: IntoIterator<Item = ProjectedCatalogRow>>(
+    pub fn from_records<T, R: IntoIterator<Item = ProjectedCatalogRow<Table, Index>>>(
         rows: impl IntoIterator<Item = Option<T>>,
         mut project: impl FnMut(T) -> Option<R>,
     ) -> Self {
