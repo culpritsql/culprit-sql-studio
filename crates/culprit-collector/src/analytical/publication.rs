@@ -39,9 +39,7 @@ impl<D: EvidenceDomain> ControlPublisher<D> {
         let schema = self.catalog.publication();
         let values = schema.project(&input)?;
         let bytes = schema.encode(&values)?;
-        let id = input["publication_id"]
-            .as_str()
-            .ok_or_else(|| locate_error!(invalid(), "delivery.control.publish.id_exists"))?;
+        let id = culprit_evidence::analytical::schema::control::publication_id(&input)?;
         self.store.publish(range, attempt, id, bytes).await?;
         Ok(Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() })
     }

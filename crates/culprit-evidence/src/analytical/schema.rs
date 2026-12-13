@@ -41,7 +41,7 @@ impl ProjectedRow {
 
 /// Keep each producer's named Rust fields and the destination column order in one declaration.
 macro_rules! columns {
-    ($group:ident { $($member:ident => $name:literal : $presence:ident $kind:ident),+ $(,)? }) => {
+    ($group:ident { $($member:ident => $name:tt : $presence:ident $kind:ident),+ $(,)? }) => {
         pub struct $group {
             $(pub $member: serde_json::Value,)+
         }

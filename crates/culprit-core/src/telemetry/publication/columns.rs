@@ -12,7 +12,7 @@ use culprit_protocol::{CollectionStatus, CollectionTarget};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-fn cell(value: &(impl Serialize + ?Sized)) -> Result<Value> {
+pub(super) fn cell(value: &(impl Serialize + ?Sized)) -> Result<Value> {
     serde_json::to_value(value)
         .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.cell"))
 }
