@@ -7,6 +7,25 @@ use crate::{
 };
 use culprit_model::Result;
 
+/// Only a positive plan carries a verified focus. Preserve the reason for an unavailable
+/// question when binding a native participant into the installed diagnostic roster.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FocusPlan<Focus> {
+    Ready(Box<Focus>),
+    Unavailable(crate::collector_fleet::DiagnosticAnalysisIssue),
+    NotRequired,
+}
+
+impl<Focus> FocusPlan<Focus> {
+    pub fn bind<Bound>(self, bind: impl FnOnce(Box<Focus>) -> Bound) -> FocusPlan<Bound> {
+        match self {
+            Self::Ready(focus) => FocusPlan::Ready(Box::new(bind(focus))),
+            Self::Unavailable(issue) => FocusPlan::Unavailable(issue),
+            Self::NotRequired => FocusPlan::NotRequired,
+        }
+    }
+}
+
 pub trait FocusIntent<Episode> {
     fn accepts_episode(&self, episode: &Episode) -> bool;
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef>;

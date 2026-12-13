@@ -8,7 +8,7 @@ use ts_rs::TS;
 mod focused_result;
 pub use focused_result::{FocusResult, FocusState, FocusedEpisode};
 mod focus;
-pub use focus::{FocusIntent, FocusedCheckpoint};
+pub use focus::{FocusIntent, FocusPlan, FocusedCheckpoint};
 mod baseline;
 pub use baseline::ObservationBatch;
 mod receipts;

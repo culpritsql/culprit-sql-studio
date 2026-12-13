@@ -83,6 +83,47 @@ impl<Row> ActivityRequestFocus<Row> {
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
+    /// The caller authenticates the row and its receipt. A later lookup cannot provide
+    /// a missing epoch, native generation or original statement token.
+    pub fn from_original(
+        source: &impl ActivityFocusSource,
+        original: &RequestPoint<N, L>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<Option<Self>>
+    where
+        RequestPoint<N, L>: Clone,
+    {
+        let parent = source.original_activity().ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
+        let native = parent.snapshot;
+        let (target, partition) = source.target_partition();
+        if !native.is_valid() || parent.scope_id != reference.source_scope_id {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else { return Ok(None) };
+        if !N::profile_for_engine(&target.engine())
+            .is_some_and(|profile| original.has_session_generation_authority_for_profile(profile))
+            || !partition.is_qualified()
+            || !matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+        {
+            return Ok(None);
+        }
+        let focus = Self {
+            parent: reference.clone(),
+            target: target.clone(),
+            partition: partition.clone(),
+            database_writable: native.database_writable,
+            source: parent.source.to_owned(),
+            epoch: epoch.clone(),
+            original_observed_at: native.at.clone(),
+            original: original.clone(),
+            statement_identity: statement.clone(),
+        };
+        if !focus.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(Some(focus))
+    }
+
     pub fn request_origin(&self) -> RequestOrigin<'_> {
         RequestOrigin {
             target: &self.target,
