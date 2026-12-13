@@ -33,13 +33,19 @@ pub(crate) fn open(pool: Arc<Pool>, options: ReadOptions, host: String, port: u1
     Ok(ActivityReader::new(io, options, host, port))
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(test)]
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-#[cfg(any(test, feature = "native-test-support"))]
-use culprit_protocol::activity::ActivityDetailStatus;
+#[cfg(test)]
+use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+#[cfg(test)]
+use culprit_protocol::activity::{ActivityDetailStatus, ActivityIndex as NativeActivityIndex};
+#[cfg(test)]
+use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 #[cfg(test)]
-use crate::read::{NativeRead, ReadError};
+use crate::read::{NativeRead, Parameter, ReadError, invalid_data};
 #[cfg(test)]
 use crate::value::Rec;
 #[cfg(test)]

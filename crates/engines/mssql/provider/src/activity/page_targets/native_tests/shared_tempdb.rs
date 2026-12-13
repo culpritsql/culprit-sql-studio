@@ -303,7 +303,7 @@ async fn map_shared_allocation_pages(fixture: &Fixture, actor: &Actor) -> Result
                 .retain_file(last.file_epoch.as_ref().ok_or_else(|| invalid("native file epoch was absent"))?)?;
             targets.push(target);
         }
-        if !reader.verify_page_wait_context(&PageWaitGuard(checked)).await? {
+        if !reader.verify_page_wait_context(&PageWaitGuard::from_fixture(checked)).await? {
             return Err(invalid(
                 "native shared tempdb database, selected file or process epoch failed final verification",
             ));

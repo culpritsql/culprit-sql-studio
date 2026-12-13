@@ -42,6 +42,13 @@ pub struct MemoryCapture {
     pub observations: Vec<NativeExecutionGrant>,
 }
 impl MemoryFrame {
+    pub fn grants(&self) -> &[NativeExecutionGrant] {
+        &self.grants
+    }
+    pub fn activity(&self) -> &ActivityFrame {
+        &self.activity
+    }
+
     pub fn finish(self) -> Result<MemoryCapture> {
         let context = self.context.clone();
         let owner = self.owner.clone();

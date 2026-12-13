@@ -1,9 +1,11 @@
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::tempdb::*;
 
-use super::{ActivityReader, rows};
+use super::ActivityReader;
+#[cfg(test)]
+use super::rows;
 use crate::read::{NativeRead, Parameter, optional_counter};
 use crate::value::Rec;
-use culprit_mssql_knowledge::request_work::task_space::TaskRequestContext;
+use culprit_mssql_knowledge::request_work::task_space::{NativeTaskSpace as TaskSpaceObservation, TaskRequestContext};
 #[cfg(test)]
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeMap;

@@ -21,7 +21,7 @@ pub(crate) async fn collect_with_database(
     port: u16,
     qualify_actions: bool,
 ) -> Result<(LiveReading, DatabaseIdentity)> {
-    use crate::activity::{ActivityReader, IdentityDetail, ReadOptions};
+    use crate::activity::{IdentityDetail, ReadOptions};
     use culprit_protocol::CollectionBudget;
     let mut budget = CollectionBudget {
         max_snapshot_rows: LIVE_ACTIVITY_ROWS,

@@ -114,7 +114,7 @@ impl CheckedParticipant {
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    pub async fn page_participants(
+    pub(super) async fn page_participants(
         &mut self,
         frame: &ActivityFrame,
         indices: &[usize],
