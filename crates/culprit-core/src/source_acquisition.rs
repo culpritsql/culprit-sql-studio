@@ -1,13 +1,12 @@
 //! Sanitized historical acquisition metadata, never native scope, collection admission or cost authority.
 
 use crate::{SourceOverheadCaptureSummary, SourceOverheadReport};
+use culprit_model::{error::Result, i18n::Message};
 use culprit_model::{
-    CaptureIdentity, CaptureRevision,
     error_detail::{CollectionStop, DeliveryProblem},
     plan::digest,
     valid_digest,
 };
-use culprit_model::{error::Result, i18n::Message};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -114,42 +113,30 @@ pub fn append_source_acquisition(
     Ok(())
 }
 /// Inspect every original before the presentation cap; a conflicting later copy withdraws its whole identity.
-pub fn source_acquisition_positions(originals: &[RecordedSourceAcquisition]) -> Vec<Result<usize>> {
-    use std::collections::{BTreeMap, btree_map::Entry};
-    let mut captures = BTreeMap::new();
-    for (position, original) in originals.iter().enumerate() {
-        let RecordedSourceAcquisition::Captured { original } = original else { continue };
-        match captures.entry(original_key(original)) {
-            Entry::Vacant(entry) => {
-                entry.insert((position, original.as_ref(), false));
-            }
-            Entry::Occupied(mut entry) => {
-                let (_, before, conflicted) = entry.get_mut();
-                *conflicted |= *before != original.as_ref();
+pub(crate) fn original_acquisitions<'a>(
+    records: impl IntoIterator<Item = &'a RecordedSourceAcquisition>,
+) -> Vec<Result<&'a RecordedSourceAcquisition>> {
+    use std::collections::{HashMap, hash_map::Entry};
+    let mut captures = HashMap::new();
+    let mut originals = Vec::new();
+    for recorded in records {
+        if let RecordedSourceAcquisition::Captured { original } = recorded {
+            match captures.entry(&original.summary.capture) {
+                Entry::Vacant(slot) => {
+                    slot.insert((originals.len(), original.as_ref()));
+                }
+                Entry::Occupied(slot) => {
+                    let &(position, first) = slot.get();
+                    if first != original.as_ref() {
+                        originals[position] = Err(DeliveryProblem::Conflict.error());
+                    }
+                    continue;
+                }
             }
         }
+        originals.push(Ok(recorded));
     }
     originals
-        .iter()
-        .enumerate()
-        .filter_map(|(position, original)| {
-            let RecordedSourceAcquisition::Captured { original } = original else { return Some(Ok(position)) };
-            let Some((first, _, conflicted)) = captures.get(&original_key(original)) else {
-                return Some(Err(invalid()));
-            };
-            (*first == position)
-                .then(|| if *conflicted { Err(DeliveryProblem::Conflict.error()) } else { Ok(position) })
-        })
-        .collect()
-}
-// Original capture revision equality, independent of database/member labels or the summary fingerprint.
-type OriginalKey<'a> = (&'a str, Option<(&'a str, &'a str, &'a str)>);
-fn original_key(original: &CapturedSourceAcquisition) -> OriginalKey<'_> {
-    let CaptureIdentity { observation_id, revision } = &original.summary.capture;
-    let revision = revision.as_ref().map(|CaptureRevision { outbox_id, owner_epoch, sequence }| {
-        (outbox_id.as_str(), owner_epoch.as_str(), sequence.as_str())
-    });
-    (observation_id.as_str(), revision)
 }
 
 fn invalid() -> culprit_model::error::Error {

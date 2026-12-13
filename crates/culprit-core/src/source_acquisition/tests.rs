@@ -1,6 +1,6 @@
 use super::{
     CapturedSourceAcquisition, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, SourceAcquisitionSeal,
-    append_source_acquisition, source_acquisition_positions,
+    append_source_acquisition, original_acquisitions,
 };
 use crate::{SourceOverheadEvidence, telemetry::ReadWorkMetrics};
 use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::CollectionStop, plan::digest};
@@ -162,7 +162,7 @@ fn exact_replays_are_idempotent_conflicting_same_revisions_refuse_and_distinct_c
     );
     assert!(append_source_acquisition(&mut recorded, changed.clone()).is_err());
     recorded.push(RecordedSourceAcquisition::Captured { original: changed });
-    assert!(source_acquisition_positions(&recorded)[0].is_err());
+    assert!(original_acquisitions(&recorded)[0].is_err());
     let mut second = first.summary.clone();
     second.capture.revision.as_mut().unwrap().sequence = "3".into();
     let second = Box::new(CapturedSourceAcquisition::captured(digest(b"other capture"), first.seal, second).unwrap());
@@ -203,5 +203,5 @@ fn bounded_history_refuses_overflow_without_dropping_durable_originals_or_healin
             .unwrap(),
         ),
     });
-    assert!(source_acquisition_positions(&recorded)[0].is_err());
+    assert!(original_acquisitions(&recorded)[0].is_err());
 }

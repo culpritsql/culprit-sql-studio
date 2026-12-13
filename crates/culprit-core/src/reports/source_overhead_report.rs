@@ -59,7 +59,7 @@ impl SourceOverheadEvidence {
     }
 
     pub fn summary(&self) -> culprit_model::error::Result<SourceOverheadCaptureSummary> {
-        Ok(SourceOverheadCaptureSummary {
+        let summary = SourceOverheadCaptureSummary {
             capture: self.capture.clone(),
             engine: self.engine.clone(),
             status: self.status.clone(),
@@ -71,7 +71,11 @@ impl SourceOverheadEvidence {
                 .as_ref()
                 .map(|metrics| metrics.summary(self.source.as_ref()))
                 .transpose()?,
-        })
+        };
+        if !summary.is_valid() {
+            return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+        }
+        Ok(summary)
     }
 }
 

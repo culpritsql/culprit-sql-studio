@@ -344,16 +344,12 @@ impl Files {
                     if !matches!(report, DiagnosticReport::OriginalObservation { .. }) && focus.is_none() {
                         return Err(locate_error!(integrity()));
                     }
-                    match source {
-                        source if source.page_wait_writer_focus().is_some() => (),
-                        source if let Some(focus) = source.page_task_holder_focus() => {
-                            self.verify_page_task_holder_focus(focus)?
-                        }
-                        _ => {
-                            if let Some(focus) = focus {
-                                self.verify_focus_parent(focus)?;
-                            }
-                        }
+                    if let Some(holders) = source.page_task_holder_focus() {
+                        self.verify_page_task_holder_focus(holders)?;
+                    } else if source.page_wait_writer_focus().is_none()
+                        && let Some(focus) = focus
+                    {
+                        self.verify_focus_parent(focus)?;
                     }
                     let report_input =
                         originals.input(self, &report.evidence().capture_ref(), input.controller_version)?;
