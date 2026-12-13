@@ -1,4 +1,6 @@
 //! SQL Server pressure readings retain exact counter rows and the scope where each was observed.
+pub mod history;
+pub mod sample;
 pub mod signals;
 use super::{instance::InstanceResourceRead, log_rates::ConfiguredLogRateRead};
 use crate::activity::WaitSample;
