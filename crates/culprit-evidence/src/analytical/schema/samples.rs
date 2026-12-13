@@ -1,5 +1,6 @@
 use super::*;
 
+mod resources;
 mod wait_counters;
 
 columns! {

@@ -47,11 +47,18 @@ impl ProjectedRow {
 /// A borrowed cell retains absence until the decoder requests that field.
 /// Nullable columns must carry an explicit null when their value is unknown.
 #[derive(Clone, Copy)]
-pub struct ReadCell<'row>(Option<&'row Value>);
+pub struct ReadCell<'row> {
+    values: &'row serde_json::Map<String, Value>,
+    column: &'static str,
+}
 
 impl<'row> ReadCell<'row> {
+    fn supplied(self) -> Option<&'row Value> {
+        self.values.get(self.column)
+    }
+
     pub fn value(self) -> Result<&'row Value> {
-        self.0.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+        self.supplied().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
     pub fn text(self) -> Result<&'row str> {
@@ -64,6 +71,11 @@ impl<'row> ReadCell<'row> {
             Value::String(value) => Ok(Some(value)),
             _ => Err(locate_error!(DeliveryProblem::Integrity.error())),
         }
+    }
+
+    pub fn decode_text<T: serde::de::DeserializeOwned>(self) -> Result<T> {
+        let text = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(self.text()?);
+        T::deserialize(text).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
     pub fn decode<T: serde::de::DeserializeOwned>(self) -> Result<T> {
@@ -85,7 +97,7 @@ macro_rules! columns {
             }
 
             pub fn read(values: &serde_json::Map<String, Value>) -> $group<ReadCell<'_>> {
-                $group { $($member: ReadCell(values.get($name)),)+ }
+                $group { $($member: ReadCell { values, column: $name },)+ }
             }
         }
     };

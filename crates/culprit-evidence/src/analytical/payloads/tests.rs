@@ -57,12 +57,14 @@ fn unavailable_and_complete_payloads_restore_only_at_the_declared_location() {
         assert!(inventory.validate(std::iter::empty()).is_err());
         let Decoded::Record(decoded) = inventory.definition(POINTER).unwrap() else { panic!() };
         assert_eq!(*decoded, payload);
-        let Decoded::Record(data) = inventory.details("/record/data").unwrap() else { panic!() };
+        let Decoded::Record(data) = inventory.restore_details(&values["Details"], "/record/data").unwrap() else {
+            panic!()
+        };
         assert_eq!(*data, json!({"statement":payload}));
         let Decoded::Record(activity) = inventory.activity_facts().unwrap() else { panic!() };
         assert_eq!(activity, data);
         assert!(inventory.definition("/record/data/plan").is_err());
-        assert!(inventory.details("/record/dat").is_err());
+        assert!(inventory.restore_details(&values["Details"], "/record/dat").is_err());
     }
 }
 
@@ -81,7 +83,7 @@ fn partial_code_points_are_withheld_and_truncated_previews_require_recovery() {
         Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)
     ));
     assert!(matches!(
-        inventory.details("/record/data").unwrap(),
+        inventory.restore_details(&values["Details"], "/record/data").unwrap(),
         Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)
     ));
 }
@@ -93,7 +95,7 @@ fn conflicting_copies_and_invalid_lengths_fail_before_native_receipt_matching() 
     values["Details"]["statement"]["preview"] = json!("x");
     values["ActivityFacts"]["statement"] = Value::Null;
     let inventory = PayloadInventory::from_row(&values).unwrap();
-    assert!(inventory.details("/record/data").is_err());
+    assert!(inventory.restore_details(&values["Details"], "/record/data").is_err());
     assert!(inventory.activity_facts().is_err());
     values["DefinitionPayloads"][0]["bytes"] = json!(1);
     assert!(PayloadInventory::from_row(&values).unwrap().definition(POINTER).is_err());

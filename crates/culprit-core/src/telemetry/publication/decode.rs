@@ -1,16 +1,19 @@
 //! Reconstruction rules for authenticated analytical projections.
 
 use crate::telemetry::*;
+use culprit_model::time::canonical_time;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_model::{resources::ResourceMetricSample, time::canonical_time};
 use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
 use serde_json::{Map, Value, json};
 
 use culprit_evidence::analytical::{
     payloads::PayloadInventory,
     schema::{
+        control::Connection,
+        derived::Diagnosis,
+        facts::NativeFact,
         queries::{Runtime, Waits},
-        samples::WaitCounter,
+        samples::{Resource, Setting, WaitCounter},
     },
 };
 mod queries;
@@ -32,55 +35,24 @@ pub fn decode_record(
         | TelemetryStream::ObjectDefinitions
         | TelemetryStream::ReplicationSamples
         | TelemetryStream::TuningObservations => {
-            let mut details = match fact_details(stream, values, &payloads)? {
-                Decoded::Record(details) => details,
+            let data = match payloads.fact_data(stream, |kind, details| restore_observation(source, kind, details))? {
+                Decoded::Record(data) => *data,
                 Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
             };
-            if stream == TelemetryStream::OperationalSamples && text(values, "FactKind")? == "diagnostic-revision" {
-                let scope = details.pointer_mut("/episode/scope").ok_or_else(|| locate_error!(invalid()))?;
-                let reference = scope.as_object().ok_or_else(|| locate_error!(invalid()))?;
-                if reference.len() != 1 {
-                    return Err(locate_error!(invalid()));
-                }
-                let key = reference.get("key").and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))?;
-                let SourceObservation::Diagnostics(description) = &source.observation else {
-                    return Err(locate_error!(invalid()));
-                };
-                let original = description.scope_bindings.get(key).ok_or_else(|| locate_error!(invalid()))?;
-                if original.key().map_err(|_| locate_error!(invalid()))? != key {
-                    return Err(locate_error!(invalid()));
-                }
-                *scope = serde_json::to_value(original).map_err(|_| locate_error!(invalid()))?;
-            }
-            if stream == TelemetryStream::OperationalSamples
-                && culprit_mssql::publication_references::is_page_wait(text(values, "FactKind")?)
-            {
-                source.restore_page_target_reference(&mut details)?;
-            }
-            if stream == TelemetryStream::OperationalSamples && text(values, "FactKind")? == "counter-set" {
-                source.restore_database_counter_reference(&mut details)?;
-            }
-            fact_record(stream, values, *details)?
+            fact_record(stream, values, data)?
         }
         TelemetryStream::DerivedIncidents | TelemetryStream::DerivedFindings | TelemetryStream::DerivedChanges => {
-            if text(values, "DetailState")? != "retained" {
-                return Err(locate_error!(invalid()));
-            }
-            let record = serde_json::from_value(json!({
-                "stream": stream, "data": values.get("Details").ok_or_else(|| locate_error!(invalid()))?
-            }))
-            .map_err(|_| locate_error!(invalid()))?;
+            let data = Diagnosis::read(values).retained_details()?;
+            let record =
+                serde_json::from_value(json!({"stream":stream,"data":data})).map_err(|_| locate_error!(invalid()))?;
             if let TelemetryRecord::DerivedFinding(row) = &record {
                 row.require_advice_owner(&source.target.engine()).map_err(|_| locate_error!(invalid()))?;
             }
             Decoded::Record(Box::new(record))
         }
         TelemetryStream::CollectorConnections => {
-            let record = serde_json::from_value(
-                json!({ "stream": stream, "data": values.get("Details").ok_or_else(|| locate_error!(invalid()))? }),
-            )
-            .map_err(|_| locate_error!(invalid()))?;
-            Decoded::Record(Box::new(record))
+            let connection = Connection::read(values).details.decode()?;
+            Decoded::Record(Box::new(TelemetryRecord::CollectorConnection(connection)))
         }
         TelemetryStream::QueryRuntime => Runtime::decode(values)?.map(TelemetryRecord::QueryRuntime),
         TelemetryStream::QueryWaits => Waits::decode(values)?.map(TelemetryRecord::QueryWaits),
@@ -96,74 +68,33 @@ pub fn decode_record(
     Ok(Decoded::Record(Box::new(record)))
 }
 
-fn fact_details(
-    stream: TelemetryStream,
-    values: &Map<String, Value>,
-    references: &PayloadInventory<'_>,
-) -> Result<Decoded<Value>> {
-    if text(values, "DetailState")? != "inline" {
-        return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery));
+fn restore_observation(source: &CollectionDescription, kind: &str, details: &mut Value) -> Result<()> {
+    if kind == "diagnostic-revision" {
+        let scope = details.pointer_mut("/episode/scope").ok_or_else(|| locate_error!(invalid()))?;
+        let reference = scope.as_object().ok_or_else(|| locate_error!(invalid()))?;
+        if reference.len() != 1 {
+            return Err(locate_error!(invalid()));
+        }
+        let key = reference.get("key").and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))?;
+        let SourceObservation::Diagnostics(description) = &source.observation else {
+            return Err(locate_error!(invalid()));
+        };
+        let original = description.scope_bindings.get(key).ok_or_else(|| locate_error!(invalid()))?;
+        if original.key().map_err(|_| locate_error!(invalid()))? != key {
+            return Err(locate_error!(invalid()));
+        }
+        *scope = serde_json::to_value(original).map_err(|_| locate_error!(invalid()))?;
     }
-    let engine_fact = text(values, "FactKind")?.contains(':');
-    let prefix = match (stream, engine_fact) {
-        (TelemetryStream::OperationalSamples, true) => "/record/data/body/data/fact/data",
-        (TelemetryStream::OperationalSamples, false) => "/record/data/body/data",
-        (_, true) => "/record/data/fact/data/fact/data",
-        (_, false) => "/record/data/fact/data",
-    };
-    references.details(prefix)
+    if culprit_mssql::publication_references::is_page_wait(kind) {
+        source.restore_page_target_reference(details)?;
+    }
+    if kind == "counter-set" {
+        source.restore_database_counter_reference(details)?;
+    }
+    Ok(())
 }
 
-fn fact_record(
-    stream: TelemetryStream,
-    values: &Map<String, Value>,
-    details: Value,
-) -> Result<Decoded<TelemetryRecord>> {
-    let fact_kind = text(values, "FactKind")?;
-    let tagged = match fact_kind.split_once(':') {
-        Some((engine, kind)) => json!({
-            "kind": "engine",
-            "data": { "engine": engine, "fact": { "kind": kind, "data": details } },
-        }),
-        None => json!({ "kind": fact_kind, "data": details }),
-    };
-    let data = if stream == TelemetryStream::OperationalSamples {
-        let mut data = json!({
-            "source": text(values, "NativeSource")?,
-            "scope": text(values, "MeasurementScope")?,
-            "body": tagged,
-        });
-        let key = text(values, "FactKey")?;
-        if !key.is_empty() {
-            data["key"] = json!(key);
-        }
-        match values.get("ObservationEnvelope") {
-            Some(Value::Null) | None => {}
-            Some(Value::Object(envelope)) => {
-                for field in ["identity", "window", "coverage"] {
-                    if let Some(value) = envelope.get(field)
-                        && !value.is_null()
-                    {
-                        data[field] = value.clone();
-                    }
-                }
-            }
-            _ => return Err(locate_error!(invalid())),
-        }
-        data
-    } else {
-        let mut data = json!({
-            "source": text(values, "NativeSource")?,
-            "fact": tagged,
-        });
-        if !matches!(stream, TelemetryStream::TuningObservations | TelemetryStream::ReplicationSamples) {
-            data["key"] = json!(text(values, "FactKey")?);
-        }
-        if stream == TelemetryStream::ObjectDefinitions {
-            data["version"] = json!(text(values, "DefinitionVersion")?);
-        }
-        data
-    };
+fn fact_record(stream: TelemetryStream, values: &Map<String, Value>, data: Value) -> Result<Decoded<TelemetryRecord>> {
     Ok(match serde_json::from_value(json!({"stream": stream, "data": data})) {
         Ok(record) => {
             let fact_key = match &record {
@@ -172,7 +103,7 @@ fn fact_record(
                 _ => None,
             };
             if let Some(key) = fact_key
-                && key != text(values, "FactKey")?
+                && key != NativeFact::read(values).fact_key.text()?
             {
                 return Err(locate_error!(invalid()));
             }
@@ -183,38 +114,22 @@ fn fact_record(
 }
 
 fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Result<TelemetryRecord> {
-    let at = canonical_time(text(values, "SampleAt")?).map_err(|_| locate_error!(invalid()))?;
-    let replica_id = match values.get("ReplicaId") {
-        Some(Value::Null) => None,
-        Some(Value::String(id)) => Some(id.clone()),
-        _ => return Err(locate_error!(invalid())),
+    let fields = Resource::read(values);
+    let at = canonical_time(fields.sample_at.text()?).map_err(|_| locate_error!(invalid()))?;
+    let projected = ResourceMeasurement {
+        at,
+        replica_id: fields.replica_id.optional_text()?.map(str::to_owned),
+        replica_role: fields.replica_role.decode()?,
+        metrics: fields.verified_metrics(source.target.measurement_scope())?,
+        data_io_accounting: fields.data_io_accounting.decode()?,
     };
-    let replica_role =
-        serde_json::from_value(values.get("ReplicaRole").ok_or_else(|| locate_error!(invalid()))?.clone())
-            .map_err(|_| locate_error!(invalid()))?;
-    let metric_values = values.get("Metrics").ok_or_else(|| locate_error!(invalid()))?;
-    let metrics: Vec<ResourceMetricSample> =
-        serde_json::from_value(metric_values.clone()).map_err(|_| locate_error!(invalid()))?;
-    let data_io_accounting =
-        serde_json::from_value(values.get("DataIoAccounting").ok_or_else(|| locate_error!(invalid()))?.clone())
-            .map_err(|_| locate_error!(invalid()))?;
-    let projected = ResourceMeasurement { data_io_accounting, at, replica_id, replica_role, metrics };
-    let native = values.get("NativeSample").ok_or_else(|| locate_error!(invalid()))?;
-    if native.is_null() {
+    let Some(row) = fields.native_sample.decode::<Option<ResourceSampleRecord>>()? else {
         return Ok(TelemetryRecord::from(projected));
-    }
-    let row: ResourceSampleRecord = serde_json::from_value(native.clone()).map_err(|_| locate_error!(invalid()))?;
+    };
     if !matches!(row, ResourceSampleRecord::ManagedInstance(_)) || !row.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    let expected = row.analytical_measurement();
-    let scope = source.target.measurement_scope();
-    let subject_claims_match = metric_values.as_array().is_some_and(|metrics| {
-        metrics.iter().zip(&expected.metrics).all(|(value, metric)| {
-            value.get("describes_subject").and_then(Value::as_bool) == Some(metric.describes_subject(scope))
-        })
-    });
-    if expected.as_ref() != &projected || !subject_claims_match {
+    if row.analytical_measurement().as_ref() != &projected {
         return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
     }
     Ok(TelemetryRecord::ResourceSample(row))
@@ -229,29 +144,27 @@ fn activity(references: &PayloadInventory<'_>) -> Result<Decoded<TelemetryRecord
     Ok(Decoded::Record(Box::new(TelemetryRecord::from(row))))
 }
 
-fn text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
-    values.get(key).and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))
-}
-fn optional_text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>> {
-    match values.get(key) {
-        Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text)),
-        _ => Err(locate_error!(invalid())),
-    }
-}
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
 fn setting(values: &Map<String, Value>) -> Result<TelemetryRecord> {
-    serde_json::from_value(json!({"stream":TelemetryStream::SettingObservations,"data":{
-        "source":text(values,"NativeSource")?,"namespace":text(values,"SettingNamespace")?,"name":text(values,"SettingName")?,
-        "scope":text(values,"MeasurementScope")?,"nature":text(values,"SettingNature")?,
-        "value":optional_text(values,"ConfiguredValue")?,"value_in_use":optional_text(values,"ActiveValue")?,
-        "value_for_secondary":optional_text(values,"SecondaryValue")?,"unit":optional_text(values,"NativeUnit")?,
-        "native_context":optional_text(values,"NativeContext")?,"native_source":optional_text(values,"NativeValueSource")?,
-        "pending_restart":values.get("PendingRestart").ok_or_else(|| locate_error!(invalid()))?,
-        "native_is_default":values.get("NativeIsDefault").ok_or_else(|| locate_error!(invalid()))?,
-        "default_value":optional_text(values,"DefaultValue")?,"default_source":text(values,"DefaultSource")?
-    }})).map_err(|_|locate_error!(invalid()))
+    let row = Setting::read(values);
+    Ok(TelemetryRecord::Setting(SettingObservation {
+        source: row.native_source.text()?.into(),
+        namespace: row.setting_namespace.text()?.into(),
+        name: row.setting_name.text()?.into(),
+        scope: row.measurement_scope.decode_text()?,
+        nature: row.setting_nature.decode_text()?,
+        value: row.configured_value.optional_text()?.map(str::to_owned),
+        value_in_use: row.active_value.optional_text()?.map(str::to_owned),
+        value_for_secondary: row.secondary_value.optional_text()?.map(str::to_owned),
+        unit: row.native_unit.optional_text()?.map(str::to_owned),
+        native_context: row.native_context.optional_text()?.map(str::to_owned),
+        native_source: row.native_value_source.optional_text()?.map(str::to_owned),
+        pending_restart: row.pending_restart.decode()?,
+        native_is_default: row.native_is_default.decode()?,
+        default_value: row.default_value.optional_text()?.map(str::to_owned),
+        default_source: row.default_source.decode_text()?,
+    }))
 }

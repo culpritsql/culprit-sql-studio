@@ -1,7 +1,7 @@
 //! Public references contain a bounded preview and a locator in the authenticated native row.
 //! Readback can only restore complete payloads at the exact locations the native decoder declares.
 
-use super::schema::{ProjectedRow, capture::DefinitionInventory, cell};
+use super::schema::{ProjectedRow, activity::Activity, capture::DefinitionInventory, cell};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::DefinitionPayload};
 use culprit_protocol::{DecodedProjection as Decoded, DefinitionReference, EvidenceGapReason};
 use serde_json::{Map, Value, json};
@@ -81,8 +81,11 @@ pub struct PayloadInventory<'row> {
 
 impl<'row> PayloadInventory<'row> {
     pub fn from_row(values: &'row Map<String, Value>) -> Result<Self> {
-        let references =
-            values.get("DefinitionPayloads").and_then(Value::as_array).ok_or_else(|| locate_error!(invalid()))?;
+        let references = DefinitionInventory::read(values)
+            .definition_payloads
+            .value()?
+            .as_array()
+            .ok_or_else(|| locate_error!(invalid()))?;
         let mut pointers = BTreeMap::new();
         for reference in references {
             let pointer = reference.get("pointer").and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))?;
@@ -93,6 +96,10 @@ impl<'row> PayloadInventory<'row> {
         Ok(Self { values, pointers })
     }
 
+    pub(super) fn values(&self) -> &'row Map<String, Value> {
+        self.values
+    }
+
     pub fn definition(&self, pointer: &str) -> Result<Decoded<DefinitionPayload>> {
         if self.pointers.len() != 1 {
             return Err(locate_error!(invalid()));
@@ -100,8 +107,8 @@ impl<'row> PayloadInventory<'row> {
         restore(self.pointers.get(pointer).ok_or_else(|| locate_error!(invalid()))?)
     }
 
-    pub fn details(&self, prefix: &str) -> Result<Decoded<Value>> {
-        let mut details = self.values.get("Details").ok_or_else(|| locate_error!(invalid()))?.clone();
+    pub(super) fn restore_details(&self, value: &Value, prefix: &str) -> Result<Decoded<Value>> {
+        let mut details = value.clone();
         for (pointer, reference) in &self.pointers {
             let suffix = pointer
                 .strip_prefix(prefix)
@@ -121,10 +128,10 @@ impl<'row> PayloadInventory<'row> {
     }
 
     pub fn activity_facts(&self) -> Result<Decoded<Value>> {
-        let mut facts = self
-            .values
-            .get("ActivityFacts")
-            .and_then(Value::as_object)
+        let mut facts = Activity::read(self.values)
+            .activity_facts
+            .value()?
+            .as_object()
             .cloned()
             .ok_or_else(|| locate_error!(invalid()))?;
         let statement = match self.definition("/record/data/statement")? {

@@ -8,8 +8,7 @@ use culprit_evidence::analytical::schema::{
     ProjectedRow,
     derived::{Change, Diagnosis, Finding, Incident},
 };
-use culprit_model::{Result, error_detail::DeliveryProblem, i18n, locate_error, plan::digest};
-use culprit_protocol::derived_diagnosis::MAX_DERIVED_RECORD_BYTES;
+use culprit_model::{Result, error_detail::DeliveryProblem, i18n, locate_error};
 use serde_json::Value;
 
 pub(super) fn project(
@@ -55,23 +54,11 @@ pub(super) fn project(
         connection_alias: cell(&display.connection_alias)?,
         environment: cell(&display.environment)?,
         database_name: cell(&display.database_name)?,
-        detail_state: Value::String("retained".into()),
-        detail_sha256: detail_digest(&details)?,
+        detail_state: Value::String(Diagnosis::RETAINED.into()),
+        detail_sha256: Diagnosis::detail_digest(&details)?,
         details,
     }
     .append_to(output)
-}
-
-/// Digest the same canonical JSON value the warehouse receives, including all
-/// retained fields. The smaller inline native-detail limit does not apply here.
-fn detail_digest(details: &Value) -> Result<Value> {
-    let bytes = serde_json::to_vec(details).map_err(|_| {
-        locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_preparation.derived_detail_serialize")
-    })?;
-    if bytes.len() > MAX_DERIVED_RECORD_BYTES {
-        return Err(locate_error!(DeliveryProblem::Capacity.error()));
-    }
-    Ok(Value::String(digest(&bytes)))
 }
 
 fn incident(row: &DerivedIncident) -> Result<Incident> {
@@ -157,18 +144,15 @@ fn change(row: &DerivedChange) -> Result<Change> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CollectionDescription, MAX_DERIVED_RECORD_BYTES, ProjectedRow, TelemetryRecord, Value, detail_digest, digest,
-        project,
-    };
+    use super::{CollectionDescription, ProjectedRow, TelemetryRecord, Value, project};
     use crate::{
         derived_diagnosis::tests::{description, incident as incident_record},
         telemetry::{SourceObservation, activity_frame},
     };
     use culprit_evidence::analytical::schema::derived;
+    use culprit_model::plan::digest;
     use culprit_model::{identity::DatabaseIdentity, time::SourceContinuity};
     use culprit_protocol::{SourcePartition, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE};
-    use serde_json::json;
 
     #[test]
     fn activity_context_cannot_supply_a_diagnosis() {
@@ -209,13 +193,5 @@ mod tests {
         assert_eq!(value("DetailState"), "retained");
         assert_eq!(value("Revision"), "2");
         assert_eq!(value("OriginalIntervalFrom"), &Value::Null);
-    }
-
-    #[test]
-    fn full_detail_limit_counts_serialized_bytes_including_the_container() {
-        let overhead = serde_json::to_vec(&json!({"summary": ""})).unwrap().len();
-        let summary = "x".repeat(MAX_DERIVED_RECORD_BYTES - overhead);
-        assert!(detail_digest(&json!({"summary": summary})).is_ok());
-        assert!(detail_digest(&json!({"summary": format!("{summary}x")})).is_err());
     }
 }

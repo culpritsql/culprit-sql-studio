@@ -2,6 +2,7 @@
 use super::*;
 
 mod publication;
+mod readback;
 
 columns! {
     Operational {
