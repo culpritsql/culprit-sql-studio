@@ -171,7 +171,7 @@ Snapshot.ts NativeDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
 SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
-SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
+SourceReadPrerequisite.ts SourceReadQuestion.ts
 SpacePart.ts SpaceUsage.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantReference.ts StatementGrantSnapshot.ts

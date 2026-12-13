@@ -222,6 +222,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CommitPipelineOriginal CommitPipelineProducerActor CommitPipelineReport CommitPipelineStage
     WindowActivityPoint
     PlanDefinition QueryDefinition
+    SourceReadStageState SourceReadStage SourceReadStages
     HeadKind
 """.split())
 
