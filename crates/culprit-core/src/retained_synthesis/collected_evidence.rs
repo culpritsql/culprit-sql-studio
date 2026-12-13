@@ -21,7 +21,7 @@ mod groups;
 pub mod native_operations;
 mod operational;
 mod populations;
-mod settings;
+pub mod settings;
 pub mod statement_counters;
 mod validation;
 mod waits;
@@ -33,32 +33,15 @@ pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, analyze_operational_original_in, supports_operational};
 pub(crate) use settings::analyze_settings_original_impl;
 pub use settings::{RetainedSettingsAnalysis, settings_read};
-#[cfg(any(test, feature = "test-support"))]
-pub use {
-    catalog_findings::analyze_catalog_originals, operational::analyze_operational_original,
-    settings::analyze_settings_original,
-};
 #[cfg(test)]
 mod tests;
-mod window;
+pub mod window;
 use crate::retained_synthesis::retained_access::RetainedAccess;
-#[cfg(any(test, feature = "test-support"))]
-pub use window::analyze_originals as analyze_window_originals;
 pub use window::analyze_window_with_in;
-#[cfg(any(test, feature = "test-support"))]
-pub use window::{analyze_window, analyze_window_with};
 
 pub const MAX_RETAINED_ANALYSIS_BYTES: usize = 256 * 1024 * 1024;
 
 /// Analyze one explicitly selected capture. This cannot merge overlapping captures, source epochs or databases.
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze(
-    capture: &EvidenceCapture,
-    population: Option<&crate::telemetry::NativeIdentity>,
-) -> Result<CollectedQueryAnalysis> {
-    analyze_with_limit(capture, population, MAX_RETAINED_ANALYSIS_BYTES)
-}
-
 pub fn analyze_in(
     capture: &EvidenceCapture,
     population: Option<&crate::telemetry::NativeIdentity>,
@@ -66,16 +49,6 @@ pub fn analyze_in(
     roster: &Roster,
 ) -> Result<CollectedQueryAnalysis> {
     analyze_with_limit_in(capture, population, MAX_RETAINED_ANALYSIS_BYTES, pipeline, roster)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_with_limit(
-    capture: &EvidenceCapture,
-    population: Option<&crate::telemetry::NativeIdentity>,
-    limit: usize,
-) -> Result<CollectedQueryAnalysis> {
-    let roster = culprit_portable_roster::builtin_roster();
-    analyze_with_limit_in(capture, population, limit, &culprit_core::analysis::Pipeline::builtin(), &roster)
 }
 
 pub fn analyze_with_limit_in(
@@ -107,23 +80,6 @@ pub fn analyze_with_limit_in(
         &mut |_| Ok(()),
     )?;
     Ok(analysis)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_original_with_catalogs(
-    capture: &dyn OriginalProjection<NativeProjection>,
-    analysis_key: &str,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    catalogs: &catalogs::CatalogContext,
-) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_catalogs_impl(
-        capture,
-        analysis_key,
-        pipeline,
-        catalogs,
-        &culprit_portable_roster::builtin_roster(),
-        &mut |_| Ok(()),
-    )
 }
 
 pub fn analyze_original_with_catalogs_in(
@@ -166,17 +122,7 @@ fn analyze_original_with_catalogs_impl(
     )
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
-#[cfg(any(test, feature = "test-support"))]
-pub fn settings_snapshot(
-    original: &dyn OriginalProjection<NativeProjection>,
-    settings: Vec<crate::Setting>,
-    taken_at: &str,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-) -> Result<Snapshot> {
-    settings_snapshot_with(original, settings, taken_at, pipeline, &culprit_portable_roster::builtin_roster())
-}
-
-pub(crate) fn settings_snapshot_with(
+pub fn settings_snapshot_in(
     original: &dyn OriginalProjection<NativeProjection>,
     settings: Vec<crate::Setting>,
     taken_at: &str,

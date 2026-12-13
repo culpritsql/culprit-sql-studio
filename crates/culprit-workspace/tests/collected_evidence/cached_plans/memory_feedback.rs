@@ -17,7 +17,8 @@ async fn retained_feedback_preview_is_an_explicit_gap_until_exact_native_payload
     assert!(preview.records().is_empty());
     assert_eq!(preview.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let unavailable = collected_resources::cached_plans(&preview).unwrap();
+    let unavailable =
+        collected_resources::cached_plans_in(&preview, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(unavailable.report.entries.is_empty());
     assert_eq!(unavailable.report.sources[0].state, SourceState::Partial);
     assert_eq!(unavailable.context.source, source);
@@ -25,7 +26,7 @@ async fn retained_feedback_preview_is_an_explicit_gap_until_exact_native_payload
     let bytes = fixture.range.manifest().batches[0].bytes;
     let capture =
         fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes }).await;
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(fixture.recovery_object_reads() - opens, 1);
     assert_eq!(capture.metrics().recovery_bytes, bytes);
     assert_eq!(capture.metrics().recovery_objects, 1);
@@ -73,7 +74,8 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         };
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         let [entry] = result.report.entries.as_slice() else { panic!("one selected statement") };
         let plan = entry.plan.as_ref().unwrap();
         assert_eq!(entry.identity, Some(CachedPlanIdentity::Mssql(native.context.identity.clone())), "{case:?}");
@@ -147,7 +149,8 @@ async fn missing_warehouse_feedback_and_native_unavailable_payloads_never_become
         let fixture = Fixture::new(source.clone(), records).await;
         let opens = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(fixture.recovery_object_reads(), opens);
         assert!(result.context.read_gaps.is_empty());
         assert_eq!(result.context.source, source);
@@ -170,7 +173,7 @@ async fn missing_warehouse_feedback_and_native_unavailable_payloads_never_become
     fixture.remove_first_row(TelemetryStream::ObjectDefinitions);
     let opens = fixture.recovery_object_reads();
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(fixture.recovery_object_reads(), opens, "raw objects cannot replace missing warehouse membership");
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.sources[0].state, SourceState::Partial);

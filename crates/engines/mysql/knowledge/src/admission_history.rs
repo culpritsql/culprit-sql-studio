@@ -115,8 +115,8 @@ impl MysqlConnectionRefusalInterval {
             "incident.mysql.connection_refusals",
             n = n,
             count = MessageValue::Digits(n.to_string()),
-            from = &self.observed_from,
-            until = &self.observed_until
+            from = MessageValue::Timestamp(self.observed_from.clone()),
+            until = MessageValue::Timestamp(self.observed_until.clone())
         )
     }
 }

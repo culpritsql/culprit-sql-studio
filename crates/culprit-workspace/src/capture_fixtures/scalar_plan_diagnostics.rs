@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 pub const MAX_DIAGNOSTIC_BYTES: usize = 4096;
 
+#[cfg(feature = "mssql-native-tests")]
 pub fn report(source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) {
     let diagnostic = describe(source, definition);
     let encoded = serde_json::to_string(&diagnostic).unwrap();

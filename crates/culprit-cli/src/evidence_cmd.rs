@@ -148,14 +148,7 @@ fn archive_choice<T: Copy + Send + Sync + 'static>(
     choices: &'static [T],
     name: fn(T) -> &'static str,
 ) -> impl clap::builder::TypedValueParser<Value = T> {
-    use clap::builder::TypedValueParser;
-    clap::builder::PossibleValuesParser::new(choices.iter().copied().map(name)).map(move |value| {
-        choices
-            .iter()
-            .copied()
-            .find(|choice| name(*choice) == value)
-            .expect("a parsed choice is in the archive catalog")
-    })
+    crate::arguments::choices(choices.iter().copied().map(move |value| (name(value), value)))
 }
 
 impl CommonArgs {

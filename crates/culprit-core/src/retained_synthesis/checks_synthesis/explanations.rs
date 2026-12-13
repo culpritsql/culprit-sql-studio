@@ -102,11 +102,6 @@ impl<'a> IncidentExplanations<'a> {
         Self { originals, jobs: std::sync::OnceLock::new() }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
-        self.for_episode_impl(episode, &culprit_portable_roster::builtin_roster())
-    }
-
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
         self.validate_selection(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
@@ -266,10 +261,15 @@ fn push_unique(values: &mut Vec<Message>, value: Message) {
         values.push(value);
     }
 }
-#[cfg(any(test, feature = "test-support"))]
-pub fn blocking(original: &dyn OriginalProjection<NativeProjection>) -> Result<Explanation> {
-    let fixture_roster = culprit_portable_roster::builtin_roster();
-    blocking_impl(original, RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?)
+
+pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: &Roster) -> Result<Explanation> {
+    let source = original.source();
+    culprit_evidence::original_projection::admit_records_in(
+        source,
+        original.records().iter().map(|record| record.row()),
+        roster,
+    )?;
+    blocking_impl(original, RetainedAccess::resolve(roster, source.target.engine())?)
 }
 
 fn blocking_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<ActivityFrameRow<'_>> {
@@ -431,19 +431,6 @@ fn enrich_blocking_root_cause(
 fn chain_contains_session(node: &crate::blocking::BlockNode, session_id: &str) -> bool {
     node.session == session_id || node.children.iter().any(|child| chain_contains_session(child, session_id))
 }
-#[cfg(any(test, feature = "test-support"))]
-pub fn original_observation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-) -> Result<Explanation> {
-    let fixture_roster = culprit_portable_roster::builtin_roster();
-    original_observation_impl(
-        original,
-        position,
-        RetainedAccess::resolve(&fixture_roster, original.source().target.engine())?,
-    )
-}
-
 pub fn original_observation_in(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,

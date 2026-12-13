@@ -261,8 +261,8 @@ impl ReplicationMemberInterval {
                     node = node,
                     count = MessageValue::Digits(n.to_string()),
                     n = n,
-                    from = from,
-                    until = until
+                    from = MessageValue::Timestamp(from.clone()),
+                    until = MessageValue::Timestamp(until.clone())
                 )
             }
             Some(MemberImpact::Galera { node, aborts: n, .. }) => {
@@ -271,8 +271,8 @@ impl ReplicationMemberInterval {
                     node = node,
                     count = MessageValue::Digits(n.to_string()),
                     n = n,
-                    from = from,
-                    until = until
+                    from = MessageValue::Timestamp(from.clone()),
+                    until = MessageValue::Timestamp(until.clone())
                 )
             }
             Some(MemberImpact::Group { member, count: n }) => {
@@ -281,8 +281,8 @@ impl ReplicationMemberInterval {
                     node = member,
                     count = MessageValue::Digits(n.to_string()),
                     n = n,
-                    from = from,
-                    until = until
+                    from = MessageValue::Timestamp(from.clone()),
+                    until = MessageValue::Timestamp(until.clone())
                 )
             }
             Some(MemberImpact::FlowControl { nanoseconds }) => message!(
@@ -290,8 +290,8 @@ impl ReplicationMemberInterval {
                 node = self.after.member.name(),
                 seconds = MessageValue::Digits((nanoseconds / 1_000_000_000).to_string()),
                 n = nanoseconds / 1_000_000_000,
-                from = from,
-                until = until
+                from = MessageValue::Timestamp(from.clone()),
+                until = MessageValue::Timestamp(until.clone())
             ),
             None => Message::paragraph(Vec::new()),
         }

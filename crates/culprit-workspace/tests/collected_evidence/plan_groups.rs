@@ -7,7 +7,6 @@ use culprit_core::{
 };
 use culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase;
 use culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence;
-use culprit_workspace::collected_evidence;
 
 fn one(analysis: &CollectedQueryAnalysis) -> &QueryStat {
     let workload =
@@ -48,7 +47,7 @@ async fn per_plan_extrema_and_optional_costs_require_every_original_fragment() {
     fragment.last_execution_at = None;
     fragment.metrics.retain(|metric| metric.key != RuntimeMetricKey::CpuTime);
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let query = one(&analysis);
     assert_eq!(query.executions, 50.0);
     assert_eq!(query.total_time_ms, 9500.0);
@@ -80,7 +79,7 @@ async fn unknown_native_qualifiers_remain_distinct_without_a_declared_cohort() {
     let (source, mut records) = query_cohort_evidence(QueryCohortCase::UnknownCohort);
     runtime(&mut records, "fragment-2").key.native.qualifiers.insert("unrecognized-reset-token".into(), "later".into());
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let workload = analysis.analyses[0].workload.as_ref().unwrap();
     assert_eq!(workload.queries.len(), 3);
     assert_eq!(workload.total_time_ms, 9500.0);
@@ -114,7 +113,7 @@ async fn authenticated_cohort_equality_authorizes_fragments_without_removing_raw
         runtime(&mut records, id).key.native.qualifiers.insert("source-row-token".into(), id.into());
     }
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let query = one(&analysis);
     assert_eq!(query.plans.len(), 2);
     assert_eq!(query.native_identity.as_ref(), Some(&expected_query));
@@ -161,7 +160,7 @@ async fn a_wait_for_a_third_plan_cannot_join_through_the_query_cohort_alone() {
     wait.total = MeasurementValue::Integer("4000".into());
     records.extend([TelemetryRecord::PlanDefinition(third), TelemetryRecord::QueryWaits(wait)]);
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let query = one(&analysis);
     assert_eq!(query.plans.len(), 2);
     assert_eq!(query.observed_wait_ms(WaitClass::Lock), Some(30.0));
@@ -184,7 +183,7 @@ async fn mismatched_wait_cohort_keeps_only_the_original_plan_positive() {
         }
     }
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let query = one(&analysis);
     assert_eq!(query.observed_wait_ms(WaitClass::Lock), Some(25.0));
     assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
@@ -200,7 +199,7 @@ async fn zero_execution_rows_do_not_authorize_a_plans_independent_waits() {
         runtime(&mut records, id).executions = "0".into();
     }
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let query = one(&analysis);
     assert_eq!(query.executions, 40.0);
     assert_eq!(query.total_time_ms, 400.0);
@@ -216,7 +215,7 @@ async fn zero_execution_rows_do_not_authorize_a_plans_independent_waits() {
 async fn an_unresolved_native_plan_keeps_its_runtime_without_inventing_a_variant_or_denominator() {
     let (source, records) = query_cohort_evidence(QueryCohortCase::MissingPlan);
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     assert!(analysis.analyses[0].workload.is_none());
     assert!(
         analysis.analyses[0]
@@ -253,7 +252,7 @@ async fn a_missing_runtime_fragment_withholds_the_denominator_even_after_cohort_
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_runtime();
     let capture = fixture.read().await;
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert!(analysis.analyses[0].workload.is_none());
     assert!(
         analysis.analyses[0]
@@ -310,7 +309,7 @@ async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_nativ
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let query = one(&analysis);
     let plan = query.plan.as_ref().unwrap();
     assert_eq!(plan.engine, engine_ids::YUGABYTE);
@@ -359,7 +358,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         )
         .await;
     assert!(capture.is_read_complete());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let archived = one(&analysis);
     assert_eq!(archived.executions, 50.0);
     let insight = archived
@@ -443,7 +442,9 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
             culprit_evidence::analytical::evidence::RecoveryPayloadBudget::default(),
         )
         .await;
-    let plans = culprit_workspace::collected_resources::cached_plans(&capture).unwrap();
+    let plans =
+        culprit_workspace::collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster())
+            .unwrap();
     let retained = plans.report.entries.iter().find_map(|entry| entry.plan.as_ref()).unwrap();
     let insight = retained
         .insights

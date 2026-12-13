@@ -909,8 +909,9 @@ fn a_slot_holding_vacuum_back_joins_its_replica_finding() {
     let mut s = report_snapshot("pg-demo");
     let slot = s.pressure.as_ref().unwrap().replicas.iter().find(|r| r.name == "analytics_slot").cloned();
     assert!(slot.is_some(), "the demo keeps an inactive slot");
-    crate::check_analysis::retention_fixture::install(
+    super::native_inputs::replication_slot(
         &mut s,
+        include_str!("inputs/inactive-slot.json"),
         OpenTransaction {
             session: "analytics_slot".into(),
             activity: culprit_core::TransactionActivity::SlotInactive,

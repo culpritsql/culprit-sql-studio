@@ -1080,10 +1080,8 @@ impl CulpritMcp {
                     let seconds = a
                         .seconds
                         .map(|seconds| {
-                            validate_argument(culprit_workspace::window::validate_wait_sample_seconds(
-                                seconds,
-                                culprit_workspace::window::MAX_AGENT_WAIT_SAMPLE_SECONDS,
-                            ))
+                            validate_argument(culprit_workspace::window::WaitSampleDuration::agent(seconds))
+                                .map(|duration| duration.seconds())
                         })
                         .transpose()?;
                     Ok((a, window, seconds))
@@ -1100,8 +1098,7 @@ impl CulpritMcp {
                     return Ok(self.authorized_result(&source, &a.connection, Ok(published))?);
                 }
                 let server = self.clone();
-                self.ws
-                    .blocking()
+                self.blocking
                     .run(move || {
                         receipt.admit().map_err(ToolFailure::into_error)?;
                         let source = server.start_agent_read(&connections, &a.connection)?;
@@ -1151,8 +1148,7 @@ impl CulpritMcp {
                 let server = self.clone();
                 let client = client.to_owned();
                 let tool = tool.to_owned();
-                self.ws
-                    .blocking()
+                self.blocking
                     .run(move || Ok(server.dispatch_saved(&client, &tool, ToolCall { input, connections })))
                     .await?
             }),

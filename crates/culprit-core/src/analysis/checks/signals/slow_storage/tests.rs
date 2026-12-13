@@ -55,7 +55,10 @@ fn snapshot_for(engine: crate::EngineId, mut files: Vec<FileIo>) -> Snapshot {
     }
     snapshot.taken_at = "2026-11-13T10:00:00Z".into();
     snapshot.pressure.get_or_insert_default().files = files;
-    crate::analysis::storage_fixture::bind(&mut snapshot);
+    snapshot.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
+        &snapshot.server.database,
+        &snapshot.pressure.as_ref().unwrap().files,
+    ));
     snapshot.sources.retain(|source| !crate::same_source(&source.source, crate::source_id::FILE_LATENCY));
     snapshot.sources.push(SourceOutcome {
         source: crate::coverage::SourceId::parse(crate::source_id::FILE_LATENCY).expect("a valid source identifier"),

@@ -10,6 +10,34 @@ pub struct StorageIdentities<'a> {
 }
 
 impl<'a> StorageIdentities<'a> {
+    /// Bind a checked-in file population without access to a workspace key.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn fixture_stamps(selected: &str, files: &[FileIo]) -> RedactionStamps {
+        use crate::RedactionToken;
+        use std::collections::BTreeMap;
+
+        // Preserve the typed file tokens and intentionally unbound rows in these fixtures.
+        let mut entries = BTreeMap::new();
+        for file in files {
+            if let Some(token) = &file.name_token {
+                entries.insert((SensitiveKind::FilePath, file.name.clone()), token.clone());
+            }
+        }
+        let mut next = 0u64;
+        let mut issue = |kind: SensitiveKind, raw: &str| {
+            entries.entry((kind, raw.to_owned())).or_insert_with(|| {
+                next += 1;
+                RedactionToken::parse(&format!("redacted-{next:064x}")).unwrap()
+            });
+        };
+        issue(SensitiveKind::DatabaseName, selected);
+        for file in files {
+            file.visit_sensitive(&mut issue);
+        }
+        RedactionStamps::from_entries(entries)
+    }
+
     pub fn new(selected: &'a str, stamps: Option<&'a RedactionStamps>) -> Self {
         Self { selected, stamps: stamps.map(RedactionStamps::lookup) }
     }

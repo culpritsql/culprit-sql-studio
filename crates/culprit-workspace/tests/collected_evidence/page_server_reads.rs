@@ -83,7 +83,7 @@ async fn exact_one_fragment_plan_projection_retains_the_same_pure_statistics_wit
     let before = fixture.recovery_object_reads();
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = culprit_workspace::collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap();
     let workload = analysis.analyses[0].workload.as_ref().unwrap();
     let plan = &workload.queries[0].plans[0];
     assert_ne!(plan.id, plan.native_identity.as_ref().unwrap().plan_id, "archive display labels remain definition ids");
@@ -116,7 +116,7 @@ async fn generic_multi_fragment_plan_projection_discloses_omission_while_raw_exp
     let fixture = Fixture::new(case.source, case.records).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read().await;
-    let analysis = culprit_workspace::collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap();
     let selected = &analysis.analyses[0];
     assert!(selected.workload.as_ref().unwrap().queries[0].plans[0].page_server_reads.is_none());
     assert!(

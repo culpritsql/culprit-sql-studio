@@ -14,7 +14,8 @@ async fn exact_page_server_corpus_keeps_original_definition_identity_scope_and_n
         culprit_workspace::capture_fixtures::object_definitions::assert_object_definition_capture(
             &capture, &source, &records,
         );
-        let analysis = collected_resources::cached_plans(&capture).unwrap();
+        let analysis =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(analysis.context.source, source, "{case:?}");
         assert_eq!(analysis.context.capture_manifest_sha256, capture.capture_manifest_sha256());
         assert_eq!(
@@ -119,7 +120,7 @@ async fn remote_counts_wait_for_exact_native_hydration_and_never_repair_missing_
     assert!(preview.records().is_empty());
     assert_eq!(preview.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let analysis = collected_resources::cached_plans(&preview).unwrap();
+    let analysis = collected_resources::cached_plans_in(&preview, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(analysis.report.entries.is_empty());
     assert_eq!(analysis.report.sources[0].state, SourceState::Partial);
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
@@ -132,7 +133,7 @@ async fn remote_counts_wait_for_exact_native_hydration_and_never_repair_missing_
     let opens = fixture.recovery_object_reads();
     let missing = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let analysis = collected_resources::cached_plans(&missing).unwrap();
+    let analysis = collected_resources::cached_plans_in(&missing, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(analysis.report.entries.is_empty());
     assert_eq!(analysis.report.sources[0].state, SourceState::Partial);
     assert_eq!(analysis.context.read_gaps[0].reason, EvidenceGapReason::MissingRows);

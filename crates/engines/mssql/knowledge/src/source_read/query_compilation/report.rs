@@ -15,7 +15,7 @@ impl QueryCompilationAnswer {
                 count = MessageValue::Digits(counters.compilations.clone()),
                 duration =
                     message!("common.duration.us", n = MessageValue::Digits(counters.average_duration_us.to_string())),
-                last = &counters.last_compile_at,
+                last = MessageValue::Timestamp(counters.last_compile_at.clone()),
             ),
             QueryCompilationSelection::NotObserved => message!("view.incident_history.compilation.not_observed"),
             QueryCompilationSelection::IncarnationChanged => message!("view.incident_history.compilation.changed"),
@@ -23,10 +23,10 @@ impl QueryCompilationAnswer {
         reasons.push(message!("view.incident_history.compilation.independent"));
         reasons.push(message!(
             "view.incident_history.compilation.read_bounds",
-            from = &self.result_context.observed_from,
-            until = &self.result_context.observed_until,
-            original_from = &self.original_interval.from,
-            original_until = &self.original_interval.until
+            from = MessageValue::Timestamp(self.result_context.observed_from.clone()),
+            until = MessageValue::Timestamp(self.result_context.observed_until.clone()),
+            original_from = MessageValue::Timestamp(self.original_interval.from.clone()),
+            original_until = MessageValue::Timestamp(self.original_interval.until.clone())
         ));
         match self.source_state {
             SourceState::Partial => reasons.push(message!("view.compilation.limit.source_partial")),

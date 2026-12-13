@@ -1,6 +1,5 @@
 use culprit_checks::history::trends::{
-    Counters, PlanHotspot, StepKind, TREND_QUERIES, evictions_baseline, from_scans, last_seen_from_scans, query_step,
-    step_kind,
+    Counters, PlanHotspot, StepKind, TREND_QUERIES, WorkloadPreparation, query_step, step_kind,
 };
 use culprit_core::analysis::history::{Preparation, counters as snapshot_counters};
 use culprit_core::{MeasurementContext, SnapshotDraft as Snapshot, TimelineSource, Workload, WorkloadKind};
@@ -90,16 +89,16 @@ fn counters(at: &str, reset: &str, queries: &[(&str, f64, f64)]) -> Counters {
     snapshot_counters(&scan(w, at)).unwrap()
 }
 
-/// [`from_scans`] for a scan of `shop` taken at `at`.
+/// Replay a scan of `shop` taken at `at`.
 fn rebuild(w: &mut Workload, at: &str, history: &[Counters]) {
     let current = snapshot_counters(&scan(w.clone(), at)).unwrap();
-    from_scans(w, &current, history);
+    WorkloadPreparation::Replay.apply(w, &current, &history);
 }
 
-/// [`last_seen_from_scans`] for a scan of `shop` taken at `at`.
+/// Prepare a new scan of `shop` taken at `at`.
 fn last_seen(w: &mut Workload, at: &str, history: &[Counters]) {
     let current = snapshot_counters(&scan(w.clone(), at)).unwrap();
-    last_seen_from_scans(w, &current, history);
+    WorkloadPreparation::Scan { previous: None }.apply(w, &current, &history);
 }
 
 #[test]
@@ -327,6 +326,37 @@ fn an_unknown_window_takes_the_previous_scans_while_the_counters_keep_counting()
 }
 
 #[test]
+fn replay_refreshes_trends_from_the_same_series_without_rewriting_observed_activity() {
+    let reset = "2026-10-10T00:00:00Z";
+    let at = "2026-10-10T15:00:00Z";
+    let first = counters("2026-10-10T01:00:00Z", reset, &[("q", 10.0, 1.0)]);
+    let second = counters("2026-10-10T08:00:00Z", reset, &[("q", 20.0, 2.0)]);
+    let later = counters("2026-10-10T16:00:00Z", reset, &[("q", 40.0, 4.0)]);
+    let mut current = scan(workload(reset, vec![query("q", 30.0, 3.0)]), at);
+    let history = [second.clone(), later, first];
+    Preparation::Scan { previous: None, recorded: vec![] }.prepare_workload(&mut current, &history.as_slice());
+    let captured = serde_json::to_value(&current.workload).unwrap();
+    assert_eq!(current.workload.as_ref().unwrap().timeline.as_ref().unwrap().time_ms.len(), 2);
+
+    Preparation::Replay.prepare_workload(&mut current, &history.as_slice());
+    assert_eq!(serde_json::to_value(&current.workload).unwrap(), captured);
+    let recent = [second];
+    Preparation::Replay.prepare_workload(&mut current, &recent.as_slice());
+    let refreshed = current.workload.as_ref().unwrap();
+    assert_eq!(refreshed.timeline.as_ref().unwrap().time_ms, vec![Some(10.0)]);
+    assert_eq!(refreshed.queries[0].trend.as_ref().unwrap().time_ms, vec![Some(10.0)]);
+    assert_eq!(refreshed.queries[0].last_seen.as_deref(), Some(at));
+    assert_eq!(
+        refreshed
+            .history_inputs
+            .iter()
+            .filter(|input| input.purpose == culprit_core::BaselinePurpose::WorkloadTrend)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn replay_without_history_keeps_a_captured_scan_timeline_and_its_references() {
     let w = workload("2026-10-10T00:00:00Z", vec![query("q", 300.0, 3.0)]);
     let mut current = scan(w, "2026-10-11T00:00:00Z");
@@ -379,12 +409,14 @@ fn evictions_are_read_against_the_oldest_scan_a_day_back() {
         scan("2026-10-15T08:28:00Z", reset, 15_088.0),
     ];
     let current = snapshot_counters(&s).unwrap();
-    let b = evictions_baseline(&history, &current).expect("a scan a day back");
+    let mut w = s.workload.clone().unwrap();
+    let mut baseline = |history: &[Counters]| WorkloadPreparation::Replay.apply(&mut w, &current, &history);
+    let b = baseline(&history).expect("a scan a day back");
     assert_eq!((b.taken_at.as_str(), b.count, b.restarted), ("2026-10-11T14:31:51Z", 14_953.0, false));
     // Reset since the oldest: the oldest the count continues.
     let mut history = history;
     history[0] = scan("2026-10-11T14:31:51Z", "2022-01-01T00:00:00Z", 14_953.0);
-    assert_eq!(evictions_baseline(&history, &current).map(|b| b.taken_at), Some("2026-10-13T12:00:00Z".into()));
+    assert_eq!(baseline(&history).map(|b| b.taken_at), Some("2026-10-13T12:00:00Z".into()));
     // Only scans under a day back: none (the scan before is the baseline then).
-    assert_eq!(evictions_baseline(&history[2..], &current), None);
+    assert_eq!(baseline(&history[2..]), None);
 }

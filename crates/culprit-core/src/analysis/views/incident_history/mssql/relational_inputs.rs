@@ -45,10 +45,10 @@ pub(super) fn append(answer: &RelationalInputAnswer, reasons: &mut Vec<Message>)
     });
     reasons.push(message!(
         "view.relational_input_question.bounds",
-        from = &answer.cache_observed_from,
-        until = &answer.cache_observed_until,
-        result_from = &answer.result_context.observed_from,
-        result_until = &answer.result_context.observed_until
+        from = MessageValue::Timestamp(answer.cache_observed_from.clone()),
+        until = MessageValue::Timestamp(answer.cache_observed_until.clone()),
+        result_from = MessageValue::Timestamp(answer.result_context.observed_from.clone()),
+        result_until = MessageValue::Timestamp(answer.result_context.observed_until.clone())
     ));
     reasons.push(message!("view.relational_input_question.execution_limit"));
     reasons.extend(answer.unresolved.iter().map(|gap| match gap {

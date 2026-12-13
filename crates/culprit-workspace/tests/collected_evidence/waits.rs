@@ -114,7 +114,7 @@ async fn an_unresolved_wait_preserves_known_runtime_totals_without_establishing_
     assert!(capture.is_read_complete());
     assert!(!capture.reference_coverage().complete);
 
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let workload = analysis.analyses[0].workload.as_ref().unwrap();
     assert_eq!(workload.total_executions, 100.0);
     assert_eq!(workload.total_time_ms, 100_000.0);
@@ -140,7 +140,7 @@ async fn authenticated_dictionary_projects_every_class_and_keeps_native_names_an
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let projected = query(&analysis);
     for (index, class) in WaitClass::ALL.iter().enumerate() {
         let expected = Some((100 + index) as f64);
@@ -182,7 +182,7 @@ async fn dictionary_disposition_is_authoritative_over_engine_source_native_id_an
         "arbitrary-native-id",
     )));
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let projected = query(&analysis);
     assert_eq!(projected.measured_wait_ms(WaitClass::Memory), Some(1250.0));
     assert_eq!(projected.measured_wait_ms(WaitClass::Lock), None);
@@ -201,7 +201,7 @@ async fn a_published_present_empty_wait_batch_can_measure_zero_for_qualified_cla
     assert!(empty.delivery_required && empty.rows.is_empty());
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let projected = query(&analysis);
     assert!(projected.waits.is_empty());
     assert_eq!(projected.observed_wait_ms(WaitClass::Lock), None);
@@ -224,7 +224,7 @@ async fn unselected_wait_family_is_unknown_even_when_the_requested_read_has_no_g
         ])
         .await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let projected = query(&analysis);
     assert!(projected.waits.is_empty());
     assert_eq!(projected.measured_wait_ms(WaitClass::Lock), None);
@@ -244,7 +244,7 @@ async fn currently_enabled_capture_preserves_positive_waits_without_proving_the_
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let projected = query(&analysis);
     assert_eq!(projected.observed_wait_ms(WaitClass::Io), Some(15000.0));
     assert_eq!(projected.measured_wait_ms(WaitClass::Io), None);
@@ -272,7 +272,7 @@ async fn turning_capture_off_or_losing_current_config_does_not_erase_historical_
         let wait = integer_wait(&records, "native-lock", "60000", "retained-positive");
         records.push(TelemetryRecord::QueryWaits(wait.clone()));
         let fixture = Fixture::new(source, records).await;
-        let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
         let projected = query(&analysis);
         assert_eq!(projected.observed_wait_ms(WaitClass::Lock), Some(60000.0));
         assert_eq!(projected.measured_wait_ms(WaitClass::Lock), None);
@@ -295,7 +295,7 @@ async fn current_mode_does_not_override_independent_qualification_of_a_historica
         let (mut source, records) = history();
         dictionary(&mut source).capture = capture;
         let fixture = Fixture::new(source, records).await;
-        let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
         assert_eq!(query(&analysis).measured_wait_ms(WaitClass::Lock), Some(0.0));
         assert!(!has_limit(&analysis, CollectedAnalysisLimit::WaitIntervalCoverageUnverified));
     }
@@ -310,7 +310,7 @@ async fn a_missing_wait_row_preserves_known_positive_subtotals_without_inventing
     fixture.remove_first_row(TelemetryStream::QueryWaits);
     let capture = fixture.read().await;
     assert!(!capture.is_read_complete());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let projected = query(&analysis);
     assert_eq!(projected.observed_wait_ms(WaitClass::Io), Some(15000.0));
     assert_eq!(projected.measured_wait_ms(WaitClass::Io), None);
@@ -330,7 +330,7 @@ async fn observed_unknown_categories_preserve_positive_locks_but_never_become_ot
         records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-lock", "60000", "known-lock")));
         records.push(TelemetryRecord::QueryWaits(integer_wait(&records, category, "9000", "unknown-wait")));
         let fixture = Fixture::new(source, records).await;
-        let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
         let projected = query(&analysis);
         assert_eq!(projected.observed_wait_ms(WaitClass::Lock), Some(60000.0));
         assert_eq!(projected.measured_wait_ms(WaitClass::Lock), None);
@@ -355,7 +355,7 @@ async fn ignored_native_categories_do_not_poison_measurement_or_become_other() {
     let (source, mut records) = history();
     records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-idle", "99999", "ignored")));
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let projected = query(&analysis);
     assert!(projected.waits.is_empty());
     assert_eq!(projected.measured_wait_ms(WaitClass::Lock), Some(0.0));
@@ -373,7 +373,7 @@ async fn exact_qualifier_joins_do_not_attach_another_outcome_replica_or_plan() {
         wait.key.native.qualifiers.insert(dimension.into(), "1".into());
         records.push(TelemetryRecord::QueryWaits(wait.clone()));
         let fixture = Fixture::new(source, records).await;
-        let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
         let projected = query(&analysis);
         assert!(projected.waits.is_empty());
         assert_eq!(projected.measured_wait_ms(WaitClass::Lock), None);
@@ -422,7 +422,7 @@ async fn exact_plan_definition_references_isolate_waits_even_with_identical_sql_
     let wait = integer_wait(&records, "native-lock", "60000", "first-plan-lock");
     records.extend([TelemetryRecord::QueryRuntime(second), TelemetryRecord::QueryWaits(wait)]);
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let queries = &analysis.analyses[0].workload.as_ref().unwrap().queries;
     assert_eq!(queries.len(), 2);
     let by_plan = |id: &str| queries.iter().find(|query| query.plan_id.as_deref() == Some(id)).unwrap();
@@ -464,7 +464,7 @@ async fn native_time_units_and_multiple_category_fragments_fold_once_without_exe
         )));
     }
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let projected = query(&analysis);
     assert_eq!(projected.waits.len(), 1);
     assert_eq!(projected.measured_wait_ms(WaitClass::Lock), Some(5010.0));
@@ -486,7 +486,7 @@ async fn integer_precision_and_conversion_overflow_keep_raw_values_and_only_supp
             )));
         }
         let fixture = Fixture::new(source, records).await;
-        let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
         let projected = query(&analysis);
         assert_eq!(projected.observed_wait_ms(WaitClass::Lock), expected);
         assert_eq!(projected.measured_wait_ms(WaitClass::Lock), None);
@@ -510,7 +510,7 @@ async fn integer_precision_and_conversion_overflow_keep_raw_values_and_only_supp
         "overflow",
     )));
     let fixture = Fixture::new(source, records).await;
-    let analysis = collected_evidence::analyze(&fixture.read().await, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     assert_eq!(query(&analysis).observed_wait_ms(WaitClass::Lock), None);
     assert_eq!(query(&analysis).measured_wait_ms(WaitClass::Lock), None);
     assert!(has_limit(&analysis, CollectedAnalysisLimit::CounterPrecision));
@@ -523,7 +523,7 @@ async fn missing_publication_does_not_turn_an_empty_read_into_a_measured_workloa
     fixture.unpublish();
     let capture = fixture.read().await;
     assert!(!capture.is_read_complete());
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert!(analysis.analyses[0].workload.is_none());
     assert!(analysis.analyses[0].query_inputs.is_empty());
     assert!(

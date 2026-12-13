@@ -25,7 +25,7 @@ async fn retained_tvp_loop_preview_stays_unavailable_until_the_exact_bounded_nat
     assert_eq!(preview.gaps().len(), 1);
     assert_eq!(preview.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
     assert_eq!(fixture.recovery_object_reads(), opens);
-    let report = collected_resources::cached_plans(&preview).unwrap();
+    let report = collected_resources::cached_plans_in(&preview, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(report.report.entries.is_empty());
     assert_eq!(report.report.sources[0].state, SourceState::Partial);
     assert_eq!(report.context.source, source);
@@ -37,7 +37,7 @@ async fn retained_tvp_loop_preview_stays_unavailable_until_the_exact_bounded_nat
     assert_eq!(capture.metrics().recovery_objects, 1);
     assert_eq!(capture.metrics().recovery_bytes, bytes);
     assert_eq!(fixture.recovery_object_reads() - opens, 1);
-    let analysis = collected_resources::cached_plans(&capture).unwrap();
+    let analysis = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records.len(), 1);
     assert_eq!(
@@ -76,7 +76,8 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(native.statement_executions.as_deref(), Some("9007199254740993"));
         if case == TvpLoopCase::WrongBinding {
-            let error = collected_resources::cached_plans(&capture).unwrap_err();
+            let error =
+                collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap_err();
             assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             assert!(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source).is_err());
             continue;
@@ -93,7 +94,8 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
             .unwrap()
             .items
         };
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(result.context.source, source);
         assert!(result.context.read_gaps.is_empty());
         assert_eq!(result.context.records.len(), 1);
@@ -234,7 +236,7 @@ async fn original_tvp_scope_and_module_proof_cannot_move_to_a_different_namespac
     let native = retained(&records);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-    assert!(collected_resources::cached_plans(&capture).is_ok());
+    assert!(collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).is_ok());
     let opens = fixture.recovery_object_reads();
     let mut other_database = source.clone();
     let CollectionTarget::Database(database) = &mut other_database.target else { panic!() };

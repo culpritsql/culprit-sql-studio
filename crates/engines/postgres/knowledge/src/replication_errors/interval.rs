@@ -108,10 +108,18 @@ pub fn title(error: PostgresReplicationError, subject: &str, count: Option<u64>)
 pub fn guidance(error: PostgresReplicationError, before_at: &str, after_at: &str) -> Message {
     match error {
         PostgresReplicationError::Apply | PostgresReplicationError::InitialSync => {
-            message!("incident.pg_subscription.verify", from = before_at, until = after_at)
+            message!(
+                "incident.pg_subscription.verify",
+                from = MessageValue::Timestamp(before_at.to_owned()),
+                until = MessageValue::Timestamp(after_at.to_owned())
+            )
         }
         PostgresReplicationError::Recovery { .. } => {
-            message!("incident.pg_recovery.verify", from = before_at, until = after_at)
+            message!(
+                "incident.pg_recovery.verify",
+                from = MessageValue::Timestamp(before_at.to_owned()),
+                until = MessageValue::Timestamp(after_at.to_owned())
+            )
         }
     }
 }

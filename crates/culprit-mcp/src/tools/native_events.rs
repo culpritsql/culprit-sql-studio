@@ -90,8 +90,7 @@ impl CulpritMcp {
         let after = operation.clone();
         let language = culprit_core::i18n::current();
         let analysis = self
-            .ws
-            .blocking()
+            .blocking
             .run(move || {
                 culprit_core::i18n::scope(&language.code, || {
                     culprit_workspace::native_logs::analyze_bytes_with(&bytes, format, limits, &operation)

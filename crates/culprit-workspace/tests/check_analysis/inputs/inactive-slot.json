@@ -1,0 +1,58 @@
+{
+  "holders": [
+    {
+      "source": "pg_replication_slots",
+      "identity": {
+        "id": "pg_replication_slots",
+        "qualifiers": {
+          "native_id": "analytics_slot"
+        }
+      },
+      "observed_at": "2026-10-11T11:54:21Z",
+      "scope": "server",
+      "holder": "replication-slot",
+      "name": "analytics_slot",
+      "horizons": [
+        {
+          "protects": [
+            "data",
+            "catalog",
+            "shared-catalog"
+          ],
+          "native_name": "xmin",
+          "native_value": "100",
+          "transactions_behind": "5000000"
+        }
+      ],
+      "session": null,
+      "unresolved_session_id": null,
+      "transaction": null,
+      "query": null,
+      "client": {
+        "application": null,
+        "user": null,
+        "host": null
+      },
+      "activity": "slot_inactive",
+      "native_state": null,
+      "age_seconds": 0.0,
+      "database": null,
+      "code_ownership": "not-collected"
+    }
+  ],
+  "sources": [
+    {
+      "source": "pg_replication_slots",
+      "state": "collected"
+    }
+  ],
+  "coverage": {
+    "native_sources": [
+      "pg_replication_slots"
+    ],
+    "qualified_horizons": [
+      "data",
+      "catalog"
+    ]
+  }
+}

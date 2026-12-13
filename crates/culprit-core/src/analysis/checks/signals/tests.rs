@@ -428,7 +428,10 @@ fn slow_tempdb_and_log() {
             file("shop_log", "shop", FileKind::Log, 0.0, 0.0, 50_000.0, 600_000.0),
         ];
     });
-    crate::analysis::storage_fixture::bind(&mut s);
+    s.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
+        &s.server.database,
+        &s.pressure.as_ref().unwrap().files,
+    ));
     let titles: Vec<String> =
         crate::analysis::checks::test_kit_run(&SlowStorageCheck, &s).into_iter().map(|f| f.base.title).collect();
     assert_eq!(

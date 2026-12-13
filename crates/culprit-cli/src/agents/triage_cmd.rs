@@ -1,9 +1,6 @@
 //! Autonomous warehouse triage and `lint-sql` safety gate (`culprit agent triage-warehouse`).
 
-use crate::{
-    SeverityArg,
-    output::{Format, Out},
-};
+use crate::output::{Format, Out};
 use clap::Args;
 use culprit_core::{
     Error, PublishedResourceWindow, Result, Severity, WarehouseFleetFilter, WarehouseFleetRequest,
@@ -30,8 +27,8 @@ pub struct TriageWarehouseArgs {
     pub report: Option<PathBuf>,
     #[arg(long, value_name = "FILE", help = culprit_core::t!("agent.triage.proposed_sql"))]
     pub proposed_sql: Option<PathBuf>,
-    #[arg(long, value_enum, default_value = "high", help = culprit_core::t!("agent.triage.fail_on"))]
-    pub fail_on: SeverityArg,
+    #[arg(long, value_parser = crate::arguments::severities(), default_value = "high", help = culprit_core::t!("agent.triage.fail_on"))]
+    pub fail_on: Severity,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -392,7 +389,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
         findings: extracted,
         snapshot: culprit_workspace::resolve_snapshot(&snapshot, ws.roster())?,
         proposed_sql: proposed_text.as_deref(),
-        fail_on: Severity::from(args.fail_on),
+        fail_on: args.fail_on,
     })?;
 
     match out.format() {

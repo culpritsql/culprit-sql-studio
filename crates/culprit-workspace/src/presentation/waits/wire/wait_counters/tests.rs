@@ -1,5 +1,5 @@
 use super::*;
-use crate::reports::fixtures::ReportFixture;
+use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::{MeasurementScope, Metric, ResetMarker, SourceOutcome, SourceState, WaitCounterEntry, telemetry::*};
 fn wait_report() -> WaitCounterReport {
     WaitCounterReport {
@@ -70,9 +70,7 @@ fn missing_wait_explanation_retains_unavailable_marker_in_normal_mcp_waits_inste
     let mut response = json!({});
     attach(&mut response, &report);
     assert!(response["wait_counters"].is_object());
-    report.sections.retain_mut(|s| {
-        !matches!(s, culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::WaitCounters(_), .. })
-    });
+    set_section!(report, Shared::WaitCounters, None);
     report.snapshot.record_unavailable_evidence(
         culprit_core::source_id::WAITS,
         culprit_core::message!("view.wait_counters.invalid"),

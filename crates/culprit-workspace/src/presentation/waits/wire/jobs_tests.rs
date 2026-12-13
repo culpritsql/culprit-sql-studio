@@ -1,5 +1,5 @@
 use super::*;
-use crate::reports::fixtures::ReportFixture;
+use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::ResolvedSnapshot;
 use culprit_core::{DatabaseIdentity, JobEntryRow, Metric, Report, SourceOutcome, SourceState, telemetry::*};
 use culprit_model::presentation::section::public_jobs;
@@ -155,19 +155,13 @@ fn report() -> Box<Report> {
         reason: None,
     });
     let snapshot = resolved(&report);
-    if let Some(value) = culprit_core::analysis::jobs::explain_snapshot(
+    let history = culprit_core::analysis::jobs::explain_snapshot(
         snapshot.wire(),
         culprit_core::EngineAccess::admitted(snapshot.engine()),
         snapshot.roster(),
     )
-    .unwrap()
-    {
-        report.put_shared_fixture(culprit_core::SharedDetail::JobHistory(Box::new(value)))
-    } else {
-        report.sections.retain_mut(|s| {
-            !matches!(s, culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::JobHistory(_), .. })
-        })
-    };
+    .unwrap();
+    set_section!(report, Shared::JobHistory, history.map(Box::new));
     report
 }
 #[test]
@@ -213,9 +207,7 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     let mut actual = json!({});
     publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);
-    report.sections.retain_mut(|s| {
-        !matches!(s, culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::JobHistory(_), .. })
-    });
+    set_section!(report, Shared::JobHistory, None);
     let mut actual = json!({});
     publish(&mut actual, &report).unwrap();
     assert_eq!(actual, expected);

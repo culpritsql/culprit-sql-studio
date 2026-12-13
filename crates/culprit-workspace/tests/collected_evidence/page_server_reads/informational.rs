@@ -116,8 +116,7 @@ async fn unresolved_zero_execution_or_plan_references_never_qualify_trusted_deno
         let control = Fixture::new(case.source.clone(), case.records.clone()).await;
         let captured = control.read().await;
         assert!(captured.reference_coverage().complete);
-        let baseline =
-            culprit_workspace::collected_evidence::analyze(&captured, Some(&NativeIdentity::new("1"))).unwrap();
+        let baseline = crate::collected_evidence::analyze_capture(&captured, Some(&NativeIdentity::new("1"))).unwrap();
         assert!(baseline.analyses[0].workload.is_some(), "resolved positive control must qualify a denominator");
 
         case.records.push(TelemetryRecord::QueryRuntime(unresolved));
@@ -125,8 +124,7 @@ async fn unresolved_zero_execution_or_plan_references_never_qualify_trusted_deno
         let capture = fixture.read().await;
         assert!(capture.is_read_complete());
         assert!(capture.reference_coverage().integrity_complete && !capture.reference_coverage().complete);
-        let analysis =
-            culprit_workspace::collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap();
         assert!(analysis.analyses[0].workload.is_none(), "missing_query={missing_query}");
         assert!(analysis.analyses[0].limitations.iter().any(|limitation| limitation.reason
             == culprit_core::collected_analysis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable));

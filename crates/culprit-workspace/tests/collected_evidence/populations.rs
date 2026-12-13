@@ -39,7 +39,7 @@ async fn all_native_populations_get_independent_denominators_queries_plans_and_w
     let populations = identities(&source);
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let capture = fixture.read().await;
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert_eq!(analysis.requested_population, None);
     assert_eq!(analysis.analyses.len(), 2);
     assert_eq!(analysis.context.source, source);
@@ -91,9 +91,9 @@ async fn an_explicit_full_native_identity_selects_the_same_view_without_changing
     let (source, records) = query_population_evidence();
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read().await;
-    let combined = collected_evidence::analyze(&capture, None).unwrap();
+    let combined = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     for population in identities(&source) {
-        let selected = collected_evidence::analyze(&capture, Some(&population)).unwrap();
+        let selected = crate::collected_evidence::analyze_capture(&capture, Some(&population)).unwrap();
         assert_eq!(selected.requested_population, Some(population.clone()));
         assert_eq!(selected.analyses.len(), 1);
         assert_eq!(
@@ -108,11 +108,13 @@ async fn an_explicit_full_native_identity_selects_the_same_view_without_changing
         let mut wrong_generation = population.clone();
         wrong_generation.qualifiers.insert("native-generation".into(), "different".into());
         assert_eq!(
-            collected_evidence::analyze(&capture, Some(&wrong_generation)).unwrap_err().code,
+            crate::collected_evidence::analyze_capture(&capture, Some(&wrong_generation)).unwrap_err().code,
             culprit_core::ErrorCode::Unsupported
         );
         assert_eq!(
-            collected_evidence::analyze(&capture, Some(&NativeIdentity::new(&population.id))).unwrap_err().code,
+            crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new(&population.id)))
+                .unwrap_err()
+                .code,
             culprit_core::ErrorCode::Unsupported
         );
     }
@@ -123,7 +125,7 @@ async fn source_declared_empty_unknown_and_unpartitioned_populations_do_not_subs
     for (index, (source, records)) in query_population_evidence_cases().into_iter().enumerate().skip(1) {
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read().await;
-        let analysis = collected_evidence::analyze(&capture, None).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
         assert_eq!(analysis.context.records.len(), records.len());
         match index {
             1 => {
@@ -133,7 +135,7 @@ async fn source_declared_empty_unknown_and_unpartitioned_populations_do_not_subs
                 let empty = result(&analysis, &populations[1]);
                 assert!(empty.workload.is_none() && empty.query_inputs.is_empty());
                 assert!(!has_limit(empty, CollectedAnalysisLimit::ExecutionPopulationUnknown));
-                let selected = collected_evidence::analyze(&capture, Some(&populations[1])).unwrap();
+                let selected = crate::collected_evidence::analyze_capture(&capture, Some(&populations[1])).unwrap();
                 assert_eq!(selected.analyses[0].population, empty.population);
                 assert!(selected.analyses[0].workload.is_none());
             }
@@ -144,7 +146,7 @@ async fn source_declared_empty_unknown_and_unpartitioned_populations_do_not_subs
                 assert!(unknown.workload.is_none() && unknown.query_inputs.is_empty());
                 assert!(has_limit(unknown, CollectedAnalysisLimit::ExecutionPopulationUnknown));
                 assert_eq!(
-                    collected_evidence::analyze(
+                    crate::collected_evidence::analyze_capture(
                         &capture,
                         Some(&NativeIdentity::new("history-group-z").qualified("native-generation", "7"))
                     )
@@ -159,7 +161,10 @@ async fn source_declared_empty_unknown_and_unpartitioned_populations_do_not_subs
                 let workload = analysis.analyses[0].workload.as_ref().unwrap();
                 assert_eq!((workload.total_executions, workload.total_time_ms), (2.0, 20.0));
                 assert!(workload.population.is_none());
-                assert!(collected_evidence::analyze(&capture, Some(&NativeIdentity::new("anything"))).is_err());
+                assert!(
+                    crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("anything")))
+                        .is_err()
+                );
             }
             _ => panic!("unreviewed shared population case"),
         }
@@ -188,7 +193,7 @@ async fn unresolved_native_queries_in_another_population_do_not_withhold_selecte
     records.push(TelemetryRecord::QueryRuntime(missing));
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let west = result(&analysis, &populations[0]);
     let east = result(&analysis, &populations[1]);
     assert_eq!(west.workload.as_ref().unwrap().total_time_ms, 20.0);
@@ -197,7 +202,7 @@ async fn unresolved_native_queries_in_another_population_do_not_withhold_selecte
     assert!(has_limit(east, CollectedAnalysisLimit::MissingQueryDefinition));
     assert!(has_limit(east, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
     assert!(capture.is_read_complete() && !capture.reference_coverage().complete);
-    let selected = collected_evidence::analyze(&capture, Some(&populations[0])).unwrap();
+    let selected = crate::collected_evidence::analyze_capture(&capture, Some(&populations[0])).unwrap();
     assert_eq!(selected.analyses[0].workload.as_ref().unwrap().total_time_ms, 20.0);
     assert!(analysis.context.records.iter().any(|record| matches!(&record.row.record,
         TelemetryRecord::QueryRuntime(row) if row.key.native.id == "later-missing-query-runtime" && row.executions == "100")));
@@ -211,7 +216,7 @@ async fn a_runtime_gap_never_becomes_a_smaller_selected_population_denominator()
     fixture.remove_first_runtime();
     let capture = fixture.read().await;
     assert!(!capture.gaps().is_empty());
-    let selected = collected_evidence::analyze(&capture, Some(&populations[1])).unwrap();
+    let selected = crate::collected_evidence::analyze_capture(&capture, Some(&populations[1])).unwrap();
     let result = &selected.analyses[0];
     assert!(result.workload.is_none());
     assert!(has_limit(result, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
@@ -230,7 +235,7 @@ async fn an_incomplete_wait_family_preserves_selected_positives_without_borrowed
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::QueryWaits);
     let capture = fixture.read().await;
-    let selected = collected_evidence::analyze(&capture, Some(&populations[1])).unwrap();
+    let selected = crate::collected_evidence::analyze_capture(&capture, Some(&populations[1])).unwrap();
     let result = &selected.analyses[0];
     let query = &result.workload.as_ref().unwrap().queries[0];
     assert_eq!(query.observed_wait_ms(WaitClass::Io), Some(90.0));
@@ -259,7 +264,7 @@ async fn source_cohort_outcomes_stay_separate_inside_a_selected_population() {
     records.push(TelemetryRecord::QueryRuntime(failed));
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let selected = collected_evidence::analyze(&capture, Some(&population)).unwrap();
+    let selected = crate::collected_evidence::analyze_capture(&capture, Some(&population)).unwrap();
     let result = &selected.analyses[0];
     let workload = result.workload.as_ref().unwrap();
     assert_eq!((workload.total_executions, workload.total_time_ms), (5.0, 170.0));
@@ -284,7 +289,7 @@ async fn precision_failure_in_another_group_cannot_erase_valid_selected_counts()
     runtime.executions = "9007199254740993".into();
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     let west = result(&analysis, &populations[0]);
     let east = result(&analysis, &populations[1]);
     assert_eq!(
@@ -310,7 +315,7 @@ async fn a_declared_empty_partitioned_catalog_keeps_one_explicit_unavailable_sec
     let capture = fixture.read().await;
     assert!(capture.is_read_complete());
     let opens = fixture.recovery_object_reads();
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert_eq!(analysis.context.source, source, "the frozen empty catalog is not replaced by an invented population");
     assert_eq!(analysis.context.records.len(), 2);
     assert_eq!(analysis.requested_population, None);
@@ -320,7 +325,9 @@ async fn a_declared_empty_partitioned_catalog_keeps_one_explicit_unavailable_sec
     assert!(unknown.workload.is_none() && unknown.query_inputs.is_empty());
     assert!(has_limit(unknown, CollectedAnalysisLimit::ExecutionPopulationUnknown));
     assert_eq!(
-        collected_evidence::analyze(&capture, Some(&NativeIdentity::new("any-native-id"))).unwrap_err().code,
+        crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("any-native-id")))
+            .unwrap_err()
+            .code,
         culprit_core::ErrorCode::Unsupported
     );
     assert_eq!(fixture.recovery_object_reads(), opens, "pure analysis opens no native or recovery payload source");
@@ -391,7 +398,7 @@ async fn the_maximum_declared_population_set_assigns_every_measurement_to_one_in
     assert!(history.is_valid());
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read().await;
-    let analysis = collected_evidence::analyze(&capture, None).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, None).unwrap();
     assert_eq!(analysis.analyses.len(), 128);
     assert_eq!(analysis.context.records.len(), 258);
     let mut query_ids = std::collections::BTreeSet::new();

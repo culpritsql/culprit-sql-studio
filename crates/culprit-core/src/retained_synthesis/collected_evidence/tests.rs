@@ -1,6 +1,6 @@
 use super::{
     AnalysisOrigin, AnalysisPolicy, DeliveryProblem, EvidenceGap, OriginalProjection, Result, RetainedAccess, Roster,
-    SourceState, analyze_catalog_originals, analyze_catalog_originals_in, analyze_in, analyze_operational_original_in,
+    SourceState, analyze_catalog_originals_in, analyze_in, analyze_operational_original_in,
     analyze_original_for_findings, analyze_original_with_catalogs_in, catalogs, operational, settings, snapshot,
     source_id, statement_counters,
 };
@@ -229,10 +229,20 @@ async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
     let full = culprit_portable_roster::builtin_roster();
     let owner = full.require(&engine).unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin();
-    let legacy = analyze_catalog_originals(&original, &[&original], &pipeline).unwrap();
+    let mut ids: Vec<_> = full.engines().map(|engine| engine.id()).collect();
+    ids.reverse();
+    let reordered = culprit_portable_roster::builtin_subset(&ids).unwrap();
+    let replayed = analyze_catalog_originals_in(
+        &original,
+        &[&original],
+        &pipeline,
+        &reordered,
+        reordered.require(&engine).unwrap(),
+    )
+    .unwrap();
     let admitted = analyze_catalog_originals_in(&original, &[&original], &pipeline, &full, owner).unwrap();
-    assert_eq!(serde_json::to_vec(&legacy.report).unwrap(), serde_json::to_vec(&admitted.report).unwrap());
-    assert_eq!(serde_json::to_vec(&legacy.limitations).unwrap(), serde_json::to_vec(&admitted.limitations).unwrap());
+    assert_eq!(serde_json::to_vec(&replayed.report).unwrap(), serde_json::to_vec(&admitted.report).unwrap());
+    assert_eq!(serde_json::to_vec(&replayed.limitations).unwrap(), serde_json::to_vec(&admitted.limitations).unwrap());
 
     let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let pipeline = pipeline.with_prepare(Arc::new(NeverPrepare));
@@ -325,10 +335,17 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     // with an authenticated receipt whose decoded header has been substituted.
     let inconsistent = HeaderOnlyOriginal(&partial, Some(&inconsistent_source));
     let pipeline = culprit_core::analysis::Pipeline::builtin();
-    let tables_only = analyze_catalog_originals(&tables, &[&tables], &pipeline).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let tables_only = analyze_catalog_originals_in(
+        &tables,
+        &[&tables],
+        &pipeline,
+        &full,
+        full.require(&crate::engine_ids::POSTGRES).unwrap(),
+    )
+    .unwrap();
     assert_eq!(tables_only.report.snapshot.tables[0].name, "orders");
     let expected_report = digest(&serde_json::to_vec(&tables_only.report).unwrap());
-    let full = culprit_portable_roster::builtin_roster();
     let narrow = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     for (roster, matches_saved_catalog) in [(&full, true), (&narrow, false)] {
         let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
@@ -459,7 +476,9 @@ async fn catalog_context_is_bound_to_its_primary_receipt_before_roster_lookup() 
     let other = later.verified_original().unwrap();
     assert_eq!(first.source().target, other.source().target);
     assert_ne!(first.original(), other.original());
-    let context = catalogs::CatalogContext::from_originals(&first, &[&columns]).unwrap();
+    let context =
+        catalogs::CatalogContext::from_originals_in(&first, &[&columns], &culprit_portable_roster::builtin_roster())
+            .unwrap();
     assert_eq!(context.inputs(), [0]);
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
     for roster in [
@@ -480,15 +499,27 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     let same = column_catalog(target.clone(), "observed_column", 412).await;
     let foreign = foreign.verified_original().unwrap();
     let same = same.verified_original().unwrap();
-    let foreign = catalogs::CatalogContext::from_catalog_primary(&foreign, &[&foreign]).unwrap();
+    let foreign = catalogs::CatalogContext::from_catalog_primary_in(
+        &foreign,
+        &[&foreign],
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     assert_eq!(foreign.projected_datasets(), [SnapshotDataset::Columns]);
-    let standalone = catalogs::CatalogContext::from_catalog_primary(&same, &[&same]).unwrap();
+    let standalone =
+        catalogs::CatalogContext::from_catalog_primary_in(&same, &[&same], &culprit_portable_roster::builtin_roster())
+            .unwrap();
     let mut other_target = target.clone();
     let CollectionTarget::Database(database) = &mut other_target else { panic!("expected database target") };
     database.incarnation = Some("different-generation".into());
     let other_target = column_catalog(other_target, "different_generation", 418).await;
     let other_target = other_target.verified_original().unwrap();
-    let other_target = catalogs::CatalogContext::from_catalog_primary(&other_target, &[&other_target]).unwrap();
+    let other_target = catalogs::CatalogContext::from_catalog_primary_in(
+        &other_target,
+        &[&other_target],
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
 
     let primary = ReadOnlyFixture::capture_selected(
         source,
@@ -727,7 +758,11 @@ async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_b
     .await;
     let activity = activity.verified_original().unwrap();
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
-    let Err(saved) = catalogs::CatalogContext::from_catalog_primary(&activity, &[&activity]) else {
+    let Err(saved) = catalogs::CatalogContext::from_catalog_primary_in(
+        &activity,
+        &[&activity],
+        &culprit_portable_roster::builtin_roster(),
+    ) else {
         panic!("activity is not a catalog");
     };
     let Err(scoped) = catalogs::CatalogContext::from_catalog_primary_in(&activity, &[&activity], &excluded) else {

@@ -2,7 +2,6 @@ use super::fixture::Fixture;
 use culprit_core::{ErrorDetail, collected_analysis::CollectedAnalysisLimit, telemetry::*};
 use culprit_workspace::capture_fixtures::page_server_reads::page_server_read_evidence_cases;
 use culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture;
-use culprit_workspace::collected_evidence;
 
 const COLLECTED_FROM: &str = "2020-01-01T06:59:54.123456789Z";
 const COLLECTED_UNTIL: &str = "2020-01-01T06:59:55.123456790Z";
@@ -43,7 +42,7 @@ async fn authenticated_native_window_ahead_of_collector_time_preserves_both_orig
     assert_query_cohort_capture(&capture, &source, &records);
     assert_eq!(capture.collected_from(), COLLECTED_FROM);
     assert_eq!(capture.collected_until(), COLLECTED_UNTIL);
-    let analysis = collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap();
+    let analysis = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.collected_from, COLLECTED_FROM);
     assert_eq!(analysis.context.collected_until, COLLECTED_UNTIL);
@@ -82,7 +81,7 @@ async fn reversed_or_empty_native_windows_are_rejected_even_when_the_collector_b
             .unwrap();
         let capture = fixture.read().await;
         assert_query_cohort_capture(&capture, &source, &records);
-        let error = collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap_err();
+        let error = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
@@ -94,7 +93,7 @@ async fn reversed_or_invalid_collector_bounds_cannot_borrow_the_valid_native_win
         Fixture::with_collector_bounds(source.clone(), records.clone(), COLLECTED_UNTIL, COLLECTED_FROM).await.unwrap();
     let capture = fixture.read().await;
     assert_query_cohort_capture(&capture, &source, &records);
-    let error = collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap_err();
+    let error = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     let error = Fixture::with_collector_bounds(source.clone(), records.clone(), "not-a-clock", COLLECTED_UNTIL)
         .await
@@ -134,7 +133,7 @@ async fn future_or_reversed_native_execution_times_still_withhold_the_runtime_pr
             .unwrap();
         let capture = fixture.read().await;
         assert_query_cohort_capture(&capture, &source, &records);
-        let analysis = collected_evidence::analyze(&capture, Some(&NativeIdentity::new("1"))).unwrap();
+        let analysis = crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("1"))).unwrap();
         assert!(analysis.analyses[0].workload.is_none());
         assert!(
             analysis.analyses[0].limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::RuntimeBounds)

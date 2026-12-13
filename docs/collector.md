@@ -2005,7 +2005,9 @@ an unavailable result without inventing a clock or measured zero.
 
 Sealed successful and terminal failed metadata can be attached through the existing saved-scan intake:
 `culprit scan CONNECTION --evidence-outbox DIRECTORY --source-overhead-capture OBSERVATION`.
-An embedding application uses `Workspace::scan_with_captured_source_overhead` with the authenticated local result.
+An embedding application selects `ScanAttachment::SOURCE_OVERHEAD` with `Workspace::capture_local_scan`.
+It authenticates the resulting `LocalCaptureScan::request` through the local reader, then passes that result to
+`LocalCaptureScan::attach`.
 The scan's native owner settles before attachment. Saved reports reanalyze only the sanitized original summary,
 retain up to 32 independent capture revisions, refuse conflicting copies and expose any imported overflow.
 The consistency fingerprint detects changed saved bodies; it supplies no native scope or cost authority.

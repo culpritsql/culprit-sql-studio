@@ -1,9 +1,9 @@
 mod qualification;
 use crate::output::{Format, Out};
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 use culprit_core::{
     Result,
-    telemetry::{CollectionBudget, CollectionRequest, CollectionStatus},
+    telemetry::{CollectionBudget, CollectionRequest, CollectionStatus, SharedResourceKind},
 };
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::Workspace;
@@ -64,30 +64,20 @@ pub(crate) struct OnceArgs {
     identity: AzureIdentityArgs,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum ResourceKindChoice {
-    Instance,
-    Pool,
-    Cluster,
-    Node,
-}
-
-impl From<ResourceKindChoice> for culprit_core::telemetry::SharedResourceKind {
-    fn from(value: ResourceKindChoice) -> Self {
-        match value {
-            ResourceKindChoice::Instance => Self::Instance,
-            ResourceKindChoice::Pool => Self::Pool,
-            ResourceKindChoice::Cluster => Self::Cluster,
-            ResourceKindChoice::Node => Self::Node,
-        }
-    }
+fn resource_kinds() -> impl clap::builder::TypedValueParser<Value = SharedResourceKind> {
+    crate::arguments::choices([
+        ("instance", SharedResourceKind::Instance),
+        ("pool", SharedResourceKind::Pool),
+        ("cluster", SharedResourceKind::Cluster),
+        ("node", SharedResourceKind::Node),
+    ])
 }
 
 #[derive(Args)]
 pub(crate) struct ResourcesArgs {
     connection: String,
-    #[arg(long,value_enum,help=culprit_core::t!("collection.cli.resource_kind"))]
-    kind: ResourceKindChoice,
+    #[arg(long, value_parser = resource_kinds(), help = culprit_core::t!("collection.cli.resource_kind"))]
+    kind: SharedResourceKind,
     #[command(flatten)]
     budget: BudgetArgs,
     #[command(flatten)]
@@ -97,7 +87,7 @@ pub(crate) struct ResourcesArgs {
 impl ResourcesArgs {
     async fn run(self, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
         let request =
-            culprit_core::telemetry::ResourceDiscoveryRequest { kind: self.kind.into(), budget: self.budget.budget() };
+            culprit_core::telemetry::ResourceDiscoveryRequest { kind: self.kind, budget: self.budget.budget() };
         request.budget.validate()?;
         let workspace = self.identity.configure(Workspace::open(roster)?)?;
         let resources = workspace.discover_resources(&self.connection, &request).await?;
@@ -424,7 +414,7 @@ mod tests {
         assert!(crate::Cli::try_parse_from(["culprit", "collect", "resources", "fixture"]).is_err());
         let cli = crate::Cli::try_parse_from(["culprit", "collect", "resources", "fixture", "--kind", "pool"]).unwrap();
         let crate::Command::Collect(super::CollectCommand::Resources(args)) = cli.command else { panic!() };
-        assert!(matches!(args.kind, super::ResourceKindChoice::Pool));
+        assert!(matches!(args.kind, super::SharedResourceKind::Pool));
         assert_eq!(super::requested_subject(None).unwrap(), CollectionSubject::Database);
         let directory = std::env::temp_dir().join(format!("culprit-resource-identity-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();

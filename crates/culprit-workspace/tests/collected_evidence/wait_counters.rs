@@ -13,10 +13,12 @@ async fn replayed_database_waits_keep_their_native_categories_and_mechanisms() {
         culprit_workspace::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
-    let analysis = culprit_workspace::collected_evidence::analyze_operational_original(
+    let analysis = culprit_workspace::collected_evidence::analyze_operational_original_in(
         &capture.verified_original().unwrap(),
         &Default::default(),
         &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        crate::fixture_admission::fixture_engine(capture.source().target.engine()),
     )
     .unwrap();
     let waits = &analysis.report.snapshot.waits;

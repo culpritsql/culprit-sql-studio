@@ -14,7 +14,8 @@
       "engine.import.skipped.unsupported_engine_auth": "b359e79fefb0e083b913cde161b860f77f3a58cfac3aadaf9753c488c97a0989",
       "engine.registry.duplicate_provider": "5ff92422527cc3478acf528c160f453f6d41773a058b88e3d4e19b2e7cf1b259",
       "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
-      "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece"
+      "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece",
+      "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd"
     }
   },
   "engine.agent.capture_requires_query": "此捕获分析需要查询级访问权限。",
@@ -30,5 +31,6 @@
   "engine.import.skipped.unsupported_engine_auth": "已跳过“{name}”：此引擎不支持“{auth}”身份验证。",
   "engine.registry.duplicate_provider": "此引擎已注册提供程序。",
   "engine.reports.snapshot_format": "此快照采用格式 {found}，而当前版本的 Culprit 读取格式 {expected}",
-  "engine.ssh.target_refused": "已拒绝将此 SSH 隧道转发到未经批准的目标"
+  "engine.ssh.target_refused": "已拒绝将此 SSH 隧道转发到未经批准的目标",
+  "engine.workspace.wait_sample_duration": "请将等待采样时长设为 {min} 至 {max} 秒。"
 }

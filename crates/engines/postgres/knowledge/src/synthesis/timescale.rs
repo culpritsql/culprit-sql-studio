@@ -1,4 +1,5 @@
 //! Retained Timescale policy definitions and continuous-aggregate pending ranges over typed points.
+use culprit_model::i18n::MessageValue;
 use culprit_model::i18n::ReportText;
 use culprit_model::{i18n::Message, message};
 use std::collections::BTreeMap;
@@ -86,7 +87,7 @@ impl Aggregate<'_> {
             "incident.timescale.policy.pending_range",
             schema = &self.point.view.schema,
             view = &self.point.view.name,
-            observed = &self.point.observed_at,
+            observed = MessageValue::Timestamp(self.point.observed_at.clone()),
             from = &range.from,
             through = &range.through,
             boundary = &state.boundary
@@ -106,14 +107,14 @@ impl Definition<'_> {
             Some(table) => message!(
                 "incident.timescale.policy.current_table",
                 job = &state.job_id,
-                at = &state.observed_at,
+                at = MessageValue::Timestamp(state.observed_at.clone()),
                 name = qualified(&state.procedure),
                 table = qualified(table)
             ),
             None => message!(
                 "incident.timescale.policy.current",
                 job = &state.job_id,
-                at = &state.observed_at,
+                at = MessageValue::Timestamp(state.observed_at.clone()),
                 name = qualified(&state.procedure)
             ),
         };

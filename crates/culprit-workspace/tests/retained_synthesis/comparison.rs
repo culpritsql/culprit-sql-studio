@@ -204,7 +204,7 @@ async fn native_generation_and_unknown_population_never_create_a_cross_section_c
 async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopening_originals() {
     use culprit_core::MAX_COLLECTED_WINDOW_INPUTS;
     use culprit_core::evidence::NativeProjection;
-    use culprit_core::retained_synthesis::collected_evidence::analyze_window_originals;
+    use culprit_core::retained_synthesis::collected_evidence::window::analyze_originals;
     use culprit_core::telemetry::{CollectionStop, DeliveryProblem};
     use culprit_evidence::original_projection::OriginalProjection;
     use std::cell::Cell;
@@ -214,17 +214,12 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     let original = capture.verified_original().unwrap();
     let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
     let calls = Cell::new(0);
-    let error = analyze_window_originals(
-        &originals,
-        &window(6, 7),
-        &culprit_core::analysis::Pipeline::builtin(),
-        &roster,
-        &|| {
+    let error =
+        analyze_originals(&originals, &window(6, 7), &culprit_core::analysis::Pipeline::builtin(), &roster, &|| {
             calls.set(calls.get() + 1);
             if calls.get() > 2 { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
-        },
-    )
-    .unwrap_err();
+        })
+        .unwrap_err();
     assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
     let copies = vec![&capture; MAX_COLLECTED_WINDOW_INPUTS + 1];
     assert_eq!(analyze_window(&copies, &window(6, 7)).unwrap_err().detail, DeliveryProblem::Capacity.error().detail);

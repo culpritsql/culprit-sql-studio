@@ -17,6 +17,14 @@ pub trait NativeEngineSpec: Send + Sync {
         &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
     }
 
+    /// Only an engine with a matching read needs earlier unpartitioned observations.
+    fn apply_native_baselines(
+        &self,
+        _current: &mut crate::SnapshotDraft,
+        _previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
+    ) {
+    }
+
     /// Running-total sources that record evictions name their counter alongside the native read.
     fn statement_evictions_setting(&self) -> Option<&'static str> {
         None

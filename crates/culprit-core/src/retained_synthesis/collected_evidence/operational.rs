@@ -27,17 +27,6 @@ pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>)
             }))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_operational_original(
-    original: &dyn OriginalProjection<NativeProjection>,
-    catalogs: &catalogs::CatalogContext,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-) -> Result<RetainedOperationalAnalysis> {
-    let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&original.source().target.engine())?;
-    analyze_operational_original_in(original, catalogs, pipeline, &roster, owner)
-}
-
 pub fn analyze_operational_original_in(
     original: &dyn OriginalProjection<NativeProjection>,
     catalogs: &catalogs::CatalogContext,

@@ -24,8 +24,6 @@ pub mod references;
 pub use blocking::blocking_in;
 pub use mssql::backup_history::backup_history;
 pub use mssql::cache_entry_memory::cache_entry_memory;
-#[cfg(any(test, feature = "test-support"))]
-pub use mssql::cached_plans::{cached_plans, explain_cached_plan_original};
 pub use mssql::cached_plans::{cached_plans_in, explain_cached_plan_original_in};
 pub use mssql::change_feed::change_feed;
 pub use mssql::columnstore_rowgroups::columnstore_rowgroups;

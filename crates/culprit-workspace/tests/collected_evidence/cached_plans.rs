@@ -60,7 +60,7 @@ async fn archived_cached_plan_uses_original_module_kind_without_manufacturing_ru
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(result.context.source, source);
     assert_eq!(result.context.records.len(), 3);
     let entry = result.report.entries.iter().find(|entry| entry.definition_key == key).unwrap();
@@ -88,7 +88,8 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
     assert!(!preview.is_read_complete());
     assert!(preview.records().is_empty());
     assert_eq!(fixture.recovery_object_reads(), reads_before);
-    let preview_analysis = collected_resources::cached_plans(&preview).unwrap();
+    let preview_analysis =
+        collected_resources::cached_plans_in(&preview, crate::fixture_admission::fixture_roster()).unwrap();
     assert!(preview_analysis.report.entries.is_empty());
     assert_eq!(preview_analysis.report.sources[0].state, SourceState::Partial);
 
@@ -103,7 +104,7 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
     assert_eq!(capture.metrics().recovery_objects, 1);
     assert_eq!(capture.metrics().recovery_bytes, batch.bytes);
     assert_eq!(fixture.recovery_object_reads() - reads_before, 1);
-    let analysis = collected_resources::cached_plans(&capture).unwrap();
+    let analysis = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records.len(), records.len());
     assert_eq!(analysis.report.entries.len(), records.len());
@@ -240,7 +241,8 @@ async fn redacted_join_namespaces_cannot_be_reconstructed_from_an_authenticated_
         assert!(capture.is_read_complete(), "{evidence}: {:?}", capture.gaps());
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(fixture.recovery_object_reads() - reads_before, 1);
-        let analysis = collected_resources::cached_plans(&capture).unwrap();
+        let analysis =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.sources[0].state, SourceState::Collected);
         let entry = analysis.report.entries.iter().find(|entry| entry.definition_key == original_key).unwrap();
@@ -288,7 +290,8 @@ async fn retained_native_input_proofs_restore_exact_archived_join_kinds_and_inde
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(fixture.recovery_object_reads() - reads_before, 1);
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records[0].row.record, records[0]);
         let [entry] = result.report.entries.as_slice() else { panic!() };
@@ -397,10 +400,12 @@ async fn omitted_proof_stays_unknown_while_a_false_self_consistent_node_proof_is
                 )
                 .await;
             if wrong_node {
-                let error = collected_resources::cached_plans(&capture).unwrap_err();
+                let error = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster())
+                    .unwrap_err();
                 assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             } else {
-                let analysis = collected_resources::cached_plans(&capture).unwrap();
+                let analysis =
+                    collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
                 let entry = &analysis.report.entries[0];
                 let plan = entry.plan.as_ref().unwrap();
                 assert_eq!(
@@ -428,12 +433,17 @@ async fn retained_actual_rows_never_borrow_the_cached_modules_kind_or_execution_
     let cached = Fixture::new(source, rows).await;
     let capture = cached.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
     assert!(
-        collected_resources::cached_plans(&capture).unwrap().report.entries.iter().any(|entry| entry.plan.is_some())
+        collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster())
+            .unwrap()
+            .report
+            .entries
+            .iter()
+            .any(|entry| entry.plan.is_some())
     );
     let (source, rows) = case(1);
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     let [entry] = result.report.entries.as_slice() else { panic!("one exact retained definition") };
     let plan = entry.plan.as_ref().unwrap();
     assert_eq!(plan.kind, PlanKind::Actual);
@@ -490,7 +500,8 @@ async fn retained_input_completion_survives_authenticated_hydration_and_requires
             )
             .await;
         assert!(capture.is_read_complete(), "{evidence}: {:?}", capture.gaps());
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), 1);
         assert_eq!(result.context.records[0].row.record, records[0]);
@@ -532,7 +543,8 @@ async fn generic_definitions_preserve_unsupported_rows_and_native_counters_witho
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(result.report.entries.len(), records.len());
         assert_eq!(result.context.records.len(), records.len());
         for record in records {
@@ -629,7 +641,7 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     let fixture = Fixture::new(source, vec![record]).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     let [entry] = result.report.entries.as_slice() else { panic!("one native node-cache definition") };
     assert_eq!(entry.identity, Some(CachedPlanIdentity::Native(expected.definition.identity.clone())));
     {
@@ -660,7 +672,8 @@ async fn native_payload_availability_coverage_and_exact_empty_reads_remain_disti
         let expected_len = records.len();
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert_eq!(result.report.sources[0].state, expected);
         assert_eq!(result.report.entries.len(), expected_len);
         assert!(result.context.read_gaps.is_empty());
@@ -720,7 +733,8 @@ async fn malformed_mismatched_and_ambiguous_xml_remain_native_rows_with_typed_li
         let key = definition(&rows[0]).key.clone();
         let fixture = Fixture::new(source.clone(), rows).await;
         let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         let entry = result.report.entries.iter().find(|entry| entry.definition_key == key).unwrap();
         assert!(entry.plan.is_none());
         assert!(entry.identity.is_some());
@@ -740,7 +754,8 @@ async fn missing_rows_and_publication_are_read_gaps_without_a_healthy_plan_verdi
             fixture.remove_first_row(TelemetryStream::ObjectDefinitions);
         }
         let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-        let result = collected_resources::cached_plans(&capture).unwrap();
+        let result =
+            collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
         assert!(!result.context.read_gaps.is_empty());
         assert_eq!(result.report.sources[0].state, SourceState::Partial);
         assert_eq!(result.context.source.observation.snapshot().unwrap().sources[0].state, SourceState::Collected);
@@ -756,7 +771,10 @@ async fn wrong_dataset_subject_and_foreign_generic_definition_scope_are_rejected
     let (source, rows) = case(6);
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    assert!(collected_resources::cached_plans(&capture).is_err(), "object definitions were not selected");
+    assert!(
+        collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).is_err(),
+        "object definitions were not selected"
+    );
 
     let (mut source, rows) = case(0);
     let SourceObservation::Snapshot { snapshot: state, header: None, scope: None } = &mut source.observation else {
@@ -765,13 +783,13 @@ async fn wrong_dataset_subject_and_foreign_generic_definition_scope_are_rejected
     state.dataset = SnapshotDataset::Objects;
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    assert!(collected_resources::cached_plans(&capture).is_err());
+    assert!(collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).is_err());
 
     let (mut source, rows) = case(6);
     source.target = memory_failure_evidence().0.target;
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    assert!(collected_resources::cached_plans(&capture).is_err());
+    assert!(collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).is_err());
 
     let (source, mut rows) = case(2);
     replace_fact(&mut rows[1], |fact| {
@@ -781,7 +799,7 @@ async fn wrong_dataset_subject_and_foreign_generic_definition_scope_are_rejected
     });
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    assert!(collected_resources::cached_plans(&capture).is_err());
+    assert!(collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).is_err());
 }
 
 #[tokio::test]
@@ -822,7 +840,7 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
     );
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     let entry = result.report.entries.iter().find(|entry| entry.definition_key == key).unwrap();
     let insights = &entry.plan.as_ref().unwrap().insights.as_ref().unwrap().items;
     assert!(insights.iter().any(|insight| insight.rule.as_str() == "missing-index-hint"));
@@ -837,7 +855,7 @@ async fn retained_native_parsing_does_not_require_a_database_provider() {
     let key = definition(&rows[0]).key.clone();
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    let result = collected_resources::cached_plans(&capture).unwrap();
+    let result = collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).unwrap();
     let entry = result.report.entries.iter().find(|entry| entry.definition_key == key).unwrap();
     let plan = entry.plan.as_ref().expect("the authenticated original uses the always-available pure parser");
     assert_eq!(plan.engine, engine_ids::MSSQL);

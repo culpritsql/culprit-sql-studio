@@ -10,7 +10,6 @@ publish.workspace = true
 default = ["locales"]
 locales = ["culprit-model/locales"]
 native-plan-codecs = ["culprit-portable-roster/plan-codecs", "culprit-mssql/plan-codecs"]
-test-support = ["culprit-model/test-support", "culprit-evidence/test-support"]
 
 [dependencies]
 async-trait.workspace = true

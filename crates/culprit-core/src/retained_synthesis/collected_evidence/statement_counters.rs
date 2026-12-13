@@ -32,16 +32,6 @@ pub struct StatementFindingEvidence {
     pub inputs: Vec<DiagnosticEvidenceRef>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_statement_counters(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    catalogs: &catalogs::CatalogContext,
-) -> Result<StatementCounterOutcome> {
-    analyze_statement_counters_in(primary, originals, pipeline, catalogs, &culprit_portable_roster::builtin_roster())
-}
-
 pub fn analyze_statement_counters_in(
     primary: &dyn OriginalProjection<NativeProjection>,
     originals: &[&dyn OriginalProjection<NativeProjection>],

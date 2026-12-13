@@ -28,14 +28,14 @@ pub fn parse_since(text: &str) -> Result<f64> {
 
     let hidden = culprit_model::REDACTED_PLACEHOLDER;
     culprit_workspace::window::parse_since_hours(text).map_err(|error| match error {
-        SinceParseError::Unreadable(_) => {
+        SinceParseError::Unreadable => {
             Error::invalid(t!("cli.since.unreadable", text = hidden)).with_hint(t!("cli.since.hint"))
         }
-        SinceParseError::UnknownUnit(_) => {
+        SinceParseError::UnknownUnit => {
             Error::invalid(t!("cli.since.unit", unit = hidden)).with_hint(t!("cli.since.hint"))
         }
         SinceParseError::NotPositive => Error::invalid(t!("cli.since.positive")),
-        SinceParseError::TooLong(_) => {
+        SinceParseError::TooLong => {
             Error::invalid(t!("model.window_input.too_long", text = hidden)).with_hint(t!("cli.since.hint"))
         }
     })

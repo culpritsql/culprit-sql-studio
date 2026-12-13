@@ -35,32 +35,12 @@ pub fn supports_catalog_findings(original: &dyn OriginalProjection<NativeProject
             .is_some_and(|snapshot| catalogs::selection::supports_standalone(snapshot.dataset))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn analyze_catalog_originals(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-) -> Result<RetainedCatalogAnalysis> {
-    let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&primary.source().target.engine())?;
-    analyze_catalog_originals_in(primary, originals, pipeline, &roster, owner)
-}
-
 pub fn analyze_catalog_originals_in(
     primary: &dyn OriginalProjection<NativeProjection>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
     owner: crate::ResolvedEngine,
-) -> Result<RetainedCatalogAnalysis> {
-    analyze_catalog_originals_impl(primary, originals, pipeline, Some((roster, owner)))
-}
-
-fn analyze_catalog_originals_impl(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    admitted: Option<(&Roster, crate::ResolvedEngine)>,
 ) -> Result<RetainedCatalogAnalysis> {
     let source = primary.source();
     let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
@@ -75,11 +55,9 @@ fn analyze_catalog_originals_impl(
         return Err(locate_error!(invalid()));
     }
 
-    let (context, engine) =
-        catalogs::CatalogContext::select_catalog_primary(primary, originals, admitted.is_some(), || match admitted {
-            Some((roster, owner)) => RetainedAccess::bind(roster, owner, database.engine.clone()),
-            None => Err(crate::EngineRefusal::InvalidSource.into()),
-        })?;
+    let (context, engine) = catalogs::CatalogContext::select_catalog_primary(primary, originals, || {
+        RetainedAccess::bind(roster, owner, database.engine.clone())
+    })?;
 
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),

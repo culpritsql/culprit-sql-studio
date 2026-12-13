@@ -66,7 +66,9 @@ async fn archived_explanation(
     assert_eq!(update.revisions.len(), 1);
     let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
     let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
-    let result = explanations::IncidentExplanations::new(originals).for_episode(&episode).unwrap();
+    let result = explanations::IncidentExplanations::new(originals)
+        .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
+        .unwrap();
     for evidence in &result.context_evidence {
         let reference = evidence.reference.as_ref().unwrap();
         let (resolved, position) = incidents::resolve(originals, reference).unwrap().unwrap();

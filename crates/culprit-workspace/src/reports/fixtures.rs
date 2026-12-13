@@ -3,6 +3,28 @@
 use culprit_core::{NativeDetail, Report, ReportSection, SharedDetail};
 use culprit_model::{GenericSection, JobEntryRow, JobsSection};
 
+// An absent optional section must also clear any copy from the loaded demo.
+// Use one variant for both operations so a fixture cannot remove a different section.
+#[cfg(test)]
+macro_rules! set_section {
+    ($report:ident, Native::$kind:ident, $value:expr $(,)?) => {
+        set_section!($report, Native, NativeDetail, put_native_fixture, $kind, $value)
+    };
+    ($report:ident, Shared::$kind:ident, $value:expr $(,)?) => {
+        set_section!($report, Shared, SharedDetail, put_shared_fixture, $kind, $value)
+    };
+    ($report:ident, $family:ident, $detail:ident, $put:ident, $kind:ident, $value:expr) => {{
+        match $value {
+            Some(body) => $report.$put(culprit_core::$detail::$kind(body)),
+            None => $report.sections.retain_mut(|section| {
+                !matches!(section, culprit_core::ReportSection::$family { detail: culprit_core::$detail::$kind(_), .. })
+            }),
+        }
+    }};
+}
+#[cfg(test)]
+pub(crate) use set_section;
+
 pub trait ReportFixture {
     fn put_native_fixture(&mut self, detail: NativeDetail);
     fn put_shared_fixture(&mut self, detail: SharedDetail);

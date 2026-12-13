@@ -1,0 +1,124 @@
+[
+  {
+    "capture": {
+      "observation_id": "grant-read-a",
+      "revision": null
+    },
+    "description": {
+      "target": {
+        "scope": "database",
+        "identity": {
+          "engine": "mssql",
+          "database": "culprit_demo",
+          "location": {
+            "kind": "server",
+            "host": "127.0.0.1",
+            "port": 14333,
+            "instance": null
+          },
+          "incarnation": null
+        }
+      },
+      "partition": {
+        "kind": "instance-local",
+        "member": {
+          "engine": "mssql",
+          "kind": "instance",
+          "namespace": {
+            "id": "test-instance-namespace",
+            "qualifiers": {}
+          },
+          "native": {
+            "id": "native-member-a",
+            "qualifiers": {}
+          }
+        },
+        "epoch": "native-process-generation-1"
+      },
+      "source": "memory grants per query",
+      "observation": {
+        "kind": "snapshot",
+        "data": {
+          "snapshot": {
+            "dataset": {
+              "mssql": "statement-grants"
+            },
+            "observed_from": "2026-11-03T12:00:00Z",
+            "observed_until": "2026-11-03T12:00:00.020Z",
+            "records": 1,
+            "sources": [
+              {
+                "source": "memory grants per query",
+                "state": "partial",
+                "records": 1,
+                "complete_scope": false,
+                "error_code": null,
+                "stopped": null
+              }
+            ]
+          }
+        }
+      },
+      "continuity": "unverified"
+    },
+    "observations": [
+      {
+        "context": {
+          "identity": {
+            "plan_handle": "0x0102",
+            "sql_handle": "0x0304",
+            "statement_start_bytes": 0,
+            "statement_end_bytes": -1,
+            "created_without_offset": "2026-11-01T10:00:00.003",
+            "plan_generation": "1"
+          },
+          "database_id": 7,
+          "query_hash": "0x0123456789ABCDEF",
+          "origin": "application",
+          "monitoring_template_id": null,
+          "source_text_bytes": "66",
+          "source_text_complete": true
+        },
+        "statement": {
+          "state": "available",
+          "text": "SELECT value FROM dbo.grant_input",
+          "sha256": "08deb81bdac88ef40062e78e41071f4931d08b30b3a55549fd8dd2b04e2096aa",
+          "redaction_version": 2,
+          "recompile_on_execution": false
+        },
+        "available_columns": [
+          "execution_count",
+          "last_execution_time",
+          "total_grant_kb",
+          "total_used_grant_kb",
+          "last_grant_kb",
+          "last_used_grant_kb",
+          "min_grant_kb",
+          "min_used_grant_kb",
+          "max_grant_kb",
+          "max_used_grant_kb"
+        ],
+        "executions": "40",
+        "last_execution_without_offset": "2026-11-03T11:59:00.003",
+        "total_grant_kibibytes": "83886080",
+        "total_used_kibibytes": "1638400",
+        "last_grant_kibibytes": "2097152",
+        "last_used_kibibytes": "40960",
+        "min_grant_kibibytes": "1048576",
+        "min_used_kibibytes": "10240",
+        "max_grant_kibibytes": "3145728",
+        "max_used_kibibytes": "81920",
+        "reset": {
+          "kind": "unknown"
+        }
+      }
+    ]
+  },
+  {
+    "source": "memory grants per query",
+    "state": "partial",
+    "reason": {
+      "text": "Bounded native cache selection"
+    }
+  }
+]

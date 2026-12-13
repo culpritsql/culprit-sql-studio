@@ -120,7 +120,9 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     row.entry.reasons[0] = private.clone().into();
     row.entry.evidence[0].label = private.clone().into();
     row.entry.evidence[0].availability = private.clone().into();
-    let mechanism = Message::sequence(vec![private.clone(), message!("view.cleanup.limit.point")], "\n\n");
+    let observed_at = "2026-10-28T11:23:15.001234567Z";
+    let timing = message!("incident.native.checksum", at = MessageValue::Timestamp(observed_at.into()));
+    let mechanism = Message::sequence(vec![private.clone(), timing, message!("view.cleanup.limit.point")], "\n\n");
     row.victim_summary = private.render();
     row.mechanism = Some(mechanism.render());
     row.developer_action = private.render();
@@ -136,6 +138,7 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     let output = serde_json::to_string(&projected).unwrap();
     assert!(!output.contains(CANARY));
     assert!(output.contains("9007199254740993"));
+    assert!(projected.mechanism.as_deref().unwrap().contains(observed_at));
     assert!(projected.is_valid());
     assert_eq!(projected.entry.title.as_str(), projected.messages.title.render());
     assert_eq!(projected.entry.reasons[0].as_str(), projected.messages.reasons[0].render());
