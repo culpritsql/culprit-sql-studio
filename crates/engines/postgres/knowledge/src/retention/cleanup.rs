@@ -146,13 +146,11 @@ impl<'a> CleanupCapture<'a> {
                     (CleanupHolder::ReplicationSlot, "catalog_xmin") => CleanupHorizon::Catalog,
                     _ => return None,
                 };
-                let age = h.transactions_behind.as_deref()?.parse::<u32>().ok()?;
+                let age = holder.qualified_distance(h)?;
                 (eligible(kind)
                     && age > 0
-                    && age <= i32::MAX as u32
-                    && holder.transactions_behind(kind) == Some(u64::from(age))
-                    && (holder.holder != CleanupHolder::ReplicationSlot
-                        || u64::from(age) >= CLEANUP_SLOT_ATTENTION_XIDS)
+                    && holder.transactions_behind(kind) == Some(age)
+                    && (holder.holder != CleanupHolder::ReplicationSlot || age >= CLEANUP_SLOT_ATTENTION_XIDS)
                     && h.protects.contains(&kind))
                 .then_some((age, kind, &h.native_value))
             })
