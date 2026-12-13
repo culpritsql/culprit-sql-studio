@@ -10,10 +10,7 @@ use super::{
 };
 use crate::{Pressure, Report, WaitStat, telemetry::*};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
-use culprit_model::{
-    locate_error,
-    resources::{CleanupHolder, OpenTransaction, TransactionActivity},
-};
+use culprit_model::locate_error;
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
@@ -156,8 +153,7 @@ fn populate_operational(original: &dyn OriginalProjection<NativeProjection>, sna
         }
         storage.install_retained_storage(snapshot);
     }
-    read.apply_retained_posture(original, snapshot);
-    Ok(())
+    read.apply_retained_posture(original, snapshot)
 }
 
 fn record_posture_collected(snapshot: &mut Snapshot) {
@@ -183,8 +179,7 @@ fn populate_cleanup(original: &dyn OriginalProjection<NativeProjection>, snapsho
             set_source_state(snapshot, name, coverage.state, original.is_read_complete());
         }
     }
-    read.apply_retained_cleanup(snapshot);
-    Ok(())
+    read.apply_retained_cleanup(snapshot)
 }
 
 fn populate_deadlocks(

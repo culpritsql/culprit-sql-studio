@@ -1,13 +1,13 @@
 use super::{
-    CapturedOperationalRead, CleanupHolder, OpenTransaction, OriginalProjection, Pressure, Result, RetainedAccess,
-    StorageRead, TelemetryRecord, TransactionActivity, WaitCounterSnapshot, WaitStat, invalid,
-    record_posture_collected, set_source_state, source_id,
+    CapturedOperationalRead, OriginalProjection, Pressure, Result, RetainedAccess, StorageRead, TelemetryRecord,
+    WaitCounterSnapshot, WaitStat, invalid, record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
-use culprit_model::{MeasurementScope, native_counters::CounterUnit, waits::WaitClass};
+use culprit_model::{MeasurementScope, waits::WaitClass};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
+use culprit_mssql::operations::transactions::oldest_open_transaction;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 
@@ -120,62 +120,43 @@ impl StorageRead {
 }
 
 impl CapturedOperationalRead {
-    pub(super) fn apply_retained_cleanup(&self, snapshot: &mut Snapshot) {
+    pub(super) fn apply_retained_cleanup(&self, snapshot: &mut Snapshot) -> Result<()> {
         if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
-            return;
+            return Ok(());
         }
-        let version_store_bytes = self.observations.iter().find_map(|row| match &row.body {
-            crate::ObservationBody::CounterSample(sample)
-                if row.source == source_id::VERSION_STORE && sample.unit == CounterUnit::Kibibytes =>
-            {
-                sample.value.integer().map(|kib| (kib as f64) * 1024.0)
+        let mut horizon = None;
+        let mut version_store_bytes = None;
+        for row in &self.observations {
+            match row.source.as_str() {
+                source_id::OPEN_TRANSACTIONS => {
+                    let Some(crate::facts::CleanupObservation::Horizon(value)) = row.body.cleanup_observation() else {
+                        return Err(locate_error!(invalid()));
+                    };
+                    if horizon.replace(value).is_some() {
+                        return Err(locate_error!(invalid()));
+                    }
+                }
+                source_id::VERSION_STORE => {
+                    let bytes = row.retained_version_store_bytes().ok_or_else(|| locate_error!(invalid()))?;
+                    if version_store_bytes.replace(bytes).is_some() {
+                        return Err(locate_error!(invalid()));
+                    }
+                }
+                _ => {}
             }
-            _ => None,
-        });
-        let oldest = self.observations.iter().find_map(|row| match &row.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::MssqlCleanupHorizon(horizon),
-            )) => {
-                let candidate = horizon.oldest_confirmed.as_ref()?;
-                let seconds = candidate.age_seconds.as_deref()?.parse::<u64>().ok()? as f64;
-                let wrote = candidate
-                    .log_record_count
-                    .as_deref()
-                    .and_then(|count| count.parse::<u64>().ok())
-                    .is_some_and(|count| count > 0);
-                let snapshot_reader = candidate.row_version_participant || candidate.snapshot_isolation == Some(true);
-                Some(OpenTransaction {
-                    catalog_only: false,
-                    session: candidate.session.id.clone(),
-                    seconds,
-                    program: candidate.program.clone(),
-                    activity: if snapshot_reader && !wrote {
-                        TransactionActivity::Snapshot
-                    } else {
-                        TransactionActivity::Reported
-                    },
-                    state: candidate.native_status.clone(),
-                    held_bytes: version_store_bytes,
-                    holder: CleanupHolder::Session,
-                    xid_age: None,
-                    wrote: Some(wrote),
-                    database: Some(snapshot.server.database.clone()),
-                })
-            }
-            _ => None,
-        });
-        if oldest.is_some() {
-            let pressure = snapshot.pressure.get_or_insert_with(Pressure::default);
-            pressure.oldest_transaction = oldest;
         }
+        if let Some(oldest) = horizon.and_then(|point| oldest_open_transaction(point, version_store_bytes)) {
+            snapshot.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
+        }
+        Ok(())
     }
 
     pub(super) fn apply_retained_posture(
         &self,
         original: &dyn OriginalProjection<NativeProjection>,
         snapshot: &mut Snapshot,
-    ) {
-        self.apply_retained_cleanup(snapshot);
+    ) -> Result<()> {
+        self.apply_retained_cleanup(snapshot)?;
         if original.is_read_complete() {
             let is_azure_sql_db = original.source().partition == SourcePartition::Target;
             if let Some(days) = self.observations.iter().find_map(|row| match &row.body {
@@ -188,5 +169,6 @@ impl CapturedOperationalRead {
                 record_posture_collected(snapshot);
             }
         }
+        Ok(())
     }
 }
