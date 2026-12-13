@@ -30,8 +30,7 @@ impl CatalogContext {
                 )),
             ) => {
                 if let Some(issue) = key.constraint_issue() {
-                    super::super::super::record_provenance(
-                        &mut self.provenance,
+                    self.provenance.record(
                         culprit_model::finding::CatalogObjectRef::Constraint {
                             schema: issue.schema.clone(),
                             table: issue.table.clone(),
@@ -43,8 +42,7 @@ impl CatalogContext {
                     self.constraints.push(issue);
                 }
                 let fk = key.as_ref().clone().into_foreign_key();
-                super::super::super::record_provenance(
-                    &mut self.provenance,
+                self.provenance.record(
                     culprit_model::finding::CatalogObjectRef::ForeignKey {
                         schema: fk.schema.clone(),
                         table: fk.table.clone(),
@@ -63,8 +61,7 @@ impl CatalogContext {
                 )),
             ) => {
                 if let Some(issue) = check.constraint_issue() {
-                    super::super::super::record_provenance(
-                        &mut self.provenance,
+                    self.provenance.record(
                         culprit_model::finding::CatalogObjectRef::Constraint {
                             schema: issue.schema.clone(),
                             table: issue.table.clone(),

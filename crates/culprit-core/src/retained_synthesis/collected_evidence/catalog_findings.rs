@@ -7,18 +7,9 @@ use super::{
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::{Report, telemetry::*};
+use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
-use culprit_model::{Capability, derived_diagnosis::DerivedContextIssue, finding::CatalogObjectRef, locate_error};
-use std::collections::BTreeMap;
-
-pub type CatalogProvenance = BTreeMap<CatalogObjectRef, Vec<(u16, usize)>>;
-
-pub fn record_provenance(map: &mut CatalogProvenance, key: CatalogObjectRef, input: u16, position: usize) {
-    let entries = map.entry(key).or_default();
-    if !entries.contains(&(input, position)) {
-        entries.push((input, position));
-    }
-}
+use culprit_model::{Capability, derived_diagnosis::DerivedContextIssue, locate_error};
 
 pub struct RetainedCatalogAnalysis {
     pub report: Report,
@@ -78,13 +69,8 @@ pub fn analyze_catalog_originals_in(
     snapshot.taken_at = header.observed_until.clone();
 
     context.apply(&mut snapshot);
-    let admitted_inputs = context.inputs().to_vec();
-    let projected_datasets = context.projected_datasets().to_vec();
-    let issues = context.issues().to_vec();
-    let settings_complete = context.settings_complete();
-    let provenance = context.provenance().clone();
-
-    if settings_complete {
+    let projected_datasets = context.projected_datasets();
+    if context.settings_complete() {
         limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
     }
 
@@ -100,7 +86,9 @@ pub fn analyze_catalog_originals_in(
         grant_capability(&mut snapshot, Capability::Statistics);
     }
 
-    let companion_inputs = admitted_inputs.iter().copied().filter(|&idx| idx > 0).collect();
+    let companion_inputs = context.inputs().iter().copied().filter(|&idx| idx > 0).collect();
+    let issues = context.issues().to_vec();
+    let provenance = context.into_provenance();
     let report =
         finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
     Ok(RetainedCatalogAnalysis { report, limitations, companion_inputs, issues, provenance })

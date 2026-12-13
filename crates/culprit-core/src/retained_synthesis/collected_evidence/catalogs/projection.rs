@@ -104,7 +104,7 @@ impl CatalogContext {
                 ProjectedCatalogRow::Sequence(sequence) => self.sequences.push(sequence),
             }
             for position in positions {
-                super::super::record_provenance(&mut self.provenance, key.clone(), input, position);
+                self.provenance.record(key.clone(), input, position);
             }
         }
         projected.complete
@@ -119,6 +119,7 @@ impl CatalogContext {
     ) -> Result<()> {
         let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
         if native.dataset != SnapshotDataset::Settings {
+            self.provenance.bind(input, original)?;
             if super::super::native_operations::project_declared_catalog(self, native, input, original)? {
                 return Ok(());
             }
