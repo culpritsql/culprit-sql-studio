@@ -1,4 +1,7 @@
 //! One native acquisition can supply independent workloads without making the populations interchangeable.
+#[cfg(test)]
+export_bindings!(PopulationSnapshots,);
+
 use crate::{Snapshot as CheckedSnapshot, SnapshotAcquisition, SnapshotDraft as Snapshot};
 use culprit_model::NativeIdentity;
 use culprit_model::workload::{MAX_RUNTIME_POPULATIONS, RuntimePopulationCatalog};
@@ -107,7 +110,6 @@ impl TryFrom<PopulationSnapshots> for PopulationAcquisition {
 /// An exact requested snapshot and separately selected snapshots from the same native acquisition.
 /// Providers acquire shared sources once; each returned snapshot remains an independently replayable pure input.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct PopulationSnapshots {
     pub requested: Snapshot,
     pub populations: Vec<Snapshot>,

@@ -1,5 +1,8 @@
 //! Per-fragment native wait statistics never imply an ordering or a combined distribution across fragments.
 
+#[cfg(test)]
+export_bindings!(QueryWaitFragmentEntry, QueryWaitFragmentReport,);
+
 use crate::telemetry::*;
 use culprit_model::runtime_measurement::{NativeMeasurementKey, RuntimeMetricUnit};
 use culprit_model::{Metric, coverage::SourceState};
@@ -7,9 +10,7 @@ use culprit_protocol::wait_semantics::{WaitCaptureCoverage, WaitCaptureState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct QueryWaitFragmentEntry {
     pub reference: CapturedRecordReference,
     pub native: NativeMeasurementKey,
@@ -20,9 +21,7 @@ pub struct QueryWaitFragmentEntry {
     pub metrics: Vec<Metric>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct QueryWaitFragmentReport {
     pub source: String,
     pub source_state: SourceState,

@@ -1,4 +1,12 @@
 //! Explanations retain the original runtime/plan identity. Remote read statistics establish no current owner.
+#[cfg(test)]
+export_bindings!(
+    PageServerReadEntryIdentity,
+    PageServerReadEntry,
+    PageServerReadReport,
+    CollectedPageServerReadsAnalysis,
+);
+
 use crate::{
     collected_analysis::CollectedEvidenceContext,
     telemetry::{CapturedReadRef, CapturedRecordReference, PageServerReadAvailability},
@@ -19,7 +27,6 @@ pub use culprit_mssql::query_store::page_server_reads::report::PageServerReadExp
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum PageServerReadEntryIdentity {
     RuntimeFragment {
@@ -36,9 +43,7 @@ pub enum PageServerReadEntryIdentity {
     },
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct PageServerReadEntry {
     pub identity: PageServerReadEntryIdentity,
     pub executions: String,
@@ -49,9 +54,7 @@ pub struct PageServerReadEntry {
     pub statement: Option<Box<QueryStoreStatementExplanation>>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct PageServerReadReport {
     pub source: String,
     /// Original source capability, distinct from whether any selected execution rows exist.
@@ -81,7 +84,6 @@ pub struct PageServerReadReport {
 }
 
 #[derive(Serialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct CollectedPageServerReadsAnalysis {
     pub context: CollectedEvidenceContext,
     /// Original definition source, complete native rows, receipts, gaps and archive acquisition bounds.

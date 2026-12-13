@@ -1,4 +1,7 @@
 //! Paid qualification phases. Ordinary source evidence carries no such auxiliary work.
+#[cfg(test)]
+export_bindings!(ReadPhaseAccounting, MssqlQualificationReadWork,);
+
 use super::MssqlSessionReadWork;
 #[cfg(test)]
 use super::NativeReadSettlement;
@@ -10,9 +13,7 @@ use culprit_protocol::CollectionBudget;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct ReadPhaseAccounting {
     pub queries: u32,
     /// Original template hashes and counters; preview availability grants no native authority.
@@ -41,9 +42,7 @@ impl ReadPhaseAccounting {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct MssqlQualificationReadWork {
     /// One parent allowance and absolute lifetime covered preparation, both connections and source work.
     pub aggregate_budget: CollectionBudget,

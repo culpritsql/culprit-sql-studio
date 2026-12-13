@@ -1,4 +1,7 @@
 //! Native component reports are separate limits, rates and unapplied-log distances, never throughput or cause.
+#[cfg(test)]
+export_bindings!(HyperscaleLogComponentRead,);
+
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::TelemetryCollection;
 use culprit_model::error::Error;
@@ -19,7 +22,6 @@ pub(crate) fn component_fits_source(point: &HyperscaleLogComponent, source: &Col
 
 /// Preserve the original logical namespace and its independently declared execution context once.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct HyperscaleLogComponentRead {
     pub description: Box<CollectionDescription>,
     pub observations: Vec<crate::Observation>,

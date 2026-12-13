@@ -1,4 +1,7 @@
 //! Local capture ordering is meaningful only within the same intact outbox namespace.
+#[cfg(test)]
+export_bindings!(OutboxEntry, OutboxStatus,);
+
 use culprit_model::CaptureIdentity;
 use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState};
 
@@ -8,7 +11,6 @@ use ts_rs::TS;
 use culprit_model::error_detail::OutboxProblem;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct OutboxEntry {
     pub capture: CaptureIdentity,
     pub connection: String,
@@ -24,7 +26,6 @@ pub struct OutboxEntry {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct OutboxStatus {
     pub outbox_id: String,
     pub limits: OutboxLimits,

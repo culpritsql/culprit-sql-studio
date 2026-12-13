@@ -1,4 +1,7 @@
 //! One closed original-history carrier for native runtime and wait fragments; no live-source authority.
+#[cfg(test)]
+export_bindings!(QueryHistoryFragment, CapturedQueryHistoryRow, CapturedQueryHistoryRead, RecordedQueryHistoryRead,);
+
 use super::{
     CapturedReadRef, CapturedRecordReference, CollectionDescription, Deserialize, ExportedRecord, Result,
     RuntimeMeasurement, Serialize, TS, TelemetryRecord,
@@ -10,7 +13,6 @@ use std::collections::BTreeSet;
 pub const MAX_CAPTURED_QUERY_HISTORY_ROWS: usize = 100_000;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum QueryHistoryFragment {
     Runtime(Box<RuntimeMeasurement>),
@@ -51,7 +53,6 @@ impl QueryHistoryFragment {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CapturedQueryHistoryRow {
     pub reference: CapturedRecordReference,
@@ -62,7 +63,6 @@ pub struct CapturedQueryHistoryRow {
 /// Structural replay binds those unchanged bytes; it grants no native read, current ownership or causal proof.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub struct CapturedQueryHistoryRead {
     pub description: CollectionDescription,
@@ -138,7 +138,6 @@ impl CapturedQueryHistoryRead {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecordedQueryHistoryRead {
     Captured { read: Box<CapturedQueryHistoryRead> },

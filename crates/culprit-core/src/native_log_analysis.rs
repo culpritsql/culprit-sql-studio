@@ -1,4 +1,7 @@
 //! Local supplied-log analysis is neither a verified external feed nor a database snapshot.
+#[cfg(test)]
+export_bindings!(NativeLogFormat, NativeLogArtifact, NativeLogAnalysis, ImportedNativeEvents,);
+
 use crate::{RetainedFailureReport, facts::EngineFact};
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use serde::{Deserialize, Serialize};
@@ -39,7 +42,6 @@ impl ImportedLogRows {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum NativeLogFormat {
     PostgresJson,
     PostgresCsv13,
@@ -53,7 +55,6 @@ pub enum NativeLogFormat {
 use culprit_model::plan::{NativeLogIssue, NativeLogProblem};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
 pub struct NativeLogArtifact {
     pub format: NativeLogFormat,
     /// SHA-256 of exactly the supplied/read prefix. This identifies an artifact, never a native incident or host.
@@ -65,7 +66,6 @@ pub struct NativeLogArtifact {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct NativeLogAnalysis {
     pub input: NativeLogArtifact,
     /// UTC capture bounds describe local intake, independently from each native event clock. Resource is unowned.
@@ -92,7 +92,6 @@ impl NativeLogAnalysis {
 
 /// UTC placement uses only the event's own explicit offset or session clock. Unplaced positions retain their native clock in evidence.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
 pub struct ImportedNativeEvents {
     pub timeline: Vec<crate::ChangeEvent>,
     pub unplaced_positions: Vec<u32>,

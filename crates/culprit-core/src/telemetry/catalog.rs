@@ -1,4 +1,7 @@
 //! Versioned native catalog facts are definitions, independent of counters and rendered messages.
+#[cfg(test)]
+export_bindings!(ObjectDefinitionFact, ObjectDefinitionRecord,);
+
 use super::{Deserialize, NativeRetainedPlan, QueryDefinition, Result, Serialize, TS};
 use crate::telemetry::valid_key;
 use culprit_model::{
@@ -42,7 +45,6 @@ pub fn bind_family_catalog(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum ObjectDefinitionFact {
     Statement(Box<QueryDefinition>),
@@ -83,9 +85,7 @@ impl ObjectDefinitionFact {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct ObjectDefinitionRecord {
     pub source: String,
     pub key: String,

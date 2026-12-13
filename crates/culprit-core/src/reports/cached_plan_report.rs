@@ -1,5 +1,16 @@
 //! Derived plan analysis refers to authenticated definitions; original SQL and XML remain in the evidence context.
 
+#[cfg(test)]
+export_bindings!(
+    CollectedCachedPlanAnalysis,
+    CachedPlanReport,
+    CachedPlanEntry,
+    CachedPlanLimitation,
+    CachedPlanIdentity,
+    CachedPlanPayload,
+    CachedPlanLimit,
+);
+
 use crate::{collected_analysis::CollectedEvidenceContext, telemetry::*};
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::i18n::ReportText;
@@ -9,14 +20,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Serialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct CollectedCachedPlanAnalysis {
     pub context: CollectedEvidenceContext,
     pub report: CachedPlanReport,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct CachedPlanReport {
     pub sources: Vec<SourceOutcome>,
     pub title: String,
@@ -26,7 +35,6 @@ pub struct CachedPlanReport {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct CachedPlanEntry {
     pub source: String,
     pub definition_key: String,
@@ -42,7 +50,6 @@ pub struct CachedPlanEntry {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
 pub struct CachedPlanLimitation {
     pub reason: CachedPlanLimit,
     pub explanation: ReportText,
@@ -50,7 +57,6 @@ pub struct CachedPlanLimitation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CachedPlanIdentity {
     Mssql(CachedStatementIdentity),
     Native(NativePlanIdentity),
@@ -58,7 +64,6 @@ pub enum CachedPlanIdentity {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CachedPlanPayload {
     Statement,
     EstimatedPlan,
@@ -67,7 +72,6 @@ pub enum CachedPlanPayload {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum CachedPlanLimit {
     UnsupportedDefinition,
     PayloadUnavailable { payload: CachedPlanPayload, reason: PayloadUnavailable },

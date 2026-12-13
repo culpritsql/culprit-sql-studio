@@ -1,4 +1,7 @@
 //! Retained Query Store compilation totals have their own lifetime, independent of runtime intervals.
+#[cfg(test)]
+export_bindings!(CompilationSnapshot,);
+
 use super::NativeReadContext;
 use crate::telemetry::DatabaseIdentityExt;
 use crate::telemetry::valid_key;
@@ -32,9 +35,7 @@ pub use culprit_mssql::query_store::compilation::baseline::{
 use culprit_mssql::query_store::compilation::{baseline::native_context_fits_database, capture::valid_read_bounds};
 
 /// A read of retained query compilation entries. Acquisition bounds do not replace the entries' native lifetimes.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct CompilationSnapshot {
     pub source: String,
     /// Query Store's native logical database namespace and acquisition clocks, when the held reader acquired them.

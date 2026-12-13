@@ -1,5 +1,8 @@
 //! Stored sections are a closed union. A missing section and a section
 //! whose source observed no rows are different observations.
+#[cfg(test)]
+export_bindings!(SectionSet, ReportSection,);
+
 use crate::SnapshotDraft;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
 use serde::{Deserialize, Serialize};
@@ -8,12 +11,10 @@ use ts_rs::TS;
 mod coverage;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
-#[ts(export)]
 pub struct SectionSet(Vec<ReportSection>);
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
 pub enum ReportSection {
     Generic(Box<GenericSection>),
     Jobs(Box<JobsSection<JobEntryRow>>),

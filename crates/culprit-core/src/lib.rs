@@ -1,5 +1,19 @@
 extern crate self as culprit_core;
 
+// Each writer publishes just the listed declarations. Recursive exports rewrite
+// shared dependencies for every root and can shadow their owning crate's files.
+#[cfg(test)]
+macro_rules! export_bindings {
+    ($($declaration:ty),+ $(,)?) => {
+        #[test]
+        fn export_bindings_declared_types() -> std::result::Result<(), ts_rs::ExportError> {
+            let config = ts_rs::Config::from_env();
+            $(<$declaration as ts_rs::TS>::export(&config)?;)+
+            Ok(())
+        }
+    };
+}
+
 pub mod actual;
 pub mod changes;
 pub mod cloud;

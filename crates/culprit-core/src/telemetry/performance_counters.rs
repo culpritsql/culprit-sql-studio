@@ -1,4 +1,7 @@
 //! Backend-native counter vocabulary and selection live once; a name never substitutes for its native type.
+#[cfg(test)]
+export_bindings!(RecordedPerformanceCounters,);
+
 use super::{CapturedOperationalRead, Deserialize, Serialize, TS};
 mod mssql;
 pub use mssql::{
@@ -9,7 +12,6 @@ pub use mssql::{
 /// A saved scan retains the indivisible original or an explicit population-specific evidence gap.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum RecordedPerformanceCounters {
     Captured { read: Box<CapturedOperationalRead> },

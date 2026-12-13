@@ -2,6 +2,9 @@
 //! behind it and names where to look next. Built from a report (plus, optionally, one live read), so the app, the CLI
 //! and the MCP server say the same thing.
 
+#[cfg(test)]
+export_bindings!(Dashboard, DashboardLive, TileKey, TileStatus, Tile, TileMetric, ItemKind, TileItem,);
+
 use culprit_checks::views::dashboard::{MetricDefinition, TileMetricOutput};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -9,9 +12,7 @@ use ts_rs::TS;
 use culprit_model::{EngineId, Environment};
 
 /// One database at a glance.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct Dashboard {
     pub connection: String,
     pub engine: EngineId,
@@ -38,9 +39,7 @@ impl Dashboard {
 }
 
 /// A live refresh of an existing dashboard. The scan's identity, window and other tiles stay together.
-#[derive(Serialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 pub struct DashboardLive {
     pub dashboard: Dashboard,
     pub live: Option<crate::LiveState>,
@@ -49,7 +48,6 @@ pub struct DashboardLive {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum TileKey {
     /// Database time across the window, its trend and the plan changes in it.
@@ -107,7 +105,6 @@ impl TileKey {
 /// How a tile reads at a glance. `Unavailable` means this engine, login or scan can't show it; the tile says why.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum TileStatus {
     Good,
@@ -117,9 +114,7 @@ pub enum TileStatus {
     Bad,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct Tile {
     pub key: TileKey,
     pub title: String,
@@ -204,9 +199,7 @@ impl Tile {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct TileMetric {
     /// Stable key, e.g. `per-day`, `blocked`, `high`.
     pub key: String,
@@ -247,7 +240,6 @@ impl From<TileMetricOutput> for TileMetric {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum ItemKind {
     Query,
@@ -265,9 +257,7 @@ pub enum ItemKind {
 
 /// One row behind a tile. `id` is what the item is (a query id, a finding id, a wait category, a rule id…); `query_id`
 /// and `finding_id` say where it leads.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct TileItem {
     pub kind: ItemKind,
     pub id: String,

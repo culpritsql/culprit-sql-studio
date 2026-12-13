@@ -1,4 +1,7 @@
 //! Cumulative statement totals are point observations, never fabricated native intervals.
+#[cfg(test)]
+export_bindings!(StatementCounterSnapshot,);
+
 use super::{
     CollectionDescription, Deserialize, PagedCaptureHeader, Serialize, SnapshotDataset, SourceObservation, TS,
 };
@@ -75,9 +78,7 @@ impl StatementCounterEvidence for StatementCounterSample {
 }
 
 /// One source's original counter roster. A missing native clock/owner is never replaced by a metadata probe epoch.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct StatementCounterSnapshot {
     pub source: String,
     pub context: Option<Box<NativeReadContext>>,

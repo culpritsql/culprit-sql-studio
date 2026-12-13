@@ -1,4 +1,7 @@
 //! Native tuning evidence. Query/plan IDs here are unresolved native references within this observation.
+#[cfg(test)]
+export_bindings!(TuningFact, TuningObservation,);
+
 use super::{Deserialize, Serialize, TS};
 use crate::telemetry::valid_key;
 #[cfg(test)]
@@ -19,7 +22,6 @@ use {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 pub enum TuningFact {
     Engine(crate::facts::EngineFact),
@@ -52,9 +54,7 @@ impl TuningFact {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 pub struct TuningObservation {
     pub source: String,
     pub fact: TuningFact,
