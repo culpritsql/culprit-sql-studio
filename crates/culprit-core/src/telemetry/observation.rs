@@ -1,7 +1,7 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
 use crate::telemetry::NativeDataset;
 #[cfg(test)]
-export_bindings!(SnapshotSelectionFocus, CollectionSelection, CollectionDescription,);
+export_bindings!(CollectionSelection, CollectionDescription,);
 
 use crate::telemetry::MetadataLockContextReceipt;
 
@@ -26,14 +26,9 @@ use culprit_protocol::{
 mod bindings;
 mod request_match;
 
-pub type TelemetryCollection = culprit_protocol::TelemetryCollection<SnapshotDataset>;
+pub type SnapshotSelectionFocus = culprit_protocol::activity::SnapshotSelectionFocus<super::ActivityObservation>;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-pub enum SnapshotSelectionFocus {
-    Request(Box<ActivityRequestFocus>),
-    Wait(Box<ActivityWaitFocus>),
-}
+pub type TelemetryCollection = culprit_protocol::TelemetryCollection<SnapshotDataset>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -197,8 +192,8 @@ impl CollectionSelection {
                         })
                     }
                     (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), None, Some(focus), None, partition) => {
-                        super::state::mssql::focused_recipe(*dataset, focus, partition.as_ref())
-                            .map(RecipeSelector::Focused)
+                        culprit_mssql::dataset::FocusedSelection::from_parts(*dataset, focus, partition.as_ref())
+                            .map(|selection| RecipeSelector::Focused(FocusedRecipeKind::Mssql(selection.recipe())))
                     }
                     (
                         SnapshotDataset::MaintenanceProgress,

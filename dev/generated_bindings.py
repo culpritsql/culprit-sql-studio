@@ -247,6 +247,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     BlockNode BlockingChain Blocking
     ActivityBlockingFocusResult
     FocusedRequestResult
+    SnapshotSelectionFocus
     HeadKind
 """.split())
 

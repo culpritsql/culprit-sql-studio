@@ -2,19 +2,18 @@
 
 use culprit_postgres_knowledge::source_question::DatasetRules as PostgresDatasetRules;
 
-use super::{CollectionDescription, CollectionRequest, Deserialize, Result, Serialize, SourceObservation, TS};
-use culprit_model::error_detail::CollectionStop;
+use super::{CollectionDescription, Deserialize, Result, Serialize, SourceObservation, TS};
 use culprit_mssql::dataset::DatasetRules;
-use culprit_protocol::{CollectionSubject, SourcePartition, TelemetryStream};
+use culprit_protocol::TelemetryStream;
 #[cfg(test)]
 use {
-    super::{CollectionSelection, SourceCompletion},
+    super::{CollectionRequest, CollectionSelection, SourceCompletion},
     culprit_model::{
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
         plan::digest,
         time::SourceContinuity,
     },
-    culprit_protocol::{CollectionBudget, NativeReadContext},
+    culprit_protocol::{CollectionBudget, NativeReadContext, SourcePartition},
 };
 pub(in crate::telemetry) mod mssql;
 #[cfg(test)]

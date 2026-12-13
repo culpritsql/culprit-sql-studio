@@ -5,7 +5,9 @@ use culprit_protocol::{
     TelemetryStream,
 };
 
+mod focus;
 pub use culprit_mssql_portable::capture::MssqlDataset;
+pub use focus::FocusedSelection;
 pub trait DatasetRules: Sized {
     fn incident_family(self) -> Option<IncidentFamily>;
     fn admits_incident_original(self) -> bool {
