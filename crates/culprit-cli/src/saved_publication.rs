@@ -500,7 +500,7 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
                 receipt,
                 ReferenceCoverage::default(),
                 ("2020-01-02T00:00:00Z".into(), "2020-01-02T00:00:01Z".into()),
-                rows,
+                rows.into_iter().map(Ok),
                 true,
             )
             .unwrap(),

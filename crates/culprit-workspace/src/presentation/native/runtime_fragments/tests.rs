@@ -29,7 +29,7 @@ fn report() -> QueryRuntimeFragmentReport {
         read,
         ReferenceCoverage::default(),
         ("2020-01-02T00:00:00Z".into(), "2020-01-02T00:00:01Z".into()),
-        rows,
+        rows.into_iter().map(Ok),
         true,
     )
     .unwrap();
