@@ -111,6 +111,6 @@ fn local_wait<N: RequestSession, L: ActivityLock>(
     focus.original.wait.as_ref()
 }
 
-fn is_result_output(native: &str) -> bool {
+pub(super) fn is_result_output(native: &str) -> bool {
     crate::activity::waits::mechanism(native) == Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
 }
