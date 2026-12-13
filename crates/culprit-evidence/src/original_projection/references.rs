@@ -11,7 +11,10 @@ use culprit_protocol::{
     DiagnosticCapturePolicy, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, RetainedRecord,
     TelemetryStream,
 };
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 
 pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Result<()> {
     if !valid_digest(capture.range_id())
@@ -174,6 +177,45 @@ impl<'a, Row: RetainedRecord + 'a> ReferenceIndex<'a, Row> {
             return Err(locate_error!(invalid()));
         }
         Ok(Some(selected.original))
+    }
+
+    /// Authenticate each selected contribution in ancestry order. A whole-capture
+    /// receipt can refer to an empty population, so it must be checked independently
+    /// of row receipts. A native binding decides whether the row supports the episode.
+    pub fn verify_ancestry<'r>(
+        &self,
+        expected: culprit_model::EngineId,
+        ancestry: impl IntoIterator<Item = culprit_protocol::DiagnosticAncestryReference<'r>>,
+        mut contributes: impl FnMut(&DiagnosticEvidenceRef, &Row::Source, &ExportedRecord<Row>) -> Result<bool>,
+    ) -> Result<()> {
+        use culprit_protocol::DiagnosticAncestryTarget;
+        let mut checked = HashSet::new();
+        for link in ancestry {
+            match link.target {
+                DiagnosticAncestryTarget::Capture(capture) => {
+                    if self.capture(capture)?.is_some_and(|original| Row::source_owner(original.source()) != expected) {
+                        return Err(locate_error!(invalid()));
+                    }
+                }
+                DiagnosticAncestryTarget::Record(reference) => {
+                    if !checked.insert(reference) {
+                        continue;
+                    }
+                    let Some((original, position)) = self.resolve(reference)? else { continue };
+                    let source = original.source();
+                    let row = original.records()[position].row();
+                    let mut owners = super::OriginalOwners::default();
+                    owners.include(source, [row]).map_err(|_| locate_error!(invalid()))?;
+                    if Row::source_owner(source) != expected
+                        || !owners.agree_with(expected.clone())
+                        || !contributes(reference, source, row)?
+                    {
+                        return Err(locate_error!(invalid()));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Missing originals, unselected streams and explicit gaps cannot supply a row.
