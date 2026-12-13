@@ -4,7 +4,7 @@ import type { WorkloadKind } from "../gen/WorkloadKind";
 import type { RuntimeDistribution } from "../gen/RuntimeDistribution";
 import type { RuntimeQuantile } from "../gen/RuntimeQuantile";
 import { exactSamples, MAX_RUNTIME_BUCKETS, MAX_RUNTIME_DISTRIBUTIONS, quantileLower, quantileUpper, runtimeMilliseconds, sampleCount } from "../lib/runtime-distribution";
-import { compiledParameters } from "../lib/compiled-parameters";
+import { compiledParameters } from "../lib/providers";
 import { count, duration, percent } from "../lib/format";
 import { planColor } from "./Trends";
 import { serverName, statementMetrics } from "../lib/engines";

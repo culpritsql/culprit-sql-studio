@@ -17,6 +17,7 @@ export {
   findingNoShareReason,
   noShareReason,
   operatorView,
+  planEngineName,
   planShares,
   rowsOut,
   sharesNote,
