@@ -1,6 +1,6 @@
 //! Select only checked actors from the retained native worker point. SQL and caller labels remain context.
-use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
-use crate::evidence::NativeProjection;
+use super::super::{Explanation, Result, TelemetryRecord, invalid};
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::{ActivityObservation, MssqlWorkerStarvationPoint};
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
@@ -13,11 +13,11 @@ use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub fn append(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     answer: &WorkerStarvationAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let Some((original, position)) = resolve(originals, &answer.point)? else { return Ok(()) };
+    let Some((original, position)) = originals.resolve(&answer.point)? else { return Ok(()) };
     if original.original() != &answer.result
         || original.source().observation.execution_context() != Some(&answer.result_context)
     {

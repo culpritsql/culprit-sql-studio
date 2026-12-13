@@ -1,6 +1,6 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
-use super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
-use crate::evidence::NativeProjection;
+use super::{Explanation, Result, TelemetryRecord, invalid};
+use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::ReadableSecondaryRecoveryAnswer;
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
@@ -14,11 +14,11 @@ use culprit_model::{
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::secondary_recovery::RecoveryReaderRole;
 pub fn append(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &IncidentReferences<'_>,
     answer: &ReadableSecondaryRecoveryAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let selected = answer.observation.as_ref().map(|reference| resolve(originals, reference)).transpose()?.flatten();
+    let selected = answer.observation.as_ref().map(|reference| originals.resolve(reference)).transpose()?.flatten();
     let point = selected
         .map(|(original, position)| {
             if original.original() != &answer.result
