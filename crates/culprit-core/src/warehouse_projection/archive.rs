@@ -15,7 +15,9 @@ use crate::{
         TelemetryRecord,
     },
 };
-use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchiveSource, ArchivedRow, WindowReport};
+use culprit_evidence::reader_contract::archive::{
+    ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport,
+};
 use culprit_model::{ResolvedEngine, Result, Roster, error_detail::DeliveryProblem, t};
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -139,7 +141,7 @@ impl ArchiveDomain for NativeRange {
         row.definition_payloads()
     }
 
-    fn retained_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<(Option<Box<Plan>>, Vec<String>)> {
+    fn retained_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<RetainedPlan<Plan>> {
         Ok(
             match culprit_plans::read_plan_in(
                 text,
@@ -154,9 +156,9 @@ impl ArchiveDomain for NativeRange {
                         plan.facts.constants_redacted = true;
                         Ok(())
                     })?;
-                    (Some(Box::new(plan)), vec![])
+                    RetainedPlan::Parsed(Box::new(plan))
                 }
-                Err(PlanReadError::Invalid(_)) => (None, vec![t!("artifact.reader.plan_unavailable")]),
+                Err(PlanReadError::Invalid(_)) => RetainedPlan::Unavailable(t!("artifact.reader.plan_unavailable")),
                 Err(refusal) => return Err(refusal.into_error()),
             },
         )
