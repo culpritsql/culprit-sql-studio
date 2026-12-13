@@ -841,7 +841,7 @@ impl CulpritMcp {
                 let selected = self.authorized_result(&source, &a.connection, result)?;
                 let engine = selected.engine();
                 let policy = self.publication_sql(&source, &a.connection)?.for_owner(engine);
-                let mut dashboard = selected.present(policy, &source.identity_masker()?)?;
+                let mut dashboard = selected.present(policy, || source.identity_masker())?;
                 for tile in &mut dashboard.tiles {
                     tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());
                 }
