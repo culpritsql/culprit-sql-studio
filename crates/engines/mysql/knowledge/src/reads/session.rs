@@ -35,6 +35,8 @@ pub trait SessionHost: Sync + Send {
     fn owner(&self) -> culprit_model::ResolvedEngine;
     fn flavor(&self) -> super::Flavor;
     fn version(&self) -> Option<&str>;
+    /// The shared transport fence stays unconfirmed if any session could not settle.
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown;
     fn application(self: &std::sync::Arc<Self>, scope: Scope) -> Self::Reader;
     fn bounded(self: &std::sync::Arc<Self>, budget: culprit_protocol::CollectionBudget) -> Self::Reader;
 }
