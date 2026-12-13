@@ -30,7 +30,7 @@ PLAN_MODEL = frozenset(name + ".ts" for name in """
     RelationalInputProvenance TriggerTiming WorkerSkew
 """.split())
 PLANS = frozenset(name + ".ts" for name in """
-    ChangeKind CompareContext HypotheticalIndexVerification NodeMatch PlanChange PlanDiff PlanRegion Scenario ScenarioKind
+    ChangeKind HypotheticalIndexVerification NodeMatch PlanChange PlanDiff PlanRegion Scenario ScenarioKind
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """

@@ -1,6 +1,5 @@
 import initialize, * as native from "./native/culprit_wasm.js";
 import type { ActivityClient } from "./models/ActivityClient.js";
-import type { CompareContext } from "./models/CompareContext.js";
 import type { Deadlock } from "./models/Deadlock.js";
 import type { DefinitionPayload } from "./models/DefinitionPayload.js";
 import type { Engine } from "./models/Engine.js";
@@ -29,7 +28,6 @@ export type {
   PreparedEditorSql,
   EditorPreview,
   CapturedEditorQuery,
-  CompareContext,
   CoreError,
   Deadlock,
   DefinitionPayload,
@@ -110,15 +108,14 @@ export function parsePlan(input: string, engine?: Engine): Plan {
   return result<Plan>(native.parsePlanJson(input, JSON.stringify(engine ?? null)));
 }
 
-/** Compare supplied originals. Optional statistics are explicit; no database is opened or discovered. */
+/** Compare two plans using only the facts recorded in those plans. */
 export function diffPlans(
   a: Plan,
   nameA: string,
   b: Plan,
   nameB: string,
-  context: CompareContext = { statistics: [], taken_at: null },
 ): PlanDiff {
-  return result<PlanDiff>(native.diffPlansJson(JSON.stringify(a), nameA, JSON.stringify(b), nameB, JSON.stringify(context)));
+  return result<PlanDiff>(native.diffPlansJson(JSON.stringify(a), nameA, JSON.stringify(b), nameB));
 }
 
 /** Parse native deadlock text into the existing Core observations; no source or clock is inferred. */

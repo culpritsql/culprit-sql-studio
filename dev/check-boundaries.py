@@ -116,7 +116,7 @@ PROCESS_HELPER_CRATES = {"duct", "xshell", "async-process", "cmd_lib"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO | PROCESS_HELPER_CRATES |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
-WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
+WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
                     "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan",
                     "TablePreviewOptions", "PreparedEditorSql", "CapturedEditorQuery", "EditorPreview"}

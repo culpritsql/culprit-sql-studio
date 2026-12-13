@@ -121,7 +121,7 @@ fn postgres_plan_uses_one_admitted_policy_at_codec_insights_and_presentation() {
 }
 
 #[test]
-fn diff_abi_keeps_names_explicit_statistics_and_unknown_cost_semantics() {
+fn diff_abi_keeps_names_and_unknown_cost_semantics() {
     let a = plan();
     let mut b = a.clone();
     b.edit_portable(|plan| {
@@ -131,19 +131,17 @@ fn diff_abi_keeps_names_explicit_statistics_and_unknown_cost_semantics() {
         Ok(())
     })
     .unwrap();
-    let context = CompareContext::default();
     let expected = compare_fixture(&a, "earlier", &b, "later");
     let actual = response(diff_plans(
         &serde_json::to_string(&a).unwrap(),
         "earlier",
         &serde_json::to_string(&b).unwrap(),
         "later",
-        &serde_json::to_string(&context).unwrap(),
     ));
     assert_eq!(actual["Ok"], serde_json::to_value(expected).unwrap());
     assert!(actual["Ok"]["cost_b"].is_null());
     assert!(actual["Ok"]["cost_ratio"].is_null());
-    assert_eq!(response(diff_plans("{}", "a", "{}", "b", "{}"))["Err"]["code"], "invalid_input");
+    assert_eq!(response(diff_plans("{}", "a", "{}", "b"))["Err"]["code"], "invalid_input");
 }
 
 #[test]
@@ -153,7 +151,7 @@ fn mixed_portable_facts_keep_the_comparison_and_export_output() {
     let a_json = serde_json::to_string(&a).unwrap();
     let b_json = serde_json::to_string(&b).unwrap();
     let expected = compare_fixture(&a, "earlier", &b, "later");
-    let actual = response(diff_plans(&a_json, "earlier", &b_json, "later", "{}"));
+    let actual = response(diff_plans(&a_json, "earlier", &b_json, "later"));
     assert_eq!(actual["Ok"], serde_json::to_value(expected).unwrap());
     let clock = "2026-11-22 13:00 UTC";
     let expected = export_fixture(&a, "mixed", ExportFormat::Markdown, &ExportOptions::default(), clock);
@@ -176,7 +174,7 @@ fn portable_compare_and_export_keep_deep_wire_plans_while_import_stays_bounded()
         let deep = saved_at_depth(depth);
         assert_eq!(deep.depth(), depth);
         let encoded = serde_json::to_string(&deep).unwrap();
-        let compared = response(diff_plans(&encoded, "earlier", &other_json, "later", "{}"));
+        let compared = response(diff_plans(&encoded, "earlier", &other_json, "later"));
         let deep = culprit_plans::finish_in(deep, plan_scope(PLAN_REGISTRATIONS)).unwrap();
         let expected = compare_fixture(&deep, "earlier", &other, "later");
         assert_eq!(compared["Ok"], serde_json::to_value(expected).unwrap(), "{depth} operators");
@@ -249,22 +247,40 @@ fn export_abi_keeps_existing_redaction_html_escaping_and_native_text_refusal() {
 }
 
 #[test]
-fn json_model_and_context_decode_admit_the_existing_byte_bound_and_refuse_one_over_before_deserialization() {
+fn event_limits_accept_the_exact_byte_bound_and_reject_one_over_before_deserialization() {
     let limit = culprit_plans::MAX_PLAN_BYTES;
     let mut at_limit = " ".repeat(limit - 2);
     at_limit.push_str("{}");
-    let context: CompareContext = decode(&at_limit).unwrap();
-    assert!(context.statistics.is_empty() && context.taken_at.is_none());
+    assert_eq!(decode_event_limits(&at_limit).unwrap(), NativeLogLimits::portable_events());
     at_limit.push(' ');
     // Invalid syntax at the first byte still yields the byte-limit error, proving refusal precedes serde.
     at_limit.replace_range(..1, "!");
     let expected = t!("engine.plans.too_large", size = ((limit + 1) / (1024 * 1024)).to_string());
-    let context = decode::<CompareContext>(&at_limit).unwrap_err();
-    assert_eq!(context.code, ErrorCode::InvalidInput);
-    assert_eq!(context.message, expected);
-    let plan = decode::<BuiltinPlan>(&at_limit).unwrap_err();
-    assert_eq!(plan.code, ErrorCode::InvalidInput);
-    assert_eq!(plan.message, expected);
+    let limits = decode_event_limits(&at_limit).unwrap_err();
+    assert_eq!(limits.code, ErrorCode::InvalidInput);
+    assert_eq!(limits.message, expected);
+}
+
+#[test]
+fn diff_bounds_each_wire_plan_before_parsing_either_owners_facts() {
+    let encoded = serde_json::to_string(&plan()).unwrap();
+    let limit = culprit_plans::MAX_PLAN_BYTES;
+    let mut padded = encoded.clone();
+    padded.extend(std::iter::repeat_n(' ', limit - encoded.len()));
+    assert_eq!(padded.len(), limit);
+    let compare = |a: &str, b: &str| response(diff_plans(a, "before", b, "after"));
+    let expected = compare(&encoded, &encoded);
+    assert!(expected["Ok"].is_object());
+    assert_eq!(compare(&padded, &encoded), expected);
+    assert_eq!(compare(&encoded, &padded), expected);
+
+    padded.push(' ');
+    padded.replace_range(..1, "!");
+    let expected = t!("engine.plans.too_large", size = ((limit + 1) / (1024 * 1024)).to_string());
+    for result in [compare(&padded, &encoded), compare(&encoded, &padded)] {
+        assert_eq!(result["Err"]["code"], "invalid_input");
+        assert_eq!(result["Err"]["message"], expected);
+    }
 }
 
 #[test]
@@ -354,8 +370,8 @@ fn browser_diff_and_export_refuse_foreign_type_schema_before_deserialization_can
     let wire = foreign.to_string();
     let original = source.to_string();
     for result in [
-        response(diff_plans(&wire, "A", &original, "B", "{}")),
-        response(diff_plans(&original, "A", &wire, "B", "{}")),
+        response(diff_plans(&wire, "A", &original, "B")),
+        response(diff_plans(&original, "A", &wire, "B")),
         response(export_plan(&wire, "Plan", r#""markdown""#, "{}", "2026-10-11T12:00:00Z")),
     ] {
         assert_eq!(result["Err"]["code"], "invalid_input", "{result}");
@@ -400,12 +416,21 @@ fn diff_abi_does_not_lend_unowned_statistics_to_either_plan() {
             })
             .unwrap();
         let fixture = serde_json::to_string(&actual).unwrap();
-        let context = r#"{"statistics":[{"schema":"public","table":"orders","name":"orders_idx","last_updated":null,"rows":1000,"rows_sampled":null,"modifications":500,"auto_created":false}],"taken_at":null}"#;
-        let result = response(diff_plans(&fixture, "before", &fixture, "after", context));
-        let baseline = response(diff_plans(&fixture, "before", &fixture, "after", "{}"));
-        assert_eq!(result, baseline);
+        let result = response(diff_plans(&fixture, "before", &fixture, "after"));
+        assert_eq!(result["Ok"], serde_json::to_value(compare_fixture(&actual, "before", &actual, "after")).unwrap());
         let scenarios = result["Ok"]["scenarios"].as_array().unwrap();
         assert!(scenarios.iter().any(|scenario| scenario["kind"] == "estimates"));
+
+        let mut unbound = serde_json::to_value(&actual).unwrap();
+        unbound["statistics"] = json!([{
+            "schema": "public", "table": "orders", "name": "orders_idx", "last_updated": null,
+            "rows": 1000, "rows_sampled": null, "modifications": 500, "auto_created": false
+        }]);
+        let unbound = unbound.to_string();
+        for (before, after) in [(&unbound, &fixture), (&fixture, &unbound)] {
+            let refused = response(diff_plans(before, "before", after, "after"));
+            assert_eq!(refused["Err"]["code"], "invalid_input");
+        }
     });
 }
 
@@ -458,7 +483,7 @@ fn browser_rendering_admits_each_plan_and_its_own_companion() {
     let postgres = serde_json::to_string(&plan()).unwrap();
     let yugabyte = serde_json::to_string(&yugabyte_plan()).unwrap();
     let clock = "2026-11-22T12:30:00Z";
-    let compare = |registrations| diff_with_registrations(&yugabyte, "Before", &postgres, "After", "{}", registrations);
+    let compare = |registrations| diff_with_registrations(&yugabyte, "Before", &postgres, "After", registrations);
     let export =
         |registrations| export_with_registrations(&yugabyte, "Plan", r#""markdown""#, "{}", clock, registrations);
     assert!(compare(PLAN_REGISTRATIONS).is_ok());
@@ -480,7 +505,7 @@ fn saved_transport_refuses_plans_without_the_current_version() {
         assert_eq!(response(parse_plan(&input, "null"))["Err"]["code"], "invalid_input");
         let error = WireShape::returned(&input).err().unwrap();
         for reply in [
-            response(diff_plans(&input, "A", &good.to_string(), "B", "{}")),
+            response(diff_plans(&input, "A", &good.to_string(), "B")),
             response(export_plan(&input, "Plan", r#""markdown""#, "{}", "2026-10-11T12:00:00Z")),
         ] {
             assert_eq!(reply["Err"], serde_json::to_value(&error).unwrap());
@@ -502,10 +527,10 @@ fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
         let syntax = reply(WireShape::returned("{").err().unwrap());
         let bad_format = reply(decode::<ExportFormat>("17").unwrap_err());
         let bad_options = reply(decode::<ExportOptions>("false").unwrap_err());
-        let malformed = diff_with_registrations(&foreign, "A", "{", "B", "{}", registrations).unwrap_err();
-        assert_eq!(reply(malformed), syntax);
-        let context = diff_with_registrations(&foreign, "A", &good, "B", "{", registrations).unwrap_err();
-        assert_eq!(reply(context), reply(decode::<CompareContext>("{").unwrap_err()));
+        for (before, after) in [(foreign.as_str(), "{"), ("{", foreign.as_str())] {
+            let malformed = diff_with_registrations(before, "A", after, "B", registrations).unwrap_err();
+            assert_eq!(reply(malformed), syntax);
+        }
         for (field, invalid) in [
             ("op", serde_json::json!(17)),
             ("children", serde_json::json!({})),
@@ -516,7 +541,7 @@ fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
             let malformed = malformed.to_string();
             let shape = reply(WireShape::returned(&malformed).err().unwrap());
             for (before, after) in [(&foreign, &malformed), (&malformed, &foreign)] {
-                let result = diff_with_registrations(before, "A", after, "B", "{}", registrations).unwrap_err();
+                let result = diff_with_registrations(before, "A", after, "B", registrations).unwrap_err();
                 assert_eq!(reply(result), shape);
             }
         }
@@ -525,9 +550,9 @@ fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
             export_with_registrations(&foreign, "Plan", r#""html""#, "false", clock, registrations).unwrap_err();
         assert_eq!(reply(format), bad_format);
         assert_eq!(reply(options), bad_options);
-        assert!(diff_with_registrations(&foreign, "A", &good, "B", "{}", registrations).is_err());
+        assert!(diff_with_registrations(&foreign, "A", &good, "B", registrations).is_err());
     }
-    assert!(diff_with_registrations(&good, "A", &good, "B", "{}", full).is_ok());
+    assert!(diff_with_registrations(&good, "A", &good, "B", full).is_ok());
 }
 
 #[test]
@@ -547,7 +572,7 @@ fn browser_rejects_an_overdeep_portable_operand_before_either_owner() {
     let expected = serde_json::to_value(shape).unwrap();
     for registrations in [full, excluded] {
         for (a, b) in [(&shallow, &deep), (&deep, &shallow)] {
-            let error = diff_with_registrations(a, "A", b, "B", "{}", registrations).unwrap_err();
+            let error = diff_with_registrations(a, "A", b, "B", registrations).unwrap_err();
             assert_eq!(serde_json::to_value(error).unwrap(), expected);
         }
         let error =
@@ -1218,7 +1243,7 @@ fn presented_plan_round_trips_through_diff_and_export_without_trusting_advice_te
     plan_value["view"] = json!({"forged": "TAMPERED_VIEW_CANARY"});
     let tampered_json = serde_json::to_string(&plan_value).unwrap();
 
-    let diff = response(diff_plans(&tampered_json, "before", &tampered_json, "after", "{}"));
+    let diff = response(diff_plans(&tampered_json, "before", &tampered_json, "after"));
     assert!(diff.get("Ok").is_some(), "diffPlansJson must accept presented plan input: {diff}");
     assert!(!diff.to_string().contains("TAMPERED_ADVICE_CANARY"));
 
