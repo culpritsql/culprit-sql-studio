@@ -1,7 +1,5 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
-use super::{
-    Capability, Category, CheckInfo, Finding, QueryStat, query_impact, scan_groups_in, severity_for_statement_share,
-};
+use super::{Capability, Category, CheckInfo, Finding, query_impact, scan_groups_in, severity_for_statement_share};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::{IndexWriteCost, diagnosis, index_write_cost};
 use crate::analysis::evidence::Requirement as Evidence;
@@ -76,18 +74,6 @@ struct Measurements<'a> {
     planned: Vec<(String, String)>,
 }
 
-impl<'a> Measurements<'a> {
-    fn native_queries(&self, queries: &[&PortableQuery]) -> Option<Vec<&'a QueryStat>> {
-        queries
-            .iter()
-            .map(|query| {
-                let position = self.base.queries().iter().position(|row| std::ptr::eq(row, *query))?;
-                self.snapshot.queries().get(position)
-            })
-            .collect()
-    }
-}
-
 impl<'a> portable::Measurements<'a> for Measurements<'a> {
     fn touching(&self, table: &PortableTable) -> Vec<portable::QueryTouch<'a>> {
         let grammar = self.access.grammar();
@@ -96,6 +82,7 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
             .filter_map(|row| {
                 let query = row.query;
                 Some(portable::QueryTouch {
+                    position: row.position,
                     query: self.base.queries().get(row.position)?,
                     plan: row.plan.map(|plan| plan.wire().portable()),
                     has_where: mentions_word(&query.text, "where"),
@@ -111,8 +98,8 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
             .any(|(schema, name)| table.schema.eq_ignore_ascii_case(schema) && table.name.eq_ignore_ascii_case(name))
     }
 
-    fn impact(&self, queries: &[&PortableQuery]) -> Option<portable::QueryImpact> {
-        let queries = self.native_queries(queries)?;
+    fn impact(&self, queries: &[portable::QueryTouch<'_>]) -> Option<portable::QueryImpact> {
+        let queries = diagnosis::native_queries(self.snapshot, queries.iter().map(|touch| touch.position))?;
         let impact = query_impact(self.snapshot, &queries)?;
         Some(portable::QueryImpact {
             share: impact.share,
@@ -121,8 +108,9 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
         })
     }
 
-    fn all_stopped(&self, queries: &[&PortableQuery]) -> bool {
-        self.native_queries(queries).is_some_and(|queries| crate::analysis::all_stopped(self.snapshot, &queries))
+    fn all_stopped(&self, queries: &[portable::QueryTouch<'_>]) -> bool {
+        diagnosis::native_queries(self.snapshot, queries.iter().map(|touch| touch.position))
+            .is_some_and(|queries| crate::analysis::all_stopped(self.snapshot, &queries))
     }
 
     fn handle(&self, query: &PortableQuery) -> culprit_check_kit::statement_handle::Handle {
@@ -172,7 +160,11 @@ mod tests {
                 crate::analysis::support::check_query_plan(query, plans),
             )
         });
-        snapshot.workload.as_mut().unwrap().queries = vec![query];
+        let mut unrelated = query.clone();
+        unrelated.id = "unrelated".into();
+        unrelated.text = "SELECT 1".into();
+        unrelated.plan = None;
+        snapshot.workload.as_mut().unwrap().queries = vec![unrelated, query];
 
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap());
@@ -183,7 +175,7 @@ mod tests {
             .unwrap();
         assert!(check.run_in(&snapshot, access, plans).is_err());
 
-        snapshot.workload.as_mut().unwrap().queries[0].plan = None;
+        snapshot.workload.as_mut().unwrap().queries[1].plan = None;
         let without_plan = check.run_in(&snapshot, access, plans).unwrap();
         assert_eq!(without_plan.len(), 1);
         assert_eq!(without_plan[0].queries[0].id, "orders-read");

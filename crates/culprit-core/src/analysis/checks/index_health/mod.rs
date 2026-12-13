@@ -1,7 +1,7 @@
 //! Index-set shape: indexes that overlap a better-used one, tables carrying many indexes under heavy writes, and tables
 //! read in full over and over. Every engine where the statistics exist.
 
-use crate::{Finding, IndexStat, QueryStat};
+use crate::{Finding, IndexStat};
 use culprit_model::Capability;
 use culprit_model::finding::{Category, CheckInfo};
 

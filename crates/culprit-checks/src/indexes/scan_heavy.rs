@@ -11,6 +11,7 @@ use wording::{BetweenScans, IndexWriteCost};
 
 #[derive(Clone, Copy)]
 pub struct QueryTouch<'a> {
+    pub position: usize,
     pub query: &'a QueryStat,
     pub plan: Option<&'a PortablePlan>,
     pub has_where: bool,
@@ -27,8 +28,8 @@ pub struct QueryImpact {
 pub trait Measurements<'a>: Send + Sync {
     fn touching(&self, table: &TableStat) -> Vec<QueryTouch<'a>>;
     fn filtered_scan_covers(&self, table: &TableStat) -> bool;
-    fn impact(&self, queries: &[&QueryStat]) -> Option<QueryImpact>;
-    fn all_stopped(&self, queries: &[&QueryStat]) -> bool;
+    fn impact(&self, queries: &[QueryTouch<'_>]) -> Option<QueryImpact>;
+    fn all_stopped(&self, queries: &[QueryTouch<'_>]) -> bool;
     fn handle(&self, query: &QueryStat) -> Handle;
     fn write_cost(&self, table: &TableStat) -> Option<IndexWriteCost>;
 }
@@ -175,10 +176,10 @@ pub struct ScanHeavy<'s> {
     /// The statements listed with it all stopped running: told in the past.
     stopped: bool,
     /// The captured statements shown reading it in full, and how they show it.
-    proven: Vec<&'s QueryStat>,
+    proven: Vec<QueryTouch<'s>>,
     shown: Option<Shown>,
     /// Statements without a captured plan that may read it in full.
-    unplanned: Vec<&'s QueryStat>,
+    unplanned: Vec<QueryTouch<'s>>,
     /// Statements with no WHERE: they read it in full on purpose.
     whole: Vec<&'s QueryStat>,
     /// Some captured statement names it (and reaches it through an index).
@@ -238,22 +239,21 @@ fn scan_heavy_tables<'s>(
             .partition(|touch| !touch.has_where);
         let table_rows = t.rows.unwrap_or(0.0);
         let (by_plan, rest): (Vec<_>, Vec<_>) = scanning.iter().copied().partition(|touch| touch.plan.is_some());
-        let by_plan: Vec<_> = by_plan.into_iter().map(|touch| touch.query).collect();
         let mut by_rows = Vec::new();
         let mut unplanned = Vec::new();
         for touch in rest {
             match examined_reads_whole(profile, touch, table_rows) {
-                Some(true) => by_rows.push(touch.query),
-                None => unplanned.push(touch.query),
+                Some(true) => by_rows.push(touch),
+                None => unplanned.push(touch),
                 Some(false) => {}
             }
         }
-        let proven: Vec<&QueryStat> = by_plan.iter().chain(&by_rows).copied().collect();
+        let proven: Vec<_> = by_plan.iter().chain(&by_rows).copied().collect();
         // How the proven ones show it: their plans, the rows they examine, or both.
         let shown = (!proven.is_empty()).then(|| match (by_plan.is_empty(), by_rows.as_slice()) {
             (false, []) if proven.len() == 1 => Shown::Plan,
             (false, []) => Shown::Plans,
-            (true, [q]) => Shown::Rows(q.reads_per_execution().unwrap_or(0.0)),
+            (true, [touch]) => Shown::Rows(touch.query.reads_per_execution().unwrap_or(0.0)),
             (true, _) => Shown::ManyRows,
             (false, _) => Shown::Both,
         });
@@ -266,7 +266,7 @@ fn scan_heavy_tables<'s>(
             continue;
         }
         // Read in full by statements that all stopped running: told in the past, as the finding then is.
-        let listed: Vec<&QueryStat> = proven.iter().chain(&unplanned).copied().take(5).collect();
+        let listed: Vec<_> = proven.iter().chain(&unplanned).copied().take(5).collect();
         // Only the statements whose plans read it in full are behind the scans, and their time is the cost.
         let impact = measures.impact(&proven).filter(|i| i.share >= 0.005);
         let severity = match &impact {
@@ -332,7 +332,7 @@ fn decide<'s>(s: ScanHeavy<'s>) -> Decision<IndexCase<ScanHeavy<'s>>> {
         .iter()
         .chain(&s.unplanned)
         .take(5)
-        .map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None })
+        .map(|touch| QueryRef { id: touch.query.id.clone(), plan_node: None, note: None })
         .collect();
     if s.measured {
         decision.metrics.push(IndexMetric::said(

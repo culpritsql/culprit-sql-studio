@@ -1,8 +1,7 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
 use super::{
     Capability, Category, CheckInfo, Finding, IndexStat, IndexWriteCost, NewIndexAdvice, QueryStat, Snapshot,
-    check_query_plan, counter_days, counter_days_for_rate, counters_measure_a_day_in, index_write_cost, query_impact,
-    severity_for_impact, since_phrase_in, watched_long_enough_in,
+    diagnosis, index_write_cost, query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::plan_presentation::PlanInput;
@@ -13,7 +12,6 @@ use culprit_model::EngineId;
 use culprit_model::catalog::ForeignKey;
 use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::t;
-use culprit_model::workload::QueryStat as PortableQuery;
 
 pub(crate) use portable::FK_OWN_FINDING_ROWS;
 const ID: &str = "unindexed-fk";
@@ -56,12 +54,8 @@ pub(crate) fn bind_foreign_keys<'a>(
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let days = counter_days(snapshot);
     let counters = portable::CounterEvidence {
-        period: crate::analysis::support::counter_period_in(snapshot, access),
-        days,
-        rate_days: counter_days_for_rate(snapshot),
-        say_per_day: days.is_some_and(|days| counters_measure_a_day_in(snapshot, days, access.profile())),
+        reading: diagnosis::counter_reading(snapshot, access),
         watched_a_week: watched_long_enough_in(snapshot, access.profile()),
     };
     let origin = culprit_model::SectionProvenance {
@@ -100,13 +94,6 @@ struct ForeignKeys<'a> {
     base: &'a culprit_model::SnapshotBase,
 }
 
-impl<'a> ForeignKeys<'a> {
-    fn native_query(&self, query: &PortableQuery) -> Option<&'a QueryStat> {
-        let position = self.base.queries().iter().position(|row| std::ptr::eq(row, query))?;
-        self.snapshot.queries().get(position)
-    }
-}
-
 impl<'a> portable::Measurements<'a> for ForeignKeys<'a> {
     fn catalog_available(&self) -> bool {
         crate::analysis::evidence::index_catalog_in(self.snapshot, self.access).is_none()
@@ -122,28 +109,25 @@ impl<'a> portable::Measurements<'a> for ForeignKeys<'a> {
         fk_is_enforced(self.snapshot, key)
     }
     fn filtered_index(&self, key: &ForeignKey) -> Option<&'a PortableIndex> {
-        let native = filtered_fk_index(self.snapshot, key)?;
-        let position = self.snapshot.indexes.iter().position(|row| std::ptr::eq(row, native))?;
+        let position = self.snapshot.indexes.iter().position(|index| {
+            index.schema.eq_ignore_ascii_case(&key.schema)
+                && index.table.eq_ignore_ascii_case(&key.table)
+                && leads_with(index, &key.columns)
+                && index.filter.as_deref().is_some_and(|filter| !only_excludes_null_keys(filter, &key.columns))
+        })?;
         self.base.fields().indexes.get(position)
     }
-    fn touching(&self, key: &ForeignKey) -> Vec<&'a PortableQuery> {
+    fn touching(&self, key: &ForeignKey) -> Vec<portable::KeyRead> {
         through_foreign_key_in(self.snapshot, key, self.access, self.plans)
-            .into_iter()
-            .filter_map(|query| {
-                let position = self.snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
-                self.base.queries().get(position)
-            })
-            .collect()
     }
-    fn history(&self, query: &PortableQuery) -> bool {
-        self.native_query(query).is_some_and(|query| crate::analysis::query_is_history(self.snapshot, query))
+    fn history(&self, position: usize) -> bool {
+        self.snapshot
+            .queries()
+            .get(position)
+            .is_some_and(|query| crate::analysis::query_is_history(self.snapshot, query))
     }
-    fn plan_reads_child(&self, query: &PortableQuery, key: &ForeignKey) -> bool {
-        self.native_query(query)
-            .is_some_and(|query| plan_reads_whole_in(self.snapshot, query, &key.table, &key.columns, self.plans))
-    }
-    fn impact(&self, queries: &[&PortableQuery]) -> Option<PortableImpact> {
-        let queries = queries.iter().map(|query| self.native_query(query)).collect::<Option<Vec<_>>>()?;
+    fn impact(&self, positions: &[usize]) -> Option<PortableImpact> {
+        let queries = diagnosis::native_queries(self.snapshot, positions.iter().copied())?;
         let impact = query_impact(self.snapshot, &queries)?;
         Some(PortableImpact {
             share: impact.share,
@@ -222,16 +206,6 @@ pub(super) fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool 
     portable::only_excludes_null_keys(filter, columns)
 }
 
-/// An index led by the key's columns that its filter keeps from serving the key.
-pub(super) fn filtered_fk_index<'a>(
-    snapshot: &'a Snapshot,
-    fk: &'a culprit_model::catalog::ForeignKey,
-) -> Option<&'a IndexStat> {
-    snapshot.indexes_on(&fk.schema, &fk.table).find(|i| {
-        leads_with(i, &fk.columns) && i.filter.as_deref().is_some_and(|f| !only_excludes_null_keys(f, &fk.columns))
-    })
-}
-
 /// Whether the database checks the key when a parent row is deleted or re-keyed.
 pub(crate) fn fk_is_enforced(snapshot: &Snapshot, fk: &culprit_model::catalog::ForeignKey) -> bool {
     portable::fk_is_enforced(&snapshot.constraints, fk)
@@ -242,9 +216,6 @@ pub(crate) fn enforced_foreign_keys(snapshot: &Snapshot) -> impl Iterator<Item =
     snapshot.foreign_keys.iter().filter(|fk| !fk.columns.is_empty() && fk_is_enforced(snapshot, fk))
 }
 
-/// Every foreign key no index can serve, with its child table's rows when known, largest first. A key repeated on the
-/// same columns (a duplicate constraint), or whose columns lead another unindexed key on the same table (one index on
-/// the longer key serves both), is listed once. A key the database doesn't check isn't listed.
 /// Whether `q`'s captured plan shows no index serving `table` by `columns`: a step that reads the table in full looking
 /// for rows by the key (its filter names a key column and keeps few of the rows it reads), or an index the engine
 /// builds on those columns for itself on every run. The engine's own account, never the text alone; a statement without
@@ -253,29 +224,13 @@ pub(crate) fn enforced_foreign_keys(snapshot: &Snapshot) -> impl Iterator<Item =
 /// search through another index that isn't unique, by something other than the key, counts too when the statement
 /// compares the key with a value: it reads every row that index finds and checks the key on each (`customer_id = ? AND
 /// status = ?` searching an index on status).
-pub(crate) fn plan_reads_whole(snapshot: &Snapshot, q: &QueryStat, table: &str, columns: &[String]) -> bool {
-    plan_reads_whole_for(snapshot, q, check_query_plan(q, None), table, columns)
-}
-
-pub(crate) fn plan_reads_whole_in(
-    snapshot: &Snapshot,
-    q: &QueryStat,
-    table: &str,
-    columns: &[String],
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> bool {
-    let plan = check_query_plan(q, Some(plans));
-    plan_reads_whole_for(snapshot, q, plan, table, columns)
-}
-
 fn plan_reads_whole_for(
     snapshot: &Snapshot,
     q: &QueryStat,
-    input: Option<PlanInput<'_>>,
+    input: PlanInput<'_>,
     table: &str,
     columns: &[String],
 ) -> bool {
-    let Some(input) = input else { return false };
     let leaf = |name: &str| {
         name.rsplit('.')
             .next()
@@ -292,6 +247,7 @@ fn plan_reads_whole_for(
     })
 }
 
+/// Unindexed keys with the observed child row count. A wider key can cover a shorter one.
 pub(crate) fn unindexed_foreign_keys_in(
     snapshot: &Snapshot,
     access: culprit_model::engine_access::EngineAccess,
@@ -309,30 +265,21 @@ pub(crate) fn unindexed_foreign_keys_in(
     )
 }
 
-/// The statements that go through a foreign key, as its finding and the index advisor list them: those that use the
-/// key (`advisor::uses_foreign_key`: a key column searched, a delete on the parent, a join of the two tables), except
-/// one whose captured plan shows the index wouldn't serve it: a plan that reads the child some other way (the build
-/// side of a hash join, a filter on another column) or never reads it at all. A plan that reads the child by the key
-/// without an index ([`plan_reads_whole`]) is one it serves; a statement with no captured plan may be, and stays.
-pub(crate) fn through_foreign_key_in<'a>(
-    snapshot: &'a Snapshot,
+/// Keep text-only references to show a relation in use. When a plan is present,
+/// retain the statement only if its read is one this index would serve.
+pub(crate) fn through_foreign_key_in(
+    snapshot: &Snapshot,
     fk: &ForeignKey,
     access: culprit_model::engine_access::EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> Vec<&'a QueryStat> {
-    through_foreign_key_for(snapshot, fk, access.grammar(), Some(plans))
-}
-
-fn through_foreign_key_for<'a>(
-    snapshot: &'a Snapshot,
-    fk: &ForeignKey,
-    grammar: &culprit_model::dialect::grammar::GrammarProfile,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Vec<&'a QueryStat> {
-    crate::analysis::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
+) -> Vec<portable::KeyRead> {
+    let grammar = access.grammar();
+    crate::analysis::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, Some(plans))
         .filter(|row| culprit_check_kit::index_findings::uses_foreign_key_in(grammar, &row.query.text, fk))
-        .filter(|row| row.plan.is_none() || plan_reads_whole_for(snapshot, row.query, row.plan, &fk.table, &fk.columns))
-        .map(|row| row.query)
+        .filter(|row| {
+            row.plan.is_none_or(|plan| plan_reads_whole_for(snapshot, row.query, plan, &fk.table, &fk.columns))
+        })
+        .map(|row| portable::KeyRead { position: row.position, plan_reads_child: row.plan.is_some() })
         .collect()
 }
 
@@ -389,13 +336,18 @@ mod admitted_policy_tests {
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
         query.text = "SELECT * FROM [orders] WHERE customer_id = 1".into();
         query.plan = None;
-        snapshot.workload.as_mut().unwrap().queries.truncate(1);
+        let mut unrelated = query.clone();
+        unrelated.id = "not-a-key-read".into();
+        unrelated.text = "SELECT 1".into();
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        queries.truncate(1);
+        queries.insert(0, unrelated);
         let roster = culprit_portable_roster::builtin_roster();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
-        assert_eq!(
-            through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::MSSQL), plans).len(),
-            1
-        );
+        let keyed = through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::MSSQL), plans);
+        assert_eq!(keyed.len(), 1);
+        assert_eq!(keyed[0].position, 1);
+        assert!(!keyed[0].plan_reads_child, "text alone cannot establish time lost to the missing index");
         assert!(
             through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::CLICKHOUSE), plans)
                 .is_empty()
@@ -404,7 +356,7 @@ mod admitted_policy_tests {
         let mut foreign = fk.clone();
         foreign.schema = "public".into();
         assert!(through_foreign_key_in(&snapshot, &foreign, mssql, plans).is_empty());
-        snapshot.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM “orders” WHERE customer_id = 1".into();
+        snapshot.workload.as_mut().unwrap().queries[1].text = "SELECT * FROM “orders” WHERE customer_id = 1".into();
         assert!(through_foreign_key_in(&snapshot, &fk, mssql, plans).is_empty());
         assert!(through_foreign_key_in(&snapshot, &foreign, mssql, plans).is_empty());
     }

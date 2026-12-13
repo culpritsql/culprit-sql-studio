@@ -9,7 +9,7 @@ use culprit_checks::views::advisor::{
     PlanScanCandidateInput, PruneCandidatesContext, tables::TableActivity,
 };
 use culprit_model::finding::SubjectKind;
-use culprit_model::reports::advice::{AdviceQuery, IndexAdvice};
+use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::{Capability, Profile};
 use culprit_model::{FindingId, engine_access::EngineAccess};
 
@@ -277,17 +277,10 @@ fn collect_foreign_key_inputs(
             let through_key = plans.map_or_else(Vec::new, |plans| {
                 crate::analysis::indexes::through_foreign_key_in(s, fk, scope.engine, plans)
             });
-            let slowed: Vec<AdviceQuery> = through_key
-                .iter()
-                .copied()
-                .filter(|q| {
-                    plans.map_or_else(
-                        || crate::analysis::indexes::plan_reads_whole(s, q, &fk.table, &fk.columns),
-                        |plans| crate::analysis::indexes::plan_reads_whole_in(s, q, &fk.table, &fk.columns, plans),
-                    )
-                })
-                .map(|q| portable::advice_query(s.workload.as_ref(), q))
-                .collect();
+            let statement = |read: &culprit_checks::indexes::foreign_keys::KeyRead| {
+                s.queries().get(read.position).map(|q| portable::advice_query(s.workload.as_ref(), q))
+            };
+            let slowed = through_key.iter().filter(|read| read.plan_reads_child).filter_map(statement).collect();
             Some(ForeignKeyCandidateInput {
                 schema: fk.schema.clone(),
                 table: fk.table.clone(),
@@ -295,7 +288,7 @@ fn collect_foreign_key_inputs(
                 ref_table: fk.ref_table.clone(),
                 rows,
                 slowed,
-                through_key: through_key.iter().map(|q| portable::advice_query(s.workload.as_ref(), q)).collect(),
+                through_key: through_key.iter().filter_map(statement).collect(),
                 parent_never_deletes_note: crate::analysis::indexes::parent_never_deletes_in(s, fk, scope.engine),
                 sql: scope.create_index(&fk.schema, &fk.table, &fk.columns),
                 writes_per_day: writes_per_day(s, &fk.schema, &fk.table),
