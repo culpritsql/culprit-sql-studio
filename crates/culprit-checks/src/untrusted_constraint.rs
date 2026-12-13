@@ -24,9 +24,13 @@ fn guidance(engine: Engine) -> Option<&'static ConstraintGuidance> {
     profile.reporting.native_readings?.constraints
 }
 
-pub fn declaration(id: CheckId) -> CheckDecl {
+pub fn applies(engine: Engine) -> bool {
+    guidance(engine).is_some()
+}
+
+fn declaration(id: CheckId) -> CheckDecl {
     let mut declaration = CheckDecl::new(id, Category::Maintenance);
-    declaration.applicability = Applicability::Where(|engine| guidance(engine).is_some());
+    declaration.applicability = Applicability::Where(applies);
     declaration.requires = &[Requirement::Source("constraints")];
     declaration
 }

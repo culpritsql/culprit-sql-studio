@@ -10,16 +10,14 @@ use culprit_model::{CheckId, SnapshotBase, t};
 const ID: &str = "untrusted-constraint";
 
 pub fn untrusted_constraint_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    let id = CheckId::parse(ID).expect("declared check ID");
-    let declaration = untrusted_constraint::declaration(id.clone());
     CheckInfo {
-        id,
+        id: CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.untrusted_constraint.info.title"),
         category: Category::Maintenance,
         engines: engines
             .roster()
             .engines()
-            .filter(|owner| declaration.applies(*owner))
+            .filter(|owner| untrusted_constraint::applies(*owner))
             .map(|owner| owner.id())
             .collect(),
         requires: vec![],
