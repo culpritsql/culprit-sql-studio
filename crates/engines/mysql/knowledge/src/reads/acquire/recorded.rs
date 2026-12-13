@@ -2,19 +2,19 @@
 //! (adding an index or a column included), routines and triggers keep when they were created or altered, and MySQL 8
 //! records when each global setting was last SET. Catalog and performance_schema only.
 
-use crate::rows::Value;
+use crate::reads::session::Value;
 use culprit_model::{Result, period::sql_timestamp};
-use culprit_mysql_knowledge::catalog::{
+use crate::catalog::{
     CatalogChange, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL, RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL,
     decode_routine_change, decode_setting_change, decode_table_change, decode_trigger_change,
 };
 
-use crate::rows::query_with;
+use crate::reads::session::query_with;
 
 /// Changes to `database` since `since`. The session has no default database, so these reads never count as the
 /// application's workload where the server keeps no statement text to tell them apart (MySQL 5.7, MariaDB).
 pub async fn changes(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
     since: &str,
 ) -> Result<Vec<CatalogChange>> {

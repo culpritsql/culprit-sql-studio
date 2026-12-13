@@ -1,12 +1,13 @@
 //! Borrow one held transport generation without taking login, cancellation or close ownership.
 use super::*;
+use culprit_protocol::CollectionStop;
 
-pub(crate) struct SameConnection<'a, R> {
+pub struct SameConnection<'a, R> {
     reader: &'a mut R,
     generation: u64,
 }
 impl<'a, R: QueryRead> SameConnection<'a, R> {
-    pub(crate) fn new(reader: &'a mut R, generation: u64) -> Result<Self> {
+    pub fn new(reader: &'a mut R, generation: u64) -> Result<Self> {
         if generation == 0 || reader.connection_generation() != Some(generation) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -39,9 +40,10 @@ impl<R: QueryRead> QueryRead for SameConnection<'_, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read::test_support::Read;
-    #[tokio::test]
-    async fn late_generation_change_withholds_rows_consumes_work_and_never_opens_a_replacement() {
+    use crate::reads::testing::Read;
+    #[test]
+    fn late_generation_change_withholds_rows_consumes_work_and_never_opens_a_replacement() {
+        crate::reads::testing::complete(async {
         let mut reader = Read::with(vec![Ok(vec![])]).with_native_phases().with_query_budget(1, 0);
         reader.change_generation_after = Some(1);
         {
@@ -56,10 +58,12 @@ mod tests {
             );
         }
         assert_eq!(reader.queries.len(), 1);
-        assert_eq!(reader.query_count(), 1);
+        assert_eq!(reader.recorded_count(), 1);
+    });
     }
-    #[tokio::test]
-    async fn first_native_error_survives_transport_loss_and_unknown_transport_admits_no_work() {
+    #[test]
+    fn first_native_error_survives_transport_loss_and_unknown_transport_admits_no_work() {
+        crate::reads::testing::complete(async {
         let mut reader = Read::with(vec![Err(CollectionStop::Cancelled.error())]);
         reader.change_generation_after = Some(1);
         {
@@ -73,5 +77,6 @@ mod tests {
         reader.generation = None;
         assert!(SameConnection::new(&mut reader, 1).is_err());
         assert_eq!(reader.queries.len(), 1);
+    });
     }
 }

@@ -2,6 +2,10 @@
 use culprit_model::{Result, limits::MAX_RESULT_ROWS as APPLICATION_ROWS};
 use std::future::Future;
 
+pub const TAG: &str = "/* culprit */";
+mod same_connection;
+pub use same_connection::SameConnection;
+
 /// Only the endpoint identity is required for catalog and workload scope. No driver handles or credentials.
 #[derive(Clone, Copy)]
 pub struct Target<'a> {

@@ -5,8 +5,7 @@ pub(crate) mod native_acceptance;
 #[cfg(test)]
 mod native_tests;
 mod owned;
-mod same_connection;
-pub(crate) use same_connection::SameConnection;
+pub(crate) use culprit_mysql_knowledge::reads::session::SameConnection;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 use accounting::Accounting;

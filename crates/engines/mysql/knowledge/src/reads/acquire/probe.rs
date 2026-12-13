@@ -1,21 +1,17 @@
 //! Server identity, flavor, capabilities and source availability before collection.
-use crate::rows::Value;
+use crate::reads::session::Value;
 use crate::{
-    connect::{Connector, Flavor},
-    rows::{query_one, query_with},
-    vars,
+    reads::{session::Target, Flavor},
+    reads::session::{query_one, query_with},
+    reads::variables as vars,
 };
 use culprit_model::Result;
-use culprit_mysql_knowledge::probe as declared;
+use crate::probe as declared;
 
 pub use declared::{Probe, resolved_database};
 
-pub(crate) fn database_of(connector: &Connector) -> Result<String> {
-    connector.database.clone().ok_or_else(declared::needs_database_error)
-}
-
-pub async fn probe(conn: &mut impl crate::read::QueryRead, connector: &Connector) -> Result<Probe> {
-    let requested = database_of(connector)?;
+pub async fn probe(conn: &mut impl crate::reads::session::QueryRead, target: Target<'_>) -> Result<Probe> {
+    let requested = target.requested_database()?;
     let row = conn
         .read(&declared::probe_sql(), vec![Value::from(requested.as_str())], 1)
         .await?
@@ -36,7 +32,7 @@ pub async fn probe(conn: &mut impl crate::read::QueryRead, connector: &Connector
     let version = row.string("version");
     let comment = row.string("comment");
     let flavor = Flavor::of_version(&version);
-    let platform = detect_platform(conn, &connector.host, &row.string("basedir"), &comment, flavor).await;
+    let platform = detect_platform(conn, target.host, &row.string("basedir"), &comment, flavor).await;
     let userstat = match flavor {
         Flavor::Mariadb => query_one(conn, declared::USERSTAT_SQL).await.ok().flatten().map(|r| r.flag("userstat")),
         Flavor::Mysql => None,
@@ -56,7 +52,7 @@ pub async fn probe(conn: &mut impl crate::read::QueryRead, connector: &Connector
 }
 
 async fn detect_platform(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl crate::reads::session::QueryRead,
     host: &str,
     basedir: &str,
     comment: &str,
@@ -70,8 +66,8 @@ async fn detect_platform(
     declared::detect_platform(host, basedir, comment, aurora)
 }
 
-#[cfg(test)]
-pub(crate) fn fixture(flavor: Flavor, performance_schema: bool) -> Probe {
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn fixture(flavor: Flavor, performance_schema: bool) -> Probe {
     Probe {
         version: "10.11.6-MariaDB".into(),
         comment: String::new(),
@@ -97,14 +93,8 @@ mod tests {
 
     #[test]
     fn connector_without_database_reports_missing_database_error() {
-        let connector = Connector::new(&culprit_protocol::connection::ConnectionSpec {
-            engine: Some(culprit_mysql_knowledge::ID),
-            host: "db.example.com".into(),
-            user: Some("reader".into()),
-            ..Default::default()
-        })
-        .unwrap();
-        let e = database_of(&connector).unwrap_err();
+        let target = Target{host: "db.example.com", port: 3306, database: None };
+        let e = target.requested_database().unwrap_err();
         assert_eq!(
             (e.message.as_str(), e.hint.as_deref()),
             (

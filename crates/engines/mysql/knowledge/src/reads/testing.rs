@@ -25,7 +25,7 @@ impl Read {
             + if self.native_phases { self.charged_phases } else { (self.queries.len() + self.explains.len()) as u32 }
     }
     pub fn finish(&mut self) -> SourceShutdown {
-        self.finishd += 1;
+        self.closed += 1;
         self.generation = None;
         self.shutdown.unwrap_or(SourceShutdown::Quiescent)
     }

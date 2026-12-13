@@ -4,11 +4,11 @@
 mod builtin_safety;
 mod cancellation;
 pub use builtin_safety::compiled_read_signature;
-mod catalog;
+use culprit_mysql_knowledge::reads::acquire::catalog;
 mod collect;
 mod connect;
-mod deadlocks;
-pub mod fingerprint;
+use culprit_mysql_knowledge::reads::acquire::deadlocks;
+pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
 mod jobs;
 use culprit_mysql_knowledge::reads::native;
 mod native_failures;
@@ -22,18 +22,18 @@ fn fixture_owner_nonce(owner: &str) -> bool {
     owner.len() == 24 && owner.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-mod operations;
-mod pressure;
+use culprit_mysql_knowledge::reads::acquire::operations;
+use culprit_mysql_knowledge::reads::acquire::pressure;
 mod preview;
-mod probe;
+use culprit_mysql_knowledge::reads::acquire::probe;
 mod progress;
 mod read;
-mod recorded;
+use culprit_mysql_knowledge::reads::acquire::recorded;
 mod rows;
 mod session_memory;
 mod sessions;
 mod signals;
-mod slowlog;
+use culprit_mysql_knowledge::reads::acquire::slowlog;
 pub mod sources;
 mod telemetry;
 use culprit_mysql_knowledge::reads::variables as vars;
@@ -261,7 +261,7 @@ impl MysqlProvider {
     }
 
     pub fn check_capture_database(&self) -> Result<()> {
-        crate::probe::database_of(&self.connector).map(drop)
+        self.connector.target().requested_database().map(drop)
     }
 
     pub fn open_capture(
@@ -292,8 +292,9 @@ impl MysqlProvider {
 
     pub async fn probe(&self) -> Result<ServerInfo> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let result =
-            probe::probe(&mut conn, &self.connector).await.map(|probe| probe.server_info(self.connector.owner.spec()));
+        let result = probe::probe(&mut conn, self.connector.target())
+            .await
+            .map(|probe| probe.server_info(self.connector.owner.spec()));
         conn.finish(result).await
     }
 
@@ -378,7 +379,7 @@ impl MysqlProvider {
             Scope::Server,
             std::time::Duration::from_secs(seconds.into()),
         );
-        let result = crate::pressure::sample(&mut conn, seconds).await;
+        let result = crate::pressure::sample(&mut conn, seconds, tokio::time::sleep).await;
         conn.finish(result).await
     }
 
@@ -393,7 +394,7 @@ impl MysqlProvider {
             .require_default_workload_population()?;
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let result = async {
-            let probe = probe::probe(&mut conn, &self.connector).await?;
+            let probe = probe::probe(&mut conn, self.connector.target()).await?;
             if probe.performance_schema || !probe.slow_log_table() {
                 return Ok(None);
             }
@@ -960,5 +961,5 @@ mod group_replication;
 
 mod galera;
 
-mod native_plan;
+use culprit_mysql_knowledge::reads::acquire::native_plan;
 mod native_profile;

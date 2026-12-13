@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::rows::Value;
+use crate::reads::session::Value;
 use culprit_model::period::{Period, PeriodData, PeriodStats, QueryPeriods, epoch};
 use culprit_model::{
     Result, t,
@@ -14,16 +14,16 @@ use culprit_model::{
     workload::{QueryStat, QueryTrend, Spread, Timeline, TimelineSource, Workload},
 };
 
-use crate::connect::TAG;
-use crate::fingerprint::{self, fingerprint};
-use crate::rows::query_with;
+use crate::reads::session::TAG;
+use crate::reads::acquire::fingerprint::{self, fingerprint};
+use crate::reads::session::query_with;
 
 /// Bounds returned runs, newest first. The native table has no index, so scanning/sorting still needs the read timeout.
 const MAX_ROWS: usize = culprit_model::limits::MAX_RESULT_ROWS;
 const MAX_BUCKETS: f64 = 120.0;
 const BUCKET_MINUTES: [u32; 10] = [15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
 
-pub use culprit_mysql_knowledge::workload::SLOW_LOG as SOURCE;
+pub use crate::workload::SLOW_LOG as SOURCE;
 const LOCK_TIME_FIELD: &str = "mysql.slow_log.lock_time";
 
 /// One logged run.
@@ -39,7 +39,7 @@ pub struct Run {
 
 /// TIME(6) columns as milliseconds, whatever protocol the server answers with.
 pub async fn read(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
     since: &str,
     until: Option<&str>,
@@ -49,12 +49,12 @@ pub async fn read(
 
 /// [`read`], and whether the read stopped at [`MAX_ROWS`] before reaching `since`.
 pub async fn read_runs(
-    conn: &mut impl crate::read::QueryRead,
+    conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
     since: &str,
     until: Option<&str>,
 ) -> Result<(Vec<Run>, bool)> {
-    let sql = culprit_mysql_knowledge::workload::slow_log_query(until.is_some(), MAX_ROWS as u32);
+    let sql = crate::workload::slow_log_query(until.is_some(), MAX_ROWS as u32);
     let mut params = vec![Value::from(database), Value::from(since)];
     if let Some(until) = until {
         params.push(Value::from(until));
@@ -66,46 +66,46 @@ pub async fn read_runs(
     Ok((runs, truncated))
 }
 
-fn decode_run(row: &crate::rows::Rec, database: &str) -> Result<Option<Run>> {
+fn decode_run(row: &crate::reads::session::Rec, database: &str) -> Result<Option<Run>> {
     use culprit_model::{Counter, UtcInstant};
-    use culprit_mysql_knowledge::workload::SlowLogRow;
+    use crate::workload::SlowLogRow;
 
     let Some(sql) = row.text("sql_text").filter(|sql| !ignored(sql)) else { return Ok(None) };
     // This bounded reader binds the database before fetching native log entries.
     let native = SlowLogRow {
         database: database.into(),
         observed_at: UtcInstant::try_from(row.string("at"))?,
-        elapsed_ms: milliseconds(row, "ms")?.ok_or_else(crate::native::invalid)?,
+        elapsed_ms: milliseconds(row, "ms")?.ok_or_else(crate::reads::native::invalid)?,
         lock_ms: milliseconds(row, "lock_ms")?,
         rows_sent: row.unsigned("rows_sent")?.map(Counter::new),
         rows_examined: row.unsigned("rows_examined")?.map(Counter::new),
         statement: Some(sql),
     };
     if !native.valid_for(database) {
-        return Err(crate::native::invalid());
+        return Err(crate::reads::native::invalid());
     }
     Ok(Some(Run {
-        at: row.number("epoch").ok_or_else(crate::native::invalid)?,
+        at: row.number("epoch").ok_or_else(crate::reads::native::invalid)?,
         at_text: native.observed_at.into(),
         ms: native.elapsed_ms,
         lock_ms: native.lock_ms,
         rows_sent: native.rows_sent.map_or(0.0, |count| count.get() as f64),
         rows_examined: native.rows_examined.map_or(0.0, |count| count.get() as f64),
-        sql: native.statement.ok_or_else(crate::native::invalid)?,
+        sql: native.statement.ok_or_else(crate::reads::native::invalid)?,
     }))
 }
 
 /// SQL NULL is unavailable; missing, malformed or negative timers cannot become a measured zero.
-fn milliseconds(row: &crate::rows::Rec, name: &str) -> Result<Option<f64>> {
+fn milliseconds(row: &crate::reads::session::Rec, name: &str) -> Result<Option<f64>> {
     match row.number(name) {
         Some(value) if value.is_finite() && value >= 0.0 => Ok(Some(value)),
-        Some(_) => Err(crate::native::invalid()),
+        Some(_) => Err(crate::reads::native::invalid()),
         None if row.native_text(name)?.is_none() => Ok(None),
-        None => Err(crate::native::invalid()),
+        None => Err(crate::reads::native::invalid()),
     }
 }
 
-pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<WaitStat> {
+pub fn lock_waits(milliseconds: Option<f64>) -> Vec<WaitStat> {
     milliseconds
         .filter(|ms| *ms > 0.0)
         .map(|wait_ms| WaitStat {
@@ -121,7 +121,7 @@ pub(crate) fn lock_waits(milliseconds: Option<f64>) -> Vec<WaitStat> {
 
 /// Culprit's own statements, plans, and the driver handshakes nobody can act on.
 fn ignored(sql: &str) -> bool {
-    culprit_mysql_knowledge::workload::slow_log_ignored(sql, TAG)
+    crate::workload::slow_log_ignored(sql, TAG)
 }
 
 /// Runs of one statement shape.
@@ -502,8 +502,8 @@ pub fn periods(
 mod tests {
     use super::*;
 
-    fn native_run(lock_time: Value) -> crate::rows::Rec {
-        crate::rows::Rec::from_values(vec![
+    fn native_run(lock_time: Value) -> crate::reads::session::Rec {
+        crate::reads::session::Rec::from_values(vec![
             ("at", Value::from("2026-11-13T08:00:00Z")),
             ("epoch", Value::UInt(1_794_556_800)),
             ("ms", Value::from("12.345")),
@@ -526,7 +526,7 @@ mod tests {
             None,
             10,
             false,
-            crate::fixture_owner().grammar(),
+            culprit_mysql_portable::PROFILE.grammar,
         );
         let q = &collected.workload.queries[0];
         assert_eq!(collected.lock_ms, None);
@@ -542,7 +542,7 @@ mod tests {
             Some(0.0),
             10,
             false,
-            crate::fixture_owner().grammar(),
+            culprit_mysql_portable::PROFILE.grammar,
         );
         let q = &collected.workload.queries[0];
         assert_eq!(q.spread.as_ref().unwrap().lock_ms, Some(0.0));
@@ -557,7 +557,7 @@ mod tests {
             Some(10.0),
             10,
             false,
-            crate::fixture_owner().grammar(),
+            culprit_mysql_portable::PROFILE.grammar,
         );
         let q = &collected.workload.queries[0];
         assert_eq!(q.spread.as_ref().unwrap().lock_ms, Some(19.876));
@@ -577,31 +577,32 @@ mod tests {
         {
             assert!(decode_run(&native_run(malformed), "shop").is_err());
         }
-        assert!(milliseconds(&crate::rows::Rec::from_values(vec![]), "lock_ms").is_err());
-        let row = crate::rows::Rec::from_values(vec![("ms", Value::Null)]);
+        assert!(milliseconds(&crate::reads::session::Rec::from_values(vec![]), "lock_ms").is_err());
+        let row = crate::reads::session::Rec::from_values(vec![("ms", Value::Null)]);
         assert_eq!(milliseconds(&row, "ms").unwrap(), None);
     }
 
     struct LoggedRead {
-        rows: Vec<crate::rows::Rec>,
+        rows: Vec<crate::reads::session::Rec>,
         parameters: Vec<Value>,
         sql: String,
     }
 
-    impl crate::read::QueryRead for LoggedRead {
-        async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<crate::rows::Rec>> {
+    impl crate::reads::session::QueryRead for LoggedRead {
+        async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<crate::reads::session::Rec>> {
             assert!(sql.ends_with(&format!("LIMIT {row_limit}")), "the SQL limit must fit its owned reader budget");
             self.sql = sql.into();
             self.parameters = parameters;
             Ok(std::mem::take(&mut self.rows))
         }
-        async fn explain(&mut self, _: &str) -> Result<Option<crate::rows::Rec>> {
+        async fn explain(&mut self, _: &str) -> Result<Option<crate::reads::session::Rec>> {
             panic!("log reads cannot plan user SQL")
         }
     }
 
-    #[tokio::test]
-    async fn logged_runs_bind_the_database_and_both_requested_native_bounds() {
+    #[test]
+    fn logged_runs_bind_the_database_and_both_requested_native_bounds() {
+        crate::reads::testing::complete(async {
         let mut reader = LoggedRead { rows: vec![native_run(Value::Null)], parameters: vec![], sql: String::new() };
         let (runs, truncated) =
             read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
@@ -614,10 +615,12 @@ mod tests {
         assert_eq!(runs[0].ms, 12.345);
         assert_eq!(runs[0].lock_ms, None);
         assert!(!truncated);
+    });
     }
 
-    #[tokio::test]
-    async fn reaching_the_owned_row_limit_retains_a_truncated_population() {
+    #[test]
+    fn reaching_the_owned_row_limit_retains_a_truncated_population() {
+        crate::reads::testing::complete(async {
         let mut reader = LoggedRead {
             rows: (0..MAX_ROWS).map(|_| native_run(Value::UInt(0))).collect(),
             parameters: vec![],
@@ -627,6 +630,7 @@ mod tests {
             read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
         assert_eq!(runs.len(), culprit_model::limits::MAX_RESULT_ROWS);
         assert!(truncated, "reaching the native LIMIT cannot prove the entire requested range was read");
+    });
     }
 
     fn run(at: f64, ms: f64, sql: &str) -> Run {
@@ -651,7 +655,7 @@ mod tests {
         runs.push(run(t0 + 90.0, 1.0, "/* culprit */ SELECT 1"));
         runs.retain(|r| !ignored(&r.sql));
         runs.reverse();
-        let c = workload(&runs, &iso(t0), &iso(t0 + 3600.0), Some(0.1), 10, false, crate::fixture_owner().grammar());
+        let c = workload(&runs, &iso(t0), &iso(t0 + 3600.0), Some(0.1), 10, false, culprit_mysql_portable::PROFILE.grammar);
         let w = &c.workload;
         assert_eq!((w.source.as_str(), w.windowed, w.queries.len()), ("slow query log", true, 2));
         assert_eq!(w.total_executions, 41.0);
@@ -691,16 +695,16 @@ mod tests {
             run(now - 1200.0, 2500.0, "SELECT * FROM t WHERE a = 2"),
         ];
         let week = iso(now - 7.0 * 86_400.0);
-        let c = workload(&runs, &week, &iso(now), Some(1.0), 10, false, crate::fixture_owner().grammar());
+        let c = workload(&runs, &week, &iso(now), Some(1.0), 10, false, culprit_mysql_portable::PROFILE.grammar);
         assert_eq!(c.workload.window_start.as_deref(), Some(week.as_str()));
         assert!((c.workload.window_hours.unwrap() - 168.0).abs() < 1e-6);
         // A read cut short at the row limit covers only what it reached.
-        let c = workload(&runs, &week, &iso(now), Some(1.0), 10, true, crate::fixture_owner().grammar());
+        let c = workload(&runs, &week, &iso(now), Some(1.0), 10, true, culprit_mysql_portable::PROFILE.grammar);
         assert_eq!(c.workload.window_start, Some(iso(now - 1200.0)));
         assert!((c.workload.window_hours.unwrap() - 1200.0 / 3600.0).abs() < 1e-6);
         // A zero threshold still does not establish that every session and statement was logged.
         assert_eq!(
-            workload(&runs, &week, &iso(now), Some(0.0), 10, false, crate::fixture_owner().grammar())
+            workload(&runs, &week, &iso(now), Some(0.0), 10, false, culprit_mysql_portable::PROFILE.grammar)
                 .workload
                 .min_logged_ms,
             None
@@ -717,7 +721,7 @@ mod tests {
         ];
         let baseline = Period { start: iso(t0), end: iso(t0 + 3600.0) };
         let recent = Period { start: iso(t0 + 3600.0), end: iso(t0 + 7200.0) };
-        let data = periods(&runs, &baseline, &recent, Some(t0), crate::fixture_owner().grammar());
+        let data = periods(&runs, &baseline, &recent, Some(t0), culprit_mysql_portable::PROFILE.grammar);
         assert_eq!(data.queries.len(), 1);
         let q = &data.queries[0];
         assert_eq!(q.baseline.as_ref().map(|s| (s.executions, s.mean_ms)), Some((Some(2.0), Some(110.0))));
@@ -731,7 +735,7 @@ mod tests {
         let t0 = 1_791_734_400.0;
         let runs = vec![run(t0 + 10.0, 2000.0, "SELECT a FROM t WHERE id = 1")];
         let note = |threshold: Option<f64>| {
-            workload(&runs, &iso(t0), &iso(t0 + 3600.0), threshold, 10, false, crate::fixture_owner().grammar())
+            workload(&runs, &iso(t0), &iso(t0 + 3600.0), threshold, 10, false, culprit_mysql_portable::PROFILE.grammar)
                 .threshold_note
                 .render()
         };
@@ -761,7 +765,7 @@ mod tests {
         let baseline = Period { start: iso(t0), end: iso(t0 + 3600.0) };
         let recent = Period { start: iso(t0 + 3600.0), end: iso(t0 + 7200.0) };
         assert_eq!(
-            periods(&runs, &baseline, &recent, Some(t0), crate::fixture_owner().grammar()).notes,
+            periods(&runs, &baseline, &recent, Some(t0), culprit_mysql_portable::PROFILE.grammar).notes,
             [
                 "Both periods count only runs read from the slow query log; logging filters and thresholds may have differed."
             ]

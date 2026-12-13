@@ -58,7 +58,7 @@ async fn acquire_with_event_validation(
 ) -> Result<MysqlAcquisition> {
     options.require_default_workload_population()?;
     let started = Instant::now();
-    let probe = match probe(&mut reader, connector).await {
+    let probe = match probe(&mut reader, connector.target()).await {
         Ok(probe) => probe,
         Err(error) => return crate::read::confirmed_result(&mut reader, Err(error)).await,
     };

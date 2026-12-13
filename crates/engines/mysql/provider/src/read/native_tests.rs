@@ -102,7 +102,7 @@ async fn catalog_resolves_the_selected_schema_and_measures_only_its_table_and_pa
     let requests = if mode == 0 { database.clone() } else { database.to_ascii_uppercase() };
     let spec = connection_spec(Some(requests));
     let route = Connector::new(&spec).unwrap();
-    let probe = crate::probe::probe(&mut connection, &route).await.unwrap();
+    let probe = crate::probe::probe(&mut connection, route.target()).await.unwrap();
     let catalog_name = if mode == 1 { database.to_ascii_lowercase() } else { database.clone() };
     let physical_schema = if mode == 0 { database } else { database.to_ascii_lowercase() };
     assert_eq!(probe.database, catalog_name);
@@ -282,7 +282,7 @@ async fn catalog_scan_keeps_definitions_and_usage_when_topology_is_denied_or_bou
     let route = Arc::new(Connector::new(&spec).unwrap());
     let mut socket = route.connect(Scope::Server).await.unwrap();
     let mut control = Borrowed(&mut socket);
-    let probe = crate::probe::probe(&mut control, &route).await.unwrap();
+    let probe = crate::probe::probe(&mut control, route.target()).await.unwrap();
     let mode = table_name_mode(&mut control).await;
     let primaries = good
         .indexes

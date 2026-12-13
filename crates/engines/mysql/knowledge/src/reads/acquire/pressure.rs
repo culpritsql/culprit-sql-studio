@@ -4,37 +4,35 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use crate::rows::Value;
+use crate::reads::session::Value;
 use culprit_model::{Coverage, Result, resources::Pressure, waits::WaitSample};
 
-use crate::connect::TAG;
-use crate::rows::{query, query_one, query_with};
-use crate::sources;
+use crate::reads::session::TAG;
+use crate::reads::session::{query, query_one, query_with};
+use crate::reads::sources;
 
-#[cfg(test)]
-pub use culprit_mysql_knowledge::activity::wait_category as category;
-use culprit_mysql_knowledge::scan::pressure::{
+use crate::scan::pressure::{
     ConnectionLimit, MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL,
     OWN_SESSIONS_TAGGED_SQL, PERFORMANCE_SCHEMA_SQL, PressureReadings, RUNNING_STATEMENTS_SQL, SESSIONS_SAMPLE_SQL,
     STATUS_NAMES, Sampled, TIMESTAMPDIFF_AGO_SQL, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL, WaitReading,
     decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql, project_pressure,
 };
 
-async fn wait_totals(conn: &mut impl crate::read::QueryRead) -> Result<HashMap<String, (f64, f64)>> {
+async fn wait_totals(conn: &mut impl crate::reads::session::QueryRead) -> Result<HashMap<String, (f64, f64)>> {
     Ok(decode_wait_totals(&query(conn, WAIT_TOTALS_SQL).await?))
 }
 
 /// Server-wide wait totals since startup, folded into categories, each with its biggest event.
-pub async fn waits(conn: &mut impl crate::read::QueryRead) -> Result<Vec<WaitReading>> {
+pub async fn waits(conn: &mut impl crate::reads::session::QueryRead) -> Result<Vec<WaitReading>> {
     Ok(fold(wait_totals(conn).await?.into_iter().map(|(e, (ms, n))| (e, ms, n))))
 }
 
-async fn status(conn: &mut impl crate::read::QueryRead) -> Result<HashMap<String, f64>> {
-    crate::vars::status(conn, STATUS_NAMES).await
+async fn status(conn: &mut impl crate::reads::session::QueryRead) -> Result<HashMap<String, f64>> {
+    crate::reads::variables::status(conn, STATUS_NAMES).await
 }
 
 /// Seconds since connections peaked at Max_used_connections (MySQL 5.7.5+; MariaDB doesn't keep the time).
-async fn peak_connections_ago(conn: &mut impl crate::read::QueryRead) -> Option<f64> {
+async fn peak_connections_ago(conn: &mut impl crate::reads::session::QueryRead) -> Option<f64> {
     let rows = query(conn, MAX_USED_CONNECTIONS_TIME_SQL).await.ok()?;
     let at = rows.first().and_then(|r| r.text("Value").or_else(|| r.text("value")))?;
     let rows = query_with(conn, TIMESTAMPDIFF_AGO_SQL, vec![Value::from(at)]).await.ok()?;
@@ -43,7 +41,7 @@ async fn peak_connections_ago(conn: &mut impl crate::read::QueryRead) -> Option<
 
 /// Culprit's own connections: those named `program_name = culprit` where performance_schema shows connection
 /// attributes, otherwise this session and any running a tagged statement.
-async fn own_sessions(conn: &mut impl crate::read::QueryRead) -> f64 {
+async fn own_sessions(conn: &mut impl crate::reads::session::QueryRead) -> f64 {
     if let Ok(rows) = query(conn, OWN_SESSIONS_NAMED_SQL).await
         && let Some(n) = rows.first().and_then(|r| r.number("n")).filter(|n| *n >= 1.0)
     {
@@ -57,13 +55,13 @@ async fn own_sessions(conn: &mut impl crate::read::QueryRead) -> f64 {
 }
 
 /// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own.
-async fn running_statements(conn: &mut impl crate::read::QueryRead) -> Option<f64> {
+async fn running_statements(conn: &mut impl crate::reads::session::QueryRead) -> Option<f64> {
     let rows = query_with(conn, RUNNING_STATEMENTS_SQL, vec![Value::from(format!("%{TAG}%"))]).await.ok()?;
     rows.first().and_then(|r| r.number("n"))
 }
 
-/// The pressure counters, each source read through `Coverage::read` (`crate::sources`).
-pub async fn collect(conn: &mut impl crate::read::QueryRead) -> (Pressure, Coverage) {
+/// The pressure counters, each source read through `Coverage::read` (`crate::reads::sources`).
+pub async fn collect(conn: &mut impl crate::reads::session::QueryRead) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
     let mut r = PressureReadings { running: running_statements(conn).await, ..PressureReadings::default() };
     r.status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
@@ -89,7 +87,7 @@ pub async fn collect(conn: &mut impl crate::read::QueryRead) -> (Pressure, Cover
 
 /// Readings of performance_schema's wait totals `seconds` apart, with the process list sampled once a second in
 /// between.
-pub async fn sample(conn: &mut impl crate::read::QueryRead, seconds: u32) -> Result<WaitSample<WaitReading>> {
+pub async fn sample<F: std::future::Future<Output = ()>>(conn: &mut impl crate::reads::session::QueryRead, seconds: u32, sleep: impl Fn(Duration) -> F) -> Result<WaitSample<WaitReading>> {
     let started = Instant::now();
     let taken_at = query_one(conn, NOW_SQL).await?.and_then(|r| r.text("now")).unwrap_or_default();
     let instruments_on = query_one(conn, PERFORMANCE_SCHEMA_SQL).await.ok().flatten().is_some_and(|r| r.flag("ps"));
@@ -102,7 +100,7 @@ pub async fn sample(conn: &mut impl crate::read::QueryRead, seconds: u32) -> Res
             *observed.entry(observation(r.text("state"), r.text("trx_state"))).or_default() += 1.0;
         }
         if tick + 1 < ticks {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            sleep(Duration::from_secs(1)).await;
         }
     }
     let second = if instruments_on { wait_totals(conn).await.ok() } else { None };

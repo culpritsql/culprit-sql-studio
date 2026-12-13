@@ -1,5 +1,5 @@
 use super::*;
-use crate::read::test_support::Read;
+use crate::reads::testing::Read;
 
 fn index(table: &str, name: &str) -> Rec {
     Rec::from_values(vec![
@@ -46,9 +46,10 @@ fn warning_count(warnings: u64) -> Rec {
     Rec::from_values(vec![("warnings", warnings.into())])
 }
 
-#[tokio::test]
-async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
-    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+#[test]
+fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions() {
+    crate::reads::testing::complete(async {
+    let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
     probe.version = "8.0.18".into();
     let mut read = Read::with(vec![
         Ok(vec![
@@ -124,11 +125,13 @@ async fn index_measurements_keep_case_distinct_tables_and_unambiguous_partitions
     assert_eq!(parameters, &[Value::from("shop")]);
     assert_eq!(*limit, culprit_model::limits::MAX_RESULT_ROWS);
     assert!(read.replies.is_empty());
+});
 }
 
-#[tokio::test]
-async fn visible_literal_cannot_use_the_global_stats_key_of_a_dictionary_partition() {
-    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+#[test]
+fn visible_literal_cannot_use_the_global_stats_key_of_a_dictionary_partition() {
+    crate::reads::testing::complete(async {
+    let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
     probe.version = "8.4.0".into();
     let literal = "events#p#east";
     let mut read = Read::with(vec![
@@ -148,14 +151,16 @@ async fn visible_literal_cannot_use_the_global_stats_key_of_a_dictionary_partiti
     assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
     assert_eq!(keys.unpartitioned_table("orders"), Some("orders"));
     assert_eq!(keys.bytes("orders", "PRIMARY", 4096), Some(7 * 4096));
+});
 }
 
-#[tokio::test]
-async fn a_missing_or_incomplete_dictionary_keeps_only_proven_plain_keys() {
-    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+#[test]
+fn a_missing_or_incomplete_dictionary_keeps_only_proven_plain_keys() {
+    crate::reads::testing::complete(async {
+    let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
     probe.version = "5.7.44".into();
     let reads = [
-        vec![Err(crate::native::invalid())],
+        vec![Err(crate::reads::native::invalid())],
         vec![Ok(vec![]), Ok(vec![warning_count(0)])],
         vec![Ok(vec![dictionary_row("shop/events#P#East"), dictionary_row("shop/orders")]), Ok(vec![warning_count(0)])],
         vec![
@@ -191,21 +196,25 @@ async fn a_missing_or_incomplete_dictionary_keeps_only_proven_plain_keys() {
         assert!(read.queries[1].0.contains("information_schema.INNODB_SYS_TABLES"));
         assert!(read.replies.is_empty());
     }
+});
 }
 
-#[tokio::test]
-async fn a_plain_catalog_needs_no_dictionary_round_trip() {
+#[test]
+fn a_plain_catalog_needs_no_dictionary_round_trip() {
+    crate::reads::testing::complete(async {
     let mut read = Read::with(vec![Ok(vec![leaf("Orders", None, None, "orders")])]);
-    let probe = crate::probe::fixture(Flavor::Mariadb, true);
+    let probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
     let (_, keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
     assert_eq!(keys.statistics_keys().collect::<Vec<_>>(), ["orders"]);
     assert_eq!(keys.unpartitioned_table("orders"), Some("Orders"));
     assert_eq!(read.queries.len(), 1);
+});
 }
 
-#[tokio::test]
-async fn a_unicode_schema_preserves_plain_statistics_with_or_without_partitioned_tables() {
-    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+#[test]
+fn a_unicode_schema_preserves_plain_statistics_with_or_without_partitioned_tables() {
+    crate::reads::testing::complete(async {
+    let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
     probe.database = "café".into();
     for partitioned in [false, true] {
         let mut rows = vec![leaf("orders", None, None, "orders")];
@@ -218,7 +227,7 @@ async fn a_unicode_schema_preserves_plain_statistics_with_or_without_partitioned
             .collect();
         let mut replies = vec![Ok(rows)];
         if partitioned {
-            replies.push(Err(crate::native::invalid()));
+            replies.push(Err(crate::reads::native::invalid()));
         }
         let mut read = Read::with(replies);
         let (schema, mut keys) = innodb_keys(&mut read, &probe).await.unwrap().unwrap();
@@ -230,11 +239,13 @@ async fn a_unicode_schema_preserves_plain_statistics_with_or_without_partitioned
         assert_eq!(keys.bytes("orders", "PRIMARY", 4096), Some(3 * 4096));
         assert_eq!(keys.bytes("events", "PRIMARY", 4096), None);
     }
+});
 }
 
-#[tokio::test]
-async fn unicode_and_device_names_keep_independent_partition_sizes_and_reject_a_literal_collision() {
-    let mut probe = crate::probe::fixture(Flavor::Mysql, true);
+#[test]
+fn unicode_and_device_names_keep_independent_partition_sizes_and_reject_a_literal_collision() {
+    crate::reads::testing::complete(async {
+    let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mysql, true);
     probe.database = "café".into();
     let rows = [
         leaf("aux", None, None, "aux"),
@@ -261,11 +272,13 @@ async fn unicode_and_device_names_keep_independent_partition_sizes_and_reject_a_
     assert_eq!(keys.bytes("events", "PRIMARY", 4096), Some(8 * 4096));
     assert_eq!(keys.bytes("jobs", "PRIMARY", 4096), None);
     assert_eq!(keys.bytes("jobs#P#aux", "PRIMARY", 4096), None);
+});
 }
 
-#[tokio::test]
-async fn dictionary_uses_the_physical_namespace_but_statistics_use_the_decoded_schema() {
-    let mut probe = crate::probe::fixture(Flavor::Mariadb, true);
+#[test]
+fn dictionary_uses_the_physical_namespace_but_statistics_use_the_decoded_schema() {
+    crate::reads::testing::complete(async {
+    let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, true);
     probe.database = "Case-Shop".into();
     let topology =
         leaf("Events", Some("EaSt"), Some("Sub"), "events").with_fields(&[("stats_schema", Value::from("case-shop"))]);
@@ -280,11 +293,13 @@ async fn dictionary_uses_the_physical_namespace_but_statistics_use_the_decoded_s
     assert_eq!(schema, "case-shop");
     let (_, values) = statistics_scope(&schema, keys.statistics_keys()).unwrap();
     assert_eq!(values, [Value::from("case-shop"), Value::from("events#P#EaSt#SP#Sub")]);
+});
 }
 
-#[tokio::test]
-async fn userstat_attributes_an_absent_index_to_zero_only_on_its_observed_table() {
-    let mut probe = crate::probe::fixture(Flavor::Mariadb, false);
+#[test]
+fn userstat_attributes_an_absent_index_to_zero_only_on_its_observed_table() {
+    crate::reads::testing::complete(async {
+    let mut probe = crate::reads::acquire::probe::fixture(Flavor::Mariadb, false);
     probe.userstat = Some(true);
     let mut read = Read::with(vec![
         Ok(vec![index("Orders", "PRIMARY"), index("Orders", "secondary"), index("orders", "PRIMARY")]),
@@ -304,4 +319,5 @@ async fn userstat_attributes_an_absent_index_to_zero_only_on_its_observed_table(
             ("orders", "PRIMARY", None, None),
         ]
     );
+});
 }
