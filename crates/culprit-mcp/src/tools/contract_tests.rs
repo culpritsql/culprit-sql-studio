@@ -2248,7 +2248,7 @@ async fn live_waits_rejects_out_of_range_seconds_without_clamping_or_opening_pro
 async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication() {
     use culprit_workspace::{reports, store::Store};
     for change in ["replacement", "retarget", "revocation", "rewrite"] {
-        let host = Host::new();
+        let host = Host::with_saved_reports();
         let mut server = host.standard_server_with_warehouse();
         add_shop(&server);
         server.ws.set_agent_access("shop", AgentAccess::Query).unwrap();
@@ -2287,7 +2287,7 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let host = Host::new();
+    let host = Host::with_saved_reports();
     let mut server = host.standard_server_with_warehouse();
     let roster = culprit_portable_roster::builtin_roster();
     let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
