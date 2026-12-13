@@ -274,9 +274,9 @@ fn redacting_plan_expressions_preserves_subplan_references_but_masks_lookalike_v
 fn row_width_uses_typed_evidence_without_reviving_stale_display_numbers() {
     let mut p = plan();
     super::edit(&mut p, |p| p.root.props.insert("AvgRowSize".into(), "8000".into()));
-    assert_eq!(culprit_core::signals::plan_row_bytes(&p), None, "a display number is not evidence");
+    assert_eq!(p.output_row_bytes(), None, "a display number is not evidence");
     super::edit(&mut p, |p| p.root.facts_mut().estimated_row_bytes = Some(64.0));
-    assert_eq!(culprit_core::signals::plan_row_bytes(&p), Some(64.0));
+    assert_eq!(p.output_row_bytes(), Some(64.0));
 }
 
 #[test]

@@ -84,65 +84,6 @@ pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
     EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())
 }
 
-/// The statement's verb, a `WITH` list resolved to the statement it leads to.
-pub(crate) fn verb(text: &str) -> String {
-    main_statement(text).split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("").to_ascii_lowercase()
-}
-
-pub(crate) fn is_read(q: &QueryStat) -> bool {
-    matches!(verb(&q.text).as_str(), "select" | "with" | "values" | "table")
-}
-
-/// A read whose rows go to the client. `SELECT … INTO #t` (or a new table), `SELECT … INTO OUTFILE` and `SELECT @v = …`
-/// / `SELECT @v := …` start with SELECT but keep their rows on the server.
-pub(crate) fn returns_rows(q: &QueryStat) -> bool {
-    if !is_read(q) {
-        return false;
-    }
-    let lower = q.text.to_ascii_lowercase().replace(['\n', '\r', '\t'], " ");
-    let words: Vec<&str> = lower.split_whitespace().collect();
-    // `INTO` before the first FROM, outside parentheses and strings, is SELECT INTO; MySQL also writes it last.
-    let mut depth = 0i32;
-    for w in &words {
-        depth += w.matches('(').count() as i32 - w.matches(')').count() as i32;
-        if depth > 0 {
-            continue;
-        }
-        match *w {
-            "from" => break,
-            "into" => return false,
-            _ => {}
-        }
-    }
-    if lower.contains(" into outfile") || lower.contains(" into dumpfile") || lower.contains(" into @") {
-        return false;
-    }
-    // The first item of the select list assigns a variable: `SELECT @total = SUM(x)` (SQL Server), `@v := …` (MySQL).
-    let mut list = words.iter().skip(1).skip_while(|w| matches!(**w, "distinct" | "all" | "top")).peekable();
-    if let Some(first) = list.next() {
-        let first = if first.starts_with('(') || first.chars().all(|c| c.is_ascii_digit()) {
-            list.next().copied().unwrap_or(first)
-        } else {
-            first
-        };
-        if first.starts_with('@') && !first.starts_with("@@") {
-            let rest = &lower[lower.find(first).unwrap_or(0) + first.len()..];
-            let assigns = first.contains(":=")
-                || first.ends_with('=')
-                || rest.trim_start().starts_with('=')
-                || rest.trim_start().starts_with(":=");
-            if assigns {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-pub(crate) fn is_write(q: &QueryStat) -> bool {
-    matches!(verb(&q.text).as_str(), "insert" | "update" | "delete" | "merge" | "copy" | "replace" | "upsert")
-}
-
 pub(crate) fn lock_ms(q: &QueryStat) -> f64 {
     q.observed_wait_ms(culprit_model::waits::WaitClass::Lock).unwrap_or(0.0)
 }

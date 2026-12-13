@@ -1033,6 +1033,12 @@ fn the_summary_and_diagnosis_agree_on_whether_rows_reach_the_client() {
         ("SELECT 'copy into a table', id FROM shop.orders", true),
         ("SELECT /* INTO #scratch */ id FROM shop.orders", true),
         ("SELECT [into], id FROM shop.orders", true),
+        ("SELECT TOP 100000 @last = o.id FROM shop.orders o", false),
+        ("SELECT TOP((5 + 2)) PERCENT WITH TIES @last = o.id FROM shop.orders o ORDER BY o.id", false),
+        ("SELECT @last + id FROM shop.orders;", true),
+        ("SELECT @last := id FROM shop.orders", false),
+        ("SELECT id FROM shop.orders; DELETE FROM shop.orders", false),
+        ("SELECT (id FROM shop.orders", false),
     ] {
         let report = big_read(sql, 100.0, 24.0);
         let position = report.snapshot.queries().iter().position(|row| row.text == sql).unwrap();
