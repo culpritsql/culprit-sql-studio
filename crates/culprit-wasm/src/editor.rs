@@ -44,3 +44,6 @@ pub fn editor_preview(engine: &str, options_json: &str) -> std::result::Result<S
         Ok(sql::unfiltered_editor_preview(policy.grammar, &options))
     }))
 }
+
+#[cfg(test)]
+mod tests;

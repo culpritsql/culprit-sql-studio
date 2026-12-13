@@ -62,11 +62,11 @@ pub fn prepare_editor_sql(sql: &str, grammar: &GrammarProfile, permits: impl Fn(
 }
 
 fn batch_line(sql: &str, at: usize, after_word: usize) -> Option<(usize, usize)> {
-    let line_start = sql[..at].rfind('\n').map_or(0, |end| end + 1);
+    let line_start = sql[..at].rfind(['\r', '\n']).map_or(0, |end| end + 1);
     if !sql[line_start..at].bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
         return None;
     }
-    let line_end = sql[after_word..].find('\n').map_or(sql.len(), |len| after_word + len);
+    let line_end = sql[after_word..].find(['\r', '\n']).map_or(sql.len(), |len| after_word + len);
     let tail = &sql[after_word..line_end];
     let argument = tail.split_once("--").map_or(tail, |(before, _)| before).trim();
     argument.bytes().all(|byte| byte.is_ascii_digit()).then_some((line_start, line_end))
