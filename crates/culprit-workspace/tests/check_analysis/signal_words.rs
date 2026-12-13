@@ -2008,7 +2008,10 @@ fn slow(name: &str, uptime_hours: Option<f64>, files: Vec<culprit_core::FileIo>)
     let p = s.pressure.get_or_insert_with(Default::default);
     p.uptime_hours = uptime_hours;
     p.files = files;
-    super::storage_fixture::bind(&mut s);
+    s.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
+        &s.server.database,
+        &s.pressure.as_ref().unwrap().files,
+    ));
     s
 }
 

@@ -55,7 +55,10 @@ fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
     let mut bound = detached.clone();
     bound.name_token = Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
     let mut report = report(vec![detached.clone(), detached.clone(), bound.clone()]);
-    crate::analysis::storage_fixture::bind(&mut report.snapshot);
+    report.snapshot.redaction_stamps = Some(culprit_model::resources::StorageIdentities::fixture_stamps(
+        &report.snapshot.server.database,
+        &report.snapshot.pressure.as_ref().unwrap().files,
+    ));
     let mut finding =
         finding("slow-storage", "fixture", Category::Configuration, subject(SubjectKind::Database, "shop"));
     finding.facts.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::SlowStorage);

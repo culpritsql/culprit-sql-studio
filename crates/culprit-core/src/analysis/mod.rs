@@ -29,9 +29,6 @@ mod retention_fixture;
 #[cfg(test)]
 #[path = "test_fixtures/statement_grant_fixture.rs"]
 mod statement_grant_fixture;
-#[cfg(test)]
-#[path = "test_fixtures/storage_fixture.rs"]
-pub(crate) mod storage_fixture;
 mod summary;
 pub(crate) mod support;
 pub(crate) mod views;
@@ -240,7 +237,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod plan_fixture;
+use culprit_model::plan::fixture as plan_fixture;
 
 #[cfg(any(test, feature = "native-plan-codecs"))]
 #[path = "mssql/plan_capture/mod.rs"]

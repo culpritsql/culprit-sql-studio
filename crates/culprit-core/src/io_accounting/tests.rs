@@ -64,7 +64,7 @@ fn logs_from_different_accounting_domains_or_replicas_never_merge() {
         assert_eq!(merged.len(), 2);
         assert_eq!(crate::signals::merged_from(&merged[0], &files), [physical.reference()]);
         assert_eq!(crate::signals::merged_from(&merged[1], &files), [other.reference()]);
-        let stamps = crate::analysis::storage_fixture::stamps("shop", &files);
+        let stamps = culprit_model::resources::StorageIdentities::fixture_stamps("shop", &files);
         let identities = culprit_model::resources::StorageIdentities::new("shop", Some(&stamps));
         assert_ne!(identities.key(&physical.reference()).unwrap(), identities.key(&other.reference()).unwrap());
     }
@@ -73,7 +73,7 @@ fn logs_from_different_accounting_domains_or_replicas_never_merge() {
 #[test]
 fn source_reference_identity_excludes_counters_but_keeps_native_period_and_replica() {
     let original = log(FileIoContext::STORAGE);
-    let stamps = crate::analysis::storage_fixture::stamps("shop", std::slice::from_ref(&original));
+    let stamps = culprit_model::resources::StorageIdentities::fixture_stamps("shop", std::slice::from_ref(&original));
     let identities = culprit_model::resources::StorageIdentities::new("shop", Some(&stamps));
     let mut later = original.clone();
     later.writes = 5000.0;

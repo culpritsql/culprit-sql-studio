@@ -44,8 +44,6 @@ mod sql_lint_words;
 mod sqlite;
 #[path = "../../../culprit-core/src/analysis/test_fixtures/statement_grant_fixture.rs"]
 mod statement_grant_fixture;
-#[path = "../../../culprit-core/src/analysis/test_fixtures/storage_fixture.rs"]
-mod storage_fixture;
 mod tuning_words;
 mod view_words;
 mod waits_words;
