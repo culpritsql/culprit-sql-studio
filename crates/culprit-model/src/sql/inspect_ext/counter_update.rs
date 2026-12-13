@@ -2,7 +2,7 @@
 
 use super::{relation_from_tokens, write_relation};
 use crate::dialect::{
-    CounterReturn, GrammarProfile,
+    CounterReturn, DoubleQuote, GrammarProfile,
     maintenance::{group_end, name_end, word},
 };
 use crate::sql::{
@@ -31,6 +31,12 @@ pub fn returned_update_for_grammar(text: &str, grammar: &GrammarProfile) -> Opti
     let text = statement_body(text);
     let mut agreed = None;
     for &mode in grammar.modes {
+        // Some grammars allow unknown double-quoted expressions to fall back to strings.
+        // The SET target is a required name. Both expression and result must resolve to
+        // that very column, so an unknown quoted value can never qualify by fallback.
+        if grammar.unambiguous_double_quoted_identifiers && mode.double_quote == DoubleQuote::String {
+            continue;
+        }
         let tokens = lex_for_grammar(text, grammar, mode).ok()?;
         let read = returned_update(&tokens, grammar, output)?;
         if agreed.as_ref().is_some_and(|earlier| earlier != &read) {

@@ -111,17 +111,33 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
-    pub fn matches_sample_key(&self, key: &str) -> bool {
-        let expected = match self {
+    /// Only the registered instance sources produce these live samples. A retained
+    /// error log can also be qualified by its enclosing import, outside this path.
+    pub fn instance_record(&self) -> culprit_model::Result<(&'static str, String)> {
+        let source = match self {
+            Self::MysqlErrorLog(_) => crate::reads::sources::NATIVE_FAILURES.name,
+            Self::SessionMemory(_) => crate::reads::sources::SESSION_MEMORY.name,
+            Self::MysqlGroupReplication(point) => point.source(),
+            Self::MariadbGalera(point) => point.source(),
+            _ => return Err(crate::invalid()),
+        };
+        Ok((source, self.sample_key()?))
+    }
+
+    fn sample_key(&self) -> culprit_model::Result<String> {
+        match self {
             Self::MysqlErrorLog(obs) => obs.key(),
             Self::MysqlScheduledEvent(point) => point.key(),
             Self::MysqlGroupReplication(point) => point.key(),
             Self::MariadbGalera(point) => point.key(),
             Self::SessionMemory(obs) => obs.key(),
             Self::CurrentRequestWork(point) => point.key(),
-            _ => return false,
-        };
-        expected.is_ok_and(|expected| expected == key)
+            _ => Err(crate::invalid()),
+        }
+    }
+
+    pub fn matches_sample_key(&self, key: &str) -> bool {
+        self.sample_key().is_ok_and(|expected| expected == key)
     }
 
     pub fn matches_sample_source(&self, source: &str) -> bool {

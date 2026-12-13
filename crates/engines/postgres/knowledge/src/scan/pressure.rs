@@ -69,13 +69,13 @@ pub fn database_signals(read: &DatabaseOutcomes, p: &mut ScanPressure) {
         })
     };
     let hours = database_profile(row)
-        .and_then(|profile| profile.observed_at)
+        .and_then(|profile| profile.observed_at(&row.counters))
         .and_then(|at| {
             row.counters
                 .counters
                 .iter()
                 .find(|counter| counter.nature == CounterNature::Cumulative)
-                .and_then(|counter| culprit_model::counter_rates::counter_span_seconds(&counter.reset, &at))
+                .and_then(|counter| culprit_model::counter_rates::counter_span_seconds(&counter.reset, at))
         })
         .map(|seconds| seconds / 3600.0);
     if let (Some(hit), Some(misses)) = (value("blks_hit"), value("blks_read"))

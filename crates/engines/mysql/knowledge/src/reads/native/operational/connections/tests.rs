@@ -68,7 +68,7 @@ fn measured_zero_and_missing_optional_variables_remain_distinct_server_counters_
         .unwrap();
         assert_eq!(profile.metrics.len(), 1);
         assert_eq!(profile.metrics[0].native_key, "Aborted_clients");
-        assert!(profile.observed_at.is_none());
+        assert!(profile.observed_at(set).is_none());
     });
 }
 

@@ -2211,16 +2211,24 @@ fn fix_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     (q.executions, q.rows, q.total_time_ms, q.mean_time_ms) = (1000.0, Some(2000.0), 1.0, 0.001);
     q.plan = Some(apps_plan());
     add("fix/rewrite", s, INSERT_ID);
-    for (engine, name) in [
-        (culprit_portable_roster::engine_ids::MSSQL, "fix/counter-windowed"),
-        (culprit_portable_roster::engine_ids::POSTGRES, "fix/counter-running-totals"),
+    for (engine, name, statement) in [
+        (
+            culprit_portable_roster::engine_ids::MSSQL,
+            "fix/counter-windowed",
+            "UPDATE shop.counters SET n = n + 1, updated_at = SYSDATETIME() OUTPUT inserted.n WHERE id = @P1",
+        ),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "fix/counter-running-totals",
+            "UPDATE shop.counters SET n = n + 1, updated_at = now() WHERE id = $1 RETURNING n",
+        ),
     ] {
         let original = mssql_demo();
         let id = original.queries()[0].id.clone();
         let mut s = measured_query_on(&engine, original, &id);
         let w = s.workload.as_mut().unwrap();
         let mut q = w.queries[0].clone();
-        q.text = "UPDATE shop.counters SET n = n + 1, updated_at = now() WHERE id = $1 RETURNING n".into();
+        q.text = statement.into();
         q.id = "compound-counter".into();
         (q.object_name, q.plan, q.trend, q.first_seen, q.last_seen) = (None, None, None, None, None);
         q.plans.clear();

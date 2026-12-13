@@ -24,7 +24,7 @@ impl CollectionDescription {
         let SnapshotDataset::Native(NativeDataset::Mysql(dataset)) = snapshot.dataset else { return None };
         let scope = match (dataset, fact) {
             (MysqlDataset::GroupReplication, MysqlFact::GroupReplicationScope { metadata }) => {
-                ReplicationCaptureScope::Group(metadata)
+                ReplicationCaptureScope::Group(metadata, &snapshot.sources)
             }
             (MysqlDataset::Galera, MysqlFact::GaleraScope { metadata }) => {
                 ReplicationCaptureScope::Galera(metadata, snapshot.sources.first()?)

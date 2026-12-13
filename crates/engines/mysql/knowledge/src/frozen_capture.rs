@@ -67,3 +67,5 @@ pub struct InstanceCapture {
     pub observed_from: String,
     pub observed_until: String,
 }
+
+pub mod instance;

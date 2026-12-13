@@ -40,7 +40,7 @@ pub fn explain(
                 let rate = population.rates.get(&spec.kind).cloned();
                 unknown_lifetime |= native
                     .is_some_and(|counter| counter.nature == culprit_model::native_counters::CounterNature::Cumulative)
-                    && (profile.observed_at.is_none()
+                    && (profile.observed_at(&row.counters).is_none()
                         || native.is_some_and(|counter| matches!(counter.reset, ResetMarker::Unknown)));
                 ConnectionOutcomeMetric {
                     kind: spec.kind,

@@ -1,6 +1,6 @@
 use super::bind_mysql_frozen;
 use crate::telemetry::{CollectionRequest, CollectionSelection, SourceObservation};
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage};
+use culprit_model::{SharedResourceIdentity, SourceState, StateSourceCoverage};
 use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture, native_failures::error_log::MysqlErrorLogSnapshot, reads::sources,
     resource_discovery::InstanceRead, session_memory::SessionMemorySnapshot,
@@ -8,12 +8,11 @@ use culprit_mysql_knowledge::{
 use culprit_protocol::CollectionSubject;
 
 fn instance() -> SharedResourceIdentity {
-    SharedResourceIdentity {
-        engine: culprit_mysql_knowledge::ID,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("mysql-server"),
-        native: NativeIdentity::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
-    }
+    culprit_mysql_knowledge::instance::resource(
+        culprit_mysql_knowledge::reads::Flavor::Mysql,
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    )
+    .unwrap()
 }
 
 fn request(read: InstanceRead) -> CollectionRequest {
@@ -52,6 +51,17 @@ fn the_empty_error_log_cannot_be_relabelled_from_another_native_source() {
     assert!(conflicting.is_valid());
     assert!(bind_mysql_frozen(capture(conflicting), &request(read)).is_err());
 
+    let mut maria = snapshot.clone();
+    let member = culprit_mysql_knowledge::instance::resource(
+        culprit_mysql_knowledge::reads::Flavor::Mariadb,
+        "q83hHHfky00d9QAi5bwmy+JVlfE=",
+    )
+    .unwrap();
+    maria.resource = Some(member.clone());
+    let mut unsupported = request(read);
+    unsupported.subject = CollectionSubject::Shared { resource: member };
+    assert!(bind_mysql_frozen(capture(maria), &unsupported).is_err());
+
     let mut reversed = snapshot;
     std::mem::swap(&mut reversed.observed_from, &mut reversed.observed_until);
     assert!(bind_mysql_frozen(capture(reversed), &request(read)).is_err());
@@ -78,6 +88,45 @@ fn empty_session_memory_keeps_its_source_owner_and_partial_coverage() {
     let claimed = StateSourceCoverage::observed(snapshot.source.clone(), 1, true);
     assert!(bind_mysql_frozen(capture(snapshot.clone(), claimed), &request(read)).is_err());
     let mut foreign = snapshot;
-    foreign.resource.native = NativeIdentity::new("bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee");
+    foreign.resource = culprit_mysql_knowledge::instance::resource(
+        culprit_mysql_knowledge::reads::Flavor::Mysql,
+        "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
+    )
+    .unwrap();
     assert!(bind_mysql_frozen(capture(foreign, coverage), &request(read)).is_err());
+}
+
+#[test]
+fn thread_pool_admission_preserves_partial_groups_and_refuses_a_false_complete_census() {
+    use culprit_mysql_knowledge::{
+        frozen_capture::InstanceCapture,
+        thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
+    };
+    let member = culprit_mysql_knowledge::instance::resource(
+        culprit_mysql_knowledge::reads::Flavor::Mariadb,
+        "q83hHHfky00d9QAi5bwmy+JVlfE=",
+    )
+    .unwrap();
+    let mut request = request(InstanceRead::ThreadPool);
+    request.subject = CollectionSubject::Shared { resource: member.clone() };
+    let bind = |groups: Vec<MariadbThreadGroup>, complete: bool| {
+        let owner = InstanceCapture {
+            member: member.clone(),
+            process_epoch: "observed-process".into(),
+            observed_from: "2020-01-01T00:00:00Z".into(),
+            observed_until: "2020-01-01T00:00:01Z".into(),
+        };
+        let coverage = StateSourceCoverage::observed(MARIADB_THREAD_POOL_GROUPS.into(), groups.len() as u32, complete);
+        bind_mysql_frozen(FrozenCapture::ThreadPool { owner, groups, coverage }, &request)
+    };
+    let first = MariadbThreadGroup { group: 0, group_count: 2, active: 3, standby: 1, queued: 0, stalled: false };
+    let second = MariadbThreadGroup { group: 1, ..first };
+    let partial = bind(vec![first], false).unwrap();
+    let SourceObservation::Snapshot { snapshot, .. } = partial.description.observation else { panic!() };
+    assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
+    assert_eq!(partial.records.len(), 1);
+    assert_eq!(bind(vec![second, first], true).unwrap().records.len(), 2);
+    assert!(bind(vec![first], true).is_err());
+    assert!(bind(vec![first, first], true).is_err());
+    assert!(bind(vec![first, MariadbThreadGroup { group_count: 3, ..second }], false).is_err());
 }

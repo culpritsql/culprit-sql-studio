@@ -50,7 +50,7 @@ fn attempted_failed_and_aborted_established_connections_are_distinct_server_popu
         assert_eq!(policy.metrics[0].kind, expected);
         assert_eq!(policy.scope, MeasurementScope::Server);
         assert_eq!(policy.metrics[0].availability, ConnectionOutcomeAvailability::Supported);
-        assert!(policy.observed_at.is_none());
+        assert!(policy.observed_at(&native).is_none());
         assert_ne!(policy.metrics[0].kind, ConnectionOutcomeMetricKind::SessionsEstablished);
     }
 }
