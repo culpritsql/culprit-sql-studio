@@ -165,8 +165,6 @@ pub use readable_secondary_recovery::{
     MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
     ReadableSecondaryRecoveryReport, recovery_source_read,
 };
-mod recipe_safety;
-pub use recipe_safety::{BuiltinRecipeSafety, RecipeExecutionAdmission};
 mod recipes;
 mod replication;
 mod replication_snapshot;
@@ -264,7 +262,7 @@ pub use identity::ExportedRecord;
 pub use investigation_events::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
 pub use investigations::{
     DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner,
-    RecipeCostReceipt, RecipeCostScope,
+    RecipeCostScope,
 };
 pub use jobs::{
     MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MYSQL_SCHEDULED_EVENTS, MssqlAgentJobsSnapshot, MysqlEventsSnapshot,
@@ -291,8 +289,8 @@ pub use read_metrics::{
     ReadWorkSummary,
 };
 pub use recipes::{
-    FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecipeSubject,
-    recipe_catalog_is_valid,
+    BuiltinRecipeSafety, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,
+    RecipeExecutionAdmission, RecipeSelector,
 };
 pub use replication::{ReplicationFact, ReplicationObservation, mysql_channel_observation};
 pub use replication_snapshot::{ReplicationReadContext, ReplicationSnapshot};

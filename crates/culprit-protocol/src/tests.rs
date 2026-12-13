@@ -392,6 +392,9 @@ fn export_protocol_declarations() {
     DiagnosticLifecycle::export(&config).unwrap();
     DiagnosticAnalysisStatus::export(&config).unwrap();
     DiagnosticCaptureDescription::<()>::export(&config).unwrap();
+    source_read::SourceReadStageState::<()>::export(&config).unwrap();
+    source_read::SourceReadStage::<(), ()>::export(&config).unwrap();
+    source_read::SourceReadStages::<(), ()>::export(&config).unwrap();
     DiagnosticCheckpoint::<()>::export(&config).unwrap();
     DiagnosticCheckpointPart::<()>::export(&config).unwrap();
     SampleHistoryHeader::export(&config).unwrap();
@@ -461,6 +464,7 @@ fn export_protocol_declarations() {
     CollectedEvidenceContext::<(), ()>::export(&config).unwrap();
     CollectedEvidenceMetrics::export(&config).unwrap();
     CollectedWindowInput::export(&config).unwrap();
+    collected_window::CollectedWindowComparison::<()>::export(&config).unwrap();
     CollectedWindowGap::export(&config).unwrap();
     CollectedWindowSupersession::export(&config).unwrap();
     CollectedComparisonGap::export(&config).unwrap();
@@ -497,6 +501,12 @@ fn export_protocol_declarations() {
     WarehouseWindowQuery::export(&config).unwrap();
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
+    recipes::RecipeSubject::export(&config).unwrap();
+    recipes::BuiltinRecipeSafety::<()>::export(&config).unwrap();
+    recipes::RecipeAdmission::<(), (), ()>::export(&config).unwrap();
+    recipes::RecipeCostReceipt::<(), (), ()>::export(&config).unwrap();
+    recipes::RecipeDescriptor::<(), (), ()>::export(&config).unwrap();
+    recipes::RecipeExecutionAdmission::<(), (), ()>::export(&config).unwrap();
     WindowActivityPoint::<()>::export(&config).unwrap();
     WindowWaitDelta::export(&config).unwrap();
     WindowWaitInterval::export(&config).unwrap();

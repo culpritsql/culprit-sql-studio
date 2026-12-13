@@ -87,16 +87,18 @@ pub use query_history::{
 };
 mod dataset;
 pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};
+pub mod recipes;
 mod request;
 pub mod request_work;
 pub mod secondary_recovery;
 mod session;
 mod snapshot;
+pub mod source_read;
 pub use snapshot::{
     PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,
     StateSnapshotDescription, TelemetryCollection,
 };
-mod collected_window;
+pub mod collected_window;
 mod stream;
 mod subject;
 pub mod synthesis_archived_advice;

@@ -11,7 +11,7 @@ use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
     DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, MssqlSessionReadWork, ReadWorkMetrics,
     RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector,
-    RecipeSubject, SnapshotSelectionFocus,
+    SnapshotSelectionFocus,
 };
 use culprit_model::ComponentVersion;
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
@@ -20,6 +20,7 @@ use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWor
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     CollectedFile, CollectionBudget, CollectionStatus, CollectionStop, CollectionSubject, EXPORT_FORMAT_VERSION,
     ReferenceCoverage, TelemetryStream, batch_id,

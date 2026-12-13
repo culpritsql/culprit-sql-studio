@@ -64,6 +64,10 @@ impl NativeSessionReadWork {
             && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_NATIVE_SESSION_WORK_BYTES)
     }
     /// Native ownership settlement is independent of interval availability and cost qualification.
+    pub(in crate::telemetry::read_metrics) fn is_settled(&self) -> bool {
+        self.is_valid() && self.settlement() == NativeReadSettlement::Quiescent
+    }
+
     pub fn settlement(&self) -> NativeReadSettlement {
         self.as_mssql().map_or(NativeReadSettlement::Unconfirmed, |work| work.settlement)
     }

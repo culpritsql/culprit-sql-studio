@@ -1,12 +1,15 @@
 use super::{
-    CollectionBudget, CollectionRequest, CollectionSubject, FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission,
-    RecipeDescriptor, RecipeSelector, RecipeSubject, SharedResourceKind, TelemetryCollection, recipe_catalog_is_valid,
+    CollectionRequest, CollectionSubject, FocusedRecipeKind, RecipeAdmission, RecipeDescriptor, RecipeSelector,
+    TelemetryCollection,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionSelection, SnapshotDataset};
+use culprit_model::identity::SharedResourceKind;
 use culprit_model::{NativeIdentity, SharedResourceIdentity};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::CollectionBudget;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::{MAX_TELEMETRY_RECIPES, RecipeSubject, recipe_catalog_is_valid};
 
 fn descriptor() -> RecipeDescriptor {
     RecipeDescriptor {
@@ -137,7 +140,7 @@ fn every_protocol_budget_ceiling_is_enforced_independently_of_caller_defaults() 
 
 #[test]
 fn catalogs_accept_undeclared_support_and_distinct_native_subjects_without_inventing_availability() {
-    assert!(recipe_catalog_is_valid(&[]));
+    assert!(recipe_catalog_is_valid::<RecipeSelector>(&[]));
     let database = descriptor();
     let mut instance = descriptor();
     instance.id = "source.instance-baseline".into();

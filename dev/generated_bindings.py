@@ -152,7 +152,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     MetadataQueueExplanation OutputBlockingExplanation SourceNativeIntervalExplanation SourceConnectionExplanation
     ReadWorkExplanation ProviderReaderExplanation OriginalProbeResult ProbeOutcome
     JobAcquisitionReference JobExecutionKind JobExecutionPlacement JobExecutionSourceCoverage JobExecutionAssessment
-    ChangeEvent JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
+    ChangeEvent Changes JobExecutionReference JobExecutionEvent JobExecution JobExecutionProjection
     StatementOutcomeCounts
     CollectedAnalysisLimit CollectedAnalysisLimitation CollectedQueryPopulation
     CollectedQueryInput CollectedQueryRuntimeTotals CollectedRuntimeTimeTotal
@@ -222,6 +222,10 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CommitPipelineOriginal CommitPipelineProducerActor CommitPipelineReport CommitPipelineStage
     WindowActivityPoint
     PlanDefinition QueryDefinition
+    SourceReadStageState SourceReadStage SourceReadStages
+    CollectedWindowComparison
+    BuiltinRecipeSafety RecipeAdmission RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
+    RecipeSubject
     HeadKind
 """.split())
 

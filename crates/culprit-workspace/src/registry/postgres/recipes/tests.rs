@@ -15,6 +15,7 @@ use culprit_postgres_knowledge::{
 use culprit_postgres_provider::native_test_support::inspection;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::recipes::{RecipeSubject, recipe_catalog_is_valid};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
 };

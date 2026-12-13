@@ -11,6 +11,8 @@ use culprit_protocol::{
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+mod comparison;
+
 pub struct WindowPart<'a, D: HistoryDomain, W, C> {
     pub history: Rc<QueryHistory<'a, D>>,
     pub prepared: PreparedPopulation<W>,

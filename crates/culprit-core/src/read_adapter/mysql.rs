@@ -214,9 +214,9 @@ pub fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
     }
 }
 
-pub fn mysql_read_subject(kind: ReadKind) -> crate::telemetry::RecipeSubject {
-    use crate::telemetry::RecipeSubject;
+pub fn mysql_read_subject(kind: ReadKind) -> culprit_protocol::recipes::RecipeSubject {
     use culprit_model::identity::SharedResourceKind;
+    use culprit_protocol::recipes::RecipeSubject;
     match kind {
         ReadKind::Instance(_) => RecipeSubject::Shared(SharedResourceKind::Instance),
         _ => RecipeSubject::Database,

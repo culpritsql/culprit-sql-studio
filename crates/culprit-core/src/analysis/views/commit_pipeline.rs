@@ -10,7 +10,6 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, NativeReadContext,
-    reports::commit_pipeline::MAX_COMMIT_PIPELINE_FACTS,
 };
 use std::collections::BTreeSet;
 mod facts;
@@ -49,6 +48,17 @@ impl Original<'_> {
     fn context(&self) -> Result<NativeReadContext> {
         // This existing owner retains SourceRead logical data namespace separately from actual acquisition.
         SourceReadExecutionScope::context_from_source(self.source)
+    }
+    fn activity_rows(&self) -> Result<Vec<ActivityFrameRow<'_>>> {
+        self.rows
+            .iter()
+            .map(|row| match row.record {
+                TelemetryRecord::Activity(observation) => {
+                    Ok(ActivityFrameRow { observation, reference: Some(&row.reference) })
+                }
+                _ => Err(locate_error!(invalid())),
+            })
+            .collect()
     }
     fn operational(&self) -> Result<CapturedOperationalRead> {
         let positions = self
@@ -98,16 +108,7 @@ pub fn explain_in(
     let [original] = selected.as_slice() else { return Err(locate_error!(invalid())) };
     let row = original.rows.iter().find(|row| row.reference == *primary).ok_or_else(|| locate_error!(invalid()))?;
     let TelemetryRecord::Activity(actor) = row.record else { return Err(locate_error!(invalid())) };
-    let rows = original
-        .rows
-        .iter()
-        .map(|row| match row.record {
-            TelemetryRecord::Activity(observation) => {
-                Ok(ActivityFrameRow { observation, reference: Some(&row.reference) })
-            }
-            _ => Err(locate_error!(invalid())),
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let rows = original.activity_rows()?;
     let frame = ActivityFrameEvidence::new(original.source, &rows, original.read_complete)?;
     engine.require_owner(original.source.target.engine())?;
     let owner = crate::native_spec(engine.resolved());
@@ -123,7 +124,6 @@ pub fn explain_in(
     }
     .report(|native| owner.commit_wait_stage(native))?;
     let frames = facts::observe(originals, &mut report, engine.resolved())?;
-    increases::append(originals, &mut report)?;
     frames.finish(&mut report)?;
     render(&mut report, CommitPipelineFact::describe);
     Ok(report)

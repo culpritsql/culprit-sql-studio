@@ -1,0 +1,129 @@
+//! Structural admission for declared reads, independent of drivers and native owners.
+//! A valid descriptor is a prerequisite. Only the selected provider can authenticate its proof.
+use crate::{CollectionBudget, CollectionSubject, RecipePurpose, valid_key};
+use culprit_model::identity::SharedResourceKind;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+mod approval;
+mod cost;
+mod execution;
+pub use approval::BuiltinRecipeSafety;
+pub use cost::RecipeCostReceipt;
+pub use execution::RecipeExecutionAdmission;
+
+/// The host binds a declared question to a requested target, its native execution scope and accounting.
+/// A selector cannot supply a different kind of receipt from the one its registration validates.
+pub trait RecipeSelection: Clone + PartialEq + Serialize {
+    type Request;
+    type Scope: Clone + PartialEq + Serialize;
+    type Work: RecipeAccounting + Clone + PartialEq + Serialize;
+
+    fn valid_selector(&self) -> bool;
+    fn is_local_output(&self) -> bool;
+    fn selected_subject<'a>(&self, request: &'a Self::Request) -> Option<&'a CollectionSubject>;
+    fn permits_policy(&self, purpose: RecipePurpose) -> bool;
+    fn accepts_execution(&self, scope: &Self::Scope) -> bool;
+    fn measured_subject(&self, purpose: RecipePurpose, scope: &Self::Scope) -> Option<CollectionSubject>;
+}
+
+pub trait RecipeAccounting {
+    fn settled_within(&self, budget: &CollectionBudget) -> bool;
+}
+
+const MAX_SUBJECTS_PER_RECIPE: usize = 8;
+pub const MAX_TELEMETRY_RECIPES: usize = 128;
+
+/// A selected provider declares one bounded, unambiguous native source per selector and subject.
+/// Empty means undeclared support and never authorizes a source from another provider's catalog.
+pub fn recipe_catalog_is_valid<S: RecipeSelection>(recipes: &[RecipeDescriptor<S, S::Scope, S::Work>]) -> bool {
+    let mut ids = std::collections::BTreeSet::new();
+    recipes.len() <= MAX_TELEMETRY_RECIPES
+        && recipes.iter().enumerate().all(|(index, recipe)| {
+            recipe.is_valid()
+                && !recipe.selector.is_local_output()
+                && ids.insert(&recipe.id)
+                && recipes[..index].iter().all(|before| {
+                    before.selector != recipe.selector
+                        || before.subjects.iter().all(|subject| !recipe.subjects.contains(subject))
+                })
+        })
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "resource", rename_all = "kebab-case")]
+pub enum RecipeSubject {
+    Database,
+    Shared(SharedResourceKind),
+}
+
+impl RecipeSubject {
+    pub fn accepts(&self, subject: &CollectionSubject) -> bool {
+        match (self, subject) {
+            (Self::Database, CollectionSubject::Database) => true,
+            (Self::Shared(expected), CollectionSubject::Shared { resource }) => *expected == resource.kind,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecipeAdmission<S, Scope, Work> {
+    /// Bounded rows, read-only SQL and a passing local fixture are not production work-cost qualification.
+    Unqualified,
+    /// Source-owned, versioned native safety policy. This is not measured CPU, grants or work-cost approval.
+    BuiltinSafety(Box<BuiltinRecipeSafety<S>>),
+    /// Source-issued approval for one exact native context. Authentication and the selected source's pure
+    /// native-cost verifier are mandatory; structural receipt/accounting validity never grants native admission.
+    Measured(Box<RecipeCostReceipt<S, Scope, Work>>),
+}
+
+impl<S: RecipeSelection> RecipeAdmission<S, S::Scope, S::Work> {
+    pub fn matches_component(&self, component: &culprit_model::ComponentVersion) -> bool {
+        match self {
+            Self::Unqualified => false,
+            Self::BuiltinSafety(policy) => policy.is_valid() && policy.component == *component,
+            Self::Measured(receipt) => receipt.is_valid() && receipt.component == *component,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeDescriptor<S, Scope, Work> {
+    pub id: String,
+    pub version: u32,
+    pub purpose: RecipePurpose,
+    pub selector: S,
+    pub subjects: Vec<RecipeSubject>,
+    /// The same source-owned clamp supplies native construction and this declared upper envelope.
+    pub budget: CollectionBudget,
+    /// An implementation declaration does not establish live product/version/permission availability.
+    pub admission: RecipeAdmission<S, Scope, Work>,
+}
+
+impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
+    pub fn is_valid(&self) -> bool {
+        valid_key(&self.id)
+            && self.version > 0
+            && self.selector.valid_selector()
+            && !self.subjects.is_empty()
+            && self.subjects.len() <= MAX_SUBJECTS_PER_RECIPE
+            && self.subjects.iter().enumerate().all(|(index, subject)| !self.subjects[..index].contains(subject))
+            && self.budget.validate().is_ok()
+            && match &self.admission {
+                RecipeAdmission::Unqualified => true,
+                RecipeAdmission::BuiltinSafety(policy) => policy.matches_recipe(self),
+                RecipeAdmission::Measured(receipt) => receipt.matches_recipe(self),
+            }
+    }
+
+    pub fn accepts(&self, request: &S::Request) -> bool {
+        self.is_valid()
+            && self
+                .selector
+                .selected_subject(request)
+                .is_some_and(|requested| self.subjects.iter().any(|subject| subject.accepts(requested)))
+    }
+}

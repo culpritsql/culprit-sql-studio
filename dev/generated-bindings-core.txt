@@ -9,14 +9,13 @@ ActivityWaitFocus.ts ActivityWaitFocusResult.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockNode.ts Blocking.ts BlockingChain.ts
-BlockingReport.ts BuiltinRecipeSafety.ts
+BlockingReport.ts
 CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
 CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
-Changes.ts
 CleanupHolder.ts
 CleanupSnapshot.ts
 CollectedBackupHistoryAnalysis.ts
@@ -40,7 +39,7 @@ CollectedSourceOverheadAnalysis.ts CollectedStatementGrantAnalysis.ts CollectedS
 CollectedStorageAnalysis.ts CollectedSuspectPageHistoryAnalysis.ts CollectedTableFullTextAnalysis.ts
 CollectedTableMemoryAnalysis.ts CollectedTableTemporalAnalysis.ts CollectedTaskSpaceAnalysis.ts
 CollectedTempdbMetadataMemoryAnalysis.ts CollectedTuningAnalysis.ts CollectedWaitCounterAnalysis.ts
-CollectedWindowComparison.ts CollectedWindowSection.ts
+CollectedWindowSection.ts
 CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
 CollectorCaptureOutcome.ts CollectorConnectionDescription.ts
@@ -138,9 +137,9 @@ QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
 QueryWaitFragmentReport.ts
 ReadPhaseAccounting.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
-RecipeAdmission.ts RecipeCostReceipt.ts RecipeCostScope.ts RecipeDescriptor.ts
-RecipeExecutionAdmission.ts RecipeQualificationState.ts
-RecipeQualificationSummary.ts RecipeSelector.ts RecipeSubject.ts RecommendedIndex.ts
+RecipeCostScope.ts
+RecipeQualificationState.ts
+RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts
 RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLookup.ts
 RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
 RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
@@ -171,7 +170,7 @@ Snapshot.ts NativeDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
 SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts
-SourceReadPrerequisite.ts SourceReadQuestion.ts SourceReadStage.ts SourceReadStageState.ts SourceReadStages.ts
+SourceReadPrerequisite.ts SourceReadQuestion.ts
 SpacePart.ts SpaceUsage.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantReference.ts StatementGrantSnapshot.ts

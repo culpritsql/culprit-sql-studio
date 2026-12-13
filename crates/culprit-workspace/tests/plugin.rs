@@ -3,6 +3,7 @@
 
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 use std::path::PathBuf;
 use std::sync::Arc;
 

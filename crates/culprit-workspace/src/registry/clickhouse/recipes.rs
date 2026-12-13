@@ -1,11 +1,12 @@
 //! Bind the driver's native recipe declarations to the installed host selectors.
 use culprit_clickhouse_provider::{RecipeKind, SAFETY_POLICY_VERSION, component_version, declared_recipes};
 use culprit_core::telemetry::{
-    BuiltinRecipeSafety, FocusedRecipeKind, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecipeSubject,
-    SnapshotDataset, TelemetryCollection,
+    BuiltinRecipeSafety, FocusedRecipeKind, RecipeAdmission, RecipeDescriptor, RecipeSelector, SnapshotDataset,
+    TelemetryCollection,
 };
 use culprit_model::{Result, SharedResourceKind};
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::recipes::RecipeSubject;
 
 const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(SnapshotDataset::Operational);
 

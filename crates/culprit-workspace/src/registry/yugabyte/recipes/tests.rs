@@ -9,6 +9,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 use culprit_yugabyte_provider::{activity_budget, progress_budget};
 

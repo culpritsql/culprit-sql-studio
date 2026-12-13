@@ -44,6 +44,7 @@ pub(super) fn observe<'a>(
     id: culprit_model::ResolvedEngine,
 ) -> Result<CounterFrames<'a>> {
     let owner = crate::native_spec(id);
+    let mut samples = culprit_mssql::commit_evidence::increases::LogSamples::new(&report.context, &report.observed_at);
     let mut frames = CounterFrames::default();
     for original in originals {
         if !examine(report, &original.source.target, original.rows.len())? {
@@ -71,7 +72,7 @@ pub(super) fn observe<'a>(
         {
             // Validate native scope and completeness once. Original::validate already checked every supplied
             // reference against the exact canonical body, including ordinal, scope and digest.
-            original.operational()?;
+            let read = original.operational()?;
             let rows = original.rows.iter().map(|row| match row.record {
                 TelemetryRecord::Operational(point) => Ok((&row.reference, point.source.as_str(), &point.body)),
                 _ => Err(locate_error!(invalid())),
@@ -82,7 +83,15 @@ pub(super) fn observe<'a>(
                 |source, set, sample| owner.commit_counter_kind(source, set, sample),
                 report,
             )?;
+            if let (Some(samples), Some(context)) = (&mut samples, context)
+                && let Some(capture) = samples.capture(original.original, context, original.read_complete)
+            {
+                super::increases::record(capture, original, read)?;
+            }
         }
+    }
+    if let Some(samples) = samples {
+        super::increases::append(originals, report, &samples)?;
     }
     Ok(frames)
 }

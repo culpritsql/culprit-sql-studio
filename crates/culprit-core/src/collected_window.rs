@@ -1,13 +1,13 @@
 //! Selected native windows retain independent source/population/generation and each original measurement.
 //! A joined section is a derived workload, never a manufactured native capture or current action authority.
 #[cfg(test)]
-export_bindings!(CollectedWindowSection, CollectedQueryWindowAnalysis, CollectedWindowComparison,);
+export_bindings!(CollectedWindowSection, CollectedQueryWindowAnalysis,);
 
 use crate::collected_analysis::CollectedQueryAnalysisResult;
 use culprit_model::derived_diagnosis::{CollectedQueryPopulation, DerivedContextIssue};
 use culprit_protocol::{
-    CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession,
-    DiagnosticCaptureRef, PublishedResourceWindow, derived_diagnosis::DerivedInputReference,
+    CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession, PublishedResourceWindow,
+    derived_diagnosis::DerivedInputReference,
 };
 use serde::Serialize;
 use ts_rs::TS;
@@ -38,11 +38,5 @@ pub struct CollectedQueryWindowAnalysis {
     pub gaps: Vec<CollectedWindowGap>,
 }
 
-#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
-pub struct CollectedWindowComparison {
-    pub rules_version: String,
-    pub baseline_inputs: Vec<DiagnosticCaptureRef>,
-    pub recent_inputs: Vec<DiagnosticCaptureRef>,
-    pub changes: Option<crate::Changes>,
-    pub gaps: Vec<CollectedComparisonGap>,
-}
+pub type CollectedWindowComparison =
+    culprit_protocol::collected_window::CollectedWindowComparison<crate::JobExecutionIdentity>;

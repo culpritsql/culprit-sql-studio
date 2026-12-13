@@ -198,7 +198,12 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
         selection: CollectionSelection::focused_blocking(focus),
         budget: recipe.budget.clone(),
     };
-    let execution = RecipeExecutionAdmission::for_recipe(recipe, &scope, &request.budget).unwrap();
+    let execution = RecipeExecutionAdmission::for_scope(
+        recipe,
+        RecipeCostScope::from_diagnostic(&scope, &recipe.selector),
+        &request.budget,
+    )
+    .unwrap();
     for change_connection in [false, true] {
         let admission = SourceProfileAdmission::for_builtin(
             digest(b"mssql-blocking-focused-safety"),

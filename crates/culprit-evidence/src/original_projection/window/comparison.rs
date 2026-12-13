@@ -1,5 +1,5 @@
 //! Compare whole, contiguous native intervals using the original measurement populations.
-//! The caller owns native grouping and plan binding. A missing population is never zero.
+//! Only a reconstructed native chain can establish both denominators. A missing population is never zero.
 use super::{Population, PreparedPopulation, Query, invalid, time};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{

@@ -26,6 +26,25 @@ impl From<DiagnosticScope> for RecipeCostScope {
 }
 
 impl RecipeCostScope {
+    pub fn from_diagnostic(original: &DiagnosticScope, selector: &super::RecipeSelector) -> Self {
+        if original.recorded_execution_selector().as_ref() == Some(selector) {
+            Self::RecordedExecution(original.clone())
+        } else {
+            Self::Activity(original.clone())
+        }
+    }
+
+    pub fn from_shared(owner: &CollectionDescription) -> Result<Self> {
+        let CollectionTarget::Shared(target) = &owner.target else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
+        Ok(Self::SharedResource {
+            target: target.clone(),
+            partition: owner.partition.clone(),
+            source: owner.source.clone(),
+        })
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::RecordedExecution(scope) => scope.recorded_execution_selector().is_some(),

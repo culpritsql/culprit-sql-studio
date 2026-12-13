@@ -1,5 +1,5 @@
 import type { ChangeRequest } from "../../gen/ChangeRequest";
-import type { Changes } from "../../gen/Changes";
+import type { Changes } from "../report-events";
 import type { CloudSignals } from "../../gen/CloudSignals";
 import type { EventLog } from "../../gen/EventLog";
 import type { EventsRequest } from "../../gen/EventsRequest";

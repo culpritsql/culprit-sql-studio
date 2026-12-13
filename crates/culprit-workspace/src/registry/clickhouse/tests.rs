@@ -9,6 +9,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
+use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
 use std::collections::BTreeSet;
 
