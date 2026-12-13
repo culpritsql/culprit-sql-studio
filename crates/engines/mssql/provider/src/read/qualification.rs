@@ -10,8 +10,8 @@ use culprit_mssql_knowledge::resources::session_read::{
 };
 use culprit_mssql_knowledge::row::require_primary;
 use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{NativeSourceReadScope, SourceShutdown};
-use culprit_read::ClientReadMetrics;
 use std::sync::Mutex;
 
 type QualificationPhase = Phase<ClientReadMetrics>;
@@ -123,7 +123,7 @@ impl SetupWork {
             None => Ok(()),
         }
     }
-    pub(crate) fn snapshot(&self) -> (u32, Option<culprit_read::ClientReadMetrics>) {
+    pub(crate) fn snapshot(&self) -> (u32, Option<culprit_protocol::read_metrics::ClientReadMetrics>) {
         (self.queries.load(std::sync::atomic::Ordering::Acquire), self.metrics.snapshot())
     }
     pub(crate) fn begin(&self, sql: &str) -> Result<SetupTask<'_>> {

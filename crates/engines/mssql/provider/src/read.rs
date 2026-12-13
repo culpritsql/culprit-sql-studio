@@ -223,7 +223,7 @@ impl ReadSession {
         (observer.checkpoint)(self.queries, Some(work));
     }
 
-    fn client_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+    fn client_metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         let mut client = self.metrics.snapshot()?;
         client.connection_work = self.connection_work.as_ref().and_then(|work| work.snapshot()).map(Box::new);
         Some(client)

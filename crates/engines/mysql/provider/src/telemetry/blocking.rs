@@ -16,9 +16,10 @@ use culprit_mysql_knowledge::{
 use culprit_protocol::NativeReadContext;
 #[cfg(test)]
 use culprit_protocol::activity::BlockingClosureStatus;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_protocol::request_work::RequestOrigin;
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_read::NativeFrozenCapture;
 #[cfg(any(test, feature = "native-test-support"))]
 #[path = "blocking/metadata_context/tests.rs"]
 mod metadata_context;

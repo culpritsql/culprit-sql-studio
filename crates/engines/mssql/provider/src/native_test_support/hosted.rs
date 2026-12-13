@@ -64,7 +64,7 @@ pub mod scripted {
         sql: &str,
         error: ScriptError,
         unconfirmed: bool,
-    ) -> culprit_read::ClientReadMetrics {
+    ) -> culprit_protocol::read_metrics::ClientReadMetrics {
         let outcome = crate::read::ReadOutcome::NeedsAttention(error);
         let mut accounting = crate::read_metrics::requested(&outcome);
         accounting.failed = true;

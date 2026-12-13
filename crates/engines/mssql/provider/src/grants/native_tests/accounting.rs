@@ -2,7 +2,8 @@
 use crate::{cached_statements, read::ReadSession};
 use culprit_model::{Error, Result, plan::digest, snapshot_options::SnapshotOptions};
 use culprit_protocol::CollectionStop;
-use culprit_read::{ClientReadMetrics, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use serde::Serialize;
 use std::collections::BTreeSet;
 

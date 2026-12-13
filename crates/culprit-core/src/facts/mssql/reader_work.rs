@@ -1,7 +1,7 @@
 //! Attach SQL Server session work and both paid qualification phases to captured client metrics.
 use crate::telemetry::{MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics};
 use culprit_mssql::resources::session_read::qualification::{CapturedRead, Phase, Qualification};
-use culprit_read::ClientReadMetrics;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 
 pub fn bind_reader_work(metrics: CapturedRead<ClientReadMetrics>) -> ReadWorkMetrics {
     ReadWorkMetrics {
@@ -45,8 +45,8 @@ mod tests {
         NativeReadWorkIssue,
         qualification::{CapturedRead, Phase, Qualification},
     };
+    use culprit_protocol::read_metrics::ClientReadMetrics;
     use culprit_protocol::{CollectionBudget, NativeReadContext, ReadQueryMetrics, SourcePartition};
-    use culprit_read::ClientReadMetrics;
 
     fn empty_client() -> ClientReadMetrics {
         ClientReadMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates: vec![] }

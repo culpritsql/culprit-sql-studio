@@ -98,13 +98,13 @@ fn unnested(metrics: &ReadWorkMetrics) -> bool {
     native(metrics).is_none_or(|work| work.qualification_work.is_none())
 }
 fn tasks(metrics: &ReadWorkMetrics) -> u64 {
-    culprit_read::client_task_count(metrics.active_tasks, metrics.untracked_tasks, &metrics.templates)
+    culprit_protocol::read_metrics::client_task_count(metrics.active_tasks, metrics.untracked_tasks, &metrics.templates)
 }
 fn bytes(metrics: &ReadWorkMetrics) -> Option<u64> {
-    culprit_read::client_charged_bytes(&metrics.templates)
+    culprit_protocol::read_metrics::client_charged_bytes(&metrics.templates)
 }
 fn settled(metrics: &ReadWorkMetrics) -> bool {
-    culprit_read::client_is_settled(
+    culprit_protocol::read_metrics::client_is_settled(
         metrics.connection_work.as_deref(),
         metrics.active_tasks,
         metrics.untracked_tasks,

@@ -14,10 +14,11 @@ use culprit_mssql_knowledge::resources::session_read::{
         AccountingView, CapturedRead, Phase, PhaseView, Qualification, covers_source_window, valid_source_session_work,
     },
 };
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
 };
-use culprit_read::{ClientReadMetrics, ReadProgress, ReadTaskOutcome};
+use culprit_read::{ReadProgress, ReadTaskOutcome};
 use std::sync::atomic::Ordering;
 
 fn admit_phase(phase: Phase<ClientReadMetrics>) -> Option<Phase<ClientReadMetrics>> {

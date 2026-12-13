@@ -1,7 +1,8 @@
 //! One query budget and native-template accounting span setup, metadata and transaction cleanup.
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
-use culprit_read::{ClientReadMetrics, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::{ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},

@@ -13,8 +13,9 @@ use culprit_mssql_knowledge::{
     request_work::memory::NativeExecutionGrant,
     resources::session_read::{NativeReadOwnerBinding, NativeReadWorkState, SessionReadSource},
 };
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
-use culprit_read::{ClientReadMetrics, cancellation::CollectionCancellation};
+use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc};
 

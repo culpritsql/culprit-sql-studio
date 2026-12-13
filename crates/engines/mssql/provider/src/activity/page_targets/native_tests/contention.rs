@@ -31,7 +31,7 @@ async fn local_concurrent_insert_patterns_map_real_targets_without_blaming_an_un
             if fixture.workers_finished(){break;}
             let (capture, metrics) = fixture.inspect().await?;
             native_queries += metrics.client.templates.iter().map(|task| task.completed_tasks as usize).sum::<usize>();
-            let unconfirmed = metrics.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work);
+            let unconfirmed = metrics.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work);
             if !capture.snapshot.is_valid() || unconfirmed {
                 return Err(invalid("native page capture was not qualified"));
             }
@@ -164,12 +164,14 @@ async fn measure(fixture: &mut Fixture, round: usize, separated: bool) -> Result
     let window = fixture.finish_index_measurement().await?;
     let measured = completed_round(window.before(), window.after(), &completed, separated, elapsed)?;
     let work = window.metrics();
-    if !work.client.is_valid() || work.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work) {
+    if !work.client.is_valid()
+        || work.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
+    {
         return Err(invalid("owned index measurement read metrics were unqualified"));
     }
     let read_work = CapturedRead {
-        client: culprit_read::ClientReadMetrics {
-            templates: culprit_read::restrict_read_templates(&work.client.templates),
+        client: culprit_protocol::read_metrics::ClientReadMetrics {
+            templates: culprit_protocol::read_metrics::restrict_read_templates(&work.client.templates),
             ..work.client.clone()
         },
         session: work.session.clone(),

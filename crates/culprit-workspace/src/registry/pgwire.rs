@@ -3,7 +3,8 @@ use culprit_core::ProviderReadContext;
 use culprit_model::ResolvedEngine;
 use culprit_pgwire_host::connect::WireObserver;
 use culprit_protocol::provider_observation::ProviderReadGap;
-use culprit_read::{ClientReadMetrics, ReaderObservation, ReaderObserver};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::Arc;
 
 pub(super) fn observe(context: &ProviderReadContext) -> Option<Arc<dyn WireObserver>> {

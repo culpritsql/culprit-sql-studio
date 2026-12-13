@@ -71,7 +71,7 @@ impl SqlServerSession for RecordedStream {
 impl NativeRead for RecordedStream {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         Some(crate::SourceReadMetrics::unqualified(
-            culprit_read::ClientReadMetrics {
+            culprit_protocol::read_metrics::ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,
                 untracked_tasks: 0,

@@ -41,8 +41,8 @@ fn required_connection_work<'de, D: serde::Deserializer<'de>>(
 ) -> std::result::Result<Option<Box<ReadConnectionWork>>, D::Error> {
     Option::<Box<ReadConnectionWork>>::deserialize(reader)
 }
-impl From<culprit_read::ClientReadMetrics> for ReadWorkMetrics {
-    fn from(metrics: culprit_read::ClientReadMetrics) -> Self {
+impl From<culprit_protocol::read_metrics::ClientReadMetrics> for ReadWorkMetrics {
+    fn from(metrics: culprit_protocol::read_metrics::ClientReadMetrics) -> Self {
         Self {
             connection_work: metrics.connection_work,
             active_tasks: metrics.active_tasks,
@@ -56,7 +56,7 @@ impl From<culprit_read::ClientReadMetrics> for ReadWorkMetrics {
 impl culprit_protocol::recipes::RecipeAccounting for ReadWorkMetrics {
     fn settled_within(&self, budget: &culprit_protocol::CollectionBudget) -> bool {
         self.native_session_work.as_deref().is_none_or(NativeSessionReadWork::is_settled)
-            && culprit_read::client_cost_fits(
+            && culprit_protocol::read_metrics::client_cost_fits(
                 self.connection_work.as_deref(),
                 self.active_tasks,
                 self.untracked_tasks,
@@ -68,7 +68,7 @@ impl culprit_protocol::recipes::RecipeAccounting for ReadWorkMetrics {
 
 impl ReadWorkMetrics {
     pub fn from_mssql_session(
-        client: culprit_read::ClientReadMetrics,
+        client: culprit_protocol::read_metrics::ClientReadMetrics,
         session: Option<culprit_mssql::resources::session_read::SourceSessionWork>,
     ) -> Self {
         Self {
@@ -78,8 +78,11 @@ impl ReadWorkMetrics {
     }
 
     pub fn has_unconfirmed_work(&self) -> bool {
-        culprit_read::has_unconfirmed_client_work(self.connection_work.as_deref(), self.active_tasks, &self.templates)
-            || self.native_session_work.as_ref().is_some_and(|work| work.has_unconfirmed_work())
+        culprit_protocol::read_metrics::has_unconfirmed_client_work(
+            self.connection_work.as_deref(),
+            self.active_tasks,
+            &self.templates,
+        ) || self.native_session_work.as_ref().is_some_and(|work| work.has_unconfirmed_work())
     }
     pub fn summary(&self, source: Option<&CollectionDescription>) -> Result<ReadWorkSummary> {
         if !self.is_valid() {
@@ -89,7 +92,7 @@ impl ReadWorkMetrics {
             connection_work: self.connection_work.clone(),
             active_tasks: self.active_tasks,
             untracked_tasks: self.untracked_tasks,
-            templates: culprit_read::restrict_read_templates(&self.templates),
+            templates: culprit_protocol::read_metrics::restrict_read_templates(&self.templates),
             native_session_work: self
                 .native_session_work
                 .as_ref()
@@ -98,7 +101,7 @@ impl ReadWorkMetrics {
         })
     }
     pub fn is_valid(&self) -> bool {
-        culprit_read::valid_client_work(self.connection_work.as_deref(), &self.templates)
+        culprit_protocol::read_metrics::valid_client_work(self.connection_work.as_deref(), &self.templates)
             && self.native_session_work.as_ref().is_none_or(|work| work.is_valid())
     }
 }
@@ -106,7 +109,7 @@ impl ReadWorkMetrics {
 impl ReadWorkSummary {
     /// Display-only curated data. This cannot be converted back into native cost/owner proof.
     pub fn is_valid(&self) -> bool {
-        culprit_read::valid_client_work(self.connection_work.as_deref(), &self.templates)
+        culprit_protocol::read_metrics::valid_client_work(self.connection_work.as_deref(), &self.templates)
             && self.native_session_work.as_ref().is_none_or(|work| work.is_valid())
             && self.templates.iter().all(|metric| matches!(metric.statement, DefinitionPayload::Unavailable { .. }))
     }
