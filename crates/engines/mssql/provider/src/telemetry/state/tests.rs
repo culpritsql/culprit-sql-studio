@@ -358,24 +358,17 @@ async fn failed_wait_counter_reads_preserve_unknown_coverage_without_claiming_a_
 async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_database_absence() {
     let queued = replace(&crate::queues::tests::row(), &[("unattributed_count", Val::Int(1))]);
     let budget = budget();
-    let mut reader = OperationalReader::new(
-        FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]),
-        CollectionSubject::Database,
-        budget.clone(),
-        "fixture.invalid".into(),
-        1433,
-        None,
-    );
-    let mut populations = Populations::new(budget.max_snapshot_rows);
-    let coverage = reader
-        .family(&database_context(), point::Family::Queue(QueueKind::WorkerTasks), true, &mut populations)
+    let mut reader = FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]);
+    let declaration = Capture::new(CollectionSubject::Database, budget, "fixture.invalid".into(), 1433, None);
+    let (coverage, mut batches) = declaration
+        .read_one_family(&mut reader, &database_context(), point::Family::Queue(QueueKind::WorkerTasks), true)
         .await
         .unwrap();
     assert_eq!(coverage.state, SourceState::Partial);
     assert!(!coverage.complete_scope);
     assert_eq!(coverage.records, 1);
-    assert_eq!(populations.batches.len(), 1);
-    let batch = populations.batches.pop().unwrap();
+    assert_eq!(batches.len(), 1);
+    let batch = batches.pop().unwrap();
     let OperationalPopulation::Queue(sample) = batch.population else { panic!("queue") };
     assert_eq!(sample.count, "0");
     assert_eq!(sample.unattributed_count, "1");
