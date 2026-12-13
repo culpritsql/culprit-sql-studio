@@ -76,13 +76,7 @@ impl<Identity: NativeJobIdentity> DerivedChange<Identity> {
                     && self.database.is_none()
                     && description.matches_replication_change(event.after.as_deref(), &event.at, &self.inputs)
             }
-            EventKind::Setting => description.matches_settings_change(
-                event.source,
-                event.object.as_deref(),
-                event.after.as_deref(),
-                &event.at,
-                &self.inputs,
-            ),
+            EventKind::Setting => description.matches_settings_change(event, &self.inputs),
             _ => true,
         }
     }
@@ -163,12 +157,9 @@ impl DerivedDiagnosisDescription {
         })
     }
 
-    fn matches_settings_change(
+    fn matches_settings_change<Identity>(
         &self,
-        source: EventSource,
-        object: Option<&str>,
-        after: Option<&str>,
-        at: &str,
+        event: &ChangeEvent<Identity>,
         receipts: &[DiagnosticEvidenceRef],
     ) -> bool {
         let mut evaluated = false;
@@ -179,10 +170,10 @@ impl DerivedDiagnosisDescription {
                 continue;
             };
             evaluated = true;
-            if source != EventSource::Scans || after != Some(observed_after.as_str()) || at != observed_until {
+            if !event.matches_settings_comparison(observed_after, observed_until) {
                 continue;
             }
-            match (object, receipts) {
+            match (event.object.as_deref(), receipts) {
                 (None, []) => return true,
                 (Some(_), [previous, current])
                     if matches!(previous.native_key, NativeRecordIdentity::Setting { .. })
