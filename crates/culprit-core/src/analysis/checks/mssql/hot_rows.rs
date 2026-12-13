@@ -6,8 +6,10 @@ use culprit_model::{
     t,
 };
 
-use crate::analysis::checks::signals::*;
+use crate::analysis::checks::signals::lock_ms;
 use crate::analysis::evidence::Requirement as Evidence;
+use crate::analysis::support::check_queries_touching;
+use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributed, Scan};
 use culprit_mssql::hot_rows::{ContentionRead, HotRowsDiagnosis, IndexWaits, LockedStatement};
 
