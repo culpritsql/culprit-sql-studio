@@ -296,8 +296,11 @@ fn redact_snapshot_with<E>(
         })
     });
     s.set_statement_work(redacted_statement_work);
-    if let Some(context) = s.compilations_before.as_mut().and_then(|baseline| baseline.context.as_mut()) {
-        redact_read_context(context, &lookup);
+    if let Some(baseline) = &mut s.compilations_before {
+        baseline.source = source_labels.name(&baseline.source);
+        if let Some(context) = &mut baseline.context {
+            redact_read_context(context, &lookup);
+        }
     }
     if let Some(evidence) = s.maintenance_progress_mut() {
         redact_read_context(&mut evidence.context, &lookup);
