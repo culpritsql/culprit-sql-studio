@@ -257,6 +257,44 @@ fn source_declared_session_database_context_does_not_authorize_request_database_
 }
 
 #[test]
+fn a_valid_foreign_request_cannot_claim_sql_server_focus_results_by_copying_wait_class_or_resource() {
+    let owner = culprit_portable_roster::engine_ids::POSTGRES;
+    let mut point = focus();
+    let original = &mut point.participant;
+    original.target =
+        culprit_model::identity::DatabaseIdentity::server(owner, "sample", "fixture.invalid", 5432, None).into();
+    original.original.key.session.generation = "2020-01-01T00:00:00.000000Z".into();
+    original.parent.native_key = NativeRecordIdentity::Activity(original.original.key.clone());
+    original.partition = SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: owner,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("native-machine"),
+            native: NativeIdentity::new("native-member"),
+        }),
+        epoch: Some(original.epoch.clone()),
+    };
+    original.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::ExecutionGrant);
+    assert!(original.is_valid());
+    assert!(!original.is_request_memory_focus());
+    original.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::CompilationAdmission);
+    assert!(original.is_valid());
+    assert!(!original.is_compilation_admission_focus());
+    original.original.wait.as_mut().unwrap().class = None;
+    assert!(point.is_valid());
+    let result = ActivityWaitFocusResult {
+        focus: point,
+        observed_from: "2020-01-01T00:00:01Z".into(),
+        observed_until: "2020-01-01T00:00:02Z".into(),
+        source: FocusSourceState::Matched,
+        request: PageWaitRequestState::SameStatement,
+        wait: PageWaitRelation::OriginalObserved,
+    };
+    assert!(!result.is_valid());
+    assert!(!result.permits_page_lookup());
+}
+
+#[test]
 fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_followup_read_clocks() {
     let mut original = focus().participant;
     original.partition = SourcePartition::InstanceLocal {
