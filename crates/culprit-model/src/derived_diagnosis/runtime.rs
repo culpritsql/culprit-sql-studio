@@ -1,0 +1,393 @@
+//! Measured costs for a single qualified runtime population. The caller authenticates
+//! membership, disjoint periods and source-scoped definition references.
+use super::{
+    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryRuntimeTotals, CollectedRuntimeTimeTotal,
+};
+use crate::{
+    Counter, Result, TelemetryInterval,
+    error_detail::DeliveryProblem,
+    locate_error,
+    native_counters::{MAX_EXACT_COUNT, exact_count},
+    period::PeriodStats,
+    runtime_measurement::{
+        MeasurementValue, RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit,
+        RuntimePageStatistics, StatementReferences,
+    },
+    workload::{StatementOrigin, StatementTemporaryWork},
+};
+use std::collections::BTreeSet;
+
+pub struct CapturedTotals {
+    executions: u128,
+    time_ms: Option<f64>,
+    cpu_ms: Option<f64>,
+    queries: BTreeSet<String>,
+}
+
+pub struct RuntimeDenominator {
+    pub executions: f64,
+    pub time_ms: f64,
+    pub cpu_ms: Option<f64>,
+    pub query_count: f64,
+}
+
+impl CapturedTotals {
+    /// Include the cost of a missing definition body. A broken reference withholds the
+    /// entire denominator, even when the fragment reports zero executions.
+    pub fn from_measurements<'a, P: 'a>(
+        interval: &TelemetryInterval,
+        rows: impl IntoIterator<Item = &'a RuntimeMeasurement<P>> + Clone,
+        mut origin: impl FnMut(&StatementReferences) -> Result<Option<StatementOrigin>>,
+    ) -> Result<Option<Self>> {
+        if rows.clone().into_iter().any(|row| !row.key.references.is_resolved()) {
+            return Ok(None);
+        }
+        let mut totals = Self { executions: 0, time_ms: Some(0.0), cpu_ms: Some(0.0), queries: BTreeSet::new() };
+        for row in rows {
+            if origin(&row.key.references)?.is_some_and(StatementOrigin::excludes_application_work) {
+                continue;
+            }
+            let Some(n) = Counter::from_native_decimal(&row.executions).map(Counter::get) else { return Ok(None) };
+            let Some(count) = totals.executions.checked_add(u128::from(n)) else {
+                return Ok(None);
+            };
+            totals.executions = count;
+            if n == 0 {
+                continue;
+            }
+            if !valid_bounds(row, interval)? {
+                return Ok(None);
+            }
+            totals.time_ms = optional_total(totals.time_ms, row.metric(&RuntimeMetricKey::Duration), n, milliseconds);
+            totals.cpu_ms = optional_total(totals.cpu_ms, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
+            let Some(query_id) = row.key.references.query.as_ref().and_then(|query| query.definition_id.as_deref())
+            else {
+                return Ok(None);
+            };
+            totals.queries.insert(query_id.to_owned());
+        }
+        Ok(Some(totals))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.executions == 0
+    }
+
+    /// A time denominator may be unavailable even while the exact wire count survives.
+    pub fn denominator(&self) -> Option<RuntimeDenominator> {
+        if self.executions > u128::from(MAX_EXACT_COUNT) {
+            return None;
+        }
+        Some(RuntimeDenominator {
+            executions: self.executions as f64,
+            time_ms: self.time_ms?,
+            cpu_ms: self.cpu_ms,
+            query_count: self.queries.len() as f64,
+        })
+    }
+
+    /// Call only after exact native-window compatibility and disjoint-interval admission.
+    pub fn merge_disjoint(&mut self, other: Self) -> Result<()> {
+        self.executions = self
+            .executions
+            .checked_add(other.executions)
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+        self.time_ms = finite_sum(self.time_ms, other.time_ms);
+        self.cpu_ms = finite_sum(self.cpu_ms, other.cpu_ms);
+        self.queries.extend(other.queries);
+        Ok(())
+    }
+
+    pub fn report(&self) -> CollectedQueryRuntimeTotals {
+        let time = |value: Option<f64>| match value {
+            Some(total_ms) => CollectedRuntimeTimeTotal::Complete { total_ms },
+            None => CollectedRuntimeTimeTotal::Incomplete,
+        };
+        CollectedQueryRuntimeTotals {
+            executions: self.executions.to_string(),
+            query_identities: self.queries.len().to_string(),
+            duration: time(self.time_ms),
+            cpu: time(self.cpu_ms),
+        }
+    }
+}
+
+/// An execution-weighted period. An extreme survives only when all contributing parts measured it.
+struct PeriodAccumulator {
+    stats: PeriodStats,
+    executions: u64,
+    complete_min: bool,
+    complete_max: bool,
+}
+
+impl PeriodAccumulator {
+    fn empty() -> Self {
+        Self { stats: PeriodStats::measured(0.0, 0.0), executions: 0, complete_min: true, complete_max: true }
+    }
+
+    fn record(&mut self, executions: u64, part: PeriodStats) -> Option<()> {
+        self.executions = self.executions.checked_add(executions).filter(|count| *count <= MAX_EXACT_COUNT)?;
+        self.complete_min &= part.min_ms.is_some();
+        self.complete_max &= part.max_ms.is_some();
+        self.stats.add(&part);
+        self.stats.total_ms?;
+        Some(())
+    }
+
+    fn finish(mut self) -> PeriodStats {
+        if !self.complete_min {
+            self.stats.min_ms = None;
+        }
+        if !self.complete_max {
+            self.stats.max_ms = None;
+        }
+        self.stats
+    }
+}
+
+pub struct RuntimeSummary {
+    pub stats: PeriodStats,
+    pub cpu: Option<f64>,
+    pub rows: Option<f64>,
+    pub first: Option<String>,
+    pub last: Option<String>,
+    pub stddev: Option<f64>,
+}
+
+impl RuntimeSummary {
+    /// Recombine already projected query or plan periods without rounding a count.
+    pub fn combine(parts: impl IntoIterator<Item = (f64, f64, Option<f64>, Option<f64>)>) -> Option<PeriodStats> {
+        let mut period = PeriodAccumulator::empty();
+        for (executions, time, min, max) in parts {
+            if !executions.is_finite()
+                || executions < 0.0
+                || executions.fract() != 0.0
+                || executions > MAX_EXACT_COUNT as f64
+                || !time.is_finite()
+                || time < 0.0
+            {
+                return None;
+            }
+            period.record(
+                executions as u64,
+                PeriodStats { min_ms: min, max_ms: max, ..PeriodStats::measured(executions, time) },
+            )?;
+        }
+        Some(period.finish())
+    }
+
+    pub fn aggregate<'a, P: 'a>(
+        interval: &TelemetryInterval,
+        id: &str,
+        fragments: impl ExactSizeIterator<Item = (Option<&'a str>, &'a RuntimeMeasurement<P>)>,
+        limitations: &mut Vec<CollectedAnalysisLimitation>,
+    ) -> Result<Option<Self>> {
+        let mut period = PeriodAccumulator::empty();
+        let (mut cpu, mut rows) = (Some(0.0), Some(0.0));
+        let (mut first, mut last) = (None, None);
+        let (mut has_first, mut has_last) = (true, true);
+        let multiple = fragments.len() > 1;
+        let mut stddev = None;
+        for (record_id, row) in fragments {
+            let Some(n) = exact_count(&row.executions) else {
+                return omitted(record_id, CollectedAnalysisLimit::CounterPrecision, limitations);
+            };
+            if n == 0 {
+                continue;
+            }
+            let Some(duration) = row.metric(&RuntimeMetricKey::Duration) else {
+                return omitted(record_id, CollectedAnalysisLimit::DurationUnavailable, limitations);
+            };
+            let Some(mean) = duration.average.and_then(|value| duration.unit.milliseconds(value)) else {
+                return omitted(record_id, CollectedAnalysisLimit::DurationUnavailable, limitations);
+            };
+            if !valid_bounds(row, interval)? {
+                return omitted(record_id, CollectedAnalysisLimit::RuntimeBounds, limitations);
+            }
+            let part = measured_period(duration, n, mean, record_id, limitations);
+            if period.record(n, part).is_none() {
+                return omitted(record_id, CollectedAnalysisLimit::CounterPrecision, limitations);
+            }
+            cpu = optional_total(cpu, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
+            rows = optional_total(rows, row.metric(&RuntimeMetricKey::Rows), n, |value, unit| {
+                (unit == RuntimeMetricUnit::Count).then_some(value)
+            });
+            if (row.metric(&RuntimeMetricKey::CpuTime).is_some() && cpu.is_none())
+                || (row.metric(&RuntimeMetricKey::Rows).is_some() && rows.is_none())
+            {
+                limitations.push(CollectedAnalysisLimitation::new(
+                    record_id.map(str::to_owned),
+                    CollectedAnalysisLimit::MetricNotProjected,
+                ));
+            }
+            if let Some(value) = duration.standard_deviation {
+                stddev = duration.unit.milliseconds(value);
+            }
+            has_first &= row.first_execution_at.is_some();
+            has_last &= row.last_execution_at.is_some();
+            first = extreme(first, row.first_execution_at.as_deref(), true)?;
+            last = extreme(last, row.last_execution_at.as_deref(), false)?;
+            if row.metrics.iter().any(|metric| {
+                !matches!(
+                    metric.key,
+                    RuntimeMetricKey::Duration
+                        | RuntimeMetricKey::CpuTime
+                        | RuntimeMetricKey::Rows
+                        | RuntimeMetricKey::TemporaryStorage
+                )
+            }) {
+                limitations.push(CollectedAnalysisLimitation::new(
+                    record_id.map(str::to_owned),
+                    CollectedAnalysisLimit::MetricNotProjected,
+                ));
+            }
+        }
+        if period.executions == 0 {
+            return Ok(None);
+        }
+        // The native standard deviation does not declare population/sample conventions. Multiple fragments therefore
+        // preserve their individual spread in the native inputs instead of inventing a pooled variance.
+        if multiple {
+            if stddev.is_some() {
+                limitations.push(CollectedAnalysisLimitation::new(
+                    Some(id.into()),
+                    CollectedAnalysisLimit::MetricNotProjected,
+                ));
+            }
+            stddev = None;
+        }
+        Ok(Some(Self {
+            stats: period.finish(),
+            cpu,
+            rows,
+            first: has_first.then_some(first).flatten(),
+            last: has_last.then_some(last).flatten(),
+            stddev,
+        }))
+    }
+}
+
+fn measured_period(
+    duration: &RuntimeMetric,
+    executions: u64,
+    mean_ms: f64,
+    record_id: Option<&str>,
+    limitations: &mut Vec<CollectedAnalysisLimitation>,
+) -> PeriodStats {
+    let measured = |value: &MeasurementValue| duration.unit.milliseconds(value.exact_real()?);
+    let mut part = PeriodStats::measured(executions as f64, mean_ms * executions as f64);
+    part.min_ms = duration.minimum.as_ref().and_then(measured);
+    part.max_ms = duration.maximum.as_ref().and_then(measured);
+    if duration.minimum.is_some() && part.min_ms.is_none() || duration.maximum.is_some() && part.max_ms.is_none() {
+        limitations.push(CollectedAnalysisLimitation::new(
+            record_id.map(str::to_owned),
+            CollectedAnalysisLimit::CounterPrecision,
+        ));
+    }
+    part
+}
+
+fn optional_total(
+    total: Option<f64>,
+    metric: Option<&RuntimeMetric>,
+    n: u64,
+    convert: impl Fn(f64, RuntimeMetricUnit) -> Option<f64>,
+) -> Option<f64> {
+    if n > MAX_EXACT_COUNT {
+        return None;
+    }
+    let metric = metric?;
+    let value = total? + convert(metric.average?, metric.unit)? * n as f64;
+    value.is_finite().then_some(value)
+}
+
+fn valid_bounds<P>(row: &RuntimeMeasurement<P>, interval: &TelemetryInterval) -> Result<bool> {
+    let (from, until) = (time(&interval.from)?, time(&interval.until)?);
+    let first = row.first_execution_at.as_deref().map(time).transpose()?;
+    let last = row.last_execution_at.as_deref().map(time).transpose()?;
+    Ok(first.is_none_or(|at| from <= at && at <= until)
+        && last.is_none_or(|at| from <= at && at <= until)
+        && match (first, last) {
+            (Some(first), Some(last)) => first <= last,
+            _ => true,
+        })
+}
+
+fn extreme(current: Option<String>, next: Option<&str>, minimum: bool) -> Result<Option<String>> {
+    Ok(match (current, next) {
+        (Some(current), Some(next)) => {
+            if (time(next)? < time(&current)?) == minimum {
+                Some(next.into())
+            } else {
+                Some(current)
+            }
+        }
+        (current, None) => current,
+        (None, Some(next)) => Some(next.into()),
+    })
+}
+
+fn time(value: &str) -> Result<chrono::DateTime<chrono::Utc>> {
+    crate::parse_utc_instant(value).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
+}
+
+fn omitted<T>(
+    record_id: Option<&str>,
+    reason: CollectedAnalysisLimit,
+    limitations: &mut Vec<CollectedAnalysisLimitation>,
+) -> Result<Option<T>> {
+    limitations.push(CollectedAnalysisLimitation::new(record_id.map(str::to_owned), reason));
+    Ok(None)
+}
+
+fn milliseconds(value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
+    unit.milliseconds(value)
+}
+
+fn finite_sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    a.zip(b).map(|(a, b)| a + b).filter(|value| value.is_finite())
+}
+
+/// Project a single already-qualified native runtime population. The caller owns source, interval, definition
+/// and epoch membership; this function neither joins captures nor differences cumulative counters.
+///
+/// Every contributing fragment must declare page-based temporary-space averages. Missing fragments, byte-only
+/// representations and incompatible page sizes withhold the projection rather than turn a partial sum into a
+/// complete one. Native zero averages remain measured zero; zero executions establish no space observation.
+pub fn runtime_temporary_space<'a, P: RuntimePageStatistics + 'a>(
+    rows: impl IntoIterator<Item = &'a RuntimeMeasurement<P>>,
+    source: &str,
+) -> Option<StatementTemporaryWork> {
+    if !crate::ids::valid_evidence_key(source) || source.trim().is_empty() {
+        return None;
+    }
+    let mut executions = 0u64;
+    let mut page_bytes = None;
+    let mut usage_pages_total = 0.0;
+    for row in rows {
+        if !row.is_valid() {
+            return None;
+        }
+        let n = exact_count(&row.executions)?;
+        executions = executions.checked_add(n).filter(|count| *count <= MAX_EXACT_COUNT)?;
+        if n == 0 {
+            continue;
+        }
+        let metric = row.metric(&RuntimeMetricKey::TemporaryStorage)?;
+        let RuntimeMetricUnit::Pages { bytes_per_page } = metric.unit else { return None };
+        if page_bytes.is_some_and(|previous| previous != bytes_per_page) {
+            return None;
+        }
+        page_bytes = Some(bytes_per_page);
+        usage_pages_total += metric.average? * n as f64;
+        if !usage_pages_total.is_finite() {
+            return None;
+        }
+    }
+    let work =
+        StatementTemporaryWork::SpaceUsage { source: source.into(), bytes_per_page: page_bytes?, usage_pages_total };
+    work.is_valid().then_some(work)
+}
+
+#[cfg(test)]
+mod tests;

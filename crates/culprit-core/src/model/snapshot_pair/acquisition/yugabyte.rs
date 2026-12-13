@@ -140,7 +140,7 @@ fn split_statement(
 
 #[cfg(test)]
 mod tests {
-    use super::{Result, split_workload, workload_rows};
+    use super::{Result, split_workload};
     use culprit_model::plan::PlanKind;
     use culprit_model::workload::{PlanHistory, QueryEvidence};
     use culprit_yugabyte_knowledge::{plan_capture, statement_metrics::DocdbStatementMetrics};
@@ -190,7 +190,7 @@ mod tests {
             })
             .unwrap();
         let (portable, native) = split_workload(Some(acquired)).unwrap();
-        let workload = workload_rows::join(portable, native).unwrap().unwrap();
+        let workload = native.join(portable).unwrap().unwrap();
         assert_eq!(workload.queries.iter().map(|query| &query.id).collect::<Vec<_>>(), ids.iter().collect::<Vec<_>>());
         let absent = &workload.queries[0];
         assert!(absent.costs.is_none() && absent.plan.is_none());

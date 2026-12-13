@@ -261,7 +261,7 @@ impl SnapshotDraft {
         workload: Option<portable_workload::Workload>,
         native: WorkloadNative,
     ) -> Result<()> {
-        self.workload = workload_rows::join(workload, native)?;
+        self.workload = native.join(workload)?;
         Ok(())
     }
 }
@@ -344,7 +344,7 @@ impl Snapshot {
         if !native.population_properties.is_empty() || !native.workload.population_properties.is_empty() {
             return Err(invalid_pair());
         }
-        let workload = workload_rows::join(base.workload, native.workload)?;
+        let workload = native.workload.join(base.workload)?;
         let request = RecordedScanRequest {
             scan_request: base.scan_request,
             native_workload_selector: native.native_workload_selector,

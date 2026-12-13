@@ -7,16 +7,11 @@ use crate::{
     locate_error, telemetry::*,
 };
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::{
+    derived_diagnosis::runtime::{CapturedTotals, RuntimeSummary},
+    native_counters::exact_count,
+};
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(super) const MAX_EXACT_COUNT: u64 = 9_007_199_254_740_992;
-
-pub(super) struct CapturedTotals {
-    pub executions: u128,
-    pub time_ms: Option<f64>,
-    pub cpu_ms: Option<f64>,
-    pub queries: BTreeSet<String>,
-}
 
 /// Unresolved original references or missing runtime withhold the denominator. If original references closed but
 /// a definition body was not retrieved, keep its known cost so the remaining queries cannot claim the whole.
@@ -25,63 +20,13 @@ pub(super) fn captured_totals(
     definitions: &validation::Definitions<'_>,
     rows: &super::populations::NativeRows<'_>,
 ) -> Result<Option<CapturedTotals>> {
-    if rows.runtime.iter().any(|(_, row)| !row.key.references.is_resolved()) {
-        return Ok(None);
-    }
     if capture.gaps().iter().any(|gap| gap.stream.is_none_or(|stream| stream == TelemetryStream::QueryRuntime)) {
         return Ok(None);
     }
     let interval = &capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?.interval;
-    let mut totals = CapturedTotals { executions: 0, time_ms: Some(0.0), cpu_ms: Some(0.0), queries: BTreeSet::new() };
-    let mut queries = std::collections::BTreeSet::new();
-    for &(_, row) in &rows.runtime {
-        if inclusion(definitions.join(&row.key.references)?.query) == QueryInclusion::Excluded {
-            continue;
-        }
-        let Some(n) = row.executions.parse::<u64>().ok() else { return Ok(None) };
-        let Some(count) = totals.executions.checked_add(u128::from(n)) else {
-            return Ok(None);
-        };
-        totals.executions = count;
-        if n == 0 {
-            continue;
-        }
-        if !valid_bounds(row, interval)? {
-            return Ok(None);
-        }
-        totals.time_ms = optional_total(totals.time_ms, row.metric(&RuntimeMetricKey::Duration), n, milliseconds);
-        totals.cpu_ms = optional_total(totals.cpu_ms, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
-        let Some(query_id) = row.key.references.query.as_ref().and_then(|query| query.definition_id.as_deref()) else {
-            return Ok(None);
-        };
-        queries.insert(query_id.to_owned());
-    }
-    totals.queries = queries;
-    Ok(Some(totals))
-}
-
-impl CapturedTotals {
-    /// Call only after exact native-window compatibility and disjoint-interval admission.
-    pub(super) fn add(&mut self, other: Self) -> Result<()> {
-        self.executions = self.executions.checked_add(other.executions).ok_or_else(|| locate_error!(invalid()))?;
-        self.time_ms = finite_sum(self.time_ms, other.time_ms);
-        self.cpu_ms = finite_sum(self.cpu_ms, other.cpu_ms);
-        self.queries.extend(other.queries);
-        Ok(())
-    }
-    pub fn report(&self) -> crate::collected_analysis::CollectedQueryRuntimeTotals {
-        use crate::collected_analysis::{CollectedQueryRuntimeTotals, CollectedRuntimeTimeTotal};
-        let time = |value: Option<f64>| match value {
-            Some(total_ms) => CollectedRuntimeTimeTotal::Complete { total_ms },
-            None => CollectedRuntimeTimeTotal::Incomplete,
-        };
-        CollectedQueryRuntimeTotals {
-            executions: self.executions.to_string(),
-            query_identities: self.queries.len().to_string(),
-            duration: time(self.time_ms),
-            cpu: time(self.cpu_ms),
-        }
-    }
+    CapturedTotals::from_measurements(interval, rows.runtime.iter().map(|(_, row)| *row), |references| {
+        Ok(definitions.join(references)?.query.map(|query| query.origin))
+    })
 }
 
 struct NativeGroup<'a> {
@@ -103,10 +48,8 @@ enum QueryInclusion {
 fn inclusion(query: Option<&QueryDefinition>) -> QueryInclusion {
     match query.map(|query| query.origin) {
         Some(StatementOrigin::Application) => QueryInclusion::Application,
-        None | Some(StatementOrigin::Unknown) => QueryInclusion::Unresolved,
-        Some(StatementOrigin::Culprit | StatementOrigin::CulpritMonitoring | StatementOrigin::EngineInternal) => {
-            QueryInclusion::Excluded
-        }
+        Some(origin) if origin.excludes_application_work() => QueryInclusion::Excluded,
+        _ => QueryInclusion::Unresolved,
     }
 }
 
@@ -230,15 +173,6 @@ fn common_references(groups: &[&NativeGroup<'_>]) -> Result<StatementReferences>
     })
 }
 
-struct RuntimeSummary {
-    stats: crate::PeriodStats,
-    cpu: Option<f64>,
-    rows: Option<f64>,
-    first: Option<String>,
-    last: Option<String>,
-    stddev: Option<f64>,
-}
-
 type RuntimeRow<'a> = (&'a ExportedRecord, &'a RuntimeMeasurement);
 
 fn page_server_summary(
@@ -285,7 +219,7 @@ fn query(
         let Some(definition) = group.plan else { continue };
         let Some(part) = aggregate(capture, &definition.id, &group.rows, limitations)? else { continue };
         let parsed = plan(Some(definition), engine, limitations)?;
-        let Some((executions, total_time_ms, mean_time_ms)) = known_runtime(&part.stats) else { continue };
+        let Some((executions, total_time_ms, mean_time_ms)) = part.stats.known_runtime() else { continue };
         variants.push(PlanVariant {
             native_identity: Some(definition.identity.clone()),
             id: definition.id.clone(),
@@ -334,7 +268,7 @@ fn query(
             groups.iter().filter_map(|group| group.plan).find(|definition| Some(&definition.id) == plan_id.as_ref())
         })
         .map(|definition| definition.identity.clone());
-    let Some((executions, total_time_ms, mean_time_ms)) = known_runtime(&total.stats) else { return Ok(None) };
+    let Some((executions, total_time_ms, mean_time_ms)) = total.stats.known_runtime() else { return Ok(None) };
     Ok(Some(QueryStat {
         recompile_on_execution: None,
         native_identity: Some(first.query.identity.clone()),
@@ -372,10 +306,6 @@ fn query(
     }))
 }
 
-pub(super) fn known_runtime(stats: &crate::PeriodStats) -> Option<(f64, f64, f64)> {
-    Some((stats.executions?, stats.total_ms?, stats.mean_ms?))
-}
-
 fn aggregate(
     capture: &dyn OriginalProjection<NativeProjection>,
     id: &str,
@@ -383,145 +313,12 @@ fn aggregate(
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<RuntimeSummary>> {
     let interval = &capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?.interval;
-    let mut stats = crate::PeriodStats::measured(0.0, 0.0);
-    let mut executions = 0u64;
-    let (mut cpu, mut rows) = (Some(0.0), Some(0.0));
-    let (mut first, mut last) = (None, None);
-    let (mut has_first, mut has_last, mut has_min, mut has_max) = (true, true, true, true);
-    let mut stddev = None;
-    for (export, row) in fragments {
-        let Some(count) = exact_count(&row.executions)
-            .and_then(|count| executions.checked_add(count))
-            .filter(|total| *total <= MAX_EXACT_COUNT)
-        else {
-            return omitted(export, CollectedAnalysisLimit::CounterPrecision, limitations);
-        };
-        let n = count - executions;
-        executions = count;
-        if n == 0 {
-            continue;
-        }
-        let Some(duration) = row.metric(&RuntimeMetricKey::Duration) else {
-            return omitted(export, CollectedAnalysisLimit::DurationUnavailable, limitations);
-        };
-        let Some(mean) = duration.average.and_then(|value| milliseconds(value, duration.unit)) else {
-            return omitted(export, CollectedAnalysisLimit::DurationUnavailable, limitations);
-        };
-        if !valid_bounds(row, interval)? {
-            return omitted(export, CollectedAnalysisLimit::RuntimeBounds, limitations);
-        }
-        let total = mean * n as f64;
-        if !total.is_finite() {
-            return omitted(export, CollectedAnalysisLimit::CounterPrecision, limitations);
-        }
-        let mut part = crate::PeriodStats::measured(n as f64, total);
-        part.min_ms = duration
-            .minimum
-            .as_ref()
-            .and_then(MeasurementValue::exact_real)
-            .and_then(|value| milliseconds(value, duration.unit));
-        part.max_ms = duration
-            .maximum
-            .as_ref()
-            .and_then(MeasurementValue::exact_real)
-            .and_then(|value| milliseconds(value, duration.unit));
-        if duration.minimum.is_some() && part.min_ms.is_none() || duration.maximum.is_some() && part.max_ms.is_none() {
-            limitations.push(limit(export.record_id.clone(), CollectedAnalysisLimit::CounterPrecision));
-        }
-        has_min &= part.min_ms.is_some();
-        has_max &= part.max_ms.is_some();
-        stats.add(&part);
-        cpu = optional_total(cpu, row.metric(&RuntimeMetricKey::CpuTime), n, milliseconds);
-        rows = optional_total(rows, row.metric(&RuntimeMetricKey::Rows), n, |value, unit| {
-            (unit == RuntimeMetricUnit::Count).then_some(value)
-        });
-        if (row.metric(&RuntimeMetricKey::CpuTime).is_some() && cpu.is_none())
-            || (row.metric(&RuntimeMetricKey::Rows).is_some() && rows.is_none())
-        {
-            limitations.push(limit(export.record_id.clone(), CollectedAnalysisLimit::MetricNotProjected));
-        }
-        stddev = duration.standard_deviation.and_then(|value| milliseconds(value, duration.unit));
-        has_first &= row.first_execution_at.is_some();
-        has_last &= row.last_execution_at.is_some();
-        first = extreme(first, row.first_execution_at.as_deref(), true)?;
-        last = extreme(last, row.last_execution_at.as_deref(), false)?;
-        if row.metrics.iter().any(|metric| {
-            !matches!(
-                metric.key,
-                RuntimeMetricKey::Duration
-                    | RuntimeMetricKey::CpuTime
-                    | RuntimeMetricKey::Rows
-                    | RuntimeMetricKey::TemporaryStorage
-            )
-        }) {
-            limitations.push(limit(export.record_id.clone(), CollectedAnalysisLimit::MetricNotProjected));
-        }
-    }
-    if executions == 0 || stats.total_ms.is_none() {
-        return Ok(None);
-    }
-    // The native standard deviation does not declare population/sample conventions. Multiple fragments therefore
-    // preserve their individual spread in the native inputs instead of inventing a pooled variance.
-    if fragments.len() > 1 {
-        if stddev.is_some() {
-            limitations.push(limit(Some(id.into()), CollectedAnalysisLimit::MetricNotProjected));
-        }
-        stddev = None;
-    }
-    if !has_min {
-        stats.min_ms = None;
-    }
-    if !has_max {
-        stats.max_ms = None;
-    }
-    Ok(Some(RuntimeSummary {
-        stats,
-        cpu,
-        rows,
-        first: has_first.then_some(first).flatten(),
-        last: has_last.then_some(last).flatten(),
-        stddev,
-    }))
-}
-
-fn optional_total(
-    total: Option<f64>,
-    metric: Option<&RuntimeMetric>,
-    n: u64,
-    convert: impl Fn(f64, RuntimeMetricUnit) -> Option<f64>,
-) -> Option<f64> {
-    if n > MAX_EXACT_COUNT {
-        return None;
-    }
-    let metric = metric?;
-    let value = total? + convert(metric.average?, metric.unit)? * n as f64;
-    value.is_finite().then_some(value)
-}
-
-fn valid_bounds(row: &RuntimeMeasurement, interval: &TelemetryInterval) -> Result<bool> {
-    let (from, until) = (validation::time(&interval.from)?, validation::time(&interval.until)?);
-    let first = row.first_execution_at.as_deref().map(validation::time).transpose()?;
-    let last = row.last_execution_at.as_deref().map(validation::time).transpose()?;
-    Ok(first.is_none_or(|at| from <= at && at <= until)
-        && last.is_none_or(|at| from <= at && at <= until)
-        && match (first, last) {
-            (Some(first), Some(last)) => first <= last,
-            _ => true,
-        })
-}
-
-fn extreme(current: Option<String>, next: Option<&str>, minimum: bool) -> Result<Option<String>> {
-    Ok(match (current, next) {
-        (Some(current), Some(next)) => {
-            if (validation::time(next)? < validation::time(&current)?) == minimum {
-                Some(next.into())
-            } else {
-                Some(current)
-            }
-        }
-        (current, None) => current,
-        (None, Some(next)) => Some(next.into()),
-    })
+    RuntimeSummary::aggregate(
+        interval,
+        id,
+        fragments.iter().map(|(record, row)| (record.record_id.as_deref(), *row)),
+        limitations,
+    )
 }
 
 pub(super) fn plan(
@@ -540,32 +337,6 @@ pub(super) fn plan(
     Ok(None)
 }
 
-pub(super) fn exact_count(value: &str) -> Option<u64> {
-    value.parse::<u64>().ok().filter(|value| *value <= MAX_EXACT_COUNT)
-}
-
-pub(super) fn milliseconds(value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
-    let scale = match unit {
-        RuntimeMetricUnit::Picoseconds => 1e-9,
-        RuntimeMetricUnit::Nanoseconds => 1e-6,
-        RuntimeMetricUnit::Microseconds => 1e-3,
-        RuntimeMetricUnit::Milliseconds => 1.0,
-        RuntimeMetricUnit::Seconds => 1e3,
-        _ => return None,
-    };
-    let converted = value * scale;
-    (converted.is_finite() && (value == 0.0 || converted > 0.0)).then_some(converted)
-}
-
-fn omitted<T>(
-    row: &ExportedRecord,
-    reason: CollectedAnalysisLimit,
-    limitations: &mut Vec<CollectedAnalysisLimitation>,
-) -> Result<Option<T>> {
-    limitations.push(limit(row.record_id.clone(), reason));
-    Ok(None)
-}
-
 fn omit(
     row: &ExportedRecord,
     reason: CollectedAnalysisLimit,
@@ -574,8 +345,4 @@ fn omit(
 ) {
     limitations.push(limit(row.record_id.clone(), reason));
     *partial = true;
-}
-
-fn finite_sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
-    a.zip(b).map(|(a, b)| a + b).filter(|value| value.is_finite())
 }

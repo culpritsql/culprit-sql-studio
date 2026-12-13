@@ -20,8 +20,12 @@ fn split_workload(row: Workload, native: &mut WorkloadNative) -> Result<portable
     })
 }
 
-pub(crate) fn join(workload: Option<portable_workload::Workload>, native: WorkloadNative) -> Result<Option<Workload>> {
-    workload.map(|row| join_workload(row, native)).transpose()
+impl WorkloadNative {
+    /// Carry the portable queries, costs and waits through the same position-bound assembly
+    /// for retained readings and snapshot ingress. An empty companion supplies no native facts.
+    pub(crate) fn join(self, workload: Option<portable_workload::Workload>) -> Result<Option<Workload>> {
+        workload.map(|row| join_workload(row, self)).transpose()
+    }
 }
 
 fn join_workload(row: portable_workload::Workload, mut native: WorkloadNative) -> Result<Workload> {

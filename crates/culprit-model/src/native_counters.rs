@@ -14,6 +14,13 @@ pub use ratios::{
     NativeCounterRatio,
 };
 
+/// Largest integer through which every count is exactly representable in a binary64 workload.
+pub const MAX_EXACT_COUNT: u64 = 1u64 << 53;
+
+pub fn exact_count(value: &str) -> Option<u64> {
+    crate::Counter::from_native_decimal(value).map(crate::Counter::get).filter(|count| *count <= MAX_EXACT_COUNT)
+}
+
 /// Counter value as `f64` when present and parseable.
 pub fn counter_number(set: &NativeCounterSet, key: &str) -> Option<f64> {
     match &set.counters.iter().find(|sample| sample.key == key)?.value {
@@ -45,9 +52,7 @@ impl MeasurementValue {
 
     pub fn exact_real(&self) -> Option<f64> {
         match self {
-            Self::Integer(value) => {
-                value.parse::<u64>().ok().filter(|value| *value <= (1u64 << 53)).map(|value| value as f64)
-            }
+            Self::Integer(value) => exact_count(value).map(|value| value as f64),
             Self::Real(value) => (value.is_finite() && *value >= 0.0).then_some(*value),
         }
     }

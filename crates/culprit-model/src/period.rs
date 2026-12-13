@@ -36,6 +36,11 @@ impl PeriodStats {
         Self::new(Some(executions), Some(total_ms))
     }
 
+    /// Require every component before attaching a measurement to a query or a plan.
+    pub fn known_runtime(&self) -> Option<(f64, f64, f64)> {
+        Some((self.executions?, self.total_ms?, self.mean_ms?))
+    }
+
     /// Merge measurements of disjoint parts of the same period. Losing one component leaves the other intact.
     pub fn add(&mut self, other: &Self) {
         let sum = |left: Option<f64>, right: Option<f64>| {

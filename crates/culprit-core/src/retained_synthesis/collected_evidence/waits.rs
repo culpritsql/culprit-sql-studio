@@ -1,5 +1,5 @@
 //! Native wait meaning comes only from the selected authenticated capture. Sparse waits are lower bounds.
-use super::{groups, limit};
+use super::limit;
 use crate::evidence::NativeProjection;
 use crate::{
     QueryStat, QueryWaitCoverage, WaitStat,
@@ -7,6 +7,7 @@ use crate::{
     telemetry::*,
 };
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::native_counters::{MAX_EXACT_COUNT, exact_count};
 use std::collections::BTreeMap;
 
 pub(super) type NativeWait<'a> = (&'a ExportedRecord, &'a WaitMeasurement);
@@ -135,9 +136,9 @@ impl WaitTotal {
         let total = &mut candidate[index];
         match value {
             MeasurementValue::Integer(value) => {
-                let Some(sum) = groups::exact_count(value)
+                let Some(sum) = exact_count(value)
                     .and_then(|value| total.integer.checked_add(value))
-                    .filter(|sum| *sum <= groups::MAX_EXACT_COUNT)
+                    .filter(|sum| *sum <= MAX_EXACT_COUNT)
                 else {
                     return false;
                 };
@@ -159,7 +160,7 @@ impl WaitTotal {
     fn milliseconds(&self) -> Option<f64> {
         self.0.iter().try_fold(0.0, |total, part| {
             let native = checked_sum(part.integer as f64, part.real)?;
-            checked_sum(total, groups::milliseconds(native, part.unit)?)
+            checked_sum(total, part.unit.milliseconds(native)?)
         })
     }
 }

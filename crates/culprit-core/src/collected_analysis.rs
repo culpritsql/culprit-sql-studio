@@ -3,25 +3,17 @@ pub use culprit_protocol::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapRea
 
 use crate::{
     AnalysisProvenance, CheckAssessment, Finding, LockedCheck, Workload,
-    telemetry::{CollectionDescription, ExportedRecord, StatementReferences},
+    telemetry::{CollectionDescription, ExportedRecord},
 };
 pub use culprit_model::derived_diagnosis::{
-    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryPopulation,
+    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation,
+    CollectedQueryRuntimeTotals, CollectedRuntimeTimeTotal,
 };
 use serde::Serialize;
 use ts_rs::TS;
 
 pub type CollectedAnalysisRecord = culprit_protocol::CollectedAnalysisRecord<ExportedRecord>;
 pub type CollectedEvidenceContext = culprit_protocol::CollectedEvidenceContext<CollectionDescription, ExportedRecord>;
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CollectedQueryInput {
-    pub query_id: String,
-    pub references: StatementReferences,
-    pub measurements: Vec<crate::telemetry::NativeMeasurementKey>,
-}
 
 /// A partial analysis of the captured application's query observations. It deliberately has no current-server
 /// metadata or database-wide health summary. Native outcomes, exact counters and unmapped metrics remain in context.
@@ -48,25 +40,4 @@ pub struct CollectedQueryAnalysisResult {
     pub locked: Vec<LockedCheck>,
     pub limitations: Vec<CollectedAnalysisLimitation>,
     pub provenance: Option<AnalysisProvenance>,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum CollectedRuntimeTimeTotal {
-    Complete {
-        total_ms: f64,
-    },
-    /// A missing mean, unrepresentable execution multiplier or invalid derived sum cannot become zero cost.
-    Incomplete,
-}
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CollectedQueryRuntimeTotals {
-    pub executions: String,
-    pub query_identities: String,
-    pub duration: CollectedRuntimeTimeTotal,
-    pub cpu: CollectedRuntimeTimeTotal,
 }

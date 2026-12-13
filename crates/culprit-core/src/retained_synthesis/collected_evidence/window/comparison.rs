@@ -6,8 +6,8 @@ use super::{
 };
 use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use crate::evidence::NativeProjection;
-use crate::retained_synthesis::collected_evidence::groups;
 use culprit_model::locate_error;
+use culprit_model::{derived_diagnosis::runtime::CapturedTotals, native_counters::MAX_EXACT_COUNT};
 
 const COMPARISON_RULES_VERSION: &str = "native-interval-comparison-1";
 
@@ -175,15 +175,15 @@ fn queries(prepared: &PreparedPopulation) -> BTreeMap<&str, &QueryStat> {
     prepared.workload.iter().flat_map(|workload| &workload.queries).map(|query| (query.id.as_str(), query)).collect()
 }
 fn totals(prepared: &PreparedPopulation) -> Result<Option<PeriodStats>> {
-    let Some(total) = &prepared.totals else { return Ok(None) };
-    let Some(time) = total.time_ms.filter(|_| total.executions <= u128::from(groups::MAX_EXACT_COUNT)) else {
+    let Some(total) = prepared.totals.as_ref().and_then(CapturedTotals::denominator) else {
         return Ok(None);
     };
-    if total.executions > 0 && prepared.workload.is_none() {
+    if total.executions > 0.0 && prepared.workload.is_none() {
         return Ok(None);
     }
-    Ok(Some(stats(total.executions as f64, time, None, None)?))
+    Ok(Some(stats(total.executions, total.time_ms, None, None)?))
 }
+
 fn query_periods(
     before: &BTreeMap<&str, &QueryStat>,
     after: &BTreeMap<&str, &QueryStat>,
@@ -238,7 +238,7 @@ fn stats(executions: f64, total_ms: f64, min_ms: Option<f64>, max_ms: Option<f64
     if !executions.is_finite()
         || executions < 0.0
         || executions.fract() != 0.0
-        || executions > groups::MAX_EXACT_COUNT as f64
+        || executions > MAX_EXACT_COUNT as f64
         || !total_ms.is_finite()
         || total_ms < 0.0
     {
