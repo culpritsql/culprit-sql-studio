@@ -7,7 +7,6 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
-use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeReadWorkIssue};
 use culprit_protocol::DiagnosticEvidenceRef;
 
 fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {

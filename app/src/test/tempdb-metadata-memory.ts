@@ -1,6 +1,6 @@
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import type { Report } from "../gen/Report";
-import type { TempdbMetadataMemoryReport } from "../gen/TempdbMetadataMemoryReport";
+import type { TempdbMetadataMemoryReport } from "../views/mssql/reports";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
 import { healthReportFixture, nativeSection } from "./health-report";

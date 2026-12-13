@@ -1,7 +1,7 @@
 import { sectionBody } from "../../lib/report-sections";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationExplanationIssue, ObservationList, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
-import type { ConfiguredLogRateReport } from "../../gen/ConfiguredLogRateReport";
+import type { ConfiguredLogRateReport } from "./reports";
 import type { Report } from "../../gen/Report";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";

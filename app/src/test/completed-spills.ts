@@ -1,6 +1,6 @@
 import english from "../../../locales/en.json" with { type: "json" };
 import type { CachedRuntimeRead } from "../gen/CachedRuntimeRead";
-import type { CompletedSpillReport } from "../gen/CompletedSpillReport";
+import type { CompletedSpillReport } from "../views/mssql/reports";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import type { Observation } from "../gen/Observation";
 

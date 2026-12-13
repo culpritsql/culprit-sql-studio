@@ -46,7 +46,7 @@ fn connection() -> ConnectionSpec {
 }
 
 fn expected_opt_in_sources(engine: &EngineId, opt_in: SnapshotOptIn) -> &'static [&'static str] {
-    use culprit_core::{source_id::*, telemetry::*};
+    use culprit_core::source_id::*;
     use culprit_mssql::{
         agent_jobs::{
             CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE,

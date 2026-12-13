@@ -1,5 +1,4 @@
 use super::support::*;
-use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleJobRunVisibility, TimescaleJobViewState};
 
