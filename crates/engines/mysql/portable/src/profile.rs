@@ -498,7 +498,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: None,
-    blocking_head_kind: classify_mysql_head_state,
+    session_activity: classify_mysql_session,
     blocking_lock_kind: classify_mysql_lock,
     is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,
@@ -819,15 +819,15 @@ fn mutating_function(_: &str) -> bool {
     false
 }
 
-fn classify_mysql_head_state(state: &str, has_transaction_ms: bool) -> u8 {
-    use culprit_model::profile::blocking_codes::{HEAD_IDLE, HEAD_IDLE_IN_TRANSACTION, HEAD_RUNNING};
+fn classify_mysql_session(state: &str, has_transaction_ms: bool) -> culprit_model::profile::SessionActivity {
+    use culprit_model::profile::SessionActivity;
     let lower = state.to_ascii_lowercase();
     if lower.contains("idle in transaction") || (matches!(lower.as_str(), "idle" | "sleep") && has_transaction_ms) {
-        HEAD_IDLE_IN_TRANSACTION
+        SessionActivity::IdleInTransaction
     } else if matches!(lower.as_str(), "idle" | "sleep") {
-        HEAD_IDLE
+        SessionActivity::Idle
     } else {
-        HEAD_RUNNING
+        SessionActivity::Running
     }
 }
 

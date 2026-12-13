@@ -92,7 +92,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         };
-        let original = ws.execution().live("native-session-test").await?.action_request_in(
+        let original = ws.execution().live("native-session-test").await?.view().action_request_in(
             &id,
             SessionAction::Cancel,
             crate::fixture_admission::fixture_roster(),
@@ -387,6 +387,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
                 .live("first")
                 .await
                 .unwrap()
+                .view()
                 .action_request_in(
                     "123",
                     culprit_core::SessionAction::Terminate,

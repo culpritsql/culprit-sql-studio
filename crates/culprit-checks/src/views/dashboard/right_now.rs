@@ -1,7 +1,7 @@
 //! Portable right-now (live sessions) dashboard tile.
 
 use culprit_check_kit::statement_handle::statement_handle;
-use culprit_model::{Profile, catalog_key, changes::short_time, format, t};
+use culprit_model::{Profile, catalog_key, changes::short_time, format, profile::SessionActivity, t};
 
 use super::{
     ItemKindOutput, MetricFormat, TileItemOutput, TileKeyOutput, TileMetricOutput, TileOutput, TileStatusOutput,
@@ -10,6 +10,7 @@ use super::{
 pub struct LiveSessionInput<'a> {
     pub id: &'a str,
     pub state: &'a str,
+    pub activity: SessionActivity,
     pub command: Option<&'a str>,
     pub sql: Option<&'a str>,
     pub elapsed_ms: Option<f64>,
@@ -58,19 +59,16 @@ pub fn without_now_tile(reason: &str) -> TileOutput {
     tile
 }
 
-pub fn idle_in_transaction(s: &LiveSessionInput<'_>) -> bool {
-    s.transaction_ms.is_some() && (s.state.starts_with("idle in transaction") || s.state == "sleeping")
-}
-
-pub fn running(s: &LiveSessionInput<'_>) -> bool {
-    s.state != "idle" && s.state != "sleeping" && !s.state.starts_with("idle in transaction")
-}
-
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
 pub fn now(live: &LiveStateInput<'_>) -> TileOutput {
-    let active: Vec<&LiveSessionInput<'_>> = live.sessions.iter().filter(|s| running(s)).collect();
+    let active: Vec<&LiveSessionInput<'_>> =
+        live.sessions.iter().filter(|s| s.activity == SessionActivity::Running).collect();
     let blocked = live.sessions.iter().filter(|s| s.blocked_by.is_some()).count();
-    let idle_tx: Vec<&LiveSessionInput<'_>> = live.sessions.iter().filter(|s| idle_in_transaction(s)).collect();
+    let idle_tx: Vec<&LiveSessionInput<'_>> = live
+        .sessions
+        .iter()
+        .filter(|s| s.activity == SessionActivity::IdleInTransaction && s.transaction_ms.is_some())
+        .collect();
     let longest = active
         .iter()
         .filter(|s| s.blocked_by.is_none())

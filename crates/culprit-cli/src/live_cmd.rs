@@ -33,7 +33,7 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
-    out.live(&ws.execution().live(&args.connection).await?);
+    out.live(ws.execution().live(&args.connection).await?.view());
     Ok(0)
 }
 

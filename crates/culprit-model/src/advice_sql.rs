@@ -2215,7 +2215,7 @@ mod tests {
             session_wait_reports_lock_type: false,
             idle_in_transaction_prevention_advice: TextSpec { key: KEY, args: &[] },
             reader_lock_rcsi_advice: None,
-            blocking_head_kind: blocking_codes::default_head_state,
+            session_activity: crate::profile::default_session_activity,
             blocking_lock_kind: blocking_codes::no_lock_kind,
             is_lock_wait_type: blocking_codes::no_wait_match,
             is_reader_lock_wait: blocking_codes::no_wait_match,

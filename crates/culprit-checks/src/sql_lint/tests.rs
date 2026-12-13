@@ -326,7 +326,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     session_wait_reports_lock_type: true,
     idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
     reader_lock_rcsi_advice: None,
-    blocking_head_kind: |_, _| 0,
+    session_activity: |_, _| culprit_model::profile::SessionActivity::Running,
     blocking_lock_kind: |_, _, _| None,
     is_lock_wait_type: |_| false,
     is_reader_lock_wait: |_| false,

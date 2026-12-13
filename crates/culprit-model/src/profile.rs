@@ -510,7 +510,8 @@ pub struct ReportingProfile {
     pub session_wait_reports_lock_type: bool,
     pub idle_in_transaction_prevention_advice: TextSpec,
     pub reader_lock_rcsi_advice: Option<TextSpec>,
-    pub blocking_head_kind: fn(&str, bool) -> u8,
+    /// Interpret native session status once for Live, blocking and the dashboard.
+    pub session_activity: fn(&str, bool) -> SessionActivity,
     pub blocking_lock_kind: BlockingLockKind,
     pub is_lock_wait_type: fn(&str) -> bool,
     pub is_reader_lock_wait: fn(&str) -> bool,
@@ -1458,8 +1459,8 @@ impl Profile {
         self.reporting.reader_lock_rcsi_advice.as_ref().map(TextSpec::render)
     }
 
-    pub fn classify_blocking_head_code(&self, state: &str, has_transaction_ms: bool) -> u8 {
-        (self.reporting.blocking_head_kind)(state, has_transaction_ms)
+    pub fn session_activity(&self, state: &str, has_transaction_ms: bool) -> SessionActivity {
+        (self.reporting.session_activity)(state, has_transaction_ms)
     }
 
     pub fn classify_blocking_lock_code(
@@ -1664,15 +1665,27 @@ pub fn wait_per_unit(hours: f64, keys: [CatalogKey<'static>; 3], args: &[(&str, 
     i18n::t(key, &all)
 }
 
-/// Primitive classification codes returned by [`ReportingProfile`] blocking hooks.
-///
-/// Using primitive codes keeps [`ReportingProfile`]'s static surface independent of protocol-layer
-/// blocking types while letting each engine own its native state and lock spellings.
-pub mod blocking_codes {
-    pub const HEAD_RUNNING: u8 = 0;
-    pub const HEAD_IDLE: u8 = 1;
-    pub const HEAD_IDLE_IN_TRANSACTION: u8 = 2;
+/// An engine’s activity classification, independent of how its native session state is displayed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionActivity {
+    Running,
+    Idle,
+    IdleInTransaction,
+}
 
+pub fn default_session_activity(state: &str, has_transaction_ms: bool) -> SessionActivity {
+    let lower = state.to_ascii_lowercase();
+    if lower.contains("idle in transaction") || (lower == "idle" && has_transaction_ms) {
+        SessionActivity::IdleInTransaction
+    } else if lower == "idle" {
+        SessionActivity::Idle
+    } else {
+        SessionActivity::Running
+    }
+}
+
+/// Native lock classification codes keep ReportingProfile independent of protocol-layer lock types.
+pub mod blocking_codes {
     pub const SCOPE_NONE: u8 = 0;
     pub const SCOPE_INSERT_INTENTION: u8 = 1;
     pub const SCOPE_GAP: u8 = 2;
@@ -1695,17 +1708,6 @@ pub mod blocking_codes {
     pub const LOCK_ANY: u8 = 14;
     pub const LOCK_NAMED: u8 = 15;
     pub const LOCK_NAMED_MODE: u8 = 16;
-
-    pub fn default_head_state(state: &str, has_transaction_ms: bool) -> u8 {
-        let lower = state.to_ascii_lowercase();
-        if lower.contains("idle in transaction") || (lower == "idle" && has_transaction_ms) {
-            HEAD_IDLE_IN_TRANSACTION
-        } else if lower == "idle" {
-            HEAD_IDLE
-        } else {
-            HEAD_RUNNING
-        }
-    }
 
     pub fn no_lock_kind(_: Option<&str>, _: Option<&str>, _: Option<&str>) -> Option<(u8, u8, Option<String>)> {
         None

@@ -429,7 +429,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: None,
-    blocking_head_kind: culprit_model::profile::blocking_codes::default_head_state,
+    session_activity: culprit_model::profile::default_session_activity,
     blocking_lock_kind: culprit_model::profile::blocking_codes::no_lock_kind,
     is_lock_wait_type: culprit_model::profile::blocking_codes::no_wait_match,
     is_reader_lock_wait: culprit_model::profile::blocking_codes::no_wait_match,

@@ -455,20 +455,39 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
     );
 }
 
+fn postgres_dashboard() -> (Dashboard, &'static culprit_model::Profile) {
+    let report = report("pg-demo");
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
+    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+    let board = culprit_core::analysis::dashboard_in(
+        &report,
+        culprit_core::EngineAccess::admitted(owner),
+        culprit_core::CheckEngines::Admitted(&roster).plans(),
+    )
+    .unwrap();
+    (board, owner.spec())
+}
+
+#[test]
+fn the_engine_classifies_idle_native_sessions_before_the_live_tile_counts_activity() {
+    use culprit_core::engine_ids;
+    let roster = culprit_portable_roster::builtin_roster();
+    for (engine, idle) in
+        [(engine_ids::MSSQL, "Sleeping"), (engine_ids::MYSQL, "Sleep"), (engine_ids::POSTGRES, "idle")]
+    {
+        let owner = roster.require(&engine).unwrap();
+        let mut idle_tx = session("2", idle);
+        idle_tx.transaction_ms = Some(2_000.0);
+        let sample = live(vec![session("1", idle), idle_tx, session("3", "active")], engine);
+        let tile = culprit_core::analysis::dashboard::now(owner.spec(), &sample);
+        assert_eq!(tile.metric("active").unwrap().value, Some(1.0));
+        assert_eq!(tile.metric("idle-in-transaction").unwrap().value, Some(1.0));
+    }
+}
+
 #[test]
 fn a_live_read_puts_blocking_first() {
-    let mut d = {
-        let report: &culprit_core::Report = &report("pg-demo");
-        let roster =
-            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_core::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
-    };
+    let (mut d, profile) = postgres_dashboard();
     assert_eq!(tile(&d, TileKey::Now).status, TileStatus::Info, "not read yet");
 
     let mut head = session("57", "idle in transaction");
@@ -482,14 +501,14 @@ fn a_live_read_puts_blocking_first() {
             s
         })
         .collect();
-    with_now(&mut d, &live([vec![head], waiters].concat(), culprit_core::engine_ids::POSTGRES));
+    with_now(profile, &mut d, &live([vec![head], waiters].concat(), culprit_core::engine_ids::POSTGRES));
     let now = tile(&d, TileKey::Now);
     assert_eq!(now.status, TileStatus::Bad);
     assert_eq!(d.attention.first(), Some(&TileKey::Now));
     assert_eq!(d.headline, now.takeaway);
     assert_eq!(now.metric("blocked").and_then(|m| m.value), Some(6.0));
 
-    with_now(&mut d, &live(vec![session("1", "idle")], culprit_core::engine_ids::POSTGRES));
+    with_now(profile, &mut d, &live(vec![session("1", "idle")], culprit_core::engine_ids::POSTGRES));
     assert_eq!(tile(&d, TileKey::Now).takeaway, "Nothing is running right now.");
     without_now(&mut d, "The server closed the connection");
     let now = tile(&d, TileKey::Now);
@@ -499,30 +518,19 @@ fn a_live_read_puts_blocking_first() {
 
 #[test]
 fn brief_locks_and_recent_idle_transactions_do_not_raise_live_alarms() {
-    let mut d = {
-        let report: &culprit_core::Report = &report("pg-demo");
-        let roster =
-            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_core::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
-    };
+    let (mut d, profile) = postgres_dashboard();
     let head = session("1", "idle");
     let mut waiting = session("2", "active");
     waiting.blocked_by = Some("1".into());
     waiting.wait_ms = Some(10.0);
-    with_now(&mut d, &live(vec![head, waiting], culprit_core::engine_ids::POSTGRES));
+    with_now(profile, &mut d, &live(vec![head, waiting], culprit_core::engine_ids::POSTGRES));
     assert_eq!(tile(&d, TileKey::Now).status, TileStatus::Info);
     let mut idle = session("1", "idle in transaction");
     idle.transaction_ms = Some(90_000.0);
-    with_now(&mut d, &live(vec![idle.clone()], culprit_core::engine_ids::POSTGRES));
+    with_now(profile, &mut d, &live(vec![idle.clone()], culprit_core::engine_ids::POSTGRES));
     assert_eq!(tile(&d, TileKey::Now).status, TileStatus::Good);
     idle.transaction_ms = Some(720_000.0);
-    with_now(&mut d, &live(vec![idle], culprit_core::engine_ids::POSTGRES));
+    with_now(profile, &mut d, &live(vec![idle], culprit_core::engine_ids::POSTGRES));
     assert_eq!(tile(&d, TileKey::Now).status, TileStatus::Watch);
     assert!(tile(&d, TileKey::Now).takeaway.contains("transaction opened"));
 }

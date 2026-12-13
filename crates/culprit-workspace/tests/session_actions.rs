@@ -158,6 +158,7 @@ async fn request(workspace: &Workspace, action: SessionAction) -> SessionActionR
         .live("pilot")
         .await
         .unwrap()
+        .view()
         .action_request_in("42", action, crate::fixture_admission::fixture_roster())
         .unwrap()
 }

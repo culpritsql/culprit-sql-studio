@@ -300,7 +300,7 @@ async fn sessions_are_never_interrupted_on_production() {
             .unwrap();
     }
 
-    let prod = ws.execution().live("shop-prod").await.unwrap();
+    let prod = ws.execution().live("shop-prod").await.unwrap().into_live();
     assert!(prod.session_actions.is_empty() && prod.session_actions_note.is_some());
     let e = ws
         .execution()
@@ -309,7 +309,7 @@ async fn sessions_are_never_interrupted_on_production() {
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::PermissionDenied);
 
-    let dev = ws.execution().live("shop-dev").await.unwrap();
+    let dev = ws.execution().live("shop-dev").await.unwrap().into_live();
     assert_eq!(dev.session_actions, vec![SessionAction::Cancel]);
     let request =
         dev.action_request_in("42", SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
@@ -367,7 +367,7 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
             ErrorCode::InvalidInput
         );
     }
-    let live = ws.execution().live("yb-dev").await.unwrap();
+    let live = ws.execution().live("yb-dev").await.unwrap().into_live();
     let request =
         live.action_request_in(id, SessionAction::Cancel, crate::fixture_admission::fixture_roster()).unwrap();
     let mut production = request.clone();

@@ -858,7 +858,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             ws.roster = Arc::new(roster);
             let reply = ws.execution().live("pilot").await;
             if admitted {
-                let context = reply.unwrap().session_census.unwrap().context;
+                let context = reply.unwrap().into_live().session_census.unwrap().context;
                 assert_eq!(context.target.database().unwrap().database, "Orders");
             } else {
                 let expected = Error::from(culprit_core::EngineRefusal::InvalidSource);

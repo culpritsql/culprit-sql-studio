@@ -526,7 +526,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
         args: &[],
     },
     reader_lock_rcsi_advice: Some(TextSpec { key: catalog_key!("core.blocking.advice.readers_rcsi"), args: &[] }),
-    blocking_head_kind: classify_mssql_head_state,
+    session_activity: classify_mssql_session,
     blocking_lock_kind: classify_mssql_lock,
     is_lock_wait_type: |wait_type| wait_type.starts_with("LCK_M_"),
     is_reader_lock_wait: |wait_type| wait_type == "LCK_M_S" || wait_type == "LCK_M_IS",
@@ -632,15 +632,15 @@ fn no_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
     None
 }
 
-fn classify_mssql_head_state(state: &str, has_transaction_ms: bool) -> u8 {
-    use culprit_model::profile::blocking_codes::{HEAD_IDLE, HEAD_IDLE_IN_TRANSACTION, HEAD_RUNNING};
+fn classify_mssql_session(state: &str, has_transaction_ms: bool) -> culprit_model::profile::SessionActivity {
+    use culprit_model::profile::SessionActivity;
     let lower = state.to_ascii_lowercase();
     if lower.contains("idle in transaction") || (matches!(lower.as_str(), "sleeping" | "idle") && has_transaction_ms) {
-        HEAD_IDLE_IN_TRANSACTION
+        SessionActivity::IdleInTransaction
     } else if matches!(lower.as_str(), "sleeping" | "idle" | "dormant") {
-        HEAD_IDLE
+        SessionActivity::Idle
     } else {
-        HEAD_RUNNING
+        SessionActivity::Running
     }
 }
 

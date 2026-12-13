@@ -128,10 +128,11 @@ impl BlockingClassifier for Profile {
     }
 
     fn classify_head_state(&self, state: &str, has_transaction_ms: bool) -> HeadKind {
-        match self.classify_blocking_head_code(state, has_transaction_ms) {
-            blocking_codes::HEAD_IDLE_IN_TRANSACTION => HeadKind::IdleInTransaction,
-            blocking_codes::HEAD_IDLE => HeadKind::Idle,
-            _ => HeadKind::Running,
+        use culprit_model::profile::SessionActivity;
+        match self.session_activity(state, has_transaction_ms) {
+            SessionActivity::IdleInTransaction => HeadKind::IdleInTransaction,
+            SessionActivity::Idle => HeadKind::Idle,
+            SessionActivity::Running => HeadKind::Running,
         }
     }
 

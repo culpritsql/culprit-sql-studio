@@ -117,13 +117,14 @@ fn dashboard_with(
 }
 
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
-pub fn now(live: &LiveState) -> Tile {
+pub fn now(profile: &Profile, live: &LiveState) -> Tile {
     let sessions: Vec<portable_now::LiveSessionInput<'_>> = live
         .sessions
         .iter()
         .map(|s| portable_now::LiveSessionInput {
             id: &s.id,
             state: &s.state,
+            activity: s.activity_in(profile),
             command: s.command.as_deref(),
             sql: s.sql.as_deref(),
             elapsed_ms: s.elapsed_ms,
@@ -158,8 +159,8 @@ pub fn now(live: &LiveState) -> Tile {
 }
 
 /// Put a live read into the dashboard and re-rank what needs a look.
-pub fn with_now(d: &mut Dashboard, live: &LiveState) {
-    let tile = now(live);
+pub fn with_now(profile: &Profile, d: &mut Dashboard, live: &LiveState) {
+    let tile = now(profile, live);
     match d.tiles.iter_mut().find(|t| t.key == TileKey::Now) {
         Some(slot) => *slot = tile,
         None => d.tiles.push(tile),
@@ -178,10 +179,10 @@ pub fn without_now(d: &mut Dashboard, reason: &str) {
 }
 
 /// One shared projection for desktop polling, CLI reads and offline/demo consumers.
-pub fn refresh(mut dashboard: Dashboard, result: crate::Result<LiveState>) -> crate::DashboardLive {
+pub fn refresh(profile: &Profile, mut dashboard: Dashboard, result: crate::Result<LiveState>) -> crate::DashboardLive {
     let (live, error) = match result {
         Ok(live) => {
-            with_now(&mut dashboard, &live);
+            with_now(profile, &mut dashboard, &live);
             (Some(live), None)
         }
         Err(error) => {

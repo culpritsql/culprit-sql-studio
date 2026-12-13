@@ -215,7 +215,7 @@ async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_t
     let f = fixture("production-blocking", Ok(live.clone()));
     f.ws.connections().set_environment("replayed", culprit_core::Environment::Production).unwrap();
     nested_session(&mut live).action_target = None;
-    let reply = f.ws.execution().live("replayed").await.unwrap();
+    let reply = f.ws.execution().live("replayed").await.unwrap().into_live();
     assert_eq!(reply.blocking, live.blocking);
 }
 
@@ -381,13 +381,32 @@ async fn editing_the_saved_route_invalidates_its_dashboard_even_with_the_same_re
     assert_eq!(f.reads.load(Ordering::Acquire), 1);
 }
 
+#[tokio::test]
+async fn the_blocking_summary_and_dashboard_count_the_same_live_sessions() {
+    let mut live = recorded();
+    for (session, state) in live.sessions.iter_mut().zip(["idle in transaction", "idle", "active"]) {
+        session.state = state.into();
+        session.blocked_by = None;
+    }
+    live.blocking = None;
+    let f = fixture("activity-count", Ok(live));
+    let prepared = f.ws.execution().live("replayed").await.unwrap();
+    let tile = culprit_core::analysis::dashboard::now(prepared.engine().spec(), prepared.view());
+    assert_eq!(prepared.active_session_count(), 1);
+    assert_eq!(tile.metric("active").unwrap().value, Some(prepared.active_session_count() as f64));
+}
+
 #[test]
 fn incomplete_lock_visibility_cannot_claim_zero_blocked_or_healthy_sessions() {
     let mut live = recorded();
     live.sessions.clear();
     live.blocking = None;
     live.notes = vec!["Lock instrumentation unavailable".into()];
-    let result = culprit_core::analysis::dashboard::refresh(dashboard(), Ok(live));
+    let result = culprit_core::analysis::dashboard::refresh(
+        crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).spec(),
+        dashboard(),
+        Ok(live),
+    );
     let now = result.dashboard.tile(TileKey::Now).unwrap();
     assert_eq!(now.status, TileStatus::Info);
     assert!(now.takeaway.contains("incomplete"));
@@ -468,6 +487,7 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
                 Ok(serde_json::from_value::<LiveState>(sample["live"].clone()).unwrap())
             };
             let current = culprit_core::analysis::dashboard::refresh(
+                admitted.snapshot().engine().spec(),
                 culprit_core::analysis::dashboard_in(admitted.wire(), access, plans).unwrap(),
                 result,
             );
