@@ -1,4 +1,5 @@
 //! Merge captured index requests and qualify their query links.
+use culprit_check_kit::index_remedy::IndexShape;
 use culprit_model::{
     Severity, SqlIdent,
     catalog::MissingIndex,
@@ -38,12 +39,18 @@ impl Candidate {
         }
     }
 
-    pub fn keys(&self) -> Vec<String> {
-        self.equality.iter().chain(self.inequality.iter()).cloned().collect()
+    pub fn shape(&self) -> IndexShape<'_> {
+        IndexShape {
+            schema: &self.schema,
+            table: &self.table,
+            equality: &self.equality,
+            inequality: &self.inequality,
+            include: &self.include,
+        }
     }
 
-    fn same_table(&self, other: &Candidate) -> bool {
-        self.schema.eq_ignore_ascii_case(&other.schema) && self.table.eq_ignore_ascii_case(&other.table)
+    pub fn keys(&self) -> Vec<String> {
+        self.shape().keys()
     }
 
     /// The index built for `other` (its [`Candidate::keys`], the order the DDL writes them) serves `self` as well as
@@ -51,14 +58,8 @@ impl Candidate {
     /// then can self's queries seek it; an index that merely contains self's columns further along (`(CustomerId,
     /// Status)` for a request on `Status`) could only be scanned, so the two stay apart and keep their own counts.
     fn covered_by(&self, other: &Candidate) -> bool {
-        if !self.same_table(other) {
-            return false;
-        }
-        let theirs = other.keys();
-        let n = self.equality.len();
-        theirs.len() >= n + self.inequality.len()
-            && lower_set(&theirs[..n]) == lower_set(&self.equality)
-            && self.inequality.iter().zip(&theirs[n..]).all(|(a, b)| a.eq_ignore_ascii_case(b))
+        let shape = self.shape();
+        shape.targets(&other.schema, &other.table) && shape.matches_prefix(&other.keys())
     }
 
     fn absorb(&mut self, other: Candidate) {
@@ -189,5 +190,42 @@ impl Candidate {
             && range.iter().zip(&keys[equality.len()..]).all(|(a, b)| a.eq_ignore_ascii_case(b));
         let requested_keys = prefix.iter().chain(&range).cloned().collect();
         Some((requested_keys, if has_range { Vec::new() } else { range }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merging_by_shape_preserves_the_optimizer_sources_and_workload_weight() {
+        let request = MissingIndex {
+            schema: "sales".into(),
+            table: "invoice".into(),
+            equality: vec!["tenant".into(), "status".into()],
+            inequality: vec!["due".into()],
+            include: vec!["amount".into()],
+            seeks: 16.0,
+            scans: 4.0,
+            avg_query_cost: 2.0,
+            avg_impact_pct: 50.0,
+            last_used: None,
+            query_hashes: vec!["a".into()],
+        };
+        let other = MissingIndex {
+            equality: vec!["status".into(), "tenant".into()],
+            include: vec!["tax".into()],
+            avg_impact_pct: 25.0,
+            query_hashes: vec!["b".into()],
+            ..request.clone()
+        };
+        let candidates = merge_candidates([&request, &other]);
+        assert_eq!(candidates.len(), 1);
+        let merged = &candidates[0];
+        assert_eq!(merged.keys(), ["tenant", "status", "due"]);
+        assert_eq!(merged.include, ["amount", "tax"]);
+        assert_eq!((merged.seeks, merged.scans, merged.impact_pct, merged.weight), (32.0, 8.0, 50.0, 30.0));
+        assert_eq!(merged.query_hashes, ["a", "b"]);
+        assert_eq!(serde_json::to_value(&merged.requests).unwrap(), serde_json::to_value([request, other]).unwrap());
     }
 }

@@ -142,6 +142,26 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
 }
 
 /// Coverage established before redaction stays attached to the statement that supplied it.
+/// Carry predicate proof and display text separately. Retained equalities always take precedence.
+pub(crate) fn index_filter_evidence(
+    index: &IndexStat,
+    asking: &[&QueryStat],
+) -> culprit_check_kit::index_remedy::FilterEvidence {
+    use culprit_check_kit::index_remedy::{FilterEvidence, FilterPredicate};
+    use culprit_mssql::index_filter::{captured_equalities, readable_filter};
+
+    let fixed_columns = captured_equalities(index.filter_facts.as_ref(), index.filter.as_deref())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(column, _)| column)
+        .collect();
+    let predicate = index.filter.as_deref().map(|filter| FilterPredicate {
+        applies: fits_index_filter(index, asking),
+        description: readable_filter(filter),
+    });
+    FilterEvidence { predicate, fixed_columns }
+}
+
 pub(crate) fn fits_index_filter(index: &IndexStat, asking: &[&QueryStat]) -> bool {
     let queries: Vec<(&str, &str)> = asking.iter().map(|q| (q.id.as_str(), q.text.as_str())).collect();
     culprit_mssql::index_filter::fits_index_filter_parts(

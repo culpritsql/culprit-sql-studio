@@ -4,6 +4,7 @@ use crate::optimizer_requests::lower_set;
 use crate::optimizer_requests::{Candidate, merge_candidates, too_small_to_index};
 use culprit_check_kit::evidence::{Requirement, silent_long_enough};
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
+use culprit_check_kit::index_remedy::{IndexFix, MAX_INCLUDE};
 use culprit_check_kit::{Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words};
 use culprit_model::catalog::{IndexStat, MissingIndex};
 use culprit_model::finding::{
@@ -17,7 +18,6 @@ use culprit_model::{
 
 const DAYS_WITHOUT_WORKLOAD: f64 = 7.0;
 const SCAN_ROWS: f64 = culprit_model::plan::SCAN_ROWS;
-pub const MAX_INCLUDE: usize = 6;
 const MEASURED_READS: f64 = 100.0;
 
 pub fn declaration(id: CheckId) -> CheckDecl {
@@ -39,11 +39,6 @@ pub struct Impact {
     pub per_day_ms: Option<f64>,
 }
 
-pub struct CandidateFix {
-    pub fix: Fix,
-    pub widens: Option<String>,
-}
-
 /// Native evidence and fix operations whose storage representation belongs to the scan host.
 pub trait Measurements<'a>: Send + Sync {
     fn requests(&self) -> &[&'a MissingIndex];
@@ -57,7 +52,7 @@ pub trait Measurements<'a>: Send + Sync {
     fn writes(&self, candidate: &Candidate) -> Option<(f64, f64)>;
     fn serving(&self, candidate: &Candidate) -> Option<(&'a IndexStat, Vec<String>)>;
     fn large_includes(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<LargeIncludes>;
-    fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> CandidateFix;
+    fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> IndexFix;
     fn remainder_sql(&self, index: &FilteredIndex<'_>, remainder: &Remainder) -> Option<culprit_model::SuggestedSql>;
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String>;
     fn since(&self) -> String;
@@ -570,7 +565,7 @@ impl RequestWords<'_, '_> {
         self.measurements.describe_writes(total, days)
     }
 }
-fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Option<CandidateFix>) -> Words {
+fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Option<IndexFix>) -> Words {
     let c = &r.c;
     let linked = &r.linked;
     let keys = c.keys();
@@ -679,7 +674,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Op
             if let Some(more) = wide {
                 f.caveats.push(t!("check.missing_index.caveat.wide_include", count = more.to_string()));
             }
-            let CandidateFix { fix, widens } = native_fix.expect("the qualified host supplies index advice");
+            let IndexFix { fix, widens } = native_fix.expect("the qualified host supplies index advice");
             // A widen rebuilds an existing index under its own name: the queries seek that one, not a new one.
             f.verify = vec![match (&widens, fix.sql.is_some()) {
                 (Some(name), true) => t!("check.missing_index.verify.rebuilt", index = name),

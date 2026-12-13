@@ -11,10 +11,10 @@ pub(crate) use culprit_check_kit::{index_findings::lower_set, predicate_columns:
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
 pub(crate) use culprit_model::{Capability, Fix, Severity, t};
 
+pub(crate) mod catalog;
 pub(crate) mod diagnosis;
 mod duplicate_index;
 mod filtered_scan;
-pub(crate) mod optimizer_catalog;
 #[cfg(test)]
 pub(crate) mod wording;
 #[cfg(test)]
@@ -60,8 +60,6 @@ pub(crate) use unused_index::{UnusedIndexCheck, backs_foreign_key, invalid_index
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] =
     &[&MissingIndexCheck, &FilteredScanCheck, &UnusedIndexCheck, &DuplicateIndexCheck, &UnindexedFkCheck];
-
-pub(crate) use culprit_mssql::optimizer_index_check::MAX_INCLUDE;
 
 pub(crate) use crate::engines::ExistingIndexAdvice as Widening;
 

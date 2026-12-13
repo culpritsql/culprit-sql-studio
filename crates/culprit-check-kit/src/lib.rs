@@ -28,6 +28,7 @@ pub mod engine_policy;
 pub mod evidence;
 pub mod index_definition;
 pub mod index_findings;
+pub mod index_remedy;
 pub mod lock_advice;
 pub mod maintenance;
 pub mod plan_rule_labels;
