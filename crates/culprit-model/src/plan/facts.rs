@@ -272,6 +272,10 @@ pub struct PlanNodeFacts {
     pub actual_execution_mode: Option<PlanExecutionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_execution_mode: Option<PlanExecutionMode>,
+    /// Estimated CPU fraction of the operator's CPU and I/O cost, when both inputs are known.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "fraction_number")]
+    #[ts(as = "Option<f64>")]
+    pub estimated_cpu_share: Option<f64>,
     // PostgreSQL's original per-process estimate, before Culprit normalizes the parallel subtree.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>")]
@@ -300,6 +304,21 @@ pub struct PlanNodeFacts {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>")]
     pub rows_removed_by_recheck: Option<f64>,
+    /// Rows removed by this node's filter per loop, distinct from index rechecks.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
+    #[ts(as = "Option<f64>")]
+    pub rows_removed_by_filter: Option<f64>,
+    /// Recorded read and write time at this node. Neither is exclusive operator time.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
+    #[ts(as = "Option<f64>")]
+    pub io_read_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
+    #[ts(as = "Option<f64>")]
+    pub io_write_ms: Option<f64>,
+    /// Write-ahead log bytes generated at this node, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "whole_number")]
+    #[ts(as = "Option<f64>")]
+    pub wal_bytes: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>")]
     pub estimated_rows_without_goal: Option<f64>,
@@ -449,6 +468,13 @@ mod nonnegative_number {
     }
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
         Ok(Option::<f64>::deserialize(d)?.and_then(nonnegative))
+    }
+}
+mod whole_number {
+    pub use super::nonnegative_number::serialize;
+    use super::*;
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+        Ok(Option::<f64>::deserialize(d)?.and_then(whole))
     }
 }
 mod fraction_number {
@@ -626,5 +652,29 @@ impl PlanSampleSource {
             Self::History => crate::t!("core.plan.sample.history"),
             Self::SlowLog => crate::t!("core.plan.sample.slow_log"),
         }
+    }
+}
+
+#[cfg(test)]
+mod operator_measurement_tests {
+    use super::PlanNodeFacts;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_imported_ratios_times_rows_and_byte_counts_are_unknown() {
+        let original = PlanNodeFacts::default();
+        let mut wire = serde_json::to_value(&original).unwrap();
+        for (field, invalid) in [
+            ("estimated_cpu_share", 1.01),
+            ("rows_removed_by_filter", -3.0),
+            ("io_read_ms", -1.5),
+            ("io_write_ms", -1.0),
+            ("wal_bytes", 0.25),
+        ] {
+            assert!(wire.get(field).is_none());
+            wire[field] = json!(invalid);
+        }
+        let admitted: PlanNodeFacts = serde_json::from_value(wire).unwrap();
+        assert_eq!(admitted, original);
     }
 }

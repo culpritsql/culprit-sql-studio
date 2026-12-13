@@ -36,6 +36,7 @@ pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, E
             || facts.index_spool.is_some()
             || facts.access_rows.is_some()
             || facts.scan_completion.is_some()
+            || facts.estimated_cpu_share.is_some()
             || facts.estimated_execution_mode.is_some()
             || facts.actual_execution_mode.is_some()
             || !facts.conversions.is_empty()

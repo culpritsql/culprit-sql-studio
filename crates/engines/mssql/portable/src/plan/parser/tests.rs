@@ -3,6 +3,27 @@ use crate::plan::test_support::{parse, parse_statement};
 use culprit_model::plan::actual_summary_for;
 
 #[test]
+fn estimated_cpu_share_requires_two_valid_costs_and_a_positive_total() {
+    let source = r#"EstimateIO="0" EstimateCPU="0.0002""#;
+    for (attributes, expected) in [
+        (r#"EstimateIO="3" EstimateCPU="1""#, Some(0.25)),
+        (r#"EstimateIO="1" EstimateCPU="0""#, Some(0.0)),
+        (source, Some(1.0)),
+        (r#"EstimateIO="0" EstimateCPU="0""#, None),
+        (r#"EstimateIO="1""#, None),
+        (r#"EstimateCPU="1""#, None),
+        (r#"EstimateIO="-1" EstimateCPU="2""#, None),
+        (r#"EstimateIO="NaN" EstimateCPU="1""#, None),
+        (r#"EstimateIO="1" EstimateCPU="inf""#, None),
+        (r#"EstimateIO="bad" EstimateCPU="1""#, None),
+        (r#"EstimateIO="1e308" EstimateCPU="1e308""#, None),
+    ] {
+        let plan = parse(&ESTIMATED.replacen(source, attributes, 1)).expect("plan");
+        assert_eq!(plan.root.facts().estimated_cpu_share, expected, "{attributes}");
+    }
+}
+
+#[test]
 fn semantic_predicates_keep_conversions_after_long_prefixes() {
     let prefix = (0..35).map(|i| format!("[m].[field_{i}]=[@p{i}] AND ")).collect::<String>();
     let predicate = format!("{prefix}CONVERT_IMPLICIT(nvarchar(36),[m].[CustomerId],0)=[@p1]");
