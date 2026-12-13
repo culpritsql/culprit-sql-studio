@@ -352,13 +352,6 @@ pub enum DiagnosticSignal {
     #[serde(untagged)]
     Postgres(PostgresDiagnosticSignal),
 }
-/// Keep the request observation ahead of independent page receipts when a lock is also present.
-#[derive(Default)]
-pub struct NativeWaitSignals {
-    pub request: Option<DiagnosticSignal>,
-    pub resources: Vec<DiagnosticSignal>,
-}
-
 impl DiagnosticSignal {
     fn validate_admission_source(
         &self,

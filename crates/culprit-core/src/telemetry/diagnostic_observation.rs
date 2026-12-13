@@ -231,13 +231,29 @@ fn signals(
             statement_identity: row.statement_identity.clone(),
         });
     }
-    let native = owner.wait_signals(row);
-    signals.extend(native.request);
-    if row.waiting_on_lock == Some(true) {
-        signals.push(DiagnosticSignal::LockWait { key: row.key.clone() });
-    }
-    signals.extend(native.resources);
+    owner.observe_request_waits(RequestWaitObservation { point: row, signals: &mut signals });
     signals
+}
+
+/// One point in the activity stream. Native readers contribute their own
+/// evidence while the journal owns ordering and the independent lock verdict.
+pub struct RequestWaitObservation<'a> {
+    point: &'a ActivityObservation,
+    signals: &'a mut Vec<DiagnosticSignal>,
+}
+
+impl<'a> RequestWaitObservation<'a> {
+    pub fn point(&self) -> &'a ActivityObservation {
+        self.point
+    }
+
+    pub fn record(self, request: Option<DiagnosticSignal>, resources: impl IntoIterator<Item = DiagnosticSignal>) {
+        self.signals.extend(request);
+        if self.point.waiting_on_lock == Some(true) {
+            self.signals.push(DiagnosticSignal::LockWait { key: self.point.key.clone() });
+        }
+        self.signals.extend(resources);
+    }
 }
 
 pub(super) fn record_transition(
