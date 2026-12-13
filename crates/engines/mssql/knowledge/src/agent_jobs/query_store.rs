@@ -1,6 +1,10 @@
 //! Query Store settings produce configuration cases independently of Agent collection and report wording.
 
-use culprit_model::i18n::CatalogKey;
+use culprit_model::{
+    catalog::Setting,
+    i18n::{CatalogKey, Message, MessageValue},
+    message,
+};
 
 pub const ACTUAL_STATE: &str = "query_store_options.actual_state_desc";
 pub const READ_ONLY_REASON: &str = "query_store_options.readonly_reason";
@@ -65,6 +69,23 @@ pub enum QueryStoreCase {
     WaitsOff,
 }
 
+/// The statistics tile can describe the measured capacity even when the operation mode is unknown.
+/// Changing the setting requires the additional read-write evidence in the configuration check.
+pub fn storage_warning(settings: &[Setting]) -> Option<Message> {
+    let value = |name| Setting::named(settings, name).map(|row| row.value.as_str());
+    let (used, max) =
+        high_storage_usage(value(SIZE_MB)?.parse().ok(), value(MAX_SIZE_MB)?.parse().ok(), value(CLEANUP_MODE))?;
+    Some(message!("view.dashboard.statistics.query_store_full", share = MessageValue::Percent(used / max)))
+}
+
+fn high_storage_usage(used_mb: Option<f64>, max_mb: Option<f64>, cleanup_mode: Option<&str>) -> Option<(f64, f64)> {
+    let (used, max) = (used_mb?, max_mb?);
+    (max > 0.0
+        && used / max >= STORAGE_HIGH_WATERMARK
+        && cleanup_mode.is_none_or(|mode| !mode.eq_ignore_ascii_case("AUTO")))
+    .then_some((used, max))
+}
+
 /// Retain case order and leave verdict, wording and SQL construction to the existing check.
 pub fn evaluate(input: QueryStoreInput<'_>) -> Vec<QueryStoreCase> {
     let mut cases = Vec::new();
@@ -81,12 +102,7 @@ pub fn evaluate(input: QueryStoreInput<'_>) -> Vec<QueryStoreCase> {
 
     let read_write = state.as_deref() == Some("READ_WRITE");
     let readable = matches!(state.as_deref(), Some("READ_WRITE" | "READ_ONLY" | "READ_CAPTURE_SECONDARY"));
-    if read_write
-        && input.cleanup_mode.is_none_or(|mode| !mode.eq_ignore_ascii_case("AUTO"))
-        && let (Some(used_mb), Some(max_mb)) = (input.used_mb, input.max_mb)
-        && max_mb > 0.0
-        && used_mb / max_mb >= STORAGE_HIGH_WATERMARK
-    {
+    if read_write && let Some((used_mb, max_mb)) = high_storage_usage(input.used_mb, input.max_mb, input.cleanup_mode) {
         cases.push(QueryStoreCase::Size { used_mb, max_mb });
     }
     if readable && input.capture_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("ALL")) {
@@ -140,6 +156,27 @@ mod tests {
         let intentional = QueryStoreInput { read_only_reason: Some(SIZE_LIMIT | SECONDARY), ..input("READ_ONLY") };
         assert!(!evaluate(intentional).iter().any(|case| matches!(case, QueryStoreCase::ReadOnly { .. })));
         assert_eq!(evaluate(input("OFF")), vec![QueryStoreCase::Off]);
+    }
+
+    #[test]
+    fn capacity_warning_uses_the_measured_ratio_and_respects_automatic_cleanup() {
+        let setting = |name: &str, value: &str| Setting {
+            name: name.into(),
+            value: value.into(),
+            default_value: None,
+            scope: "database".into(),
+        };
+        let maximum = setting(MAX_SIZE_MB, "1000");
+        let used = setting(SIZE_MB, "900");
+        assert_eq!(
+            storage_warning(&[used.clone(), maximum.clone()]),
+            Some(message!("view.dashboard.statistics.query_store_full", share = MessageValue::Percent(0.9)))
+        );
+        assert!(storage_warning(&[setting(SIZE_MB, "899"), maximum.clone()]).is_none());
+        assert!(storage_warning(&[used.clone(), setting(MAX_SIZE_MB, "0")]).is_none());
+        assert!(storage_warning(&[setting(SIZE_MB, "unknown"), maximum.clone()]).is_none());
+        assert!(storage_warning(std::slice::from_ref(&used)).is_none());
+        assert!(storage_warning(&[used, maximum, setting(CLEANUP_MODE, "aUtO")]).is_none());
     }
 
     #[test]

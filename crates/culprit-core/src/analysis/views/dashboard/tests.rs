@@ -344,14 +344,14 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
     snapshot.server.missing =
         vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-    let tile = signal_tiles::statistics(&report, owner.spec(), None);
+    let tile = signal_tiles::statistics(&report, owner, None);
     assert_eq!(tile.status, TileStatus::Bad);
     assert_eq!(tile.items.len(), 1);
     assert_eq!(tile.items[0].label, "ClickHouse query log");
     assert_eq!(report.summary.no_workload_capability, Some(Capability::TerminalQueryLog));
 
     report.snapshot.server.missing[0].capability = Capability::QueryLog;
-    let tile = signal_tiles::statistics(&report, owner.spec(), None);
+    let tile = signal_tiles::statistics(&report, owner, None);
     assert_eq!(tile.status, TileStatus::Unavailable);
     assert!(tile.items.is_empty());
 }

@@ -92,7 +92,7 @@ fn dashboard_with(
         signal_tiles::connections(report, owner, profile, policies),
         replication_tile,
         signal_tiles::failures(report, profile),
-        signal_tiles::statistics(report, profile, admitted.map(|(_, plans)| plans)),
+        signal_tiles::statistics(report, owner, admitted.map(|(_, plans)| plans)),
     ];
     let mut d = Dashboard {
         connection: s.connection.clone(),
@@ -279,8 +279,4 @@ fn plans_tile(
 
 pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&culprit_model::MissingCapability> {
     s.server.missing.iter().find(|m| m.capability == capability)
-}
-
-pub(super) fn setting<'a>(s: &'a Snapshot, name: &str) -> Option<&'a str> {
-    s.setting(name).map(|setting| setting.value.as_str())
 }
