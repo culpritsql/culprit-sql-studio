@@ -13,7 +13,7 @@ use culprit_model::{
 };
 
 impl Plan<'_> {
-    pub fn parse<F: NativePlanFacts>(
+    pub(in super::super) fn parse<F: NativePlanFacts>(
         self,
         parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
         limitations: &mut Vec<Limitation>,

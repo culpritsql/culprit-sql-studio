@@ -24,6 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod query;
 
+/// A present but empty counter does not establish a measured variant.
+pub(super) fn executed<Pages>(row: &RuntimeMeasurement<Pages>) -> bool {
+    exact_count(&row.executions).is_some_and(|count| count > 0)
+}
+
 /// Record the provenance of the selected variant, even if its plan text is unavailable.
 pub(super) fn plan_history<P>(source: &str, plan_id: Option<&str>) -> Option<PlanHistory<P>> {
     let id = plan_id?;
@@ -139,8 +144,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
                             .collect(),
                     });
                     for (plan, group) in &plans {
-                        if group.rows.iter().any(|(_, row)| exact_count(&row.executions).is_some_and(|count| count > 0))
-                        {
+                        if group.rows.iter().any(|(_, row)| executed(row)) {
                             runtime_plans.insert((id.clone(), plan.clone()));
                         }
                     }
