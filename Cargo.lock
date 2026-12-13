@@ -1644,6 +1644,7 @@ dependencies = [
 name = "culprit-postgres-knowledge"
 version = "0.6.5"
 dependencies = [
+ "async-trait",
  "chrono",
  "culprit-check-kit",
  "culprit-model",
@@ -1653,6 +1654,7 @@ dependencies = [
  "culprit-protocol",
  "serde",
  "serde_json",
+ "tokio",
  "ts-rs",
 ]
 
