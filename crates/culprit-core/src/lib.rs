@@ -113,13 +113,7 @@ mod warehouse_window;
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
 pub use crate::check::{Check, CheckEngines, Diagnosis};
 pub use crate::collected_window::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
-pub use crate::commit_pipeline::{
-    CommitPipelineContextBinding, CommitPipelineCounter, CommitPipelineCounterKind, CommitPipelineCoverage,
-    CommitPipelineFact, CommitPipelineIncrease, CommitPipelineInterval, CommitPipelineIntervalGap,
-    CommitPipelineIntervalIssue, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope,
-    CommitPipelineIntervalValue, CommitPipelineOriginal, CommitPipelineProducerActor, CommitPipelineReport,
-    CommitPipelineStage, MAX_COMMIT_PIPELINE_FACTS,
-};
+pub use crate::commit_pipeline::{CommitPipelineFact, CommitPipelineReport};
 pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
 pub use crate::coverage::source_id;
 pub use crate::dashboard::DashboardLive;

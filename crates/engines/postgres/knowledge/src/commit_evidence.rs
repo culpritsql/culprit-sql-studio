@@ -1,8 +1,9 @@
 //! Native event type matters: IPC SyncRep is remote acknowledgement; LWLock SyncRep is not.
 
-use crate::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage};
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet};
-pub(super) fn wait_stage(native: &str) -> Option<Stage> {
+use culprit_protocol::reports::commit_pipeline::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage};
+
+pub fn wait_stage(native: &str) -> Option<Stage> {
     Some(match native {
         "IO: WALWrite" | "IO: WalWrite" => Stage::LocalLogWrite,
         "IO: WALSync" | "IO: WalSync" => Stage::LocalLogSync,
@@ -12,7 +13,9 @@ pub(super) fn wait_stage(native: &str) -> Option<Stage> {
         _ => return None,
     })
 }
-pub(super) fn counter_kind(source: &str, set: &NativeCounterSet, counter: &NativeCounterSample) -> Option<Kind> {
+
+/// Only a recognized cumulative counter with its exact native unit supplies a quantity.
+pub fn counter_kind(source: &str, set: &NativeCounterSet, counter: &NativeCounterSample) -> Option<Kind> {
     if counter.native_object != source
         || counter.native_name != counter.key
         || counter.nature != CounterNature::Cumulative

@@ -202,15 +202,8 @@ impl NativeEngineSpec for Mysql {
         source: &str,
         _set: &culprit_model::native_counters::NativeCounterSet,
         counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<crate::CommitPipelineCounterKind> {
-        culprit_mysql_knowledge::operations::redo_counter(source, counter).map(|meaning| {
-            use crate::CommitPipelineCounterKind as Kind;
-            use culprit_mysql_knowledge::operations::RedoCounter;
-            match meaning {
-                RedoCounter::WrittenBytes => Kind::WrittenBytes,
-                RedoCounter::BufferWaits => Kind::LogBufferWaits,
-            }
-        })
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
+        culprit_mysql_knowledge::operations::redo_counter(source, counter)
     }
 
     fn operational_dashboard(&self) -> OperationalDashboard {

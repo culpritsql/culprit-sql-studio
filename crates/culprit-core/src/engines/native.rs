@@ -372,10 +372,15 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Exact native commit-stage meaning, separate from historical wait-counter classification.
-    fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
+    fn commit_wait_stage(
+        &self,
+        native_type: &str,
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineStage> {
         match self.native_wait_mechanism(native_type) {
             Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
-                Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
+                Some(culprit_protocol::reports::commit_pipeline::CommitPipelineStage::RateGovernance {
+                    component: Some(component),
+                })
             }
             _ => None,
         }
@@ -387,7 +392,7 @@ pub trait NativeEngineSpec: Send + Sync {
         _source: &str,
         _set: &culprit_model::native_counters::NativeCounterSet,
         _counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<crate::CommitPipelineCounterKind> {
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
         None
     }
 

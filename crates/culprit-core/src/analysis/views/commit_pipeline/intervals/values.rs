@@ -1,10 +1,10 @@
 //! Per-quantity native reset/type/unit admission. No rate, ratio, per-commit estimate or missing-as-zero value.
 use super::{CommitPipelineCounterKind, CommitPipelineReport, NativeReadContext, Point, gap, instant};
-use crate::CommitPipelineIntervalIssue as Issue;
-use crate::{CommitPipelineIntervalMechanism, CommitPipelineIntervalValue};
 use culprit_model::measurement::CounterUnit;
 use culprit_model::native_counters::{CounterNature, MeasurementValue};
 use culprit_model::time::ResetMarker;
+use culprit_protocol::reports::commit_pipeline::CommitPipelineIntervalIssue as Issue;
+use culprit_protocol::reports::commit_pipeline::{CommitPipelineIntervalMechanism, CommitPipelineIntervalValue};
 pub(super) fn compare(
     first: &Point<'_>,
     last: &Point<'_>,

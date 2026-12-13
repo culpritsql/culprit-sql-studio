@@ -1,9 +1,9 @@
-use super::{CommitPipelineCounterKind, CommitPipelineStage};
 use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_model::{
     identity::NativeIdentity,
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
 };
+use culprit_protocol::reports::commit_pipeline::{CommitPipelineCounterKind, CommitPipelineStage};
 fn set(source: &str, key: &str, unit: CounterUnit) -> NativeCounterSet {
     let mut counter = NativeCounterSample::gauge(key, 9007199254740993, unit, MeasurementScope::Server, source, key);
     counter.nature = CounterNature::Cumulative;

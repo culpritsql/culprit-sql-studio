@@ -1,9 +1,10 @@
 //! Whole-census endpoint sums grant no file-incarnation, role-continuity or native-growth-event claim.
 use super::{CommitPipelineReport, NativeReadContext, ObservationBounds, Original, Result, context, increase, instant};
+use crate::source_id;
 use crate::telemetry::{SnapshotDataset, StorageRead};
-use crate::{CommitPipelineIncrease, source_id};
 #[cfg(test)]
 use culprit_model::identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::reports::commit_pipeline::CommitPipelineIncrease;
 #[cfg(test)]
 use culprit_protocol::{CollectionTarget, SourcePartition};
 struct Point<'a> {
