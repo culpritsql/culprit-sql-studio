@@ -234,12 +234,12 @@ pub struct Gateway {
 impl Gateway {
     fn decode(row: &NativeRow) -> Result<Self> {
         let sample = Self {
-            pool_id: integer(row, "pool_id")?.try_into().map_err(|_| invalid_data())?,
+            pool_id: crate::row::narrow(integer(row, "pool_id")?)?,
             name: text(row, "name")?,
-            maximum: integer(row, "max_count")?.try_into().map_err(|_| invalid_data())?,
-            active: integer(row, "active_count")?.try_into().map_err(|_| invalid_data())?,
-            waiting: integer(row, "waiter_count")?.try_into().map_err(|_| invalid_data())?,
-            threshold_factor: integer(row, "threshold_factor")?.try_into().map_err(|_| invalid_data())?,
+            maximum: crate::row::narrow(integer(row, "max_count")?)?,
+            active: crate::row::narrow(integer(row, "active_count")?)?,
+            waiting: crate::row::narrow(integer(row, "waiter_count")?)?,
+            threshold_factor: crate::row::narrow(integer(row, "threshold_factor")?)?,
             threshold: signed_integer(row, "threshold")?,
             enabled: boolean(row, "is_active")?,
         };
@@ -334,8 +334,8 @@ pub fn decode_gateways<'a>(rows: impl IntoIterator<Item = &'a NativeRow>) -> Res
     Ok(samples)
 }
 
-pub const fn gateways_available(major: u32, azure_database: bool) -> bool {
-    major >= 13 || azure_database
+pub const fn gateways_available(major: Option<u32>, azure_database: bool) -> bool {
+    matches!(major, Some(13..)) || azure_database
 }
 
 /// Focused compiler-admission snapshots carry one record per gateway plus the observed waiter when present.

@@ -4,11 +4,59 @@ use super::projection::ScalarType;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A complete projection supplies a cell for every declared column. A nullable value
+/// is explicit, so a missing producer cannot silently publish a null measurement.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ProjectedRow {
+    cells: BTreeMap<&'static str, Value>,
+}
+
+impl ProjectedRow {
+    pub fn get(&self, column: &str) -> Option<&Value> {
+        self.cells.get(column)
+    }
+
+    pub fn from_cells<const N: usize>(cells: [(&'static str, Value); N]) -> Result<Self> {
+        let mut row = Self::default();
+        row.extend(cells)?;
+        Ok(row)
+    }
+
+    fn extend<const N: usize>(&mut self, cells: [(&'static str, Value); N]) -> Result<()> {
+        let mut names = BTreeSet::new();
+        if self.cells.len() + N > MAX_COLUMNS
+            || cells.iter().any(|(name, _)| !identifier(name) || self.cells.contains_key(name) || !names.insert(*name))
+        {
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error(), "evidence.projection.columns"));
+        }
+        self.cells.extend(cells);
+        Ok(())
+    }
+}
+
+/// Keep each producer's named Rust fields and the destination column order in one declaration.
+macro_rules! columns {
+    ($group:ident { $($member:ident => $name:tt : $presence:ident $kind:ident),+ $(,)? }) => {
+        pub struct $group {
+            $(pub $member: serde_json::Value,)+
+        }
+        impl $group {
+            pub const FIELDS: &'static [Field] = &[$(Field::$presence($name, ScalarType::$kind),)+];
+
+            pub fn append_to(self, output: &mut ProjectedRow) -> Result<()> {
+                output.extend([$(($name, self.$member),)+])
+            }
+        }
+    };
+}
 
 pub mod activity;
+pub mod capture;
 pub mod control;
 pub mod definitions;
 pub mod derived;
@@ -19,19 +67,23 @@ pub mod samples;
 pub const MAX_COLUMNS: usize = 128;
 pub const MAX_WIRE_RECORD_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize)]
 pub struct Field {
     pub name: &'static str,
-    pub pointer: &'static str,
     pub kind: ScalarType,
     pub nullable: bool,
 }
 impl Field {
-    pub const fn required(name: &'static str, pointer: &'static str, kind: ScalarType) -> Self {
-        Self { name, pointer, kind, nullable: false }
+    pub fn value<'a>(&self, row: &'a ProjectedRow) -> Result<&'a Value> {
+        row.get(self.name)
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.missing_column"))
     }
-    pub const fn optional(name: &'static str, pointer: &'static str, kind: ScalarType) -> Self {
-        Self { name, pointer, kind, nullable: true }
+
+    pub const fn required(name: &'static str, kind: ScalarType) -> Self {
+        Self { name, kind, nullable: false }
+    }
+    pub const fn optional(name: &'static str, kind: ScalarType) -> Self {
+        Self { name, kind, nullable: true }
     }
 }
 #[derive(Clone)]
@@ -52,7 +104,7 @@ impl LogicalSchema {
         if !identifier(table)
             || fields.is_empty()
             || fields.len() > MAX_COLUMNS
-            || fields.iter().any(|f| !identifier(f.name) || !f.pointer.starts_with('/') || !names.insert(f.name))
+            || fields.iter().any(|f| !identifier(f.name) || !names.insert(f.name))
         {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
@@ -77,11 +129,8 @@ impl LogicalSchema {
     pub fn columns(&self) -> Vec<OutputColumn> {
         self.fields.iter().map(|f| OutputColumn { name: f.name.into(), kind: f.kind, nullable: f.nullable }).collect()
     }
-    pub fn project(&self, source: &Value) -> Result<Vec<Value>> {
-        self.fields
-            .iter()
-            .map(|f| f.kind.source(source.pointer(f.pointer).unwrap_or(&Value::Null), f.nullable))
-            .collect()
+    pub fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
+        self.fields.iter().map(|f| f.kind.source(f.value(source)?, f.nullable)).collect()
     }
     pub fn encode(&self, values: &[Value]) -> Result<Vec<u8>> {
         encode_row(&self.columns(), values)
@@ -119,4 +168,31 @@ pub fn identifier(name: &str) -> bool {
         && name.len() <= 128
         && name.as_bytes()[0].is_ascii_alphabetic()
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn omitted_columns_are_integrity_errors_even_when_their_values_are_nullable() {
+        let schema = LogicalSchema::new("Evidence", [Field::optional("Unit", ScalarType::String)]).unwrap();
+        let omitted = ProjectedRow::from_cells([("RenamedUnit", json!("ms"))]).unwrap();
+        let unknown = ProjectedRow::from_cells([("Unit", Value::Null)]).unwrap();
+        let measured = ProjectedRow::from_cells([("Unit", json!("ms"))]).unwrap();
+        assert!(schema.project(&omitted).is_err());
+        assert_eq!(schema.project(&unknown).unwrap(), [Value::Null]);
+        assert_eq!(schema.project(&measured).unwrap(), [json!("ms")]);
+    }
+
+    #[test]
+    fn a_rejected_group_cannot_replace_or_partially_extend_an_existing_projection() {
+        let mut row = ProjectedRow::from_cells([("Count", json!(1))]).unwrap();
+        let original = row.clone();
+        assert!(row.extend([("Label", json!("X")), ("Count", json!(2))]).is_err());
+        assert_eq!(row, original);
+        assert!(row.extend([("Label", json!("X")), ("Label", Value::Null)]).is_err());
+        assert_eq!(row, original);
+    }
 }

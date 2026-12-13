@@ -3,7 +3,6 @@ pub mod catalog;
 pub mod envelope;
 pub mod evidence;
 pub mod indexes;
-mod investigations;
 pub mod prepared;
 pub mod projection;
 pub mod publication;
@@ -26,7 +25,7 @@ pub trait RowProjection: Send + Sync {
     fn table(&self) -> &str;
     fn digest(&self) -> &str;
     fn columns(&self) -> &[OutputColumn];
-    fn project(&self, source: &Value) -> Result<Vec<Value>>;
+    fn project(&self, source: &schema::ProjectedRow) -> Result<Vec<Value>>;
     fn encode(&self, values: &[Value]) -> Result<Vec<u8>>;
     fn returned_digest(&self, values: &[Value]) -> Result<[u8; 32]>;
     fn logical_values(&self, values: &[Value]) -> Result<serde_json::Map<String, Value>>;

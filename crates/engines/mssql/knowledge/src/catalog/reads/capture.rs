@@ -112,7 +112,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         let original = self.original()?;
         if let Authority::Local(owner) = &original.authority {
             for row in rows {
-                let database = u32::try_from(integer(row, "database_id")?).map_err(|_| invalid_data())?;
+                let database = crate::row::narrow::<u32>(integer(row, "database_id")?)?;
                 owner.require_database_id(database)?;
             }
         }

@@ -18,7 +18,7 @@ pub async fn supported_profile<R: SqlServerSession>(
     detail: GovernanceProjection,
 ) -> Result<DatabaseProfile> {
     let profile = observed_profile(session, detail).await?;
-    if profile.edition != 5 {
+    if profile.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
         return Err(Error::new(ErrorCode::Unsupported, t!("collection.azure_sql_only")));
     }
     Ok(profile)

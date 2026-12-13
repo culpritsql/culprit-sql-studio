@@ -89,16 +89,14 @@ pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit:
                 database_id,
                 MssqlChangeFeedData::Error(Box::new(MssqlChangeFeedError {
                     session_id: native_id(row, "session_id")?,
-                    source_task: optional_integer(row, "source_task")?
-                        .map(|v| v.try_into().map_err(|_| invalid_data()))
-                        .transpose()?,
+                    source_task: optional_integer(row, "source_task")?.map(crate::row::narrow).transpose()?,
                     table_id: optional_signed_integer(row, "table_id")?,
                     table_group_id: optional_text(row, "table_group_id")?,
                     capture_phase_number: optional_id(row, "capture_phase_number")?,
                     entered_without_offset: local_time(row, "entered")?,
                     error_number: native_id(row, "error_number")?,
-                    severity: integer(row, "error_severity")?.try_into().map_err(|_| invalid_data())?,
-                    state: integer(row, "error_state")?.try_into().map_err(|_| invalid_data())?,
+                    severity: crate::row::narrow(integer(row, "error_severity")?)?,
+                    state: crate::row::narrow(integer(row, "error_state")?)?,
                     command_id: optional_id(row, "command_id")?,
                     batch_start_lsn: native_lsn(row, "batch_start_lsn")?,
                     batch_end_lsn: native_lsn(row, "batch_end_lsn")?,
@@ -111,7 +109,7 @@ pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit:
         .collect()
 }
 fn optional_id(row: &NativeRow, name: &str) -> Result<Option<u32>> {
-    optional_integer(row, name)?.map(|v| v.try_into().map_err(|_| invalid_data())).transpose()
+    optional_integer(row, name)?.map(crate::row::narrow).transpose()
 }
 fn point(row: &NativeRow, database_id: u32, data: MssqlChangeFeedData) -> Result<Point> {
     if !data.is_valid() {

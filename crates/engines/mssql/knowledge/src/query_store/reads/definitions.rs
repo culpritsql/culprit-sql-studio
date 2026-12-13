@@ -30,6 +30,37 @@ pub struct Definition {
     pub payload: Payload,
 }
 
+/// Validate both ids before the driver opens its pinned session. The native
+/// definition must still prove that its plan belongs to the requested query.
+pub struct StoredPlan<'a> {
+    query_id: &'a str,
+    plan_id: &'a str,
+}
+
+impl<'a> StoredPlan<'a> {
+    pub fn new(query_id: &'a str, plan_id: &'a str) -> Result<Self> {
+        decode::definition_id(query_id)?;
+        decode::definition_id(plan_id)?;
+        Ok(Self { query_id, plan_id })
+    }
+
+    pub async fn read<R: SqlServerSession>(
+        self,
+        mut reader: Reader<R>,
+    ) -> Result<Option<crate::plan_capture::MssqlPlan>> {
+        const MAX_STORED_PLAN_BYTES: usize = 2 * 1024 * 1024;
+        let result = reader.definitions(&[self.plan_id.to_owned()], Kind::Plan, MAX_STORED_PLAN_BYTES).await;
+        let definitions = crate::session::finish(&mut reader, result).await?;
+        let Some(definition) = definitions
+            .into_iter()
+            .find(|definition| definition.plan.as_ref().is_some_and(|plan| plan.query.query_id == self.query_id))
+        else {
+            return Ok(None);
+        };
+        definition.payload.text().map(crate::plan_capture::parse).transpose()
+    }
+}
+
 /// One referenced batch, including optional native family metadata. Both interactive and telemetry readers use the
 /// same projection and exact one-row-per-ID admission before either interprets payloads.
 pub async fn read_payload<R: SqlServerSession>(
@@ -45,7 +76,7 @@ pub async fn read_payload<R: SqlServerSession>(
         ),
         Kind::Plan => catalog_sql::plan_definitions(super::plan_transport::Transfer::for_layout(layout)),
     };
-    let native_limit = i64::try_from(limit).map_err(|_| invalid_data())?;
+    let native_limit = crate::row::narrow::<i64>(limit)?;
     let row_limit = ids.len().checked_add(1).ok_or_else(invalid_data)?;
     let result = reader
         .query(&sql, vec![super::reader::ids_parameter(ids)?, SqlParameter::Integer(native_limit)], row_limit)
@@ -164,7 +195,20 @@ fn size(row: &NativeRow) -> Result<Option<usize>> {
     use crate::row::Val;
     match row.columns().find(|(name, _)| *name == "source_bytes").map(|(_, value)| value) {
         Some(Val::Null) => Ok(None),
-        Some(Val::Int(value)) if *value >= 0 => Ok(Some((*value).try_into().map_err(|_| invalid_data())?)),
+        Some(Val::Int(value)) if *value >= 0 => Ok(Some(crate::row::narrow(*value)?)),
         _ => Err(invalid_data()),
+    }
+}
+
+#[cfg(test)]
+mod stored_plan_tests {
+    use super::*;
+    #[test]
+    fn stored_plan_rejects_malformed_or_oversized_ids_before_native_acquisition() {
+        for invalid in ["", " 1", "1 ", "1.0", "＋1", "-1", "+1", "9223372036854775808", "00000000000000000001"] {
+            assert!(StoredPlan::new(invalid, "1").is_err());
+            assert!(StoredPlan::new("1", invalid).is_err());
+        }
+        assert!(StoredPlan::new("1", "9223372036854775807").is_ok());
     }
 }

@@ -1,5 +1,6 @@
 //! Native interpretation for analytical publication. The evidence reader authenticates originals before calling these projections.
 mod capture;
+mod columns;
 mod context;
 pub(crate) use context::{MssqlPublicationContext, project_mysql_observation};
 mod decode;
@@ -10,6 +11,8 @@ pub(crate) use prepared::MssqlPreparedFact;
 mod worker_contexts;
 
 pub use capture::describe_capture;
+pub(crate) use columns::project_into;
+pub use columns::project_record;
 pub use context::observation;
 pub(crate) use context::{project_postgres_observation, serialize};
 pub use decode::decode_record;
@@ -20,5 +23,4 @@ pub use mssql::{
     database_counter_contexts::restore as restore_database_counter,
     page_target_contexts::restore as restore_page_target,
 };
-pub use prepared::prepare;
 pub(crate) use prepared::prepare_postgres_publication;

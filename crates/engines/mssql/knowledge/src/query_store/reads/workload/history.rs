@@ -83,16 +83,7 @@ pub async fn read_query_store<R: crate::session::SqlServerSession>(
     {
         return Err(error.clone());
     }
-    let wait_rows = coverage.read(
-        &crate::sources::QUERY_WAITS,
-        wait_result.map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(waits_grant())
-            } else {
-                error
-            }
-        }),
-    );
+    let wait_rows = crate::sources::read(&mut coverage, &crate::sources::QUERY_WAITS, wait_result, waits_grant);
     let known = waits::fold(wait_rows.as_deref().unwrap_or_default());
     if wait_rows.is_some() && window.capture != WaitCaptureState::Enabled {
         coverage.partial(&crate::sources::QUERY_WAITS, waits_not_captured());

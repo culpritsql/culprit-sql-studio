@@ -19,6 +19,7 @@ pub(crate) mod replicas;
 pub(crate) mod runtime;
 #[cfg(test)]
 mod runtime_fields;
+#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::reads::definitions;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::payload;
 pub(crate) use reader::Reader;

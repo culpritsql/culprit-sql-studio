@@ -86,9 +86,7 @@ pub async fn application<R: SqlServerSession>(reader: &mut R, with_partition_sta
 pub fn storage_configuration(row: &NativeRow) -> Result<MssqlTableStorageConfiguration> {
     let value = MssqlTableStorageConfiguration {
         memory_optimized: optional_boolean(row, "is_memory_optimized")?,
-        durability: optional_integer(row, "durability")?
-            .map(|code| u8::try_from(code).map_err(|_| invalid_data()))
-            .transpose()?,
+        durability: optional_integer(row, "durability")?.map(crate::row::narrow::<u8>).transpose()?,
         durability_desc: optional_text(row, "durability_desc")?,
     };
     value.is_valid().then_some(value).ok_or_else(invalid_data)

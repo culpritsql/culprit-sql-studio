@@ -168,8 +168,7 @@ pub fn selectors_per_read(budget: &CollectionBudget, with_plan: bool, current_ty
 }
 
 fn decode(row: &NativeRow, with_plan: bool, budget: &CollectionBudget) -> Result<Detail> {
-    let bytes =
-        |column| optional_integer(row, column)?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose();
+    let bytes = |column| optional_integer(row, column)?.map(crate::row::narrow).transpose();
     let context = super::context(row)?;
     let module_parameters =
         if with_plan { crate::plan_cache::reads::relational_inputs::parameters(row, &context)? } else { None };

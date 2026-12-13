@@ -112,3 +112,15 @@ async fn an_unconfirmed_queue_reader_discards_all_fresh_gauges_and_marks_each_so
         }
     }
 }
+
+#[tokio::test]
+async fn terminal_queue_failure_does_not_dispatch_sibling_queries() {
+    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut, CollectionStop::QueryLimit] {
+        let reader = FakeRead::new(vec![Err(ReadError::Stopped(stop))]);
+        let mut coverage = Coverage::default();
+        let signals = collect_queues(reader, "fixture permission hint".into(), &mut coverage).await;
+        assert!(signals.is_empty());
+        assert_eq!(coverage.outcomes().len(), KINDS.len());
+        assert!(coverage.outcomes().iter().all(|source| source.state == SourceState::Unavailable));
+    }
+}

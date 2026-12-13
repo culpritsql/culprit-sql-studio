@@ -15,11 +15,11 @@ enum Profile {
 impl Profile {
     fn for_edition(edition: i64, major: u32) -> Result<Self> {
         let profile = match (edition, major) {
-            (5, _) => Self::AzureLogical,
-            (2..=4, 16) => Self::BoxedSql2022,
+            (crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE, _) => Self::AzureLogical,
+            (edition, 16) if crate::platform::BOXED_EDITIONS.contains(&edition) => Self::BoxedSql2022,
             // Managed version numbers do not establish a boxed engine's compatibility level. Optional Query Store
             // fields remain source-observed. This profile only establishes acquisition authority.
-            (8, _) => Self::ManagedInstance,
+            (crate::platform::ENGINE_EDITION_MANAGED_INSTANCE, _) => Self::ManagedInstance,
             // Other boxed native versions retain their separate compatibility boundary.
             _ => return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))),
         };

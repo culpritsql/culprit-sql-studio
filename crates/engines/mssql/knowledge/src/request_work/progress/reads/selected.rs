@@ -126,7 +126,7 @@ pub fn decode(owner: &Context, original: &Check, limit: usize, rows: Vec<NativeR
 }
 fn decode_profile(row: &NativeRow) -> Result<MssqlOperatorThreadProfile> {
     let native = |name| optional_signed_integer(row, name).map(|value| value.map(|value| value.to_string()));
-    let id = |name| u32::try_from(integer(row, name)?).map_err(|_| invalid_data());
+    let id = |name| crate::row::narrow::<u32>(integer(row, name)?);
     let signed = |name| optional_signed_integer(row, name);
     let profile = MssqlOperatorThreadProfile {
         node_id: id("node_id")?,
@@ -150,11 +150,9 @@ fn decode_profile(row: &NativeRow) -> Result<MssqlOperatorThreadProfile> {
         },
         open_ticks: native("open_time")?,
         close_ticks: native("close_time")?,
-        database_id: signed("database_id")?
-            .map(|value| i16::try_from(value).map_err(|_| invalid_data()))
-            .transpose()?,
-        object_id: signed("object_id")?.map(|value| i32::try_from(value).map_err(|_| invalid_data())).transpose()?,
-        index_id: signed("index_id")?.map(|value| i32::try_from(value).map_err(|_| invalid_data())).transpose()?,
+        database_id: signed("database_id")?.map(crate::row::narrow::<i16>).transpose()?,
+        object_id: signed("object_id")?.map(crate::row::narrow::<i32>).transpose()?,
+        index_id: signed("index_id")?.map(crate::row::narrow::<i32>).transpose()?,
     };
     if !profile.is_valid() {
         return Err(invalid_data());

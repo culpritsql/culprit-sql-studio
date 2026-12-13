@@ -1,7 +1,7 @@
+use crate::platform::PlatformCapabilities;
 pub use crate::platform::{
     ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE, supports_current_type_schema,
 };
-use crate::platform::{PlatformCapabilities, query_store_catalog_possible};
 use crate::probe::query_store_read_error;
 pub use crate::probe::{
     Probe, QueryStoreProbe, QueryStoreState, expected_capabilities, monitoring_grant, permission_unknown, server_info,
@@ -30,8 +30,8 @@ SELECT
 
 const START_TIME_SQL: &str = "SELECT CONVERT(varchar(19), DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), sqlserver_start_time), 126) + 'Z' AS started_at FROM sys.dm_os_sys_info";
 
-async fn read_query_store(client: &mut impl SqlServerSession, edition: i64, major: u32) -> QueryStoreProbe {
-    if !query_store_catalog_possible(edition, major) {
+async fn read_query_store(client: &mut impl SqlServerSession, platform: PlatformCapabilities) -> QueryStoreProbe {
+    if !platform.query_store_catalog_possible() {
         return QueryStoreProbe::UnsupportedVersion;
     }
     match query_one(client, &crate::query_store::reads::catalog_sql::options()).await {
@@ -43,21 +43,18 @@ async fn read_query_store(client: &mut impl SqlServerSession, edition: i64, majo
 }
 pub async fn run(client: &mut impl SqlServerSession) -> culprit_model::Result<Probe> {
     let r = query_one(client, PROBE_SQL).await?;
+    let version = r.string("version");
+    let capabilities = PlatformCapabilities::from_probe(&r, &version)?;
     let started_at = query(client, START_TIME_SQL)
         .await
         .ok()
         .and_then(|rows| rows.into_iter().next())
         .and_then(|r| r.str("started_at"));
-    let version = r.string("version");
-    let capabilities = PlatformCapabilities::from_probe(&r, &version)?;
-    let major = capabilities.version.major;
-    let engine_edition = i64::from(capabilities.version.edition);
-    let query_store = read_query_store(client, engine_edition, major).await;
+    let query_store = read_query_store(client, capabilities).await;
     Ok(Probe {
         version,
-        major,
+        capabilities,
         edition: r.string("edition"),
-        engine_edition,
         database: r.string("database_name"),
         data_bytes: r.f64("data_bytes"),
         can_view_database_state: optional_boolean(&r, "can_view_database_state")?,
@@ -68,6 +65,5 @@ pub async fn run(client: &mut impl SqlServerSession) -> culprit_model::Result<Pr
         user: r.string("user_name"),
         started_at,
         query_store,
-        deployment: capabilities.deployment,
     })
 }

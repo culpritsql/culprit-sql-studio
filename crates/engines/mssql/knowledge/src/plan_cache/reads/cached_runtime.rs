@@ -131,7 +131,7 @@ impl Summary {
                 logical_reads: counter("logical_reads")?,
                 physical_reads: counter("physical_reads")?,
                 rows: counter("row_total")?,
-                plans: integer(row, "plan_count")?.try_into().map_err(|_| invalid_data())?,
+                plans: crate::row::narrow(integer(row, "plan_count")?)?,
             })
         };
         Ok(Self {

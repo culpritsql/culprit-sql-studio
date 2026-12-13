@@ -287,7 +287,7 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
         crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 270_004);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = publication::input(&catalog, &range).unwrap();
-    let public = &published["source"]["observation"];
+    let public = published.get("SourceDescription").unwrap().get("observation").unwrap();
     assert_eq!(public["kind"], "cache-entry-memory-context");
     assert_eq!(public["data"]["focus_key"], focus_key);
     assert_eq!(public["data"].as_object().unwrap().len(), 2);
@@ -300,10 +300,13 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
     )
     .unwrap();
     let input = Envelope::committed(&range, &range.manifest().batches[0].batch_id).unwrap().input(1, &row).unwrap();
-    assert_eq!(input["_culprit"]["focus_key"], focus_key);
-    assert_eq!(input["_culprit"]["range_kind"], "focused");
-    for metadata in [&published, &input["_culprit"]] {
-        let json = serde_json::to_string(metadata).unwrap();
+    assert_eq!(input.get("FocusKey").unwrap(), &json!(focus_key));
+    assert_eq!(input.get("RangeKind").unwrap(), "focused");
+    let row_metadata = culprit_evidence::analytical::schema::capture::BatchRow::FIELDS
+        .iter()
+        .map(|column| (column.name, column.value(&input).unwrap()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for json in [serde_json::to_string(&published).unwrap(), serde_json::to_string(&row_metadata).unwrap()] {
         for private in [
             "private-cache",
             "private-native-database-guid",

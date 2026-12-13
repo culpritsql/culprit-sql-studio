@@ -163,9 +163,9 @@ pub fn request_locator_with_prefix(row: &NativeRow, prefix: &str) -> Result<Opti
     };
     Ok(RequestLocator::from_native(
         handle,
-        i32::try_from(start).map_err(|_| invalid_data())?,
-        i32::try_from(end).map_err(|_| invalid_data())?,
-        integer(row, &format!("{prefix}request_database_id"))?.try_into().map_err(|_| invalid_data())?,
+        crate::row::narrow::<i32>(start)?,
+        crate::row::narrow::<i32>(end)?,
+        crate::row::narrow(integer(row, &format!("{prefix}request_database_id"))?)?,
     ))
 }
 fn previous_locator(row: &NativeRow) -> Result<Option<PreviousBatchLocator>> {

@@ -394,7 +394,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
 
     async fn admit_page_headers(&mut self, context: &context::LookupContext) -> Result<()> {
-        if context.authority.activity.edition != 5 {
+        if context.authority.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             // No equivalent Azure resource-stat contract exists for this boxed/MI route. Its small, explicit
             // header budget is not a production load qualification or permission to infer spare capacity.
             return Ok(());
@@ -710,7 +710,7 @@ fn header_facts(record: &HeaderRecord) -> Result<PageHeaderFacts> {
     })
 }
 fn nonnegative(value: Option<i32>) -> Result<Option<u32>> {
-    value.map(|value| u32::try_from(value).map_err(|_| invalid_data())).transpose()
+    value.map(crate::row::narrow::<u32>).transpose()
 }
 fn object(record: &HeaderRecord) -> Option<PageWaitObject> {
     let catalog = &record.catalog;

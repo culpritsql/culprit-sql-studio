@@ -12,6 +12,38 @@ use culprit_model::{
     EngineId, ResolvedEngine, engine_access::EngineAccess, error::Result, error_detail::DeliveryProblem,
 };
 
+/// The original capture a scan may attach. A report-only analysis cannot enter this route.
+#[derive(Clone, Copy, Debug)]
+pub struct ScanAttachment {
+    analysis: crate::LocalCaptureAnalysisKind,
+    evidence: fn(LocalCapturedAnalysis, ResolvedEngine) -> Result<CapturedScanEvidence>,
+}
+
+impl ScanAttachment {
+    const fn new(
+        analysis: crate::LocalCaptureAnalysisKind,
+        evidence: fn(LocalCapturedAnalysis, ResolvedEngine) -> Result<CapturedScanEvidence>,
+    ) -> Self {
+        Self { analysis, evidence }
+    }
+
+    pub fn analysis(self) -> crate::LocalCaptureAnalysisKind {
+        self.analysis
+    }
+
+    /// Select and authenticate a saved original with the same route used by the later scan.
+    pub(crate) fn authenticate(
+        self,
+        captured: crate::LocalCaptureById,
+        roster: &culprit_model::Roster,
+        route: &crate::connection::SavedRoute,
+    ) -> Result<CapturedScanEvidence> {
+        let owner = roster.require(&route.stored.engine)?;
+        let analysis = captured.into_scan_analysis(roster, route, self.analysis)?;
+        (self.evidence)(analysis, owner)
+    }
+}
+
 type AppendOriginal = Box<dyn FnOnce(&mut Snapshot) -> Result<()> + Send + Sync>;
 
 pub(crate) struct CapturedScanEvidence(AppendOriginal);

@@ -4,7 +4,7 @@ use culprit_model::i18n::ReportText;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, plan::digest, waits::ActivityHistory,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
+use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -194,6 +194,16 @@ pub enum YugabyteFact<Read> {
 }
 
 impl<Read> YugabyteFact<Read> {
+    pub fn snapshot_disposition(&self) -> FactShareDisposition {
+        match self {
+            Self::Termination(_) | Self::MaintenanceProgress(_) => FactShareDisposition::OutsideSnapshot,
+            Self::ActivityHistory(_)
+            | Self::TerminationHistory(_)
+            | Self::NodeResources(_)
+            | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
+        }
+    }
+
     pub fn is_valid_sample(&self) -> bool {
         match self {
             Self::Termination(point) => point.is_valid(),

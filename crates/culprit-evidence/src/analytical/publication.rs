@@ -1,9 +1,13 @@
 //! Canonical publication projection shared by writers and proof readers.
 mod context;
 mod domain;
-use super::{ProjectionCatalog, evidence::EvidenceDomain};
+use super::{
+    ProjectionCatalog,
+    evidence::EvidenceDomain,
+    schema::{ProjectedRow, control::PublishedRange},
+};
 use crate::delivery::{range::RangeManifest, recovery::CommittedRange};
-pub use context::{PublishedSource, capture_context};
+pub use context::{CaptureContext, OptionalDimensions, PublishedSource, capture_context};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -14,6 +18,13 @@ pub use domain::{
 };
 use serde_json::{Value, json};
 
+pub(super) fn capture_revision(capture: &culprit_model::CaptureIdentity) -> Result<&culprit_model::CaptureRevision> {
+    capture
+        .revision
+        .as_ref()
+        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.capture_revision"))
+}
+
 pub struct PublicationContent<'a, Metrics> {
     pub source: &'a str,
     pub continuity: &'a SourceContinuity,
@@ -21,7 +32,7 @@ pub struct PublicationContent<'a, Metrics> {
     pub read_metrics: Option<Metrics>,
 }
 
-pub fn input<D: EvidenceDomain>(catalog: &dyn ProjectionCatalog, range: &CommittedRange<D>) -> Result<Value> {
+pub fn input<D: EvidenceDomain>(catalog: &dyn ProjectionCatalog, range: &CommittedRange<D>) -> Result<ProjectedRow> {
     input_in(catalog, range, D::publication_content)
 }
 
@@ -29,7 +40,7 @@ pub fn input_in<'a, D: EvidenceDomain>(
     catalog: &dyn ProjectionCatalog,
     range: &'a CommittedRange<D>,
     content: impl FnOnce(&'a RangeManifest<D>) -> Result<PublicationContent<'a, D::MetricsSummary>>,
-) -> Result<Value> {
+) -> Result<ProjectedRow> {
     let manifest = range.manifest();
     let receipts = manifest.receipts_digest()?;
     let publication_id =
@@ -42,11 +53,49 @@ pub fn input_in<'a, D: EvidenceDomain>(
             "native_object":batch.object,"native_sha256":batch.sha256,"bytes":batch.bytes,"delivery_required":batch.delivery_required}))
     }).collect::<Result<Vec<_>>>()?;
     let content = content(manifest)?;
-    // Coverage is public analytical evidence; raw target identities remain in the private recovery manifest.
-    Ok(json!({"_culprit":D::capture_context(manifest,range.manifest_digest())?,"recovery_store_id":range.store_id(),
-        "receipts_sha256":receipts,"publication_id":publication_id,"capture":manifest.capture,
-        "source":{"source":content.source,"continuity":content.continuity,
-            "observation":content.observation},
-        "reference_coverage":manifest.reference_coverage,
-        "source_queries":manifest.source_queries,"read_metrics":content.read_metrics,"batches":batches}))
+    let context = D::capture_context(manifest, range.manifest_digest())?;
+    let revision = capture_revision(&manifest.capture)?;
+    let mut output = ProjectedRow::default();
+    PublishedRange {
+        contract_id: context.contract_id,
+        manifest_sha256: context.manifest_sha256,
+        schema_digest: context.schema_digest,
+        recovery_store_id: json!(range.store_id()),
+        receipts_sha256: json!(receipts),
+        publication_id: json!(publication_id),
+        resource_id: context.resource_id,
+        resource_kind: context.resource_kind,
+        database_selector: context.database_selector,
+        source_id: context.source_id,
+        logical_source_id: context.logical_source_id,
+        source_name: context.source_name,
+        engine: context.engine,
+        range_id: context.range_id,
+        range_kind: context.range_kind,
+        dataset: context.optional.dataset,
+        source_continuity: context.continuity,
+        references_complete: context.references_complete,
+        reference_coverage: json!(manifest.reference_coverage),
+        observation_id: json!(manifest.capture.observation_id),
+        outbox_id: json!(revision.outbox_id),
+        owner_epoch: json!(revision.owner_epoch),
+        capture_sequence: json!(revision.sequence),
+        collected_from: context.collected_from,
+        collected_until: context.collected_until,
+        interval_id: context.optional.interval_id,
+        interval_from: context.optional.interval_from,
+        interval_until: context.optional.interval_until,
+        observed_at: context.optional.observed_at,
+        observed_from: context.optional.observed_from,
+        observed_until: context.optional.observed_until,
+        source_description: json!({
+            "source":content.source, "continuity":content.continuity, "observation":content.observation
+        }),
+        investigation_context: context.optional.investigation,
+        source_queries: json!(manifest.source_queries),
+        read_metrics: json!(content.read_metrics),
+        batches: Value::Array(batches),
+    }
+    .append_to(&mut output)?;
+    Ok(output)
 }

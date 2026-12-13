@@ -219,12 +219,16 @@ pub fn visit_configured_log_rates(read: &ConfiguredLogRateRead, visit: &mut dyn 
 }
 
 pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot, lookup: &StampLookup<'_>) {
+    for row in &mut evidence.observations {
+        row.redact_for_sharing();
+    }
     if let Some(resource) = &mut evidence.resource {
         redact_resource_identity(resource, lookup);
     }
 }
 
 pub fn visit_memory_failures(evidence: &MemoryFailureSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit(SensitiveKind::SourceName, &evidence.source);
     if let Some(resource) = &evidence.resource {
         visit_resource_identity(resource, visit);
     }
@@ -238,6 +242,7 @@ pub fn redact_extended_events(evidence: &mut MssqlExtendedEventsSnapshot, lookup
 }
 
 pub fn visit_extended_events(evidence: &MssqlExtendedEventsSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit(SensitiveKind::SourceName, &evidence.source);
     if let Some(resource) = &evidence.resource {
         visit_resource_identity(resource, visit);
     }

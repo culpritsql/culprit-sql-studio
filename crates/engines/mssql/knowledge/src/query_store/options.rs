@@ -85,17 +85,19 @@ pub fn query(
          @culprit_query_store_capture_policy bit=CASE WHEN {capture_policy} THEN 1 ELSE 0 END;\n"
     );
     for (branch, waits, policy) in [("IF", true, true), ("ELSE IF", true, false), ("ELSE IF", false, true)] {
-        let query = mark_batch(&statement(context_columns, layout_columns, waits, policy)).replace('\'', "''");
+        let query =
+            crate::sql_parameter::nested_sql(&mark_batch(&statement(context_columns, layout_columns, waits, policy)));
         batch.push_str(&format!(
             "{branch} @culprit_query_store_wait_capture={} AND @culprit_query_store_capture_policy={}\n\
-             SET /* culprit */ @culprit_query_store_options=N'{query}';\n",
+             SET /* culprit */ @culprit_query_store_options={query};\n",
             u8::from(waits),
             u8::from(policy),
         ));
     }
-    let oldest = mark_batch(&statement(context_columns, layout_columns, false, false)).replace('\'', "''");
+    let oldest =
+        crate::sql_parameter::nested_sql(&mark_batch(&statement(context_columns, layout_columns, false, false)));
     batch.push_str(&format!(
-        "ELSE SET /* culprit */ @culprit_query_store_options=N'{oldest}';\n\
+        "ELSE SET /* culprit */ @culprit_query_store_options={oldest};\n\
          EXEC /* culprit */ sys.sp_executesql @culprit_query_store_options{execution_parameters};"
     ));
     batch

@@ -258,3 +258,35 @@ fn purged_gtid_warning_belongs_to_the_reporting_server_and_identifies_no_channel
         assert_eq!(report.entries[0].title == t!("incident.mysql.purged_gtids.source_title"), confirmed);
     }
 }
+
+#[test]
+fn sharing_projects_native_failure_sources_through_the_same_label_as_the_outer_observation() {
+    const PRIVATE: &str = "private-failure-reader-01";
+    let roster = culprit_portable_roster::builtin_roster();
+    let cases = [
+        (include_str!("../../../../../../fixtures/mysql-demo.json"), mysql_evidence(vec![])),
+        (include_str!("../../../../../../fixtures/postgres-demo.json"), postgres_evidence(vec![])),
+        (include_str!("../../../../../../fixtures/mssql-demo.json"), mssql_evidence(vec![])),
+    ];
+    for (fixture, mut fact) in cases {
+        match &mut fact {
+            EngineFact::Mysql(MysqlFact::ErrorLog(read)) => read.source = PRIVATE.into(),
+            EngineFact::Postgres(PostgresFact::LogFailures(read)) => read.source = PRIVATE.into(),
+            EngineFact::Mssql(MssqlFact::ExtendedEvents(read)) => read.source = PRIVATE.into(),
+            _ => panic!("a native failure fixture must be a failure read"),
+        }
+        assert!(fact.is_valid_native_failures_read());
+        let mut original: crate::SnapshotDraft = serde_json::from_str(fixture).unwrap();
+        original.set_native_failures_fact(Some(fact.clone()));
+        crate::redact::stamp_snapshot_for_test(&mut original);
+
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+        let retained = shared.native_failures_fact().unwrap();
+        assert!(retained.is_valid_native_failures_read());
+        let label = primary_source(retained).unwrap();
+        assert_ne!(label, PRIVATE);
+        assert!(shared.observations.iter().any(|row| row.source == label && row.body.engine_fact() == Some(retained)));
+        assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
+        assert_eq!(original.native_failures_fact(), Some(&fact));
+    }
+}

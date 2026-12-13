@@ -155,7 +155,7 @@ pub async fn read_history(
             return Err(CollectionStop::SourceUnavailable.error());
         }
     }
-    let bytes = usize::try_from(integer(row, "record_bytes")?).map_err(|_| invalid_data())?;
+    let bytes = crate::row::narrow::<usize>(integer(row, "record_bytes")?)?;
     if bytes == 0 || bytes > MAX_RING_RECORD_BYTES {
         return Err(CollectionStop::SourceUnavailable.error());
     }
@@ -205,7 +205,7 @@ fn one_child<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &str) -> Resul
 }
 fn point(row: &NativeRow, expected: &instance::Context) -> Result<(instance::Context, BTreeMap<String, String>)> {
     let owner = instance::observation(row)?.context_from_epoch(row)?.ok_or_else(invalid_data)?;
-    if &owner != expected || ![2, 3, 4].contains(&owner.engine_edition()) {
+    if &owner != expected || !crate::platform::BOXED_EDITIONS.contains(&owner.engine_edition()) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let properties = BTreeMap::from([

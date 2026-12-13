@@ -194,7 +194,7 @@ impl WaitSample {
     }
 }
 
-pub const WORKLOAD_GROUP_EDITIONS: &[i64] = &[2, 3, 4];
+pub const WORKLOAD_GROUP_EDITIONS: &[i64] = crate::platform::BOXED_EDITIONS;
 pub const WORKLOAD_GROUP_MIN_MAJOR: u32 = 17;
 
 pub fn supports_workload_group(edition: i64, major: u32) -> bool {
@@ -224,11 +224,8 @@ pub const TASK_SPACE_PERMISSION: &str = r#"CASE WHEN CAST(SERVERPROPERTY('Engine
 /// observed function on every route; boxed SQL Server additionally needs its documented 2019+ native layout.
 pub fn supports_page_info(edition: i64, major: u32, available: bool) -> bool {
     available
-        && match edition {
-            5 | 8 => true,
-            2..=4 => major >= 15,
-            _ => false,
-        }
+        && crate::platform::EngineEdition::from_native(edition)
+            .is_ok_and(|edition| edition.is_managed() || edition.is_boxed() && major >= 15)
 }
 
 pub const BLOCKING_OUTPUT_COLUMNS: &str = "1 AS output_context_collected,@output_population_visible AS output_request_population_visible,output_roster.current_requests AS output_owner_current_requests,output_roster.request_id AS output_owner_request_id,CONVERT(varchar(40),CAST(output_roster.request_generation AS datetime2),126) AS output_owner_request_generation,output_roster.wait_type AS output_owner_wait_type,output_roster.wait_ms AS output_owner_wait_ms,output_roster.sql_handle AS output_owner_sql_handle,output_roster.statement_start AS output_owner_statement_start,output_roster.statement_end AS output_owner_statement_end,output_roster.request_database_id AS output_owner_request_database_id";

@@ -167,8 +167,7 @@ fn finish_observation(
 }
 pub fn validate_native_profile(authority: &crate::local_source::Context) -> Result<()> {
     // The new manual route declares only the owned boxed SQL16 profile. Ordinary Activity keeps its own support.
-    if authority.activity.edition != 3
-        || authority.activity.major != 16
+    if !crate::platform::qualified_enterprise_2022(authority.activity.edition, authority.activity.major)
         || authority.activity.writable != Some(true)
         || authority.activity.replica_id.is_some()
     {

@@ -11,16 +11,6 @@ pub struct SqlServerVersion {
     pub major: u32,
 }
 
-impl SqlServerVersion {
-    pub const fn is_azure_database(self) -> bool {
-        self.edition == 5
-    }
-
-    pub const fn is_local_instance(self) -> bool {
-        matches!(self.edition, 2..=4 | 8) && self.major >= 11
-    }
-}
-
 /// The host obtains both operands independently from its qualified native database probe.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]

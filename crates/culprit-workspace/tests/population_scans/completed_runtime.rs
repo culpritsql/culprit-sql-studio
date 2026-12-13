@@ -18,9 +18,10 @@ use culprit_mssql_portable::reports::statements::CompletedSpillState;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourceShutdown,
-    TelemetryRange, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
+    TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
 };
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector::analytical::test_support::fixture_collection_selection;
 use culprit_workspace::collector::capture;
 use culprit_workspace::collector::capture::SourceFactory;
 use culprit_workspace::collector::outbox::CompletedCaptureBudget;
@@ -36,6 +37,7 @@ mod database_performance_counters;
 mod full_text_populations;
 mod hyperscale_log_components;
 mod memory_clerks;
+mod registered_originals;
 mod source_overhead;
 mod table_memory;
 mod tempdb_metadata_memory;
@@ -181,32 +183,7 @@ impl Captured {
         };
         let request = CollectionRequest {
             subject,
-            selection: match &source.observation {
-                history if history.collection() == TelemetryCollection::ResourceHistory => {
-                    let TelemetryRange::TimeWindow { from, until } = history.range().unwrap() else {
-                        panic!("history fixture requires native time bounds")
-                    };
-                    CollectionSelection::ResourceHistory { from, until }
-                }
-                SourceObservation::Snapshot {
-                    header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::FullTextPopulationsScope { target, .. },
-                        )),
-                    ..
-                } => culprit_core::facts::mssql::full_text_populations_selection(target.clone()),
-                SourceObservation::Snapshot {
-                    header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
-                            target,
-                            ..
-                        })),
-                    ..
-                } => culprit_core::facts::mssql::table_memory_selection(target.clone()),
-                _ => CollectionSelection::plain_snapshot(source.observation.snapshot().unwrap().dataset),
-            },
+            selection: fixture_collection_selection(&source),
             budget: CollectionBudget::default(),
         };
         let capture_route =

@@ -5588,6 +5588,77 @@ MYSQL_PRODUCT_TYPES = {
 }
 
 
+# Both completed files and saved-id lookups produce an owner-bound, one-shot operation.
+# Shared code may select an owner or a transport shape, never a concrete source or native slot.
+PER_SOURCE_SCAN = re.compile(r"\bfn\s+(?:r#)?scan_(?:populations_)?with_(?:captured_\w+|completed_(?!captures?\b)\w+)\b")
+CAPTURE_DOWNCAST = re.compile(r"\b(?:Any|TypeId|downcast(?:_ref|_mut)?|transmute|unsafe)\b")
+SHARED_CAPTURE_SOURCE = re.compile(
+    r"\b(?:facts|analysis|SnapshotDataset|(?!CompletedCaptureAnalysis\b)\w+CaptureAnalysis)\s*::"
+    r"|\b(?:Captured(?!OperationalRead\b)\w+Read|Recorded\w+Read|engine_ids)\b"
+    r"|\benum\s+(?:r#)?CapturedScanEvidence\b"
+)
+
+
+def verify_capture_admission(module, relative):
+    """Check fallible calls in execution order. Comments, strings and tests cannot fulfill a check."""
+    def require(function, *steps):
+        body = re.sub(r"\s+", "", rust_function_body(module.syntax, function))
+        for pattern, reason in steps:
+            match = re.search(pattern, body)
+            if not match:
+                raise RuntimeError(f"{relative}: {function} must {reason}")
+            body = body[match.end():]
+
+    require("authenticate",
+            (r"\.into_scan_analysis\(\w+,\w+,self\.analysis,?\)\?", "authenticate the saved route and selection"),
+            (r"\(self\.evidence\)\(", "dispatch the selected capture only after authentication"))
+    require("admit",
+            (r"\.require_owner\(&?self\.engine\)\?", "enforce the registered capture owner"),
+            (r"\(self\.validate\)\(&?\w+,\w+,?\)\?", "propagate original validation failure"),
+            (r"::authenticated\(\w+,\w+,self\.append,?\)", "bind the validated read to its registered append operation"))
+    require("authenticated",
+            (r"\.require_owner\(&?\w+\.server\.engine\)\?", "check the settled snapshot owner"),
+            (r"append\(", "append only after checking the settled snapshot"))
+
+
+def verify_capture_registrations(root, rust):
+    crate = root / "crates/culprit-workspace"
+    rust.load_crate(crate)
+    modules = [module for (owner, _), group in rust.target_modules.items() if owner == crate for module in group]
+    if any("scan_with_completed_capture" in module.syntax for module in modules) and not any(
+        module.name == ("scan", "captured") for module in modules
+    ):
+        raise RuntimeError("the completed scan must reach its typed capture registry")
+    for module in modules:
+        relative = module.path.relative_to(root)
+        syntax = module.syntax
+        if PER_SOURCE_SCAN.search(syntax):
+            raise RuntimeError(f"{relative}: register the original instead of adding a per-source scan method")
+        if module.name[:2] == ("scan", "captured") or module.name[:2] == ("scan", "completed_capture"):
+            native = module.name[2] if len(module.name) >= 3 and module.name[2] in ENGINE_DIRS else None
+        elif module.name[:1] == ("local_capture_actions",):
+            native = None
+        else:
+            continue
+        if CAPTURE_DOWNCAST.search(syntax):
+            raise RuntimeError(f"{relative}: captured originals must remain typed through attachment")
+        if native:
+            if re.search(r"::\s*authenticated\s*\(", syntax):
+                raise RuntimeError(f"{relative}: native attachments must use the registered validator")
+            for owner in re.findall(r"\bengine_ids\s*::\s*(\w+)", syntax):
+                if owner.lower() != native:
+                    raise RuntimeError(f"{relative}: cannot claim another capture owner {owner}")
+            continue
+        if SHARED_CAPTURE_SOURCE.search(syntax):
+            raise RuntimeError(f"{relative}: a concrete source or slot belongs in its capture owner")
+        for declaration in re.finditer(r"\benum\s+\w+[^;{]*\{", syntax):
+            end = after_balanced(syntax, declaration.end(), BRACES, "{")
+            if re.search(r"\bCapturedOperationalRead\b", syntax[declaration.end():end]):
+                raise RuntimeError(f"{relative}: a per-source capture enum cannot own original reads")
+        if module.name == ("scan", "captured"):
+            verify_capture_admission(module, relative)
+
+
 def verify_capture_type_ownership(root, rust):
     crates = root / "crates"
     verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS)
@@ -5616,6 +5687,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_secret_holders(root, rust, report=print)
     verify_dataset_owners(root, rust)
     verify_capture_type_ownership(root, rust)
+    verify_capture_registrations(root, rust)
     verify_declared_source_descriptors(root, rust)
     # Source fragments in the unit fixtures have no resolved Cargo graph.
     if rust.strict:

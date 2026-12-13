@@ -47,12 +47,12 @@ impl MssqlDmlTrigger {
 
 impl MssqlDmlTrigger {
     pub fn decode(row: &NativeRow) -> Result<MssqlDmlTrigger> {
-        let database_id = integer(row, "database_id")?.try_into().map_err(|_| invalid_data())?;
+        let database_id = crate::row::narrow(integer(row, "database_id")?)?;
         let required_bool = |name| optional_boolean(row, name)?.ok_or_else(invalid_data);
         let value = MssqlDmlTrigger {
             identity: MssqlObjectIdentity {
                 database_id,
-                object_id: integer(row, "object_id")?.try_into().map_err(|_| invalid_data())?,
+                object_id: crate::row::narrow(integer(row, "object_id")?)?,
                 created_without_offset: crate::sql_time::normalize_native_clock(
                     &text(row, "created_without_offset")?,
                     "0001",
@@ -60,7 +60,7 @@ impl MssqlDmlTrigger {
             },
             parent: MssqlObjectIdentity {
                 database_id,
-                object_id: integer(row, "parent_id")?.try_into().map_err(|_| invalid_data())?,
+                object_id: crate::row::narrow(integer(row, "parent_id")?)?,
                 created_without_offset: crate::sql_time::normalize_native_clock(
                     &text(row, "parent_created_without_offset")?,
                     "0001",

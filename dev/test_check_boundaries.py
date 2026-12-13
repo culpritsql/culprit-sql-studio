@@ -884,6 +884,82 @@ class DependencyBoundaryTests(unittest.TestCase):
                     BOUNDARIES.verify_wasm_build_selection(root)
 
 
+class CaptureRegistrationTests(unittest.TestCase):
+    """Mutate the actual reachable modules, keeping the runtime replay tests independent."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        src = Path("crates/culprit-workspace/src")
+        self.src = self.root / src
+        self.src.mkdir(parents=True)
+        (self.src.parent / "Cargo.toml").write_text('[package]\nname = "culprit-workspace"\n')
+        (self.src / "lib.rs").write_text("mod local_capture_actions; mod scan;")
+        (self.src / "scan.rs").write_text("mod captured; mod completed_capture;")
+        original = BOUNDARIES.ROOT / src
+        for source in [original / "local_capture_actions.rs", *(original / "scan").rglob("*.rs")]:
+            path = self.src / source.relative_to(original)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.read_bytes())
+
+    def check(self):
+        BOUNDARIES.verify_capture_registrations(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
+    def refused(self, relative, before, mutation, reason):
+        path = self.src / relative
+        original = path.read_text()
+        changed = original.replace(before, mutation, 1) if before else original + mutation
+        self.assertNotEqual(original, changed)
+        try:
+            path.write_text(changed)
+            with self.assertRaisesRegex(RuntimeError, reason):
+                self.check()
+        finally:
+            path.write_text(original)
+
+    def test_owner_dispatch_and_non_production_examples_are_allowed(self):
+        path = self.src / "scan/captured.rs"
+        with path.open("a") as source:
+            source.write("""
+                // unsafe fn scan_with_captured_owner() {}
+                #[doc = "SnapshotDataset::Native"]
+                const NOTE: &str = "facts::owner::append TypeId downcast";
+                #[cfg(test)]
+                mod tests { fn scan_with_captured_test() { let _ = SnapshotDataset::Indexes; } }
+            """)
+        self.check()
+
+    def test_shared_scan_cannot_dispatch_or_store_concrete_originals(self):
+        for relative, mutation, reason in [
+            ("lib.rs", "pub async fn scan_with_captured_events() {}", "per-source scan"),
+            ("local_capture_actions.rs", "fn scan_populations_with_completed_capture_x() {}", "per-source scan"),
+            ("scan/captured.rs", "enum CapturedScanEvidence { First, Second }", "concrete source"),
+            ("scan/captured.rs", "enum Other { One(Box<CapturedOperationalRead>) }", "per-source capture enum"),
+            ("scan/completed_capture.rs", "mod helper { use SnapshotDataset::Indexes; }", "concrete source"),
+            ("scan/captured.rs", "fn save() { facts::native::append(x) }", "concrete source"),
+            ("scan/captured/mssql.rs", "fn apply() { read.downcast_ref::<Opaque>(); }", "remain typed"),
+        ]:
+            with self.subTest(mutation=mutation):
+                self.refused(relative, "", mutation, reason)
+
+    def test_named_owner_must_use_its_registered_read(self):
+        self.refused("scan.rs", "mod captured;", "", "typed capture registry")
+        self.refused("scan/captured/mysql.rs", "engine_ids::MYSQL", "engine_ids::MSSQL", "another capture owner")
+        self.refused("scan/captured/mssql.rs", "", "fn apply() { Evidence::authenticated(x) }", "registered validator")
+
+    def test_admission_cannot_be_ignored_or_fulfilled_by_comments(self):
+        for required, mutation, reason in [
+            ("captured.into_scan_analysis(roster, route, self.analysis)?", "captured.into_analysis()", "saved route"),
+            ("access.require_owner(&self.engine)?;", "let _ = access.require_owner(&self.engine);", "registered capture owner"),
+            ("(self.validate)(&read, access)?;", "// (self.validate)(&read, access)?;", "validation failure"),
+            ("self.append))", "another_slot))", "registered append"),
+            ("require_owner(&snapshot.server.engine)?;", "require_owner(owner.id())?;", "settled snapshot owner"),
+        ]:
+            with self.subTest(mutation=mutation):
+                self.refused("scan/captured.rs", required, mutation, reason)
+
+
 class FinalArchitectureTests(unittest.TestCase):
     def test_new_provider_inherits_the_all_target_core_and_roster_boundary(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -6,6 +6,17 @@ use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, Sour
 
 use crate::row::{NativeRow, integer, text};
 
+/// Query Store binds signed 64-bit native identifiers. Signs, separators and
+/// whitespace are not numeric input at this boundary.
+pub fn definition_id(value: &str) -> Result<i64> {
+    const MAX_ID_DIGITS: usize = 19;
+    let invalid = || culprit_model::Error::invalid(culprit_model::t!("provider.mssql.query_store_ids"));
+    if value.is_empty() || value.len() > MAX_ID_DIGITS || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    value.parse().map_err(|_| invalid())
+}
+
 pub fn query_identity(row: &NativeRow) -> Result<NativeQueryIdentity> {
     prefixed_query_identity(row, "")
 }

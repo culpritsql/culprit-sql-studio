@@ -87,13 +87,8 @@ pub async fn collect(
             counters.grants.push(grants);
         }
         let azure = probe.is_azure_sql_database();
-        let files = files(sessions, azure).await.map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(probe.grant_hint())
-            } else {
-                error
-            }
-        });
+        let files =
+            files(sessions, azure).await.map_err(|error| crate::sources::permission_hint(error, || probe.grant_hint()));
         if let Some(files) = coverage.read_rows(&sources::FILE_LATENCY, files) {
             counters.base.files = files;
         }
@@ -177,11 +172,8 @@ impl PendingCompilationRead {
     ) -> CompilationRead {
         let mut coverage = Coverage::default();
         clear_compilations(participants);
-        if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
-            coverage.source_failed(
-                &sources::QUERY_COMPILATION,
-                &culprit_protocol::CollectionStop::CancellationUnconfirmed.error(),
-            );
+        if let Err(error) = culprit_protocol::confirm_shutdown(shutdown, Ok(())) {
+            coverage.source_failed(&sources::QUERY_COMPILATION, &error);
             return CompilationRead { coverage, ..Default::default() };
         }
         let mut compilations = coverage.read(&sources::QUERY_COMPILATION, self.compilations);

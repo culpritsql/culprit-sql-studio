@@ -75,7 +75,7 @@ pub async fn read<R: SqlServerSession>(
     }
     let mut points = BTreeMap::new();
     for row in &rows {
-        let ordinal = usize::try_from(integer(row, "target_ordinal")?).map_err(|_| invalid_data())?;
+        let ordinal = crate::row::narrow::<usize>(integer(row, "target_ordinal")?)?;
         let target = selected.get(ordinal).ok_or_else(invalid_data)?;
         let point = decode_point(row, layout)?;
         if !target.matches(&point.counters.identity)

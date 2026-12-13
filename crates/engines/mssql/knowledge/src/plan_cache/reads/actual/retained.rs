@@ -40,12 +40,9 @@ pub fn validate_request(request: &RetainedActualPlanRequest) -> Result<()> {
 }
 fn requested_ids(request: &RetainedActualPlanRequest) -> Result<(i64, Option<i64>)> {
     request.validate()?;
-    let query_id = super::numeric(&request.query_id)?.parse::<i64>().map_err(|_| super::ids_are_numbers())?;
-    let plan_id = request
-        .plan_id
-        .as_deref()
-        .map(|id| super::numeric(id)?.parse::<i64>().map_err(|_| super::ids_are_numbers()))
-        .transpose()?;
+    let query_id = crate::query_store::identity::definition_id(request.query_id.trim())?;
+    let plan_id =
+        request.plan_id.as_deref().map(|id| crate::query_store::identity::definition_id(id.trim())).transpose()?;
     Ok((query_id, plan_id))
 }
 pub async fn read<R: SqlServerSession>(
@@ -67,7 +64,7 @@ pub async fn read<R: SqlServerSession>(
             vec![
                 SqlParameter::Integer(query_id),
                 SqlParameter::Integer(plan_id.unwrap_or(-1)),
-                SqlParameter::Integer(maximum_bytes.try_into().map_err(|_| invalid_data())?),
+                SqlParameter::Integer(crate::row::narrow(maximum_bytes)?),
             ],
             2,
         )
@@ -137,8 +134,7 @@ pub fn decode(
     maximum_bytes: usize,
     maximum_statement_bytes: usize,
 ) -> Result<RetainedPlan> {
-    let bytes =
-        optional_integer(row, "plan_bytes")?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose()?;
+    let bytes = optional_integer(row, "plan_bytes")?.map(crate::row::narrow).transpose()?;
     let context = cached_statements::context(row)?;
     let mut statement = match Payload::cached_protection_problem(row)? {
         Some(reason) => Payload::Unavailable(reason),

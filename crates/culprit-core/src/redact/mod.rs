@@ -20,6 +20,7 @@ pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_re
 mod catalog;
 mod connection_outcomes;
 mod labels;
+mod maintenance_progress;
 mod page_server_reads;
 mod plan;
 mod pressure;
@@ -144,6 +145,7 @@ fn redact_snapshot_with<E>(
         }
     }
     let mut withheld_before_scrub = Vec::new();
+    let mut invalid_progress = Vec::new();
     s.observations.retain_mut(|obs| match &mut obs.body {
         crate::ObservationBody::ProviderAcquisition(recorded) => {
             **recorded = crate::RecordedProviderAcquisition::Unavailable {
@@ -158,17 +160,52 @@ fn redact_snapshot_with<E>(
             true
         }
         crate::ObservationBody::Engine(fact) => match fact.withdraw_for_sharing(&lookup) {
-            FactShareDisposition::Keep => true,
+            FactShareDisposition::Keep => {
+                if let Some(read) = fact.maintenance_progress_mut()
+                    && maintenance_progress::redact(read, &obs.source, profile.grammar(), &lookup, &mut source_labels)
+                        .is_err()
+                {
+                    invalid_progress.push(obs.source.clone());
+                    return false;
+                }
+                true
+            }
+            FactShareDisposition::OutsideSnapshot => false,
             FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                 withheld_before_scrub.push((order, source, message));
                 false
             }
         },
-        _ => true,
+        crate::ObservationBody::Posture(posture) => {
+            // Control-plane coverage can include a provider error and a hint.
+            if !posture.coverage_notes.is_empty() {
+                posture.coverage_notes.fill(culprit_model::t!("core.redact.collection_omitted"));
+            }
+            true
+        }
+        crate::ObservationBody::Space(_)
+        | crate::ObservationBody::Counter(_)
+        | crate::ObservationBody::Sequence(_)
+        | crate::ObservationBody::LogFailure(_)
+        | crate::ObservationBody::IndexUsageScope(_)
+        | crate::ObservationBody::StatementWork(_) => true,
+        // A bare sample has no enclosing read to establish its publication
+        // policy. Classify by payload, independent of source, key or validity.
+        crate::ObservationBody::OperationalSpace(_)
+        | crate::ObservationBody::CounterSample(_)
+        | crate::ObservationBody::CounterSet(_)
+        | crate::ObservationBody::CatalogCounters(_)
+        | crate::ObservationBody::StatementCounters(_)
+        | crate::ObservationBody::RuntimeDistribution(_)
+        | crate::ObservationBody::DiagnosticRevision(_)
+        | crate::ObservationBody::DeclaredSample(_) => false,
     });
     withheld_before_scrub.sort_by_key(|(order, _, _)| *order);
     for (_, source, message) in withheld_before_scrub {
         s.record_unavailable_evidence(source, message);
+    }
+    for source in invalid_progress {
+        s.record_unavailable_evidence(&source, culprit_model::message!("view.maintenance_progress.invalid"));
     }
     if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.native.instance_resources.take()) {
         let retained = admit_shared_evidence(
@@ -244,6 +281,7 @@ fn redact_snapshot_with<E>(
                 &lookup,
             ) {
                 FactShareDisposition::Keep => true,
+                FactShareDisposition::OutsideSnapshot => false,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                     withheld_after_scrub.push((order, source, message));
                     false
@@ -300,23 +338,6 @@ fn redact_snapshot_with<E>(
         baseline.source = source_labels.name(&baseline.source);
         if let Some(context) = &mut baseline.context {
             redact_read_context(context, &lookup);
-        }
-    }
-    if let Some(evidence) = s.maintenance_progress_mut() {
-        redact_read_context(&mut evidence.context, &lookup);
-        if let Some(focus) = &mut evidence.result.focus {
-            redact_target(&mut focus.target, &lookup);
-            redact_partition(&mut focus.partition, &lookup);
-            focus.epoch = lookup.mask(SensitiveKind::Epoch, &focus.epoch);
-            focus.original.redact_for_grammar(grammar);
-            redact_activity_context_for_sharing(&mut focus.original, &lookup);
-            redact_native_identity(&mut focus.statement_identity, &lookup);
-            focus.original.statement_identity = Some(focus.statement_identity.clone());
-        }
-        for row in &mut evidence.observations {
-            if let Some(fact) = row.body.engine_fact_mut() {
-                fact.redact_maintenance_statement(&|id| redact_native_identity(id, &lookup));
-            }
         }
     }
     s.render_observation_messages();

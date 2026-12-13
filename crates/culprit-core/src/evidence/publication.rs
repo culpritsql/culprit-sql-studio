@@ -4,6 +4,7 @@ use culprit_evidence::analytical::{
     ProjectionCatalog,
     evidence::EvidenceDomain,
     publication::{self, PublicationContent, PublicationDomain, PublicationRow, PublicationSource, PublishedSource},
+    schema::ProjectedRow,
 };
 use culprit_model::Result;
 use serde_json::Value;
@@ -14,7 +15,7 @@ pub fn publication_input(
     catalog: &dyn ProjectionCatalog,
     range: &CommittedRange,
     domain: &NativePublicationDomain,
-) -> Result<Value> {
+) -> Result<ProjectedRow> {
     publication::input_in(catalog, range, |manifest| publication_content(manifest, domain))
 }
 
@@ -27,7 +28,7 @@ impl PublicationDomain<CollectionDescription, ExportedRecord> for NativePublicat
 
     fn prepare_row(
         &self,
-        input: &mut Value,
+        input: &mut ProjectedRow,
         row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
     ) -> Result<()> {
         NativeRange::prepare_row(input, row)

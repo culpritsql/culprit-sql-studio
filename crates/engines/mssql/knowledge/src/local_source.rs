@@ -91,7 +91,7 @@ impl Context {
         self.qualification_error.is_none() && self.activity.writable.is_some() && self.native_identity().is_ok()
     }
     pub fn native_identity(&self) -> Result<NativeIdentity> {
-        let identity = if self.activity.edition == 5 {
+        let identity = if self.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             NativeIdentity::new(self.activity.database.incarnation.as_ref().ok_or_else(invalid_data)?)
                 .qualified("kind", "azure-sql-logical-database")
                 .qualified("physical_database_guid", self.physical_database.as_ref().ok_or_else(invalid_data)?)
@@ -150,7 +150,7 @@ impl Context {
     }
 
     pub fn source_instance(&self) -> Option<SharedResourceIdentity> {
-        if self.activity.edition != 5 {
+        if self.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             return self.instance.as_ref().map(|instance| instance.identity.clone());
         }
         let identity = SharedResourceIdentity {
@@ -308,11 +308,11 @@ pub fn decode(
     qualification_error: Option<ErrorCode>,
 ) -> Result<Context> {
     let (activity, database_wide) = ActivityContext::observed(row, host, port, identity)?;
-    let database_id = u32::try_from(integer(row, "selected_database_id")?).map_err(|_| invalid_data())?;
+    let database_id = crate::row::narrow::<u32>(integer(row, "selected_database_id")?)?;
     if !(1..=i16::MAX as u32).contains(&database_id) {
         return Err(invalid_data());
     }
-    let catalog_database_id = u32::try_from(integer(row, "catalog_database_id")?).map_err(|_| invalid_data())?;
+    let catalog_database_id = crate::row::narrow::<u32>(integer(row, "catalog_database_id")?)?;
     if catalog_database_id == 0
         || i32::try_from(catalog_database_id).is_err()
         || text(row, "catalog_database_name")? != activity.database.database

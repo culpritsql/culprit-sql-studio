@@ -157,7 +157,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let mut checked = BTreeMap::new();
         for row in &rows {
-            let ordinal = usize::try_from(crate::row::integer(row, "ordinal")?).map_err(|_| invalid_data())?;
+            let ordinal = crate::row::narrow::<usize>(crate::row::integer(row, "ordinal")?)?;
             let participant = CheckedParticipant::decode(row, tasks.contains_key(&ordinal))?;
             if !indices.contains(&ordinal) || checked.insert(ordinal, participant).is_some() {
                 return Err(invalid_data());

@@ -72,7 +72,7 @@ pub(super) fn history(row: &NativeRow) -> Result<AgentRow> {
         instance_id: count(row, "instance_id")?,
         step_id: count(row, "step_id")?,
         stored_step_name: optional_text(row, "step_name")?,
-        run_status: i32::try_from(signed_integer(row, "run_status")?).map_err(|_| invalid_data())?,
+        run_status: crate::row::narrow::<i32>(signed_integer(row, "run_status")?)?,
         run_date: count(row, "run_date")?,
         run_time: count(row, "run_time")?,
         run_duration: count(row, "run_duration")?,
@@ -97,10 +97,7 @@ pub(super) fn context(rows: &[NativeRow], bound: MssqlAgentContextBound) -> Resu
         if let Some(name) = optional_text(row, "servicename")? {
             services.push(MssqlAgentService {
                 name,
-                status: optional_signed_integer(row, "service_status")?
-                    .map(i32::try_from)
-                    .transpose()
-                    .map_err(|_| invalid_data())?,
+                status: optional_signed_integer(row, "service_status")?.map(crate::row::narrow::<i32>).transpose()?,
                 started_with_offset: optional_text(row, "started_with_offset")?,
             });
         } else if optional_signed_integer(row, "service_status")?.is_some()

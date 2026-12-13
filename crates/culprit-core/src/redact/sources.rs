@@ -70,7 +70,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
         self.owner
     }
 
-    pub(super) fn name(&mut self, source: &str) -> String {
+    pub(crate) fn name(&mut self, source: &str) -> String {
         if registered_source(self.owner, self.native, source) {
             return source.to_owned();
         }

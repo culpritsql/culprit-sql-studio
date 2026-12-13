@@ -305,19 +305,20 @@ async fn native_scalar_roundtrip(server: &Server) {
     use culprit_evidence::analytical::{
         RowProjection,
         projection::{ScalarType, digest},
-        schema::{Field, LogicalSchema},
+        schema::{Field, LogicalSchema, ProjectedRow},
     };
+    let count = Field::required("Count", ScalarType::ExactCounter);
     let schema = culprit_store_clickhouse::schema::Schema::new(
         LogicalSchema::new(
             "ScalarFixture",
             [
-                Field::required("Count", "/count", ScalarType::ExactCounter),
-                Field::optional("Label", "/label", ScalarType::String),
-                Field::required("At", "/at", ScalarType::Timestamp),
-                Field::required("Facts", "/facts", ScalarType::JsonContainer),
-                Field::required("Real", "/real", ScalarType::Real),
-                Field::required("Signed", "/signed", ScalarType::Long),
-                Field::required("Flag", "/flag", ScalarType::Bool),
+                count,
+                Field::optional("Label", ScalarType::String),
+                Field::required("At", ScalarType::Timestamp),
+                Field::required("Facts", ScalarType::JsonContainer),
+                Field::required("Real", ScalarType::Real),
+                Field::required("Signed", ScalarType::Long),
+                Field::required("Flag", ScalarType::Bool),
             ],
         )
         .unwrap(),
@@ -326,18 +327,35 @@ async fn native_scalar_roundtrip(server: &Server) {
     server.execute("CREATE TABLE IF NOT EXISTS ScalarFixture (Count Decimal(38,0),Label Nullable(String),At DateTime64(9,'UTC'),Facts String,Real Float64,Signed Int64,Flag Bool) ENGINE=MergeTree ORDER BY Count");
     server.execute("TRUNCATE TABLE ScalarFixture");
     let inputs = [
-        json!({"count":"18446744073709551615","label":null,"at":"2020-01-01T00:00:00.000000001Z","facts":{"n":9007199254740993u64},"real":0.10000000000000002,"signed":i64::MIN,"flag":true}),
-        json!({"count":"9007199254740993","label":"","at":"1900-01-01T00:00:00.000000002Z","facts":{"n":1},"real":1.0000000000000002,"signed":i64::MAX,"flag":false}),
+        [
+            ("Count", json!("18446744073709551615")),
+            ("Label", Value::Null),
+            ("At", json!("2020-01-01T00:00:00.000000001Z")),
+            ("Facts", json!({"n":9007199254740993u64})),
+            ("Real", json!(0.10000000000000002)),
+            ("Signed", json!(i64::MIN)),
+            ("Flag", json!(true)),
+        ],
+        [
+            ("Count", json!("9007199254740993")),
+            ("Label", json!("")),
+            ("At", json!("1900-01-01T00:00:00.000000002Z")),
+            ("Facts", json!({"n":1})),
+            ("Real", json!(1.0000000000000002)),
+            ("Signed", json!(i64::MAX)),
+            ("Flag", json!(false)),
+        ],
     ];
-    for input in &inputs {
-        let values = schema.project(input).unwrap();
+    for cells in inputs {
+        let input = ProjectedRow::from_cells(cells).unwrap();
+        let values = schema.project(&input).unwrap();
         let bytes = schema.encode(&values).unwrap();
         server
             .ingestion
             .insert("ScalarFixture", culprit_store_clickhouse::client::InsertData::Control(bytes))
             .await
             .unwrap();
-        let parameters = BTreeMap::from([("n".into(), input["count"].as_str().unwrap().into())]);
+        let parameters = BTreeMap::from([("n".into(), count.value(&input).unwrap().as_str().unwrap().into())]);
         let rows = server
             .client
             .query(QueryRequest {

@@ -119,7 +119,7 @@ impl Context {
         let MssqlPoolNativeScope::Observed { anchor_replica_id, .. } = &self.scope else {
             return Ok(false);
         };
-        Ok(crate::row::integer(row, "engine_edition")? == 5
+        Ok(crate::row::integer(row, "engine_edition")? == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             && crate::row::optional_text(row, "database_edition")? == self.current.point.native_tier
             && crate::replica::id(row, "replica_id")? == *anchor_replica_id
             && crate::row::database_writable(row)? == Some(self.current.point.database_writable))
@@ -131,18 +131,18 @@ impl Context {
         };
         Ok(matches
             && self.accepts_profile(row)?
-            && crate::row::integer(row, "edition")? == 5
+            && crate::row::integer(row, "edition")? == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             && canonical_time(&crate::row::text(row, "observed_at")?)?
                 == canonical_time(&crate::row::text(row, "counter_observed_at")?)?)
     }
 }
 fn member(row: &crate::row::NativeRow) -> Result<MssqlPoolNativeMember> {
     Ok(MssqlPoolNativeMember {
-        database_id: u32::try_from(integer(row, "database_id")?).map_err(|_| invalid_data())?,
+        database_id: crate::row::narrow::<u32>(integer(row, "database_id")?)?,
         database_name: text(row, "database_name")?,
         identity: NativeIdentity::new(text(row, "server_name")?)
             .qualified("logical_database_guid", text(row, "logical_database_guid")?)
             .qualified("physical_database_guid", text(row, "physical_database_guid")?),
-        workload_group_id: u32::try_from(integer(row, "primary_group_id")?).map_err(|_| invalid_data())?,
+        workload_group_id: crate::row::narrow::<u32>(integer(row, "primary_group_id")?)?,
     })
 }

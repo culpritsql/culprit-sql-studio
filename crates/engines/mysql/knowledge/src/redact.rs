@@ -31,7 +31,20 @@ impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
                 read.withhold_for_sharing(message!("view.group_replication.sharing_withheld"))
             }
             Self::Galera(read) => read.withhold_for_sharing(message!("view.galera.sharing_withheld")),
-            _ => {}
+            Self::ClusterHealth(_)
+            | Self::SessionMemorySnapshot(_)
+            | Self::ScheduledEvents { .. }
+            | Self::ErrorLog(_) => {}
+            Self::MysqlErrorLog(_)
+            | Self::MysqlScheduledEvent(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MysqlEventsScope { .. }
+            | Self::GroupReplicationScope { .. }
+            | Self::GaleraScope { .. }
+            | Self::MetadataLockContextScope(_) => return FactShareDisposition::OutsideSnapshot,
         }
         FactShareDisposition::Keep
     }
@@ -44,7 +57,11 @@ impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
         }
     }
 
-    pub fn redact_for_sharing(&mut self, lookup: &StampLookup<'_>) -> FactShareDisposition
+    pub fn redact_for_sharing(
+        &mut self,
+        lookup: &StampLookup<'_>,
+        mut source_label: impl FnMut(&str) -> String,
+    ) -> FactShareDisposition
     where
         Row: ScheduledEventRecord,
     {
@@ -61,8 +78,17 @@ impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
                     message,
                 };
             }
-            Self::ErrorLog(evidence) => redact_error_log(evidence, lookup),
-            Self::SessionMemorySnapshot(evidence) => redact_session_memory(evidence, lookup),
+            Self::ErrorLog(evidence) => {
+                evidence.source = source_label(&evidence.source);
+                redact_error_log(evidence, lookup);
+            }
+            Self::SessionMemorySnapshot(evidence) => {
+                evidence.source = source_label(&evidence.source);
+                for row in &mut evidence.observations {
+                    row.source = source_label(&row.source);
+                }
+                redact_session_memory(evidence, lookup);
+            }
             _ => {}
         }
         FactShareDisposition::Keep
@@ -73,13 +99,27 @@ pub fn redact_session_memory(evidence: &mut SessionMemorySnapshot, lookup: &Stam
     redact_resource_identity(&mut evidence.resource, lookup);
     for row in &mut evidence.observations {
         redact_native_identity(&mut row.identity, lookup);
+        if let Some(context) = &mut row.current_context {
+            culprit_model::redact::redact_database_name(&mut context.database, lookup);
+        }
+        // The native reader publishes exactly these tracking switches. Future
+        // provider extensions must declare which values can leave a snapshot.
+        row.native_properties.retain(|name, value| {
+            matches!(name.as_str(), "global_instrumentation" | "thread_instrumentation" | "INSTRUMENTED")
+                && matches!(value.as_str(), "YES" | "NO")
+        });
     }
 }
 
 pub fn visit_session_memory(evidence: &SessionMemorySnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit(SensitiveKind::SourceName, &evidence.source);
     visit_resource_identity(&evidence.resource, visit);
     for row in &evidence.observations {
+        visit(SensitiveKind::SourceName, &row.source);
         visit_native_identity(&row.identity, visit);
+        if let Some(context) = &row.current_context {
+            culprit_model::redact::visit_database_name(context.database.as_deref(), visit);
+        }
     }
 }
 
@@ -91,6 +131,7 @@ pub fn redact_error_log(evidence: &mut MysqlErrorLogSnapshot, lookup: &StampLook
 }
 
 pub fn visit_error_log(evidence: &MysqlErrorLogSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit(SensitiveKind::SourceName, &evidence.source);
     if let Some(resource) = &evidence.resource {
         visit_resource_identity(resource, visit);
     }

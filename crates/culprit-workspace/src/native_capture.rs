@@ -73,7 +73,7 @@ mod publication {
 
         fn prepare_row(
             &self,
-            input: &mut Value,
+            input: &mut culprit_evidence::analytical::schema::ProjectedRow,
             row: PublicationRow<'_, CollectionDescription, ExportedRecord>,
         ) -> Result<()> {
             self.check_record(row.source(), &row.row().record).map_err(integrity)?;

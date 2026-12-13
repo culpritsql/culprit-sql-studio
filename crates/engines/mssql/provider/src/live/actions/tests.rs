@@ -7,6 +7,7 @@ use crate::{
 };
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
 fn ready() -> FakeRead {
     FakeRead::new(vec![
@@ -269,12 +270,12 @@ async fn boxed_native_owner_checks_and_dispatch_fit_the_same_eight_query_budget(
         Ok(vec![database]),
         Ok(vec![signalled(true)]),
     ])
-    .with_query_limit(ACTION_QUERIES);
+    .with_query_limit(action::budget().unwrap().max_queries);
     assert_eq!(
         interrupt_from(&mut reader, "fixture.invalid", 1433, &target, SessionAction::Terminate).await.unwrap(),
         SessionActionOutcome::SignalSent
     );
-    assert_eq!(reader.calls.len(), ACTION_QUERIES as usize);
+    assert_eq!(reader.calls.len(), action::budget().unwrap().max_queries as usize);
     assert_eq!(reader.closed, 1);
 }
 

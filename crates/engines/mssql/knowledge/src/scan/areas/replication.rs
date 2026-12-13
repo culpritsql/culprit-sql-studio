@@ -8,7 +8,6 @@ use crate::replication::samples::OwnedSample;
 use culprit_model::catalog::Setting;
 use culprit_model::resources::Replica;
 use culprit_model::{Coverage, Result};
-use culprit_protocol::CollectionStop;
 
 pub fn record_application_result(coverage: &mut Coverage, result: Result<Vec<OwnedSample>>) -> Vec<Replica> {
     let Some(rows) = coverage.read_rows(&crate::sources::REPLICATION, result) else { return vec![] };
@@ -38,7 +37,7 @@ pub async fn collect(
     pressure: &mut Option<PressureReadings>,
 ) -> Coverage {
     let mut reader = sessions.open(culprit_protocol::CollectionBudget::default());
-    collect_from(&mut reader, probe.engine_edition, &probe.grant_hint(), settings, pressure).await
+    collect_from(&mut reader, probe.capabilities.edition.code(), &probe.grant_hint(), settings, pressure).await
 }
 
 pub async fn collect_from<R: SqlServerSession>(
@@ -49,13 +48,13 @@ pub async fn collect_from<R: SqlServerSession>(
     pressure: &mut Option<PressureReadings>,
 ) -> Coverage {
     use crate::replication::scan::ReplicationRead;
-    use culprit_protocol::{ObservationReadContext, SourceShutdown};
+    use culprit_protocol::ObservationReadContext;
     let from = std::time::SystemTime::now();
     let result = read_selected(reader, edition, MAX_REPLICAS).await;
-    let shutdown = reader.close().await;
+    let settled = crate::session::finish(reader, Ok(())).await;
     let until = std::time::SystemTime::now();
     let mut coverage = Coverage::default();
-    if shutdown == SourceShutdown::Unconfirmed {
+    if let Err(close_error) = settled {
         match &result {
             Err(error) => coverage.source_failed(&crate::sources::REPLICATION, error),
             Ok(read) => {
@@ -64,7 +63,7 @@ pub async fn collect_from<R: SqlServerSession>(
                 }
             }
         }
-        coverage.source_failed(&crate::sources::REPLICATION, &CollectionStop::CancellationUnconfirmed.error());
+        coverage.source_failed(&crate::sources::REPLICATION, &close_error);
         return coverage;
     }
     let completed = result.and_then(|read| {
@@ -84,11 +83,7 @@ pub async fn collect_from<R: SqlServerSession>(
                         source.error_code.unwrap_or(culprit_model::ErrorCode::QueryFailed),
                         culprit_model::t!("provider.mssql.replication.native_unavailable"),
                     );
-                    Err(if error.code == culprit_model::ErrorCode::PermissionDenied {
-                        error.with_hint(grant_hint)
-                    } else {
-                        error
-                    })
+                    Err(crate::sources::permission_hint(error, || grant_hint))
                 } else {
                     Ok(raw
                         .observations

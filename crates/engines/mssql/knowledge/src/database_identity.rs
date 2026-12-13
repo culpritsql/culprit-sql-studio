@@ -34,7 +34,7 @@ pub async fn read_azure_detail(
     Ok(GovernanceRead { context, configured_log_rates })
 }
 
-pub(crate) const AZURE_SQL_DATABASE_EDITION: i64 = 5;
+pub(crate) const AZURE_SQL_DATABASE_EDITION: i64 = crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GovernanceProjection {

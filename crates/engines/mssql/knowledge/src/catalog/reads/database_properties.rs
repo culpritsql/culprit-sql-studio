@@ -24,8 +24,10 @@ pub fn query() -> String {
 pub fn query_with_context(context_columns: &str, execution_parameters: &str) -> String {
     let role = replica_role::batch();
     let role_columns = replica_role::columns();
-    let prefix = format!("{role}\nSELECT /* culprit */ {context_columns}{role_columns}{PREFIX}").replace('\'', "''");
-    let suffix = SUFFIX.replace('\'', "''");
+    let prefix = crate::sql_parameter::nested_sql(&format!(
+        "{role}\nSELECT /* culprit */ {context_columns}{role_columns}{PREFIX}"
+    ));
+    let suffix = crate::sql_parameter::nested_sql(SUFFIX);
     let fallback = format!("SELECT /* culprit */ {context_columns}{FALLBACK}");
     let query_store = optional_columns(&[("is_query_store_on", "bit")]);
     // Delayed durability was introduced in SQL Server 2014. Both native columns must be visible before
@@ -49,12 +51,12 @@ pub fn query_with_context(context_columns: &str, execution_parameters: &str) -> 
     .collect::<Vec<_>>()
     .join("\n");
     format!(
-        "DECLARE /* culprit */ @culprit_database_properties nvarchar(max)=N'{prefix}';\n\
+        "DECLARE /* culprit */ @culprit_database_properties nvarchar(max)={prefix};\n\
          {query_store}\n\
          {delayed_durability}\n\
          {containment}\n\
          {feature_flags}\n\
-         SET /* culprit */ @culprit_database_properties+=N'{suffix}';\n\
+         SET /* culprit */ @culprit_database_properties+={suffix};\n\
          BEGIN TRY EXEC /* culprit */ sys.sp_executesql @culprit_database_properties{execution_parameters}; END TRY\n\
          BEGIN CATCH\n\
           IF ERROR_NUMBER() NOT IN(207,208,229,297,300) THROW;\n\
@@ -69,10 +71,13 @@ fn optional_columns(columns: &[(&str, &str)]) -> String {
         .map(|(name, _)| format!("COL_LENGTH(N'sys.databases',N'{name}') IS NULL"))
         .collect::<Vec<_>>()
         .join(" OR ");
-    let unavailable = columns.iter().map(|(name, kind)| format!(",CAST(NULL AS {kind}) AS {name}")).collect::<String>();
-    let available = columns.iter().map(|(name, _)| format!(",d.{name}")).collect::<String>();
+    let unavailable = crate::sql_parameter::nested_sql(
+        &columns.iter().map(|(name, kind)| format!(",CAST(NULL AS {kind}) AS {name}")).collect::<String>(),
+    );
+    let available =
+        crate::sql_parameter::nested_sql(&columns.iter().map(|(name, _)| format!(",d.{name}")).collect::<String>());
     format!(
-        "IF {missing}\n SET /* culprit */ @culprit_database_properties+=N'{unavailable}';\nELSE SET /* culprit */ @culprit_database_properties+=N'{available}';"
+        "IF {missing}\n SET /* culprit */ @culprit_database_properties+={unavailable};\nELSE SET /* culprit */ @culprit_database_properties+={available};"
     )
 }
 
@@ -111,7 +116,8 @@ fn decode(row: &NativeRow, at: &str) -> Result<DatabasePropertiesObservation> {
     let current_id = integer(row, "selected_database_id")?;
     let database = text(row, "database_name")?;
     if database != text(row, "selected_database")?
-        || (integer(row, "native_engine_edition")? != 5 && catalog_id != current_id)
+        || (integer(row, "native_engine_edition")? != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
+            && catalog_id != current_id)
     {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -152,7 +158,7 @@ fn decode(row: &NativeRow, at: &str) -> Result<DatabasePropertiesObservation> {
         accelerated_recovery_enabled: optional_boolean(row, "is_accelerated_database_recovery_on")?,
         last_good_checkdb_without_offset: optional_text(row, "last_good_checkdb_without_offset")?,
         target_recovery_time_seconds: optional_integer(row, "target_recovery_time_in_seconds")?
-            .map(|value| u32::try_from(value).map_err(|_| invalid_data()))
+            .map(crate::row::narrow::<u32>)
             .transpose()?,
     };
     point.is_valid().then_some(point).ok_or_else(invalid_data)
@@ -161,7 +167,7 @@ fn code(row: &NativeRow, number: &str, description: &str) -> Result<DatabaseProp
     Ok(DatabasePropertyCode { code: byte(row, number)?, description: optional_text(row, description)? })
 }
 fn byte(row: &NativeRow, name: &str) -> Result<Option<u8>> {
-    optional_integer(row, name)?.map(|value| u8::try_from(value).map_err(|_| invalid_data())).transpose()
+    optional_integer(row, name)?.map(crate::row::narrow::<u8>).transpose()
 }
 fn unavailable(code: ErrorCode) -> Error {
     Error::new(code, culprit_model::t!("view.database_properties.unavailable"))

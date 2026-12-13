@@ -43,7 +43,8 @@ impl Capture {
         if let Identity::LocalDatabase(local) = owner
             && !(local.is_qualified()
                 && local.activity.writable == Some(true)
-                && (edition == ENGINE_EDITION_MANAGED_INSTANCE || matches!(edition, 2..=4) && major >= 13))
+                && (edition == ENGINE_EDITION_MANAGED_INSTANCE
+                    || crate::platform::BOXED_EDITIONS.contains(&edition) && major >= 13))
         {
             return Err(unsupported());
         }
@@ -75,7 +76,7 @@ impl Capture {
             Ok(batch) => batch,
             Err(error) => return source_failure(source, error),
         };
-        let count = u32::try_from(batch.len()).map_err(|_| invalid_data())?;
+        let count = crate::row::narrow::<u32>(batch.len())?;
         rows.extend(batch);
         Ok(StateSourceCoverage::collected(source, count))
     }

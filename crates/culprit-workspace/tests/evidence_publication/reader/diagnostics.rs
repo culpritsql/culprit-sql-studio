@@ -121,7 +121,7 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
         .unwrap();
         let original_bytes = serde_json::to_vec(&original).unwrap();
         let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &original).unwrap();
-        let stages = input["record"]["data"]["body"]["data"]["episode"]["source_reads"].as_array().unwrap();
+        let stages = input.get("Details").unwrap()["episode"]["source_reads"].as_array().unwrap();
         let [public] = stages.as_slice() else { panic!("one enrolled temporary-space question") };
         let keys = public.as_object().unwrap().keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(keys, ["question", "focus_key", "state", "result", "content_sha256"].into_iter().collect());

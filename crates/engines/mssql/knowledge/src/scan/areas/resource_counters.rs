@@ -6,8 +6,8 @@ use crate::resources::reads::{memory_clerks, schedulers};
 use crate::session::{SqlServerSession, stops_remaining_reads};
 use crate::sources;
 use culprit_model::native_counters::NativeCounterSet;
-use culprit_model::{Coverage, ErrorCode, StateSourceCoverage};
-use culprit_protocol::{CollectionBudget, CollectionStop, ObservationReadContext, SourceShutdown};
+use culprit_model::{Coverage, StateSourceCoverage};
+use culprit_protocol::{CollectionBudget, ObservationReadContext};
 
 use std::time::SystemTime;
 
@@ -41,8 +41,8 @@ pub async fn collect(sessions: &impl crate::scan::ScanSessions, probe: &Probe, r
     collect_from(
         &mut reader,
         requested,
-        probe.major >= u32::from(memory_clerks::MIN_SQL_SERVER_MAJOR),
-        crate::instance::supports_profile(probe.engine_edition, probe.major),
+        probe.capabilities.major.is_some_and(|major| major >= u32::from(memory_clerks::MIN_SQL_SERVER_MAJOR)),
+        probe.capabilities.supports_instance(),
         grant.as_deref(),
     )
     .await
@@ -96,16 +96,12 @@ pub async fn collect_from<R: SqlServerSession>(
         None
     };
     let context = ObservationReadContext::collector(from, SystemTime::now());
-    let shutdown = reader.close().await;
+    let shutdown = crate::session::settle(reader).await;
     let mut counters = Vec::new();
     let mut observed = false;
     for (source, result) in [(&sources::MEMORY_CLERKS, clerks), (&sources::SCHEDULERS, Some(schedulers))] {
         let Some(result) = result else { continue };
-        let result = if shutdown == SourceShutdown::Unconfirmed {
-            Err(CollectionStop::CancellationUnconfirmed.error())
-        } else {
-            result
-        };
+        let result = culprit_protocol::confirm_shutdown(shutdown, result);
         let result = result.map_err(|error| with_permission_hint(error, grant));
         if let Some(mut samples) = coverage.read_rows(source, result) {
             coverage.completed(source, samples.len());
@@ -114,11 +110,7 @@ pub async fn collect_from<R: SqlServerSession>(
         }
     }
     let instance_resources = instance.and_then(|result| {
-        let result = if shutdown == SourceShutdown::Unconfirmed {
-            Err(CollectionStop::CancellationUnconfirmed.error())
-        } else {
-            result
-        };
+        let result = culprit_protocol::confirm_shutdown(shutdown, result);
         let result = result
             .and_then(|point| context.map(|context| (point, context)))
             .map_err(|error| with_permission_hint(error, grant));
@@ -142,11 +134,5 @@ pub async fn collect_from<R: SqlServerSession>(
 }
 
 fn with_permission_hint(error: culprit_model::Error, grant: Option<&str>) -> culprit_model::Error {
-    if error.code == ErrorCode::PermissionDenied
-        && let Some(grant) = grant
-    {
-        error.with_hint(grant.to_owned())
-    } else {
-        error
-    }
+    if let Some(grant) = grant { crate::sources::permission_hint(error, || grant) } else { error }
 }

@@ -141,7 +141,7 @@ fn maximum_size(row: &NativeRow) -> Result<Option<FileSizeLimit>> {
 
 fn file_bytes(pages: i64) -> Result<culprit_model::Counter> {
     // The catalog exposes int pages, not bigint bytes. Reject malformed native values before multiplication.
-    let pages = u64::try_from(i32::try_from(pages).map_err(|_| invalid_data())?).map_err(|_| invalid_data())?;
+    let pages = crate::row::narrow::<u64>(crate::row::narrow::<i32>(pages)?)?;
     pages.checked_mul(BYTES_PER_FILE_PAGE).map(culprit_model::Counter::new).ok_or_else(invalid_data)
 }
 pub fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {

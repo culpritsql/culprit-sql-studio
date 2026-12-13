@@ -43,7 +43,21 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
                 source: crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
                 message: message!("core.redact.collection_omitted"),
             },
-            _ => FactShareDisposition::Keep,
+            Self::MultixactFreezeAge(_)
+            | Self::TimescaleJobs { .. }
+            | Self::LogFailures(_)
+            | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
+            Self::SourceQuestion(_)
+            | Self::ReadableSecondaryRecoveryScope
+            | Self::PostgresLog(_)
+            | Self::TimescaleJobState(_)
+            | Self::TimescaleJobRun(_)
+            | Self::TimescaleContinuousAggregate(_)
+            | Self::ReadableSecondaryRecovery(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MaintenanceProgress(_)
+            | Self::BlockingMaintenanceProgress(_)
+            | Self::TimescaleJobsScope { .. } => FactShareDisposition::OutsideSnapshot,
         }
     }
 
@@ -62,6 +76,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         &mut self,
         source: &mut culprit_protocol::ObservedSourceId,
         lookup: &StampLookup<'_>,
+        source_label: impl FnOnce(&str) -> String,
     ) -> FactShareDisposition
     where
         Row: SharedSchedulerRow,
@@ -77,7 +92,10 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
                 }
                 *source = TIMESCALE_JOBS_SOURCE.into();
             }
-            Self::LogFailures(evidence) => redact_log_failures(evidence, lookup),
+            Self::LogFailures(evidence) => {
+                evidence.source = source_label(&evidence.source);
+                redact_log_failures(evidence, lookup);
+            }
             _ => {}
         }
         FactShareDisposition::Keep
@@ -253,6 +271,7 @@ pub fn redact_log_failures(evidence: &mut PostgresLogFailuresSnapshot, lookup: &
 }
 
 pub fn visit_log_failures(evidence: &PostgresLogFailuresSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit(SensitiveKind::SourceName, &evidence.source);
     if let Some(resource) = &evidence.resource {
         visit_resource_identity(resource, visit);
     }

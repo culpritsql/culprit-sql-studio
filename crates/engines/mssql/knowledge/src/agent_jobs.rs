@@ -86,7 +86,7 @@ pub const MAX_ROWS: u32 = 1024;
 pub const SCAN: ScanPolicy = ScanPolicy::OptIn;
 
 pub const fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
-    SCAN.allows(route) && version.major >= 11 && matches!(version.edition, 2..=5 | 8)
+    SCAN.allows(route) && version.supports_catalog()
 }
 
 pub struct AgentJobs;

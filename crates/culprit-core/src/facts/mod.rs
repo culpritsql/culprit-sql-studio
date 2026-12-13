@@ -887,7 +887,7 @@ impl EngineFact {
             }
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
-            Self::Yugabyte(_) => FactShareDisposition::Keep,
+            Self::Yugabyte(fact) => fact.snapshot_disposition(),
             Self::Clickhouse(fact) => fact.withdraw_for_sharing(lookup),
             Self::Sqlite(_) => FactShareDisposition::Keep,
         }
@@ -903,8 +903,8 @@ impl EngineFact {
     ) -> FactShareDisposition {
         match self {
             Self::Mssql(fact) => fact.redact_for_sharing(grammar, database, obs_source, sources, lookup),
-            Self::Postgres(fact) => fact.redact_for_sharing(obs_source, lookup),
-            Self::Mysql(fact) => fact.redact_for_sharing(lookup),
+            Self::Postgres(fact) => fact.redact_for_sharing(obs_source, lookup, |raw| sources.name(raw)),
+            Self::Mysql(fact) => fact.redact_for_sharing(lookup, |raw| sources.name(raw)),
             Self::Yugabyte(fact) => {
                 fact.redact_presentation(&|message| crate::redact::redact_scoped_message(message, lookup), lookup);
                 FactShareDisposition::Keep

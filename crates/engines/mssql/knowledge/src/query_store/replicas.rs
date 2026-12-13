@@ -37,7 +37,7 @@ impl Catalog {
         let mut groups = BTreeSet::new();
         for row in rows {
             let replica_group_id = integer(row, "replica_group_id")?;
-            let role_type = integer(row, "role_type")?.try_into().map_err(|_| invalid_data())?;
+            let role_type = crate::row::narrow(integer(row, "role_type")?)?;
             let replica_name = optional_text(row, "replica_name")?;
             if replica_group_id < 0
                 || replica_name.as_ref().is_some_and(|name| name.len() > MAX_REPLICA_NAME_BYTES)

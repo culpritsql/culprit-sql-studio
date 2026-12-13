@@ -359,3 +359,19 @@ fn native_definition_times_are_canonical_before_interactive_or_export_consumers_
     let malformed = replace(&first, &[("query_initial_compile_at", Val::Text("not-a-time".into()))]);
     assert!(decode::query_identity(&malformed).is_err());
 }
+
+#[tokio::test]
+async fn stored_plan_checks_close_even_after_a_native_error() {
+    for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
+        let mut io = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut))]);
+        io.shutdown = shutdown;
+        let request = definitions::StoredPlan::new("3", "4").unwrap();
+        let error = request.read(Reader::new(io)).await.err().unwrap();
+        let expected = if shutdown == SourceShutdown::Quiescent {
+            CollectionStop::TimedOut
+        } else {
+            CollectionStop::CancellationUnconfirmed
+        };
+        assert_eq!(CollectionStop::from_error(&error), expected);
+    }
+}

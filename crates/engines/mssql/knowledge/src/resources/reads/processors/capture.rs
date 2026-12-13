@@ -87,7 +87,8 @@ impl crate::session::FrozenDeclaration for Capture {
         if owner.identity != self.resource {
             return Err(CollectionStop::SourceChanged.error());
         }
-        if self.point == ProcessorRead::ProcessCpu && !matches!(owner.engine_edition(), 2..=4) {
+        if self.point == ProcessorRead::ProcessCpu && !crate::platform::BOXED_EDITIONS.contains(&owner.engine_edition())
+        {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
         }
         let generation = io
@@ -108,7 +109,7 @@ impl crate::session::FrozenDeclaration for Capture {
                     let count = population.record_count();
                     remaining = remaining.checked_sub(count).ok_or_else(|| CollectionStop::RowLimit.error())?;
                     populations.push(population);
-                    StateSourceCoverage::observed(source, u32::try_from(count).map_err(|_| invalid_data())?, true)
+                    StateSourceCoverage::observed(source, crate::row::narrow::<u32>(count)?, true)
                 }
                 Err(error) => source_failure(source, error)?,
             };

@@ -23,44 +23,30 @@ pub async fn collect_with<R: crate::session::SqlServerSession>(
     server: &ServerInfo,
     identity: Option<&DatabaseIdentity>,
 ) -> OperationalScan {
-    let version = crate::SqlServerVersion {
-        edition: u32::try_from(probe.engine_edition).unwrap_or_default(),
-        major: probe.major,
-    };
+    let version = probe.capabilities.version();
     let started = std::time::SystemTime::now();
     let mut coverage = Coverage::default();
     let mut suspect_pages = None;
     let mut staged = Vec::new();
-    let mut stopped: Option<culprit_model::Error> = None;
+    let mut series = crate::session::ReadSeries::default();
     for kind in native::Kind::SCAN {
         if kind == native::Kind::SuspectPages
-            && !crate::suspect_pages::READ.available_on(version, crate::declared_read::ReadRoute::Scan)
+            && !version.is_some_and(|version| {
+                crate::suspect_pages::READ.available_on(version, crate::declared_read::ReadRoute::Scan)
+            })
         {
             coverage
                 .not_applicable(kind.source(), culprit_model::message!("provider.mssql.suspect_pages.not_applicable"));
             continue;
         }
-        let result = match &stopped {
-            Some(error) => Err(error.clone()),
-            None => read_kind(reader, kind, &server.database).await,
-        };
-        if let Err(error) = &result
-            && crate::session::stops_remaining_reads(error)
-        {
-            stopped = Some(error.clone());
-        }
+        let result = series.read(read_kind(reader, kind, &server.database)).await;
         staged.push((kind, result));
     }
     let shutdown = crate::session::settle(reader).await;
     let mut reads = Vec::with_capacity(staged.len());
     for (kind, result) in staged {
-        let mut result = culprit_protocol::confirm_shutdown(shutdown, result).map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(probe.grant_hint())
-            } else {
-                error
-            }
-        });
+        let mut result = culprit_protocol::confirm_shutdown(shutdown, result)
+            .map_err(|error| crate::sources::permission_hint(error, || probe.grant_hint()));
         if kind == native::Kind::SuspectPages {
             let settled = settled_suspect_pages(&target, &result, started, shutdown).and_then(|read| {
                 crate::suspect_pages::validate_scan_read(server, identity, &read)?;
@@ -76,7 +62,7 @@ pub async fn collect_with<R: crate::session::SqlServerSession>(
     OperationalScan {
         target,
         context: ObservationReadContext::collector(started, std::time::SystemTime::now()),
-        read_complete: stopped.is_none() && shutdown == culprit_protocol::SourceShutdown::Quiescent,
+        read_complete: !series.stopped() && shutdown == culprit_protocol::SourceShutdown::Quiescent,
         reads,
         suspect_pages,
         coverage,

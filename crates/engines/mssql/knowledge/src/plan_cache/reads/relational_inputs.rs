@@ -56,8 +56,8 @@ pub fn parameters(row: &NativeRow, context: &CachedStatementContext) -> Result<O
     }
     let Some(table_parameters) = mssql_procedure_table_parameters(&prefix) else { return Ok(None) };
     let value = MssqlModuleParameters {
-        database_id: database.try_into().map_err(|_| invalid_data())?,
-        object_id: object.try_into().map_err(|_| invalid_data())?,
+        database_id: crate::row::narrow(database)?,
+        object_id: crate::row::narrow(object)?,
         module_number: 1,
         sql_handle: context.identity.sql_handle.clone(),
         table_parameters,

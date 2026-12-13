@@ -513,40 +513,140 @@ impl<
                 read.withhold_for_sharing(culprit_model::message!("view.performance_counters.sharing_withheld"))
             }
             Self::ChangeCapture(read) => withdraw_changes(read),
-            _ => return self.original_disposition(),
+            Self::HyperscaleLogComponents(_) => {
+                return FactShareDisposition::DropAndRecordUnavailable {
+                    order: 0,
+                    source: crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
+                    message: culprit_model::message!("view.hyperscale_log_components.sharing_withheld"),
+                };
+            }
+            Self::Storage(_) => {
+                return FactShareDisposition::DropAndRecordUnavailable {
+                    order: 1,
+                    source: crate::operations::storage::FILE_CAPACITY.name,
+                    message: culprit_model::message!("view.storage.sharing_withheld"),
+                };
+            }
+            Self::TempdbMetadataMemory(_) => {
+                return FactShareDisposition::DropAndRecordUnavailable {
+                    order: 2,
+                    source: crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id,
+                    message: culprit_model::message!("view.tempdb_metadata_memory.sharing_withheld"),
+                };
+            }
+            Self::MemoryClerks(_) => {
+                return FactShareDisposition::DropAndRecordUnavailable {
+                    order: 3,
+                    source: crate::read_sources::resources::MEMORY_CLERKS.id,
+                    message: culprit_model::message!("collected.memory_clerks.sharing_withheld"),
+                };
+            }
+            Self::DatabasePropertiesRead(_) => {
+                return FactShareDisposition::DropAndRecordUnavailable {
+                    order: 5,
+                    source: crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+                    message: culprit_model::message!("view.database_properties.sharing_withheld"),
+                };
+            }
+            Self::IndexedViews(_)
+            | Self::CachedRuntime(_)
+            | Self::QueryCompilation(_)
+            | Self::AgentJobs { .. }
+            | Self::ExtendedEvents(_)
+            | Self::MemoryFailures(_)
+            | Self::Cleanup(_)
+            | Self::PageWaits(_)
+            | Self::TaskSpaceRead(_)
+            | Self::CompilerAdmission(_) => {}
+            // Bare samples, questions and selections are private to the read that interprets them.
+            Self::SourceQuestion(_)
+            | Self::FocusedRequestMemoryScope { .. }
+            | Self::ReadableSecondaryRecoveryScope
+            | Self::MssqlDatabaseFile(_)
+            | Self::DatabaseProperties(_)
+            | Self::MssqlInstanceResources(_)
+            | Self::MssqlWorkerStarvation(_)
+            | Self::MssqlCurrentExecutionProfile(_)
+            | Self::MssqlOutOfMemory(_)
+            | Self::MssqlExtendedEvent(_)
+            | Self::MssqlAgentJob(_)
+            | Self::MssqlAgentStep(_)
+            | Self::MssqlAgentHistory(_)
+            | Self::MssqlAgentContext(_)
+            | Self::MssqlCdc(_)
+            | Self::MssqlChangeFeed(_)
+            | Self::MssqlBackupHistory(_)
+            | Self::MssqlColumnstoreRowgroup(_)
+            | Self::MssqlTableMemory(_)
+            | Self::MssqlFullTextPopulation(_)
+            | Self::MssqlCleanupHorizon(_)
+            | Self::MssqlCleanupTransaction(_)
+            | Self::MssqlPersistentVersionStore(_)
+            | Self::MssqlStatementGrants(_)
+            | Self::MssqlCacheEntryMemory(_)
+            | Self::MssqlIndexOperations(_)
+            | Self::MssqlTable(_)
+            | Self::MssqlStatistics(_)
+            | Self::MssqlIndex(_)
+            | Self::MssqlMissingIndex(_)
+            | Self::MssqlQueryCompilation(_)
+            | Self::HyperscaleLogComponent(_)
+            | Self::MssqlCachedRuntime(_)
+            | Self::CompilerWaiter(_)
+            | Self::PageWait(_)
+            | Self::PageWaitWriters(_)
+            | Self::PageTaskHolders(_)
+            | Self::TaskSpace(_)
+            | Self::ConfiguredLogRateLimits(_)
+            | Self::ExecutionGrant(_)
+            | Self::Queue(_)
+            | Self::FileIo(_)
+            | Self::ReadableSecondaryRecovery(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MssqlTuningAutomaticOption(_)
+            | Self::MssqlTuningRecommendation(_)
+            | Self::MssqlTuningForcedPlan(_)
+            | Self::MssqlTuningQueryHint(_)
+            | Self::MssqlForeignKey(_)
+            | Self::MssqlColumn(_)
+            | Self::MssqlCheckConstraint(_)
+            | Self::MssqlObject(_)
+            | Self::MssqlDmlTrigger(_)
+            | Self::MssqlPartitionBoundary(_)
+            | Self::MssqlCachedDefinition(_)
+            | Self::MssqlRetainedPlan(_)
+            | Self::AvailabilityGroup(_)
+            | Self::GeoLink(_)
+            | Self::HyperscaleReplica(_)
+            | Self::AzureReplicaState(_)
+            | Self::MssqlSessionReadWork(_)
+            | Self::MssqlReadableResources(_)
+            | Self::MssqlManagedInstanceResourcesScope(_)
+            | Self::SuspectPagesScope { .. }
+            | Self::BackupHistoryScope { .. }
+            | Self::MssqlAgentJobsScope { .. }
+            | Self::CacheEntryMemoryScope { .. }
+            | Self::MssqlPoolCurrentScope { .. }
+            | Self::MssqlPoolSettingsScope { .. }
+            | Self::MssqlReplicationScope { .. }
+            | Self::TableMemoryScope { .. }
+            | Self::ColumnstoreRowgroupsScope { .. }
+            | Self::FullTextPopulationsScope { .. }
+            | Self::DatabasePerformanceCountersScope { .. }
+            | Self::PageWaitTargetsScope { .. }
+            | Self::FocusedPageWaitScope { .. }
+            | Self::PageTaskHoldersScope { .. }
+            | Self::PageWaitWritersScope { .. }
+            | Self::FocusedCompilationAdmissionScope { .. }
+            | Self::TableMemorySelection(_)
+            | Self::ColumnstoreRowgroupsSelection(_)
+            | Self::FullTextPopulationsSelection(_)
+            | Self::CacheEntryMemorySelection(_)
+            | Self::PageWaitTasksSelection { .. }
+            | Self::PageWaitWritersSelection(_)
+            | Self::PageTaskHoldersSelection(_) => return FactShareDisposition::OutsideSnapshot,
         }
         FactShareDisposition::Keep
-    }
-
-    fn original_disposition(&self) -> FactShareDisposition {
-        match self {
-            Self::HyperscaleLogComponents(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 0,
-                source: crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-                message: culprit_model::message!("view.hyperscale_log_components.sharing_withheld"),
-            },
-            Self::Storage(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 1,
-                source: crate::operations::storage::FILE_CAPACITY.name,
-                message: culprit_model::message!("view.storage.sharing_withheld"),
-            },
-            Self::TempdbMetadataMemory(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 2,
-                source: crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id,
-                message: culprit_model::message!("view.tempdb_metadata_memory.sharing_withheld"),
-            },
-            Self::MemoryClerks(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 3,
-                source: crate::read_sources::resources::MEMORY_CLERKS.id,
-                message: culprit_model::message!("collected.memory_clerks.sharing_withheld"),
-            },
-            Self::DatabasePropertiesRead(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 5,
-                source: crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-                message: culprit_model::message!("view.database_properties.sharing_withheld"),
-            },
-            _ => FactShareDisposition::Keep,
-        }
     }
 
     pub fn visit_native_sensitive(
@@ -575,10 +675,20 @@ impl<
         }
     }
 
-    pub fn redact_native_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
+    pub fn redact_native_for_sharing(
+        &mut self,
+        lookup: &culprit_model::StampLookup<'_>,
+        source_label: impl FnOnce(&str) -> String,
+    ) {
         match self {
-            Self::MemoryFailures(evidence) => crate::redact::redact_memory_failures(evidence, lookup),
-            Self::ExtendedEvents(evidence) => crate::redact::redact_extended_events(evidence, lookup),
+            Self::MemoryFailures(evidence) => {
+                evidence.source = source_label(&evidence.source);
+                crate::redact::redact_memory_failures(evidence, lookup);
+            }
+            Self::ExtendedEvents(evidence) => {
+                evidence.source = source_label(&evidence.source);
+                crate::redact::redact_extended_events(evidence, lookup);
+            }
             _ => {}
         }
     }

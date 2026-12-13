@@ -100,7 +100,7 @@ impl MssqlCdcData {
         match self {
             Self::Status(status) => {
                 status.native_major > 0
-                    && matches!(status.native_edition, 2 | 3 | 4 | 5 | 8)
+                    && crate::platform::CATALOG_EDITIONS.contains(&status.native_edition)
                     && status.permission == MssqlCdcPermission::for_major(status.native_major)
             }
             Self::ScanSession(row) => {

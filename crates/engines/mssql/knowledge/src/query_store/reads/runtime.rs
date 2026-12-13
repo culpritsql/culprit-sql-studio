@@ -24,7 +24,7 @@ pub struct Moments {
 impl Moments {
     pub fn decode(row: &NativeRow) -> Result<Self> {
         Ok(Self {
-            executions: integer(row, "executions")?.try_into().map_err(|_| invalid_data())?,
+            executions: crate::row::narrow(integer(row, "executions")?)?,
             duration_us: number(row, "duration_us")?,
             cpu_us: number(row, "cpu_us")?,
             logical_reads: number(row, "logical_reads")?,
@@ -102,7 +102,7 @@ pub struct ExecutionCosts {
 
 impl ExecutionCosts {
     fn decode(row: &NativeRow, executions: u64) -> Result<Self> {
-        let count = |name| integer(row, name)?.try_into().map_err(|_| invalid_data());
+        let count = |name| crate::row::narrow(integer(row, name)?);
         let known: u64 = count("known_executions")?;
         let value = Self {
             executions,

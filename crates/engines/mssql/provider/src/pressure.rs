@@ -1,20 +1,21 @@
 //! Keep native wait sampling on the same connection across the requested delay.
 use crate::read::NativeRead;
 use culprit_model::waits::WaitSample;
+use culprit_mssql_knowledge::activity::WaitScope;
 use culprit_mssql_knowledge::resources::scan_pressure::sample::SampleReading;
 use std::time::{Duration, Instant};
 
 /// Two readings of wait totals and counters `seconds` apart; the difference is what happened in between.
 pub(crate) async fn sample<R: NativeRead>(
     reader: &mut R,
-    azure: bool,
+    scope: WaitScope,
     seconds: u32,
 ) -> culprit_model::Result<WaitSample> {
     let started = Instant::now();
     let taken_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let first = SampleReading::read(reader, azure).await?;
+    let first = SampleReading::read(reader, scope).await?;
     tokio::time::sleep(Duration::from_secs(u64::from(seconds))).await;
-    let second = SampleReading::read(reader, azure).await?;
+    let second = SampleReading::read(reader, scope).await?;
     first.finish(second, taken_at, seconds, started.elapsed().as_secs_f64().max(1.0))
 }
 
@@ -144,6 +145,22 @@ mod tests {
             assert_eq!(scheduling_share(99.0, 100.0, scope).status, SignalStatus::Info);
         }
     }
+    #[test]
+    fn only_a_readable_scope_can_start_a_wait_sample() {
+        use culprit_mssql_knowledge::resources::scan_pressure::sample::admit;
+        for (edition, scope) in [(3, WaitScope::Server), (5, WaitScope::Database)] {
+            let mut probe = crate::probe::tests::probe(edition, false);
+            let (observed, budget) = admit(&probe, 60).unwrap();
+            assert!(observed == scope);
+            assert_eq!(budget.total_timeout_ms, 120_000);
+            assert_eq!(admit(&probe, u32::MAX).unwrap().1.total_timeout_ms, 900_000);
+            probe.can_view_database_state = None;
+            let denial = admit(&probe, 60).err().unwrap();
+            assert_eq!(denial.code, culprit_model::ErrorCode::PermissionDenied);
+            assert_eq!(denial.hint, Some(probe.grant_hint()));
+        }
+    }
+
     #[tokio::test]
     async fn a_failed_counter_read_stops_sampling_without_waiting_or_sending_more_queries() {
         use crate::{read::ReadError, resources::test_support::FakeRead};
@@ -153,7 +170,9 @@ mod tests {
                 Ok(vec![crate::waits::tests::row("WRITELOG", 10)]),
                 Err(ReadError::Stopped(reason)),
             ]);
-            let result = tokio::time::timeout(Duration::from_millis(50), sample(&mut reader, true, 60)).await.unwrap();
+            let result = tokio::time::timeout(Duration::from_millis(50), sample(&mut reader, WaitScope::Database, 60))
+                .await
+                .unwrap();
             assert_eq!(CollectionStop::from_error(&result.err().unwrap()), reason);
             assert_eq!(reader.calls.len(), 2);
         }
@@ -168,7 +187,7 @@ mod tests {
             Ok(vec![crate::waits::tests::row("WRITELOG", 20)]),
             Err(ReadError::Stopped(CollectionStop::TimedOut)),
         ]);
-        let error = sample(&mut reader, true, 0).await.err().unwrap();
+        let error = sample(&mut reader, WaitScope::Database, 0).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
         assert_eq!(reader.calls.len(), 4);
     }

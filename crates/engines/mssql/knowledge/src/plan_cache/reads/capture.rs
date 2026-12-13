@@ -41,8 +41,7 @@ impl CacheAuthority {
                     row,
                     owner.activity.writable,
                 )?;
-                let database_id =
-                    u32::try_from(crate::row::integer(row, "database_id")?).map_err(|_| invalid_data())?;
+                let database_id = crate::row::narrow::<u32>(crate::row::integer(row, "database_id")?)?;
                 if database_id != owner.database_id {
                     return Err(CollectionStop::SourceChanged.error());
                 }

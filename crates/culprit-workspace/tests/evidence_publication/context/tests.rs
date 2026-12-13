@@ -21,6 +21,14 @@ use culprit_model::wait_resources::WaitResourceKind;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::delivery::recovery::reopen;
 
+fn published_observation(row: &culprit_evidence::analytical::schema::ProjectedRow) -> &serde_json::Value {
+    row.get("SourceDescription").unwrap().get("observation").unwrap()
+}
+
+fn authenticated_focus_key(range: &culprit_core::evidence::CommittedRange) -> serde_json::Value {
+    capture_context(range.manifest(), range.manifest_digest()).unwrap().optional.focus_key
+}
+
 fn focused_source() -> CollectionDescription {
     let roster = culprit_portable_roster::builtin_roster();
     let mut baseline = crate::capture_fixtures::activity::activity_evidence_cases().remove(0).0;
@@ -116,7 +124,7 @@ async fn public_focus_context_keeps_exact_work_identity_without_private_target_o
         crate::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source.clone(), vec![], 240_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
-    let public = &published["source"]["observation"];
+    let public = published_observation(&published);
     assert_eq!(public["kind"], "focused-page-wait-context");
     assert!(
         serde_json::from_value::<SourceObservation>(public.clone()).is_err(),
@@ -144,8 +152,8 @@ async fn public_focus_context_keeps_exact_work_identity_without_private_target_o
         serde_json::to_value(&result.focus.participant().statement_identity).unwrap()
     );
     assert_eq!(public["data"]["result"]["request"], "missing");
-    assert_eq!(published["_culprit"]["range_kind"], "focused");
-    assert_eq!(published["_culprit"]["focus_key"], result.focus.key().unwrap());
+    assert_eq!(published.get("RangeKind").unwrap(), "focused");
+    assert_eq!(authenticated_focus_key(&range), result.focus.key().unwrap());
     let json = serde_json::to_string(&published).unwrap();
     for canary in [
         "private-target-db",
@@ -187,10 +195,10 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
     assert_eq!(public["data"], expected);
     // Context projection is pure; no native records or committed range are manufactured for this test.
     let context = capture_context(&manifest, &digest(b"recovery manifest")).unwrap();
-    assert_eq!(context["range_kind"], "focused");
-    assert_eq!(context["diagnostic"], expected);
+    assert_eq!(context.range_kind, "focused");
+    assert_eq!(context.optional.diagnostic, expected);
     for field in ["observed_at", "observed_from", "observed_until", "interval_from", "interval_until"] {
-        assert!(context.get(field).is_none(), "{field}");
+        assert!(serde_json::to_value(&context).unwrap().get(field).is_none(), "{field}");
     }
 }
 
@@ -230,7 +238,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     manifest.source = source.clone();
     manifest.investigation = Some(owner);
     let public = capture_context(&manifest, &digest(b"owner recovery manifest")).unwrap();
-    let lineage = &public["investigation"];
+    let lineage = &public.optional.investigation;
     assert_eq!(lineage["intent_key"], intent.key().unwrap());
     assert_eq!(lineage["recipe_id"], intent.recipe_id);
     assert_eq!(lineage["admission"]["qualification_key"], intent.qualification.key().unwrap());
@@ -280,19 +288,21 @@ async fn native_source_work_publication_and_capture_context_never_embed_private_
     let original = serde_json::to_vec(&recovery.manifest).unwrap();
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
-    crate::capture_fixtures::source_overhead::assert_native_source_overhead_summary(
-        &published["read_metrics"],
-        &metrics,
-    );
-    assert_eq!(published["source_queries"], crate::capture_fixtures::source_overhead::SOURCE_OVERHEAD_QUERY_COUNT);
+    let summary = published.get("ReadMetrics").unwrap();
+    crate::capture_fixtures::source_overhead::assert_native_source_overhead_summary(summary, &metrics);
     assert_eq!(
-        published["read_metrics"],
-        serde_json::to_value(metrics.summary(Some(&recovery.manifest.source)).unwrap()).unwrap()
+        published.get("SourceQueries").unwrap(),
+        &serde_json::json!(crate::capture_fixtures::source_overhead::SOURCE_OVERHEAD_QUERY_COUNT)
     );
-    assert!(
-        published["_culprit"].get("read_metrics").is_none(),
-        "one public numeric projection, no embedded private copy"
+    assert_eq!(summary, &serde_json::to_value(metrics.summary(Some(&recovery.manifest.source)).unwrap()).unwrap());
+    let columns = culprit_evidence::analytical::schema::control::PublishedRange::FIELDS;
+    assert_eq!(
+        columns.iter().filter(|column| column.value(&published).unwrap() == summary).count(),
+        1,
+        "one public numeric projection"
     );
+    assert!(published.get("SourceDescription").unwrap().get("read_metrics").is_none());
+    assert!(published.get("InvestigationContext").unwrap().get("read_metrics").is_none());
     assert_eq!(
         serde_json::to_vec(&recovery.manifest).unwrap(),
         original,
@@ -315,6 +325,6 @@ fn managed_instance_history_publication_keeps_native_availability_without_curren
     }
     let recovery = crate::capture_fixtures::Recovery::capture("fixture:mi", &digest(b"mi schema"), source, rows, 2);
     let context = capture_context(&recovery.manifest, &digest(b"mi original manifest")).unwrap();
-    assert_eq!(context["observed_at"], "2020-01-01T06:10:00Z");
-    assert_eq!(context["interval_from"], "2020-01-01T06:00:00.000000000Z");
+    assert_eq!(context.optional.observed_at, "2020-01-01T06:10:00Z");
+    assert_eq!(context.optional.interval_from, "2020-01-01T06:00:00.000000000Z");
 }

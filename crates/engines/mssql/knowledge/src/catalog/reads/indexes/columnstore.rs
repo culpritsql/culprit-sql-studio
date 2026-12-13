@@ -25,13 +25,13 @@ pub(super) fn query(parts: QueryParts) -> String {
         capability("clustering", "sys.index_columns", "data_clustering_ordinal", "tinyint", 17, false),
     ]
     .join("\n");
-    let before = crate::catalog::visibility::sql_literal(&format!(
+    let before = crate::sql_parameter::nested_sql(&format!(
         "{}\n{}",
         crate::statement_origin::OWN_QUERY_MARKER,
         parts.before_configuration
     ));
-    let columns = crate::catalog::visibility::sql_literal(&parts.before_ordinals);
-    let after = crate::catalog::visibility::sql_literal(&parts.after_ordinals);
+    let columns = crate::sql_parameter::nested_sql(&parts.before_ordinals);
+    let after = crate::sql_parameter::nested_sql(&parts.after_ordinals);
     format!(
         r#"DECLARE /* culprit */ @culprit_index_major int=TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
  @culprit_index_edition int=TRY_CONVERT(int,SERVERPROPERTY('EngineEdition')),
@@ -110,9 +110,8 @@ pub(super) fn configuration(
     columns: Vec<MssqlColumnstoreColumn>,
 ) -> Result<Option<Box<MssqlColumnstoreConfiguration>>> {
     let compression_delay_availability = crate::catalog::visibility::availability(row, "compression_availability")?;
-    let compression_delay_minutes = optional_integer(row, "compression_delay")?
-        .map(|value| u32::try_from(value).map_err(|_| invalid_data()))
-        .transpose()?;
+    let compression_delay_minutes =
+        optional_integer(row, "compression_delay")?.map(crate::row::narrow::<u32>).transpose()?;
     let column_store_order_availability = crate::catalog::visibility::availability(row, "ordering_availability")?;
     let data_clustering_availability = crate::catalog::visibility::availability(row, "clustering_availability")?;
     let configuration = MssqlColumnstoreConfiguration {

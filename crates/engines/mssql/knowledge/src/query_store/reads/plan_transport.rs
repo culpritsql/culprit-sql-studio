@@ -15,7 +15,7 @@ impl Transfer {
     pub fn for_layout(layout: Option<NativeLayout>) -> Self {
         // Boxed SQL Server with Query Store is 2016+. Azure SQL Database and Managed Instance also support COMPRESS.
         match layout.map(|layout| layout.edition) {
-            Some(2..=5 | 8) => Self::GzipLargePlans,
+            Some(edition) if crate::platform::CATALOG_EDITIONS.contains(&edition) => Self::GzipLargePlans,
             _ => Self::Text,
         }
     }
@@ -44,7 +44,7 @@ impl PlanColumn {
             return Err(invalid_data());
         }
         let [SqlParameter::Text(_), SqlParameter::Integer(limit)] = parameters else { return Err(invalid_data()) };
-        let limit = usize::try_from(*limit).map_err(|_| invalid_data())?;
+        let limit = crate::row::narrow::<usize>(*limit)?;
         Ok(Some(Self { column, limit: limit.min(CollectionBudget::upper_limits().max_plan_bytes as usize) }))
     }
 

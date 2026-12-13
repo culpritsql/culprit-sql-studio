@@ -74,8 +74,7 @@ pub async fn history_from<R: SqlServerSession>(reader: &mut R, azure: bool) -> H
         Err(error) if crate::session::stops_remaining_reads(error) => Err(error.clone()),
         _ => counters(reader).await,
     };
-    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-        let error = culprit_protocol::CollectionStop::CancellationUnconfirmed.error();
+    if let Err(error) = crate::session::finish(reader, Ok(())).await {
         return HistoryRead { waits: Err(error.clone()), counters: Err(error), wait_context };
     }
     HistoryRead { waits, counters, wait_context }

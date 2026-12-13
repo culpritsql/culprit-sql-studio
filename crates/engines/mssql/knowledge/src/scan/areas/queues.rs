@@ -5,7 +5,6 @@ use crate::operations::queues::{QueueKind, QueueSample};
 use crate::operations::reads::queues::*;
 use culprit_model::resources::Signal;
 use culprit_model::{Coverage, Result};
-use culprit_protocol::CollectionStop;
 
 pub fn record_application_result(
     coverage: &mut Coverage,
@@ -43,22 +42,19 @@ pub async fn collect_queues<R: SqlServerSession>(
     permission_hint: String,
     coverage: &mut Coverage,
 ) -> Vec<Signal> {
+    let mut series = crate::session::ReadSeries::default();
     let mut observations = Vec::with_capacity(KINDS.len());
     for kind in KINDS {
-        let result = read(&mut reader, kind).await.map_err(|error| {
-            if error.code == culprit_model::ErrorCode::PermissionDenied {
-                error.with_hint(&permission_hint)
-            } else {
-                error
-            }
-        });
+        let result = series.read(read(&mut reader, kind)).await;
         observations.push((kind, result));
     }
-    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-        for kind in KINDS {
-            coverage.source_failed(source(kind), &CollectionStop::CancellationUnconfirmed.error());
-        }
-        return Vec::new();
-    }
-    observations.into_iter().filter_map(|(kind, result)| record_application_result(coverage, kind, result)).collect()
+    let shutdown = crate::session::settle(&mut reader).await;
+    observations
+        .into_iter()
+        .filter_map(|(kind, result)| {
+            let result = culprit_protocol::confirm_shutdown(shutdown, result)
+                .map_err(|error| crate::sources::permission_hint(error, || &permission_hint));
+            record_application_result(coverage, kind, result)
+        })
+        .collect()
 }

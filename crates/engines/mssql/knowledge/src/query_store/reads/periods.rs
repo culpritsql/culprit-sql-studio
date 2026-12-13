@@ -13,6 +13,20 @@ use crate::query_store::reads::workload::split_parameters;
 use crate::query_store::reads::period_sql::{coverage_sql, literal, per_plan_sql, totals_sql};
 use crate::row::{boolean, optional_nonnegative_number};
 
+/// Period selection and both intervals belong to one settled Query Store reader.
+pub async fn compare<R: crate::session::SqlServerSession>(
+    mut reader: crate::query_store::reads::reader::Reader<R>,
+    baseline: &Period,
+    recent: &Period,
+    population: Option<&culprit_model::NativeIdentity>,
+) -> culprit_model::Result<Option<PeriodData>> {
+    let result = match reader.select_population(population) {
+        Ok(()) => collect(&mut reader, baseline, recent).await,
+        Err(error) => Err(error),
+    };
+    crate::session::finish(&mut reader, result).await
+}
+
 pub async fn collect<R: crate::session::SqlServerSession>(
     reader: &mut crate::query_store::reads::reader::Reader<R>,
     baseline: &Period,

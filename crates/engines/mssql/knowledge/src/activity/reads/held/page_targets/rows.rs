@@ -24,11 +24,11 @@ pub struct HeaderRecord {
 impl HeaderRecord {
     pub fn decode(row: &NativeRow) -> Result<Self> {
         Ok(Self {
-            ordinal: usize::try_from(integer(row, "ordinal")?).map_err(|_| invalid_data())?,
+            ordinal: crate::row::narrow::<usize>(integer(row, "ordinal")?)?,
             address: PageAddress {
-                database: u32::try_from(integer(row, "target_database_id")?).map_err(|_| invalid_data())?,
-                file: u32::try_from(integer(row, "target_file_id")?).map_err(|_| invalid_data())?,
-                page: u32::try_from(integer(row, "target_page_id")?).map_err(|_| invalid_data())?,
+                database: crate::row::narrow::<u32>(integer(row, "target_database_id")?)?,
+                file: crate::row::narrow::<u32>(integer(row, "target_file_id")?)?,
+                page: crate::row::narrow::<u32>(integer(row, "target_page_id")?)?,
             },
             observed_at: canonical_time(&text(row, "observed_at")?)?,
             header: super::fields::Header::decode(row)?,
@@ -95,9 +95,7 @@ impl Catalog {
             index_name: optional_text(row, "index_name")?,
             index_type: signed_integer(row, "index_type")?,
             partition_id: native_big_id(row, "catalog_partition_id")?,
-            partition_number: optional_integer(row, "catalog_partition_number")?
-                .map(|number| number.try_into().map_err(|_| invalid_data()))
-                .transpose()?,
+            partition_number: optional_integer(row, "catalog_partition_number")?.map(crate::row::narrow).transpose()?,
             hobt_id: native_big_id(row, "catalog_hobt_id")?,
         })
     }

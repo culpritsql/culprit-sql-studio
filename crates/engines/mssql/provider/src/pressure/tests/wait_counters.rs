@@ -25,7 +25,7 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         let history = history_from(&mut reader, azure).await;
         let context = history.wait_context.clone().unwrap();
         let mut probe = lifetimes::probe(Some("2000-01-01T00:00:00Z"));
-        probe.engine_edition = if azure { 5 } else { 3 };
+        probe.capabilities = crate::probe::observed(if azure { 5 } else { 3 }, Some(16), false);
         let captured = project_history(&probe, history);
         let read = captured.pressure.wait_counters.as_ref().unwrap();
         assert_eq!(read.context.as_ref(), Some(&context));

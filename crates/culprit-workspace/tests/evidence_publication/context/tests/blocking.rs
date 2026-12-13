@@ -14,7 +14,7 @@ async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_wi
         );
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
-        let public = &published["source"]["observation"];
+        let public = published_observation(&published);
         let Some((snapshot, result)) = source.observation.focused_blocking_result() else { unreachable!() };
         assert_eq!(public["kind"], "focused-blocking-context");
         assert_eq!(public["data"]["focus_key"], result.focus.key().unwrap());
@@ -27,8 +27,8 @@ async fn focused_native_activity_publishes_its_boundary_and_opaque_parent_key_wi
         ] {
             assert_eq!(public["data"][key], value, "{key}");
         }
-        assert_eq!(published["_culprit"]["focus_key"], result.focus.key().unwrap());
-        assert_eq!(published["_culprit"]["range_kind"], "focused");
+        assert_eq!(authenticated_focus_key(&range), result.focus.key().unwrap());
+        assert_eq!(published.get("RangeKind").unwrap(), "focused");
         assert!(serde_json::from_value::<SourceObservation>(public.clone()).is_err());
         for private in ["focus", "original", "target", "partition", "statement", "parent"] {
             assert!(public["data"].get(private).is_none(), "{private}");
@@ -62,7 +62,7 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
     let Some((_, header, result)) = source.observation.metadata_lock_context() else { panic!() };
-    let public = &published["source"]["observation"];
+    let public = published_observation(&published);
     assert_eq!(public["kind"], "metadata-lock-context");
     assert_eq!(public["data"]["focus_key"], header.focus_key);
     assert_eq!(public["data"]["cohort_rows"], 3);
@@ -81,6 +81,7 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
     for key in ["execution", "result", "cohort", "original", "statement", "parent", "tickets"] {
         assert!(public["data"].get(key).is_none(), "{key}");
     }
-    assert!(!published.to_string().contains("mdl-private-canary"));
-    assert!(!published.to_string().contains("native-login-701"));
+    let serialized = serde_json::to_string(&published).unwrap();
+    assert!(!serialized.contains("mdl-private-canary"));
+    assert!(!serialized.contains("native-login-701"));
 }

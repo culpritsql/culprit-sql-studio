@@ -149,14 +149,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if check.ordinal != 0 {
             return Err(invalid_data());
         }
-        let signed = |name| {
-            optional_signed_integer(row, name)?.map(|n| i32::try_from(n).map_err(|_| invalid_data())).transpose()
-        };
+        let signed = |name| optional_signed_integer(row, name)?.map(crate::row::narrow::<i32>).transpose();
         let native_database_id = crate::row::optional_integer(row, "work_database_id")?;
         let work = native_database_id
             .map(|database| -> Result<_> {
                 Ok(MssqlCurrentRequestWork {
-                    native_database_id: u32::try_from(database).map_err(|_| invalid_data())?,
+                    native_database_id: crate::row::narrow::<u32>(database)?,
                     checked_until: check.at.clone(),
                     elapsed_ms: signed("work_elapsed_ms")?,
                     cpu_ms: signed("work_cpu_ms")?,
@@ -384,8 +382,7 @@ fn focused_binding(state: RequestState) -> FocusedRequestBinding {
     }
 }
 pub fn admit(context: &Context, origin: RequestOrigin<'_>) -> Result<()> {
-    let supported = matches!(context.activity.edition, 2 | 3 | 4 | 8) && context.activity.major >= 16
-        || context.activity.edition == 5 && context.activity.major >= 12;
+    let supported = context.activity.version()?.supports_current_request_work();
     if !supported {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }

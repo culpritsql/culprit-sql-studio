@@ -56,7 +56,7 @@ async fn read_for_scope<R: SqlServerSession>(
             let [layout] = layout.as_slice() else { return Err(invalid_data()) };
             // IsHadrEnabled is documented for boxed SQL Server, not Managed Instance. MI reads its
             // supported AG interface even when this property is NULL or zero.
-            if matches!(edition, 2..=4) {
+            if crate::platform::BOXED_EDITIONS.contains(&edition) {
                 match optional_integer(layout, "hadr_enabled")? {
                     Some(0) => return Ok((selection::Part::observed(selection, vec![]), None)),
                     Some(1) => {}
@@ -117,7 +117,7 @@ fn layout_flag(row: &NativeRow, name: &str) -> Result<bool> {
 }
 
 fn native_code(row: &NativeRow, name: &str) -> Result<Option<u8>> {
-    optional_integer(row, name)?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose()
+    optional_integer(row, name)?.map(crate::row::narrow).transpose()
 }
 
 fn counter(row: &NativeRow, name: &str) -> Result<Option<String>> {

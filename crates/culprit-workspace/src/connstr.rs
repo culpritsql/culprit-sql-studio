@@ -214,6 +214,15 @@ fn is_url_credential_key(key: &str) -> bool {
 }
 
 impl ConnectionDraft {
+    /// Syntax and any explicit choice have precedence. Infer a missing owner only once the
+    /// active roster is known, before classifying options for either a paste or an import.
+    fn resolve_engine(&mut self, roster: &Roster) -> Result<Option<ResolvedEngine>> {
+        if self.spec.engine.is_none() {
+            self.spec.engine = guess_engine(&self.spec.host, self.spec.port, roster);
+        }
+        self.spec.engine.as_ref().map(|id| roster.require(id)).transpose()
+    }
+
     fn complete(mut self, profile: Option<&'static culprit_model::Profile>) -> Result<(ConnectionSpec, Vec<String>)> {
         if self.bare_query_flags > 0 {
             return Err(invalid_url());
@@ -290,7 +299,7 @@ pub(crate) fn parse_for_import_as(input: &str, picked: Option<EngineId>, roster:
         (None, url_engine) => url_engine,
     };
     draft.spec.engine = final_engine;
-    let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
+    let engine = draft.resolve_engine(roster)?;
     Ok(ImportUrlParse::Parsed(Box::new(draft.complete_for_import(engine.map(|owner| owner.spec())))))
 }
 
@@ -424,8 +433,8 @@ pub(crate) fn parse_as_with_ignored_in(
     picked: Option<EngineId>,
     roster: &Roster,
 ) -> Result<(ConnectionSpec, Option<ResolvedEngine>, Vec<String>)> {
-    let draft = select_engine(input, picked)?;
-    let engine = draft.spec.engine.as_ref().map(|id| roster.require(id)).transpose()?;
+    let mut draft = select_engine(input, picked)?;
+    let engine = draft.resolve_engine(roster)?;
     let (spec, ignored) = draft.complete(engine.map(|owner| owner.spec()))?;
     Ok((spec, engine, ignored))
 }
@@ -791,9 +800,7 @@ fn parse_bare(input: &str) -> Result<ConnectionDraft> {
     if host.chars().any(char::is_whitespace) || host.contains(['(', ')']) {
         return Err(invalid_url());
     }
-    let engine = guess_engine(&host, port);
     let spec = ConnectionSpec {
-        engine,
         host,
         port,
         database: (!database.is_empty()).then(|| database.to_string()),
@@ -802,18 +809,23 @@ fn parse_bare(input: &str) -> Result<ConnectionDraft> {
     finish(spec, Vec::new())
 }
 
-fn guess_engine(host: &str, port: Option<u16>) -> Option<EngineId> {
-    let host = host.to_ascii_lowercase();
-    if host.ends_with(".database.windows.net") || port == Some(1433) {
+fn guess_engine(host: &str, port: Option<u16>, roster: &Roster) -> Option<EngineId> {
+    if is_azure_sql(host) {
         return Some(engine_ids::MSSQL);
     }
-    if host.contains(".postgres.") || host.contains("postgres") || port == Some(5432) {
+    let host = host.to_ascii_lowercase();
+    if host.contains("postgres") {
         return Some(engine_ids::POSTGRES);
     }
-    if host.ends_with(".mysql.database.azure.com") || host.contains("mysql") || port == Some(3306) {
+    if host.contains("mysql") {
         return Some(engine_ids::MYSQL);
     }
-    None
+
+    // A port shared by multiple installed profiles cannot identify a database engine.
+    let port = port?;
+    let mut candidates = roster.engines().filter(|engine| engine.spec().default_port() == Some(port));
+    let owner = candidates.next()?;
+    candidates.next().is_none().then(|| owner.id())
 }
 
 fn invalid_url() -> Error {
@@ -1095,12 +1107,9 @@ fn absorb_option(
     }
 }
 
-fn finish(mut spec: ConnectionSpec, options: Vec<(String, String)>) -> Result<ConnectionDraft> {
+fn finish(spec: ConnectionSpec, options: Vec<(String, String)>) -> Result<ConnectionDraft> {
     if spec.host.is_empty() {
         return Err(Error::invalid(t!("engine.connstr.no_host")));
-    }
-    if spec.engine.is_none() {
-        spec.engine = guess_engine(&spec.host, spec.port);
     }
     Ok(ConnectionDraft { spec, options, ignored_options: Vec::new(), bare_query_flags: 0 })
 }
@@ -1520,6 +1529,65 @@ mod tests {
         let j = parse_fixture("jdbc:sqlserver://host:1433;databaseName=app;encrypt=true").unwrap();
         assert_eq!(j.database.as_deref(), Some("app"));
         assert_eq!(j.port, Some(1433));
+    }
+
+    #[test]
+    fn bare_default_ports_use_the_same_admitted_owner_for_paste_and_import() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for (port, id) in [
+            (1433, engine_ids::MSSQL),
+            (5432, engine_ids::POSTGRES),
+            (3306, engine_ids::MYSQL),
+            (5433, engine_ids::YUGABYTE),
+            (8443, engine_ids::CLICKHOUSE),
+        ] {
+            let input = format!("orders.example:{port}/store");
+            let (spec, owner) = parse_as_in(&input, None, &roster).unwrap();
+            assert_eq!(owner.unwrap().id(), id);
+            assert_eq!(spec.engine.as_ref(), Some(&id));
+            assert_eq!(spec.port, Some(port));
+            let ImportUrlParse::Parsed(import) = parse_for_import_as(&input, None, &roster).unwrap() else {
+                panic!("a bare endpoint has no conflicting scheme");
+            };
+            assert_eq!(import.spec.engine, spec.engine);
+        }
+    }
+
+    #[test]
+    fn bare_port_inference_needs_one_matching_profile_and_respects_host_and_selection() {
+        let postgres = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+        static OTHER: EngineId = EngineId::from_static("other");
+        let other: &'static culprit_model::Profile =
+            Box::leak(Box::new(culprit_model::Profile { id: &OTHER, ..*postgres }));
+        let single = Roster::new([other], &[]).unwrap();
+        assert_eq!(parse_with_roster("orders.example:5432", &single).unwrap().engine, Some(OTHER.clone()));
+        for input in ["orders.example", "orders.example:5433", "orders.example:6000"] {
+            assert_eq!(parse_with_roster(input, &single).unwrap().engine, None);
+        }
+
+        for profiles in [[postgres, other], [other, postgres]] {
+            let ambiguous = Roster::new(profiles, &[]).unwrap();
+            assert!(parse_with_roster("orders.example:5432", &ambiguous).unwrap().engine.is_none());
+            assert_eq!(
+                parse_with_roster("orders.POSTGRES.example:5432", &ambiguous).unwrap().engine,
+                Some(engine_ids::POSTGRES)
+            );
+            let picked = parse_as_in("orders.postgres.example:5432", Some(OTHER.clone()), &ambiguous).unwrap();
+            assert_eq!(picked.0.engine, Some(OTHER.clone()));
+            assert_eq!(picked.1.unwrap().id(), OTHER);
+        }
+    }
+
+    #[test]
+    fn known_host_names_take_precedence_over_a_port_guess() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for (host, engine) in [
+            ("orders.database.windows.net:5432", engine_ids::MSSQL),
+            ("orders.POSTGRES.example:8443", engine_ids::POSTGRES),
+            ("orders.mysql.database.azure.com:5433", engine_ids::MYSQL),
+        ] {
+            assert_eq!(parse_with_roster(host, &roster).unwrap().engine, Some(engine));
+        }
     }
 
     #[test]

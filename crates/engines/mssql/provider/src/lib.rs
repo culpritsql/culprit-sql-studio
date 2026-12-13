@@ -89,6 +89,7 @@ mod operations;
 mod partitions;
 #[cfg(test)]
 mod performance;
+#[cfg(test)]
 mod periods;
 use culprit_mssql_knowledge::plan_capture as mssql;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
@@ -752,13 +753,9 @@ impl MssqlProvider {
     }
 
     pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::deadlock::DeadlockReport> {
-        let budget = culprit_protocol::CollectionBudget { page_bytes: 8 * 1024 * 1024, ..Default::default() };
-        let mut reader = read::ReadSession::new(self.pool.clone(), budget);
+        let mut reader = read::ReadSession::application(self.pool.clone());
         let result = deadlocks::recent(&mut reader, since_hours).await;
-        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        reader.finish(result).await
     }
 
     pub async fn recorded_changes(
@@ -776,20 +773,10 @@ impl MssqlProvider {
 
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
         let probe = self.pool.observe(|c| Box::pin(probe::run(c))).await?;
-        if !probe.can_read_dmvs() {
-            return Err(waits_unreadable(probe.grant_hint()));
-        }
-        let azure = probe.is_azure_sql_database();
-        let budget = culprit_protocol::CollectionBudget {
-            total_timeout_ms: seconds.saturating_mul(1000).saturating_add(60_000).min(900_000),
-            ..Default::default()
-        };
+        let (scope, budget) = culprit_mssql_knowledge::resources::scan_pressure::sample::admit(&probe, seconds)?;
         let mut reader = read::ReadSession::new(self.pool.clone(), budget);
-        let result = pressure::sample(&mut reader, azure, seconds).await;
-        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        let result = pressure::sample(&mut reader, scope, seconds).await;
+        reader.finish(result).await
     }
 
     pub async fn interrupt_session(
@@ -809,34 +796,18 @@ impl MssqlProvider {
         recent: &culprit_model::period::Period,
         population: Option<&culprit_model::NativeIdentity>,
     ) -> Result<Option<culprit_model::period::PeriodData>> {
-        let mut reader = crate::query_store::reader::open(self.pool.clone());
-        reader.select_population(population)?;
-        let result = periods::collect(&mut reader, baseline, recent).await;
-        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        result
+        culprit_mssql_knowledge::query_store::reads::periods::compare(
+            crate::query_store::reader::open(self.pool.clone()),
+            baseline,
+            recent,
+            population,
+        )
+        .await
     }
 
     pub async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<mssql::MssqlPlan>> {
-        let numeric = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-        if !numeric(query_id) || !numeric(plan_id) {
-            return Err(actual::ids_are_numbers());
-        }
-        let mut reader = crate::query_store::reader::open(self.pool.clone());
-        let result =
-            reader.definitions(&[plan_id.to_owned()], query_store::definitions::Kind::Plan, 2 * 1024 * 1024).await;
-        if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
-            return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-        }
-        let definitions = result?;
-        let Some(definition) = definitions
-            .into_iter()
-            .find(|definition| definition.plan.as_ref().is_some_and(|plan| plan.query.query_id == query_id))
-        else {
-            return Ok(None);
-        };
-        definition.payload.text().map(mssql::parse).transpose()
+        let request = culprit_mssql_knowledge::query_store::reads::definitions::StoredPlan::new(query_id, plan_id)?;
+        request.read(crate::query_store::reader::open(self.pool.clone())).await
     }
 
     pub async fn last_actual_plan(
@@ -915,15 +886,6 @@ impl MssqlProvider {
         result.messages.push(statement::committed());
         Ok(result)
     }
-}
-
-/// Sampling waits without permission to read them; `grant` gives it.
-pub(crate) fn waits_unreadable(grant: String) -> culprit_model::Error {
-    culprit_model::Error::new(
-        culprit_model::ErrorCode::PermissionDenied,
-        culprit_model::t!("provider.mssql.waits.unreadable"),
-    )
-    .with_hint(grant)
 }
 
 /// The task running a table preview ended without an answer.

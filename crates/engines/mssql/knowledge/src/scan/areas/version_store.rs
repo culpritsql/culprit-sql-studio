@@ -6,7 +6,7 @@ use culprit_model::resources::Signal;
 
 use crate::cleanup::capture::CleanupSample;
 use crate::operations::persistent_versions::{MssqlPersistentVersionStore, off_row_signal};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_protocol::CollectionBudget;
 
 use crate::operations::reads::version_store::*;
 
@@ -50,16 +50,14 @@ pub async fn application_with<R: SqlServerSession>(
     };
     let observed_until = chrono::Utc::now().to_rfc3339();
     let terminal_error = persistent.as_ref().err().filter(|error| crate::session::stops_remaining_reads(error));
-    let (tempdb, persistent) = if reader.close().await == SourceShutdown::Unconfirmed {
-        (Err(CollectionStop::CancellationUnconfirmed.error()), Err(CollectionStop::CancellationUnconfirmed.error()))
+    let (tempdb, persistent) = if let Err(error) = crate::session::finish(reader, Ok(())).await {
+        (Err(error.clone()), Err(error))
     } else if let Some(error) = terminal_error {
         (Err(error.clone()), Err(error.clone()))
     } else {
         (tempdb, persistent)
     };
-    let permission = |error: culprit_model::Error| {
-        if error.code == culprit_model::ErrorCode::PermissionDenied { error.with_hint(grant_hint) } else { error }
-    };
+    let permission = |error: culprit_model::Error| crate::sources::permission_hint(error, || grant_hint);
     let tempdb_bytes =
         coverage.read(&crate::sources::VERSION_STORE, tempdb.map_err(permission)).as_ref().and_then(bytes);
     let (persistent, adr_enabled) = match persistent {

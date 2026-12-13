@@ -29,7 +29,7 @@ impl CounterInput {
             instance,
             key: digest(&identity),
             identity,
-            native_type: i32::try_from(signed_integer(row, "native_type")?).map_err(|_| invalid_data())?,
+            native_type: crate::row::narrow::<i32>(signed_integer(row, "native_type")?)?,
             value: signed_integer(row, "value")?,
         })
     }

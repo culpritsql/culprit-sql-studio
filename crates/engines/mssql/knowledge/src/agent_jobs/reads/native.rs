@@ -43,12 +43,11 @@ pub async fn capture<R: SqlServerSession>(
 ) -> Result<AgentInventory> {
     let platform = crate::instance::observe(io).await?;
     let generation = io.connection_generation();
-    let version =
-        SqlServerVersion { edition: platform.edition.try_into().map_err(|_| invalid_data())?, major: platform.major };
+    let version = SqlServerVersion::from_native(platform.edition, platform.major)?;
     if !agent_jobs::available(version, subject.route()) {
         return Err(unsupported());
     }
-    if platform.edition == 5 {
+    if version.is_azure_database() {
         if matches!(subject, ReadSubject::Selected(CollectionSubject::Shared { .. })) {
             return Err(unsupported());
         }
@@ -69,7 +68,7 @@ pub async fn capture<R: SqlServerSession>(
     let original_authority = instance_authority(&before)?;
     let partition =
         SourcePartition::InstanceLocal { member: Some(before.identity.clone()), epoch: Some(before.capture_epoch()?) };
-    if edition == 4 {
+    if version.engine_edition().is_express() {
         let (after, until) = crate::instance::read(io).await?;
         ensure_generation(io, generation)?;
         if before != after {
@@ -401,7 +400,7 @@ async fn azure_not_applicable<R: SqlServerSession>(
     }
     let original = azure_authority(&database, physical)?;
     let current = azure_authority(&after_database, after_physical)?;
-    let version = SqlServerVersion { edition: 5, major: before.major };
+    let version = SqlServerVersion::from_native(before.edition, before.major)?;
     let read = not_applicable(database.into(), SourcePartition::Target, before.observed_at, after.observed_at, version);
     verify_declared(read, subject, original, current)
 }

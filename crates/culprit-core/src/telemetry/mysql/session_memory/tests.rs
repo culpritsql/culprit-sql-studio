@@ -194,7 +194,14 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
         "the same physical identity must keep its equality relationships"
     );
     assert_eq!(shared_evidence.observations[0].current_bytes, evidence.observations[0].current_bytes);
-    assert_eq!(shared_evidence.observations[0].current_context, evidence.observations[0].current_context);
+    let mut expected = evidence.observations[0].current_context.clone().unwrap();
+    let lookup = original.redaction_stamps.as_ref().unwrap().lookup();
+    let database = expected.database.as_deref().unwrap();
+    let masked = lookup.mask(culprit_model::SensitiveKind::DatabaseName, database);
+    assert_ne!(masked, database);
+    assert_ne!(masked, culprit_model::REDACTED_PLACEHOLDER);
+    expected.database = Some(masked);
+    assert_eq!(shared_evidence.observations[0].current_context.as_ref(), Some(&expected));
     assert_eq!(crate::facts::mysql::session_memory(&original).unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
@@ -211,4 +218,30 @@ fn mysql_session_memory_refuses_another_engines_instance() {
     assert!(batch.is_valid());
     batch.resource.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!batch.is_valid());
+}
+
+#[test]
+fn sharing_projects_session_memory_labels_database_and_open_properties_without_losing_tracking() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut original: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
+    let mut read = snapshot();
+    read.source = "private-session-collector".into();
+    let row = &mut read.observations[0];
+    row.source.clone_from(&read.source);
+    row.current_context.as_mut().unwrap().database = Some("private-session-database".into());
+    row.native_properties.insert("private-session-extension".into(), "private-session-value".into());
+    row.native_properties.insert("thread_instrumentation".into(), "private-session-state".into());
+    assert!(read.is_valid());
+    crate::facts::mysql::set_session_memory(&mut original, Some(read.clone()));
+    crate::redact::stamp_snapshot_for_test(&mut original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+    let retained = crate::facts::mysql::session_memory(&shared).unwrap();
+    assert!(retained.is_valid());
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-session-"));
+    let sample = &retained.observations[0];
+    assert_eq!(sample.source, retained.source);
+    assert_eq!(sample.current_bytes, read.observations[0].current_bytes);
+    assert_eq!(sample.native_properties, std::collections::BTreeMap::from([("INSTRUMENTED".into(), "YES".into())]));
+    assert_eq!(crate::facts::mysql::session_memory(&original), Some(&read));
 }

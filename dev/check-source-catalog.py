@@ -216,6 +216,8 @@ def resolve_export(owner, path, seen=()):
         name = symbol.removesuffix(".name")
         declarations = {key: value for key, value, _ in constant_values(text, SOURCE)}
         if name not in declarations:
+            if seen:
+                raise ValueError(f"missing parent source {name}")
             raise ValueError(f"cannot resolve source ID {symbol}")
         return literal_id(descriptor_id(declarations[name], {}), string_constants(text))
     constants = string_constants(text)

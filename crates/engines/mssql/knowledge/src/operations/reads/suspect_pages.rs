@@ -15,10 +15,10 @@ pub fn decode(rows: &[crate::row::NativeRow]) -> Result<SuspectPageSample> {
     let point = if code == 0 {
         Some(SuspectPageRow {
             database: text(row, "database_name")?,
-            native_database_id: integer(row, "native_database_id")?.try_into().map_err(|_| invalid_data())?,
+            native_database_id: crate::row::narrow(integer(row, "native_database_id")?)?,
             database_writable: database_writable(row)?,
-            active_rows: Counter::new(integer(row, "count")?.try_into().map_err(|_| invalid_data())?),
-            retained_rows: Counter::new(integer(row, "retained_rows")?.try_into().map_err(|_| invalid_data())?),
+            active_rows: Counter::new(crate::row::narrow(integer(row, "count")?)?),
+            retained_rows: Counter::new(crate::row::narrow(integer(row, "retained_rows")?)?),
             last_reported_time_without_offset: optional_text(row, "last_native_at")?,
         })
     } else {

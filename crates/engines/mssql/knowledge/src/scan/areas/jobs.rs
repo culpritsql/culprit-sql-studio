@@ -4,7 +4,7 @@ use crate::agent_jobs::reads::{ReadSubject, bounded_budget, capture};
 use crate::row::invalid_data;
 use crate::session::SqlServerSession;
 use culprit_model::{Coverage, Result};
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::CollectionBudget;
 pub async fn collect(sessions: &impl crate::scan::ScanSessions) -> (Option<AgentInventory>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
     let mut io = sessions.open(budget.clone());
@@ -18,35 +18,17 @@ pub async fn collect_from<R: SqlServerSession>(
     port: u16,
 ) -> (Option<AgentInventory>, Coverage) {
     let result = capture(io, ReadSubject::Connected, budget, host, port).await;
-    let shutdown = crate::session::settle(io).await;
-    let mut coverage = Coverage::default();
-    let read = match result {
-        Ok(read) if shutdown == culprit_protocol::SourceShutdown::Quiescent => match source_coverage(&read) {
-            Ok(recorded) => {
-                coverage = recorded;
-                Some(read)
-            }
-            Err(error) => {
-                for source in SOURCES {
-                    coverage.source_failed(source, &error);
-                }
-                None
-            }
-        },
-        Ok(_) => None,
+    let result = crate::session::finish(io, result).await;
+    match result.and_then(|read| source_coverage(&read).map(|coverage| (read, coverage))) {
+        Ok((read, coverage)) => (Some(read), coverage),
         Err(error) => {
+            let mut coverage = Coverage::default();
             for source in SOURCES {
                 coverage.source_failed(source, &error);
             }
-            None
-        }
-    };
-    if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
-        for source in SOURCES {
-            coverage.source_failed(source, &CollectionStop::CancellationUnconfirmed.error());
+            (None, coverage)
         }
     }
-    (read, coverage)
 }
 const SOURCES: [&culprit_model::Source; 4] = [
     &crate::sources::AGENT_JOBS,
