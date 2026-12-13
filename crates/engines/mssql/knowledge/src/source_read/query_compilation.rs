@@ -82,13 +82,9 @@ pub struct QueryCompilationAnswer {
 impl QueryCompilationAnswer {
     pub fn is_valid(&self) -> bool {
         let scope = NativeSourceReadScope::from_context(&self.result_context);
-        self.basis.is_valid()
+        self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.matches_runtime_population()
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
             && scope.is_ok_and(|scope| scope.matches_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::ID
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && valid_key(&self.original_interval.native_id)
             && ObservationBounds::new(&self.original_interval.from, &self.original_interval.until).is_some()
             && self.unresolved == QueryCompilationGap::ALL
@@ -180,7 +176,7 @@ fn matches_receipt(
 ) -> bool {
     receipt.is_valid()
         && (receipt.row_ordinal as usize) < MAX_QUERY_COMPILATION_OBSERVATIONS
-        && receipt.capture_ref() == *capture
+        && receipt.belongs_to(capture)
         && counters.is_valid()
         && matches!(&receipt.native_key, NativeRecordIdentity::Operational { source, key }
             if source == QUERY_COMPILATION.id && key == &counters.observation_key)

@@ -11,8 +11,7 @@ use crate::{
 };
 use culprit_model::{ObservationBounds, Result, SourceState, locate_error};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
-    TelemetryStream,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -124,7 +123,7 @@ impl TemporaryResourceAnswer {
         for (ordinal, (receipt, task)) in tasks.iter().enumerate() {
             if task.source != TASK_SPACE.id
                 || native_key(receipt, TASK_SPACE.id) != Some(task.key()?.as_str())
-                || receipt.capture_ref() != *result
+                || !receipt.belongs_to(result)
                 || receipt.row_ordinal != ordinal as u32
                 || !task.is_valid()
                 || !task.within_bounds(&bounds)
@@ -165,15 +164,8 @@ impl TemporaryResourceAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        let Ok(execution) = LocalResourceReadScope::from_context(&self.result_context) else { return false };
-        self.result_context.target.engine() == crate::ID
-            && self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::OperationalSamples
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && execution.matches_original_context(&self.basis_context)
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.observed_tasks as usize <= MAX_TEMPORARY_ANSWER_TASKS
             && self.source_population_is_consistent()
             && self.contributions_are_valid()

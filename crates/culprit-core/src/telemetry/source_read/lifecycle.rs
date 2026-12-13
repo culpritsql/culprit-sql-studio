@@ -195,7 +195,7 @@ impl DiagnosticEpisode {
                 SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
             )
             || !source.observation.covers_request()
-            || !capture.is_valid()
+            || !capture.is_source_result_for(&focus.basis)
             || source.captured_range()?.scope_id != capture.source_scope_id
             || focus.retains_result_rows()
         {

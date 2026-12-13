@@ -68,10 +68,7 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
             SourceReadStageState::Answered { answer } => answer.matches_focus(self),
             _ if !self.is_valid() => false,
             SourceReadStageState::Captured { capture } => {
-                !self.retains_result_rows()
-                    && capture.is_valid()
-                    && capture.capture != self.basis.capture
-                    && capture.source_scope_id != self.basis.source_scope_id
+                !self.retains_result_rows() && capture.is_source_result_for(&self.basis)
             }
             SourceReadStageState::Recovered => self.question.requires_live_episode(),
             _ => true,
