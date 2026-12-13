@@ -192,3 +192,14 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
         offered(std::slice::from_ref(&session), culprit_model::Environment::Local, fixture_owner().spec()).is_empty()
     );
 }
+
+#[tokio::test]
+async fn replacement_transport_invalidates_even_an_identical_backend_witness() {
+    let target = original_target().await;
+    let mut reader = attempt(point(BACKEND, REQUEST, "app"), NODE, "2020-01-01T05:00:00Z", true);
+    let before_signal = reader.replies.len() - 1;
+    reader.replace_after = Some(before_signal);
+    assert!(act(&mut reader, &target, SessionAction::Cancel).await.is_err());
+    assert_eq!(reader.calls.len(), before_signal);
+    assert_eq!(reader.replies.len(), 1);
+}

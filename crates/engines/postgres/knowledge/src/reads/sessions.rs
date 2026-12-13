@@ -82,7 +82,9 @@ pub async fn interrupt_from<R: QueryRead>(
         .ok_or_else(|| {
             Error::invalid(t!("provider.postgres.error.not_a_pid", session = &target.activity.session.id))
         })?;
+    let opening = reader.connection_generation();
     let metadata = native::metadata::activity(reader, host, port).await?;
+    let generation = opening.or_else(|| reader.connection_generation());
     let before = Context::observe(reader, &metadata).await?.ok_or_else(SessionActionTarget::unavailable)?;
     let frame = native::activity::observe_rows(
         reader,
@@ -100,7 +102,7 @@ pub async fn interrupt_from<R: QueryRead>(
     }
     let context = before.recheck(reader, host, port).await?.ok_or_else(SessionActionTarget::changed)?;
     let current = actions::target(&context, original).ok_or_else(SessionActionTarget::changed)?;
-    target.require_current(&current, action)?;
+    actions::confirm(target, &current, action, generation, reader.connection_generation())?;
     signal(reader, pid, target, action).await
 }
 

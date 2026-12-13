@@ -30,7 +30,9 @@ pub async fn interrupt_from<R: QueryRead>(
         .ok()
         .filter(|pid| *pid > 0 && *pid <= i32::MAX as u32)
         .ok_or_else(SessionActionTarget::changed)?;
+    let opening = reader.connection_generation();
     let before = native::metadata::read(reader, host, port).await?;
+    let generation = opening.or_else(|| reader.connection_generation());
     let after = native::metadata::read(reader, host, port).await?;
     if !before.same_activity_source(&after) {
         return Err(SessionActionTarget::changed());
@@ -50,13 +52,9 @@ pub async fn interrupt_from<R: QueryRead>(
     let [Some(original)] = frame.rows.as_slice() else {
         return Err(SessionActionTarget::changed());
     };
-    if original.client.as_ref().and_then(|client| client.application.as_deref()) == Some("culprit") {
-        return Err(SessionActionTarget::unavailable());
-    }
     context.observed_until = canonical_time(&frame.at)?;
-    let current =
-        SessionActionTarget { context, activity: original.key.clone(), statement: original.statement_identity.clone() };
-    target.require_current(&current, action)?;
+    let current = actions::target(&context, original).ok_or_else(SessionActionTarget::unavailable)?;
+    actions::confirm(target, &current, action, generation, reader.connection_generation())?;
     let mut params = vec![target.activity.session.generation.clone(), node];
     if action == SessionAction::Cancel {
         params.push(target.activity.request.as_ref().ok_or_else(SessionActionTarget::changed)?.generation.clone());

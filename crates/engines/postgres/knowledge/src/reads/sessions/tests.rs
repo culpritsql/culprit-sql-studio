@@ -12,10 +12,15 @@ const AT: &str = "2026-11-15T10:00:00.000003Z";
 struct Reader {
     replies: VecDeque<Result<Vec<Row>>>,
     calls: Vec<String>,
+    replace_after: Option<usize>,
     bound_params: Vec<Vec<String>>,
 }
 #[async_trait::async_trait]
 impl QueryRead for Reader {
+    fn connection_generation(&self) -> Option<u64> {
+        self.replace_after.map(|call| if self.calls.len() >= call { 2 } else { 1 })
+    }
+
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         self.calls.push(sql.into());
         self.replies.pop_front().expect("unexpected native action read")
@@ -258,4 +263,15 @@ fn production_refuses_to_open_an_action_reader() {
     assert!(actions::action_budget(Environment::Production, ACTION_QUERIES).is_err());
     let budget = actions::action_budget(Environment::Local, ACTION_QUERIES).unwrap();
     assert_eq!(budget.max_queries, ACTION_QUERIES);
+}
+
+#[tokio::test]
+async fn replacement_transport_invalidates_even_an_identical_backend_witness() {
+    let target = original().await;
+    let mut reader = attempt(activity(BACKEND, REQUEST, "app"), "127.0.0.1", true);
+    let before_signal = reader.replies.len() - 1;
+    reader.replace_after = Some(before_signal);
+    assert!(act(&mut reader, &target, SessionAction::Cancel).await.is_err());
+    assert_eq!(reader.calls.len(), before_signal);
+    assert_eq!(reader.replies.len(), 1);
 }

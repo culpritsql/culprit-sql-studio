@@ -13,9 +13,14 @@ pub(super) struct Reader {
     pub notices: u64,
     pub replies: VecDeque<Result<Vec<Row>>>,
     pub calls: Vec<String>,
+    pub replace_after: Option<usize>,
 }
 #[async_trait::async_trait]
 impl QueryRead for Reader {
+    fn connection_generation(&self) -> Option<u64> {
+        self.replace_after.map(|call| if self.calls.len() >= call { 2 } else { 1 })
+    }
+
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
         self.calls.push(sql.into());
         self.replies.pop_front().expect("unexpected extra dispatch")
