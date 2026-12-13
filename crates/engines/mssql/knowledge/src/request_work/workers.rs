@@ -366,9 +366,6 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
         }
         worker_point_key(&self.context, &self.observed_at)
     }
-    pub fn qualified_request(&self, key: &ActivityKey) -> Option<&Request> {
-        self.requests.iter().find(|row| row.observation.key() == key && row.is_qualified()).map(|row| &row.observation)
-    }
 }
 
 fn counter(value: &str) -> bool {
