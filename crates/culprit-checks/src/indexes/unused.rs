@@ -200,7 +200,7 @@ pub(super) fn cases<'a>(
             let size: f64 = indexes.iter().filter_map(|row| row.size_bytes).sum();
             let writes = indexes.iter().filter_map(|row| row.writes).reduce(f64::max).or_else(|| {
                 let row = row?;
-                Some(row.inserts? + row.updates.unwrap_or(0.0) + row.deletes.unwrap_or(0.0))
+                culprit_check_kit::index_findings::table_row_writes(row.inserts, row.updates, row.deletes)
             });
             let index_counted = profile.counts_per_index_writes() && indexes.iter().any(|row| row.writes.is_some());
             let youngest = group
@@ -211,7 +211,7 @@ pub(super) fn cases<'a>(
                 .filter(|(age, _)| facts.usage.watched_days.is_none_or(|days| *age < days))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let days = youngest.map(|(age, _)| age).or(facts.usage.watched_days);
-            let writes_a_day = writes.zip(facts.rate_days).map(|(count, rate_days)| count / rate_days);
+            let writes_a_day = writes.zip(facts.reading.days).map(|(count, rate_days)| count / rate_days);
             let severity =
                 if size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY) {
                     Severity::Medium
@@ -221,7 +221,7 @@ pub(super) fn cases<'a>(
             let foreign_keys =
                 group.iter().filter_map(|i| Some((&fields.indexes[*i], catalog.backing_foreign_key(*i)?))).collect();
             let value = UnreadIndexes {
-                period: facts.period,
+                period: facts.reading.period,
                 taken_at: since,
                 cleanup: group.iter().copied().map(&cleanup).collect(),
                 table_kind: row.and_then(|table| table.kind.as_deref()),

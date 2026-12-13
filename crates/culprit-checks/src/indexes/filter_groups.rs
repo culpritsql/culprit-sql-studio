@@ -5,6 +5,7 @@ use culprit_model::plan::{
 use culprit_model::{format, t};
 
 pub struct PlanReading<'a, Q> {
+    pub position: usize,
     pub query: &'a Q,
     pub plan: &'a PortablePlan,
     pub share: f64,
@@ -28,16 +29,29 @@ pub fn same_keys(left: &[String], right: &[String]) -> bool {
         && right.iter().all(|r| left.iter().any(|l| l.eq_ignore_ascii_case(r)))
 }
 
-pub struct ScanGroup<'a, Q> {
+/// A scan keeps the admitted plan and exact node that established its selectivity.
+/// The position refers to the original workload before monitoring statements were filtered.
+pub struct MatchedScan<'a> {
+    pub position: usize,
+    pub query_id: &'a str,
+    pub plan: &'a PortablePlan,
+    pub node: &'a PlanNode,
+}
+
+pub struct ScanGroup<'a> {
     pub schema: String,
     pub table: String,
     pub keys: Vec<String>,
     pub predicate: String,
     pub rows: f64,
-    pub queries: Vec<(&'a Q, u32)>,
+    pub queries: Vec<MatchedScan<'a>>,
 }
 
-impl<Q> ScanGroup<'_, Q> {
+impl ScanGroup<'_> {
+    pub fn positions(&self) -> impl Iterator<Item = usize> {
+        self.queries.iter().map(|scan| scan.position)
+    }
+
     /// Show compilation-time cardinality separately from collected table rows.
     pub fn row_basis(&self, table_rows: Option<f64>) -> String {
         let rows = format::count(self.rows);
@@ -50,18 +64,18 @@ impl<Q> ScanGroup<'_, Q> {
     }
 }
 
-pub fn select<'a, Q>(
+pub fn select<'a, Q: 'a>(
     queries: impl Iterator<Item = PlanReading<'a, Q>>,
     reads_count_examined_rows: bool,
     evidence: &impl Measurements<Q>,
-) -> Vec<ScanGroup<'a, Q>> {
-    let mut groups: Vec<ScanGroup<Q>> = Vec::new();
-    for PlanReading { query, plan, share } in queries {
+) -> Vec<ScanGroup<'a>> {
+    let mut groups: Vec<ScanGroup> = Vec::new();
+    for PlanReading { position, query, plan, share } in queries {
         if share < 0.005 {
             continue;
         }
         let nodes = plan.nodes();
-        for node in &nodes {
+        for &node in &nodes {
             if evidence.original_indexed_view_input(node) {
                 continue;
             }
@@ -151,10 +165,11 @@ pub fn select<'a, Q>(
                 }
                 keys
             };
+            let matched = MatchedScan { position, query_id: evidence.query_id(query), plan, node };
             match groups.iter_mut().find(|g| g.schema == schema && g.table == table && same_keys(&g.keys, &keys)) {
                 Some(g) => {
-                    if !g.queries.iter().any(|(x, _)| evidence.query_id(x) == evidence.query_id(query)) {
-                        g.queries.push((query, node.id));
+                    if !g.queries.iter().any(|scan| scan.query_id == matched.query_id) {
+                        g.queries.push(matched);
                     }
                 }
                 None => groups.push(ScanGroup {
@@ -163,7 +178,7 @@ pub fn select<'a, Q>(
                     keys,
                     predicate: predicate.clone(),
                     rows,
-                    queries: vec![(query, node.id)],
+                    queries: vec![matched],
                 }),
             }
         }

@@ -14,16 +14,23 @@ pub struct ForeignKeyWords {
     pub concurrent_create: fn() -> String,
 }
 
+/// A statement that uses the key. Its position belongs to the original workload.
+/// Only an admitted plan that reads the child by this key establishes a slowdown.
+#[derive(Clone, Copy)]
+pub struct KeyRead {
+    pub position: usize,
+    pub plan_reads_child: bool,
+}
+
 pub trait Measurements<'a>: Send + Sync {
     fn catalog_available(&self) -> bool;
     fn indexed(&self, key: &ForeignKey) -> bool;
     fn catalog_for_key(&self, key: &ForeignKey) -> bool;
     fn enforced(&self, key: &ForeignKey) -> bool;
     fn filtered_index(&self, key: &ForeignKey) -> Option<&'a IndexStat>;
-    fn touching(&self, key: &ForeignKey) -> Vec<&'a QueryStat>;
-    fn history(&self, query: &QueryStat) -> bool;
-    fn plan_reads_child(&self, query: &QueryStat, key: &ForeignKey) -> bool;
-    fn impact(&self, queries: &[&QueryStat]) -> Option<QueryImpact>;
+    fn touching(&self, key: &ForeignKey) -> Vec<KeyRead>;
+    fn history(&self, position: usize) -> bool;
+    fn impact(&self, positions: &[usize]) -> Option<QueryImpact>;
     fn create_sql(&self, key: &ForeignKey) -> Option<culprit_model::AdviceSql>;
     fn write_cost(&self, key: &ForeignKey) -> Option<IndexWriteCost>;
     fn index_name(&self, key: &ForeignKey) -> String;
@@ -32,10 +39,7 @@ pub trait Measurements<'a>: Send + Sync {
 #[derive(Clone, Copy, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct CounterEvidence {
-    pub period: CounterPeriod,
-    pub days: Option<f64>,
-    pub rate_days: Option<f64>,
-    pub say_per_day: bool,
+    pub reading: CounterReading,
     pub watched_a_week: bool,
 }
 
@@ -574,12 +578,19 @@ fn unindexed_key<'s>(
     host: &dyn Measurements<'s>,
     counter: CounterEvidence,
 ) -> UnindexedKey<'s> {
-    let touching: Vec<_> = host.touching(fk).into_iter().filter(|query| !host.history(query)).collect();
+    let touching: Vec<_> = host
+        .touching(fk)
+        .into_iter()
+        .filter_map(|read| {
+            let query = base.queries().get(read.position)?;
+            (!host.history(read.position)).then_some((read, query))
+        })
+        .collect();
     let parent = base.table(&fk.ref_schema, &fk.ref_table);
     let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, counter.watched_a_week);
     let opt_in = profile.foreign_keys_opt_in_per_connection();
     let parent_deletes = parent.and_then(|t| t.deletes).filter(|d| *d > 0.0);
-    let deletes_a_day = parent_deletes.and_then(|d| counter.rate_days.map(|days| d / days));
+    let deletes_a_day = parent_deletes.and_then(|d| counter.reading.days.map(|days| d / days));
     let measured = deletes_a_day.is_some_and(|d| d >= FK_MEDIUM_PARENT_DELETES_A_DAY);
     let cascading = matches!(fk.delete_rule.as_deref(), Some("CASCADE" | "SET NULL" | "SET DEFAULT"));
     let parent_cold = profile
@@ -592,8 +603,8 @@ fn unindexed_key<'s>(
             (ratio < 0.5).then_some((updates - hot, ratio))
         })
         .flatten();
-    let parent_cold_measured =
-        parent_cold.is_some_and(|(cold, _)| counter.rate_days.map(|days| cold / days).is_some_and(|d| d >= 10_000.0));
+    let parent_cold_measured = parent_cold
+        .is_some_and(|(cold, _)| counter.reading.days.map(|days| cold / days).is_some_and(|d| d >= 10_000.0));
     let mut severity = if ((rows >= FK_MEDIUM_ROWS && (measured || parent_cold_measured))
         || (rows >= 100_000.0 && cascading && quiet_parent.is_none()))
         && !opt_in
@@ -606,27 +617,29 @@ fn unindexed_key<'s>(
     // The statements the missing index slows are this finding's (refine folds their heavy-query findings into it), so
     // their database time is its weight too, graded by the same amount rule. Only those whose plan shows it: naming the
     // key in the text isn't enough, since another index can serve the statement or the column can be another table's.
-    let slowed: Vec<&QueryStat> = touching.iter().copied().filter(|q| host.plan_reads_child(q, fk)).collect();
-    let impact = host.impact(&slowed).filter(|i| i.share >= 0.01);
+    let (positions, slowed): (Vec<_>, Vec<_>) =
+        touching.iter().filter(|(read, _)| read.plan_reads_child).map(|(read, query)| (read.position, *query)).unzip();
+    let impact = host.impact(&positions).filter(|i| i.share >= 0.01);
     if let Some(impact) = &impact {
         score = (impact.share.clamp(0.0, 1.0).sqrt() * 100.0).max(score);
         severity = severity.max(impact.severity);
     }
     // The statements it claims: those the plans show slowed when there are any (the share and the headline count these),
     // otherwise the ones that name the key with no captured plan to say otherwise, as evidence of the relation in use.
-    let listed = if slowed.is_empty() { touching } else { slowed.clone() };
+    let listed =
+        if slowed.is_empty() { touching.into_iter().map(|(_, query)| query).collect() } else { slowed.clone() };
     UnindexedKey {
-        period: counter.period,
+        period: counter.reading.period,
         between_scans: BetweenScans::new(
             base.fields().workload.as_ref().filter(|work| !work.is_windowed()).map(|work| work.source_message()),
         ),
         create_sql: host.create_sql(fk),
         write_cost: host.write_cost(fk),
         index_name: host.index_name(fk),
-        deletes_per_day: counter.say_per_day,
+        deletes_per_day: counter.reading.say_per_day,
         fk,
         rows,
-        deletes: parent_deletes.filter(|_| measured).zip(counter.days),
+        deletes: parent_deletes.filter(|_| measured).zip(counter.reading.days),
         parent_cold,
         slowed,
         impact,

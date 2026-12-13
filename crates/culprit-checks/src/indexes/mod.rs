@@ -29,7 +29,15 @@ use catalog::{CatalogReview, KeyLayout, SearchIndex, Usage};
 use duplicate::DuplicateIndex;
 use overlap::OverlappingIndex;
 
-pub use culprit_check_kit::counter_period::CounterPeriod;
+use culprit_check_kit::counter_period::CounterPeriod;
+
+#[derive(Clone, Copy, EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct CounterReading {
+    pub period: CounterPeriod,
+    pub days: Option<f64>,
+    pub say_per_day: bool,
+}
 
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -37,9 +45,7 @@ pub struct CatalogFacts<'a> {
     pub catalog_available: bool,
     pub layouts: Vec<KeyLayout<'a>>,
     pub usage: Usage,
-    pub period: CounterPeriod,
-    pub rate_days: Option<f64>,
-    pub describe_rate: bool,
+    pub reading: CounterReading,
 }
 
 #[derive(Clone, Copy)]
@@ -151,7 +157,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                         index,
                         wider,
                         catalog.backing_foreign_key(a),
-                        facts.period,
+                        facts.reading.period,
                         cleanup(a),
                     ))
                     .map_case(CatalogCase::Overlapping)

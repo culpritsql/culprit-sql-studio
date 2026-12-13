@@ -2,7 +2,8 @@
 use culprit_model::catalog::{ForeignKey, IndexFilterFacts, IndexStat};
 use culprit_model::{EngineOwners, IndexState, Profile, format::epoch_seconds};
 
-pub const MIN_INDEX_DAYS: f64 = 7.0;
+/// Both an index and the counters watching it must have existed for a week before absence is evidence.
+const MIN_INDEX_DAYS: f64 = 7.0;
 
 /// Which leading keys must all be bound by equality before an ordered suffix can be used.
 /// A layout the source did not establish cannot prove equivalence or a seek.
