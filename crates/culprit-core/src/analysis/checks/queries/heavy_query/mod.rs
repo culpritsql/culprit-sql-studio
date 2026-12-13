@@ -1,9 +1,8 @@
 //! Supply admitted statement and catalog evidence to the portable workload diagnosis.
 
 use super::{
-    Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, first_verb,
-    heavy_share, is_monitoring_query_for_check, is_monitoring_query_in, main_statement, query_handle, query_handle_of,
-    squeeze, t,
+    Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, heavy_share,
+    is_monitoring_query_for_check, is_monitoring_query_in, query_handle, query_handle_of, t,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -18,8 +17,6 @@ use culprit_model::{
     ReadUnit,
     engine_access::{CheckPlans, EngineAccess},
 };
-use culprit_mssql::statistics_maintenance_table;
-use culprit_portable_roster::BuiltinPlan as Plan;
 
 #[cfg(test)]
 mod tests;
@@ -91,8 +88,6 @@ impl Readings<'_> {
         let snapshot = self.snapshot;
         let profile = engine.profile();
         let plan = check_query_plan(query, Some(self.plans));
-        let kind = kind_of_with_plan(query, plan.map(PlanInput::wire));
-        let verb = first_verb(main_statement(&query.text)).map(|(_, verb)| verb);
         let cheap_plan = plan.is_some_and(|input| {
             crate::analysis::plan_runs::runs_cheaply_in(input, query, profile.statement_metrics().reads)
         });
@@ -100,10 +95,11 @@ impl Readings<'_> {
             position,
             plan_policy: plan.map(PlanInput::policy),
             cheap_plan,
-            kind: Some(kind),
-            verb,
-            statistics_maintenance: statistics_maintenance_table(&query.text).is_some(),
-            session_statement: culprit_model::sql::is_session_statement(&query.text),
+            statistics_maintenance: self
+                .policies
+                .plan_for_engine(self.access.resolved())
+                .statistics_maintenance_operation(&query.text)
+                .is_some(),
             counter: super::chatty_query::counter_kind(query, profile),
             ..Default::default()
         };
@@ -123,21 +119,6 @@ impl Observations for Readings<'_> {
     }
     fn lock_holder(&self, position: usize) -> LockHolder {
         find_lock_holder_in(self.snapshot, &self.snapshot.queries()[position], None, self.access.profile())
-    }
-}
-
-pub(crate) fn statement_kind(text: &str) -> StatementKind {
-    let lower = squeeze(culprit_model::sql::without_parameter_list(text));
-    portable::statement_kind(&lower, main_statement(&lower))
-}
-
-pub(crate) fn kind_of_with_plan(q: &QueryStat, plan: Option<&Plan>) -> StatementKind {
-    let kind = statement_kind(&q.text);
-    let locks_rows = plan.is_some_and(|p| p.nodes().iter().any(|n| n.op.eq_ignore_ascii_case("LockRows")));
-    if matches!(kind, StatementKind::Read | StatementKind::Aggregate) && locks_rows {
-        StatementKind::Locking
-    } else {
-        kind
     }
 }
 
@@ -170,7 +151,7 @@ pub(crate) fn title_with_cost(
         return None;
     }
     let profile = engine?.profile();
-    let kind = kind_of_with_plan(q, check_query_plan(q, plans).map(PlanInput::wire));
+    let kind = portable::statement_kind(&q.text, profile, check_query_plan(q, plans).map(PlanInput::portable));
     let idle = idle_time(snapshot, q, profile.statement_metrics().reads);
     let reads_and_rows =
         (kind == StatementKind::Read).then(|| q.reads_per_execution().zip(q.rows_per_execution())).flatten();
@@ -193,7 +174,7 @@ pub(crate) fn late_filter_rewrite_in(
     if is_monitoring_query_in(q, input) {
         return None;
     }
-    let kind = kind_of_with_plan(q, q.plan.as_ref().filter(|plan| plan.engine == input.admitted_view().id()));
+    let kind = StatementKind::for_plan(&q.text, input.portable());
     if !matches!(kind, StatementKind::Read | StatementKind::Aggregate) {
         return None;
     }

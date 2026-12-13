@@ -4,8 +4,8 @@ use super::{Category, CheckInfo, Finding, log_lock_waits, query_handle_of, t};
 #[cfg(test)]
 use crate::QueryStat;
 use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::lock_time::LockTimeDiagnosis;
 use culprit_model::waits::WaitClass;
 
@@ -29,25 +29,11 @@ check!(
 );
 
 pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, scan: &Scan<'_>) -> LockTimeDiagnosis<'s> {
-    let policies = source.policies();
-    let policy = policies.statements_for(source.engine());
-    // Bind only the native reads whose admitted plans permit a versioning suggestion.
-    let mut candidates = std::collections::BTreeSet::new();
-    if (policy.read_versioning_disabled)(&scan.base().fields().settings) {
-        let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-        let queries = source.wire().queries();
-        for (position, query) in scan.application_queries() {
-            if query.observed_wait_ms(WaitClass::Lock).is_some()
-                && crate::analysis::config::row_versioning_candidate(&queries[position], Some(plans))
-            {
-                candidates.insert(position);
-            }
-        }
-    }
     LockTimeDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        policies,
-        Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), candidates),
+        source.policies(),
+        crate::analysis::portable::scan_origin(source, scan.base()),
+        source.plans(),
         log_lock_waits,
         query_handle_of,
     )

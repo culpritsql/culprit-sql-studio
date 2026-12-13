@@ -1,4 +1,9 @@
-use culprit_model::{Profile, t};
+use culprit_model::{
+    GrammarProfile, PlanQueryWork, Profile,
+    sql::{lexer::lex_with_spans, main_statement, statement_body},
+    t,
+};
+use culprit_plans::insights::PlanInput;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatementKind {
@@ -14,48 +19,81 @@ pub enum StatementKind {
     Other,
 }
 
-pub fn statement_kind(lower: &str, body: &str) -> StatementKind {
-    // The statement a WITH list leads to: `WITH b AS (SELECT …) DELETE …` is a delete.
-    let body = body.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
-    if ["insert", "update", "delete", "merge", "replace"].iter().any(|v| body.starts_with(v)) {
+/// A detached plan has its own admitted grammar and native operator semantics.
+pub fn statement_kind(text: &str, profile: &Profile, plan: Option<PlanInput<'_>>) -> StatementKind {
+    match plan {
+        Some(plan) => StatementKind::for_plan(text, plan),
+        None => classify(text, profile.grammar(), profile.plan.query_work, false),
+    }
+}
+
+impl StatementKind {
+    pub fn for_plan(text: &str, plan: PlanInput<'_>) -> Self {
+        let policy = plan.policy();
+        let work = policy.query_work();
+        if &plan.wire().engine != policy.id {
+            return Self::Other;
+        }
+        classify(text, policy.grammar(), work, work.locks_rows(plan.wire()))
+    }
+}
+
+fn classify(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork, locks_rows: bool) -> StatementKind {
+    let verb = main_statement(text).split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
+    if ["insert", "update", "delete", "merge", "replace"].iter().any(|keyword| verb.eq_ignore_ascii_case(keyword)) {
         return StatementKind::Write;
     }
-    if !(body.starts_with("select") || body.starts_with("with")) {
+    if !verb.eq_ignore_ascii_case("select") && !verb.eq_ignore_ascii_case("with") {
         return StatementKind::Other;
     }
-    if locking_clause(lower).is_some() {
+    if locks_rows || locking_syntax(text, grammar, work) == Some(true) {
         return StatementKind::Locking;
     }
+    let lower = squeeze(culprit_model::sql::without_parameter_list(text));
     let aggregate = ["count(", "sum(", "avg(", "min(", "max(", "string_agg(", "array_agg(", "group_concat("]
         .iter()
-        .any(|f| calls(lower, f))
+        .any(|f| calls(&lower, f))
         || lower.contains(" group by ")
         || lower.contains("select distinct ");
     if aggregate { StatementKind::Aggregate } else { StatementKind::Read }
 }
 
-/// The clause by which a read locks the rows it finds, as written: `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`,
-/// `FOR KEY SHARE`, MySQL's `LOCK IN SHARE MODE`, SQL Server's UPDLOCK, XLOCK and HOLDLOCK hints. From squeezed text.
-fn locking_clause(squeezed: &str) -> Option<&'static str> {
-    const CLAUSES: [(&str, &str); 8] = [
-        ("for update", "FOR UPDATE"),
-        ("for no key update", "FOR NO KEY UPDATE"),
-        ("for share", "FOR SHARE"),
-        ("for key share", "FOR KEY SHARE"),
-        ("lock in share mode", "LOCK IN SHARE MODE"),
-        ("updlock", "UPDLOCK"),
-        ("xlock", "XLOCK"),
-        ("holdlock", "HOLDLOCK"),
-    ];
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-    CLAUSES.iter().find_map(|(clause, name)| {
-        squeezed
-            .match_indices(clause)
-            .any(|(at, _)| {
-                !word(squeezed[..at].chars().next_back()) && !word(squeezed[at + clause.len()..].chars().next())
-            })
-            .then_some(*name)
-    })
+/// Versioning advice needs a positive reading of a statement without a locking hint.
+pub(crate) fn locking_syntax(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork) -> Option<bool> {
+    let text = statement_body(text);
+    if let Some(hint) = work.locking_table_hint {
+        return hint(text);
+    }
+    let clauses = work.locking_read_clauses;
+    if clauses.is_empty() {
+        return Some(false);
+    }
+    let mut agreed = None;
+    for &mode in grammar.modes {
+        // Keep literal and quoted tokens as complete spans so they cannot join separate keywords.
+        let mut words = Vec::new();
+        lex_with_spans(text, grammar, mode, &mut Vec::new(), &mut |_| {}, &mut |_| {}, &mut |range| {
+            words.push(&text[range]);
+        })
+        .ok()?;
+        if words.last() == Some(&";") {
+            words.pop();
+        }
+        if words.contains(&";") {
+            return None;
+        }
+        let locking = clauses.iter().any(|clause| {
+            !clause.is_empty()
+                && words
+                    .windows(clause.len())
+                    .any(|window| window.iter().zip(*clause).all(|(word, keyword)| word.eq_ignore_ascii_case(keyword)))
+        });
+        if agreed.is_some_and(|earlier| earlier != locking) {
+            return None;
+        }
+        agreed = Some(locking);
+    }
+    agreed
 }
 
 /// Whether squeezed text calls `function` (written with its opening parenthesis), as a whole name.

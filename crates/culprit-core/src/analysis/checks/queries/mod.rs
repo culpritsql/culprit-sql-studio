@@ -38,9 +38,7 @@ pub(crate) use chatty_query::ChattyQueryCheck;
 pub(crate) use heavy_query::heavy_query;
 #[cfg(test)]
 pub(crate) use heavy_query::slow_log_only;
-pub(crate) use heavy_query::{
-    HeavyQueryCheck, StatementKind, idle_kind_in, kind_of_with_plan, late_filter_rewrite_in, title_with_cost,
-};
+pub(crate) use heavy_query::{HeavyQueryCheck, idle_kind_in, late_filter_rewrite_in, title_with_cost};
 pub(crate) use parameter_sensitive::ParameterSensitiveCheck;
 pub(crate) use plan_insights::{PlanInsightsCheck, plan_insights_for_positions};
 pub(crate) use plan_warnings::PlanWarningsCheck;
