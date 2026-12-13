@@ -1259,6 +1259,8 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     .await
     .expect("cloud posture failure must never fail a scan");
     assert_private_posture_diagnostic_absent(&degraded.snapshot);
+    let note = degraded.snapshot.notes.iter().find(|note| note.collector == culprit_model::POSTURE_SOURCE).unwrap();
+    assert!(degraded.snapshot.posture().unwrap().coverage_notes.contains(&note.message));
     assert!(
         degraded.findings.iter().any(|f| f.check == "unencrypted-connections"),
         "DB-observed posture findings still evaluate when cloud control-plane posture is denied"
