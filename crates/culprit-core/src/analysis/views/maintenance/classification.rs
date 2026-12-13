@@ -1,15 +1,14 @@
-use super::{
-    ActivityObservation, MaintenanceClassification, MaintenanceClassificationIssue, StatementMaintenance,
-    classify_maintenance_for_grammar,
-};
+use crate::telemetry::ActivityObservation;
 use culprit_model::MAX_MAINTENANCE_STATEMENT_BYTES;
 use culprit_model::MaintenanceKind;
+use culprit_model::StatementMaintenance;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::ActivityBlockingStatus;
+use culprit_protocol::maintenance::{MaintenanceClassification, MaintenanceClassificationIssue};
 
 fn current(sql: &str) -> ActivityObservation {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
@@ -62,7 +61,7 @@ fn scoped_maintenance_classification_matches_saved_for_each_engine() {
         for sql in ["ANALYZE orders", "ALTER INDEX orders_ix ON dbo.orders REBUILD", "SELECT id FROM orders"] {
             let observation = current_for_grammar(sql, engine.grammar());
             assert_eq!(
-                format!("{:?}", classify_maintenance_for_grammar(engine.grammar(), &observation)),
+                format!("{:?}", MaintenanceClassification::from_activity(&observation)),
                 expected.next().unwrap()
             );
         }
@@ -72,13 +71,9 @@ fn scoped_maintenance_classification_matches_saved_for_each_engine() {
 
 #[test]
 fn a_guarded_current_statement_can_identify_a_rebuild_without_a_progress_or_lock_owner_claim() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let row = current("ALTER INDEX ix ON dbo.orders REBUILD");
     assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(
-            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
-            &row
-        ),
+        MaintenanceClassification::from_activity(&row),
         MaintenanceClassification::Maintenance { kind: MaintenanceKind::IndexRebuild }
     );
     assert!(row.wait.is_none());
@@ -86,29 +81,22 @@ fn a_guarded_current_statement_can_identify_a_rebuild_without_a_progress_or_lock
 
 #[test]
 fn native_command_labels_cannot_replace_missing_current_statement_or_change_observed_sql() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     let mut row = current("SELECT id FROM dbo.orders");
     row.command = Some("ALTER INDEX REORGANIZE".into());
-    assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
-        MaintenanceClassification::OtherStatement
-    );
+    assert_eq!(MaintenanceClassification::from_activity(&row), MaintenanceClassification::OtherStatement);
     row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
+        MaintenanceClassification::from_activity(&row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::StatementUnavailable }
     );
 }
 
 #[test]
 fn idle_previous_or_unidentified_statements_do_not_become_current_maintenance() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     let mut row = current("ALTER INDEX ix ON dbo.orders REBUILD");
     row.statement_identity = None;
     assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
+        MaintenanceClassification::from_activity(&row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::StatementIdentityUnavailable }
     );
     row.key.request = None;
@@ -116,7 +104,7 @@ fn idle_previous_or_unidentified_statements_do_not_become_current_maintenance() 
     row.idle = true;
     assert!(row.is_valid());
     assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
+        MaintenanceClassification::from_activity(&row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::NoCurrentRequest }
     );
 }
@@ -127,13 +115,13 @@ fn invalid_or_oversized_native_payloads_are_unresolved_instead_of_known_non_main
     let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     let mut row = current("ALTER INDEX ix ON dbo.orders REBUILD (");
     assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
+        MaintenanceClassification::from_activity(&row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::InvalidStatement }
     );
     row = current(&format!("{}ALTER INDEX ix ON dbo.orders REBUILD", " ".repeat(MAX_MAINTENANCE_STATEMENT_BYTES)));
     assert!(row.statement.is_valid());
     assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
+        MaintenanceClassification::from_activity(&row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::StatementTooLarge }
     );
     row.statement =
@@ -141,20 +129,18 @@ fn invalid_or_oversized_native_payloads_are_unresolved_instead_of_known_non_main
     let DefinitionPayload::Available { sha256, .. } = &mut row.statement else { unreachable!() };
     *sha256 = culprit_model::Digest::sha256(b"foreign native body");
     assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
+        MaintenanceClassification::from_activity(&row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::InvalidObservation }
     );
 }
 
 #[test]
 fn absent_typed_maintenance_fact_never_falls_back_to_sql_text() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let mssql_grammar = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar();
     let mut row = current("ALTER INDEX ix ON dbo.orders REBUILD");
     row.statement = DefinitionPayload::from_redacted_text("ALTER INDEX ix ON dbo.orders REBUILD".into());
     row.statement_maintenance = None;
     assert_eq!(
-        crate::maintenance::classify_maintenance_for_grammar(mssql_grammar, &row),
+        MaintenanceClassification::from_activity(&row),
         MaintenanceClassification::Unresolved { reason: MaintenanceClassificationIssue::StatementUnavailable }
     );
 }

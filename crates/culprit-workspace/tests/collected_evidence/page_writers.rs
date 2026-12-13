@@ -93,7 +93,7 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
             state: coverage.state,
             reason: None,
         };
-        let expected = culprit_core::analysis::page_waits::explain_writers(
+        let expected = culprit_mssql::request_work::page_waits::report::writers::explain_writers(
             focus,
             &context,
             Some(native),
@@ -188,7 +188,7 @@ fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content(
     let (source, records) = page_writer_evidence(PageWriterCase::ReadOnly);
     let (focus, native) = native(&source, &records);
     let context = source.snapshot_read_context().unwrap();
-    let mut report = culprit_core::analysis::page_waits::explain_writers(
+    let mut report = culprit_mssql::request_work::page_waits::report::writers::explain_writers(
         focus,
         &context,
         Some(native),

@@ -22,6 +22,35 @@ pub mod insert_hotspot;
 mod leaf_position;
 pub mod writers;
 
+/// A page follow-up describes the original local database and page source. Empty and unavailable
+/// sources cannot supply a native row. A claimed complete read with a missing row stays partial.
+fn accepts_follow_up<Row>(
+    participant: &culprit_protocol::activity::ActivityRequestFocus<Row>,
+    page: &culprit_protocol::DiagnosticEvidenceRef,
+    context: &culprit_protocol::NativeReadContext,
+    source: Option<&SourceOutcome>,
+    has_observation: bool,
+) -> bool {
+    context.has_qualified_local_owner()
+        && context.target == participant.target
+        && context.partition == participant.partition
+        && context.database_writable == participant.database_writable
+        && source.is_none_or(|outcome| {
+            matches!(&page.native_key, culprit_protocol::NativeRecordIdentity::Operational { source, .. } if **source == *outcome.source)
+            && (!has_observation || matches!(outcome.state, SourceState::Collected | SourceState::Partial))
+        })
+}
+
+fn follow_up_state(has_observation: bool, source: Option<&SourceOutcome>) -> Option<SourceState> {
+    source.map(|source| source.state).map(|state| {
+        if !has_observation && matches!(state, SourceState::Collected | SourceState::Empty) {
+            SourceState::Partial
+        } else {
+            state
+        }
+    })
+}
+
 use leaf_position::LeafPosition;
 
 pub use culprit_mssql_portable::reports::page_waits::{PageWaitBlockingIssue, PageWaitTaskReference};

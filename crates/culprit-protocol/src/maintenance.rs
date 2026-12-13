@@ -29,6 +29,36 @@ pub enum MaintenanceClassification {
     Unresolved { reason: MaintenanceClassificationIssue },
 }
 
+impl MaintenanceClassification {
+    /// Current typed syntax is recorded at ingress. Never infer maintenance from command labels or redacted SQL.
+    pub fn from_activity<Session: crate::activity::ActivitySession, Lock: crate::activity::ActivityLock>(
+        observation: &crate::activity::ActivityPoint<Session, Lock>,
+    ) -> Self {
+        use MaintenanceClassification::{Maintenance, OtherStatement, Unresolved};
+        use MaintenanceClassificationIssue::*;
+        use culprit_model::StatementMaintenance;
+        if !observation.is_valid() {
+            return Unresolved { reason: InvalidObservation };
+        }
+        if observation.idle || observation.key.request.is_none() {
+            return Unresolved { reason: NoCurrentRequest };
+        }
+        if observation.statement_identity.is_none() {
+            return Unresolved { reason: StatementIdentityUnavailable };
+        }
+        if !observation.statement.is_available() {
+            return Unresolved { reason: StatementUnavailable };
+        }
+        match observation.statement_maintenance {
+            Some(StatementMaintenance::Maintenance { kind }) => Maintenance { kind },
+            Some(StatementMaintenance::OtherStatement) => OtherStatement,
+            Some(StatementMaintenance::InvalidStatement) => Unresolved { reason: InvalidStatement },
+            Some(StatementMaintenance::StatementTooLarge) => Unresolved { reason: StatementTooLarge },
+            None => Unresolved { reason: StatementUnavailable },
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 pub struct MaintenanceReference {
     pub activity: ActivityKey,

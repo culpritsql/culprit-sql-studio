@@ -36,7 +36,7 @@ fn report(case: PageTaskHolderCase, row_available: bool, source_available: bool)
         state: snapshot.sources[0].state,
         reason: None,
     };
-    culprit_core::analysis::page_waits::explain_task_holders(
+    culprit_mssql::request_work::page_waits::report::holders::explain_task_holders(
         focus,
         &source.snapshot_read_context().unwrap(),
         row_available.then_some(row.as_ref()),

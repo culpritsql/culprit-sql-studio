@@ -46,8 +46,13 @@ pub fn page_wait_writers(
         .transpose()?;
     let source = input.outcome()?;
     let owner = roster.require(&context.target.engine())?;
-    let report =
-        culprit_core::analysis::page_waits::explain_writers(focus, &context, observation, Some(&source), owner)?;
+    let report = culprit_mssql::request_work::page_waits::report::writers::explain_writers(
+        focus,
+        &context,
+        observation,
+        Some(&source),
+        owner,
+    )?;
     Ok(CollectedPageWaitWriterAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report,

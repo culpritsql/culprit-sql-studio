@@ -92,7 +92,6 @@ pub mod facts;
 pub mod finding_facts;
 mod incident_read;
 pub mod local_capture_analysis;
-pub mod maintenance;
 pub mod observation;
 pub mod operations;
 pub mod provider;
@@ -126,7 +125,6 @@ pub use crate::facts::EngineFact;
 pub use crate::finding_facts::{FindingFacts, StatementGrantReference};
 pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
-pub use crate::maintenance::classify_maintenance_for_grammar;
 pub use crate::observation::{Observation, ObservationBody};
 pub use crate::provider::{
     Provider, ProviderReads, ServerStatement, SnapshotOptIn, TelemetryProvider, TelemetryRequest,
