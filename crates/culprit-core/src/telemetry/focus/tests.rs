@@ -309,8 +309,37 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
             focus: Box::new(request.clone()),
         });
         assert!(point.is_valid(), "the observed resource and request are internally consistent");
-        let page = DiagnosticFocus::from(point);
+        let page = DiagnosticFocus::from(point.clone());
         assert_eq!((page.is_valid(), tasks.is_valid()), (expected, expected));
+
+        // The serialized request can be submitted without constructing a DiagnosticFocus.
+        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { focus, original_context, original_requests }) =
+            &tasks
+        else {
+            unreachable!()
+        };
+        let direct = CollectionSelection::focused_wait_snapshot(
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            point,
+        );
+        let paired = crate::facts::mssql::page_wait_tasks_selection(
+            focus.parent.capture_ref(),
+            original_context.clone(),
+            original_requests.clone(),
+        );
+        for (question, selection) in [(page, direct), (tasks, paired)] {
+            if expected {
+                assert_eq!(question.activity_selection().as_ref(), Some(&selection));
+            } else {
+                assert!(question.activity_selection().is_none());
+            }
+            let request = CollectionRequest {
+                subject: CollectionSubject::Database,
+                selection,
+                budget: CollectionBudget::default(),
+            };
+            assert_eq!(request.validate().is_ok(), expected);
+        }
     }
 }
 

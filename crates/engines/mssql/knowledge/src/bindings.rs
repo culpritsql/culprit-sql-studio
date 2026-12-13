@@ -277,6 +277,7 @@ fn export_engine_declarations() {
     MemoryFailureJsonQualification::export(&config).unwrap();
     MemoryFailureSnapshot::export(&config).unwrap();
     MssqlOutOfMemoryObservation::export(&config).unwrap();
+    crate::focused_recipe::diagnostic::MssqlDiagnosticFocus::<()>::export(&config).unwrap();
     crate::source_read::prerequisite::CurrentExecutionPrerequisite::<()>::export(&config).unwrap();
     crate::source_read::prerequisite::MssqlPrerequisite::<()>::export(&config).unwrap();
     CurrentExecutionProfileAnswer::export(&config).unwrap();
