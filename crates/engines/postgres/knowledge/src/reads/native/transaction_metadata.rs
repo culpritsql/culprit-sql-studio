@@ -1,12 +1,9 @@
 //! A generation-bound PostgreSQL cache and retainer read for one selected request.
 
-use crate::reads::{
-    native::{
-        self, activity as native_activity,
-        local_context::{self, Context, SameConnection},
-        metadata::{self, Metadata},
-    },
-    read::QueryRead,
+use crate::reads::native::{
+    self, activity as native_activity,
+    local_context::{self, Context, SameConnection},
+    metadata::{self, Metadata},
 };
 use crate::{
     retention::MAX_TRANSACTION_METADATA_RETAINERS,
@@ -16,6 +13,7 @@ use culprit_model::{
     ActivityKey, Error, ErrorCode, GrammarProfile, NativeIdentity, ObservationBounds, Result,
     identity::BlockingRequestState,
 };
+use culprit_protocol::text_query::QueryRead;
 use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, activity::ActivityWaitClass};
 use std::collections::BTreeSet;
 

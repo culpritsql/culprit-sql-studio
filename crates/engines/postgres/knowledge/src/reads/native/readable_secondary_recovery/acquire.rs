@@ -1,12 +1,9 @@
 //! Bracket a selected request and both recovery endpoints on one connection generation.
 
-use crate::reads::{
-    native::{
-        self, activity as native_activity,
-        local_context::{self, Context, SameConnection},
-        metadata::{self, Metadata},
-    },
-    read::QueryRead,
+use crate::reads::native::{
+    self, activity as native_activity,
+    local_context::{self, Context, SameConnection},
+    metadata::{self, Metadata},
 };
 use crate::secondary_recovery::RecoveryRead;
 use culprit_model::{
@@ -14,6 +11,7 @@ use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     time::canonical_time,
 };
+use culprit_protocol::text_query::QueryRead;
 use culprit_protocol::text_query::ReadBinding;
 use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, request_work::RequestOrigin};
 async fn actor<R: QueryRead>(
