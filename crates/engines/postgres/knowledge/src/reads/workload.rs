@@ -243,7 +243,7 @@ pub trait WorkloadPlanner: Sync {
     -> Result<String>;
 }
 
-fn stops_session(error: &Error) -> bool {
+pub(super) fn stops_session(error: &Error) -> bool {
     matches!(
         CollectionStop::from_error(error),
         CollectionStop::Cancelled | CollectionStop::TimedOut | CollectionStop::CancellationUnconfirmed

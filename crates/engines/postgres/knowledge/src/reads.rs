@@ -10,6 +10,7 @@ pub mod progress;
 pub mod recorded;
 pub mod safety;
 pub mod signals;
+pub mod snapshot;
 pub mod timescale;
 pub mod workload;
 use crate::{probe, scan_sources as sources};
