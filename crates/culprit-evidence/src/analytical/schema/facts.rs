@@ -1,52 +1,68 @@
 //! Versioned provider extensions preserve native facts; large details have explicit recovery references.
 use super::*;
-use ScalarType::*;
 
-const OPERATIONAL: &[Field] = &[
-    Field::required("NativeSource", "/record/data/source", String),
-    Field::required("MeasurementScope", "/record/data/scope", String),
-    Field::required("FactKind", "/_projection/fact_kind", String),
-    Field::required("FactKey", "/_projection/fact_key", String),
-    Field::optional("ObservationEnvelope", "/_projection/envelope", JsonContainer),
-    Field::required("DetailState", "/_projection/detail_state", String),
-    Field::required("DetailSha256", "/_projection/detail_sha256", String),
-    Field::optional("Details", "/_projection/details", JsonContainer),
-];
-const FACT: &[Field] = &[
-    Field::required("NativeSource", "/record/data/source", String),
-    Field::required("FactKind", "/_projection/fact_kind", String),
-    Field::required("FactKey", "/_projection/fact_key", String),
-    Field::required("DetailState", "/_projection/detail_state", String),
-    Field::required("DetailSha256", "/_projection/detail_sha256", String),
-    Field::optional("Details", "/_projection/details", JsonContainer),
-];
-const OBJECT: &[Field] = &[Field::required("DefinitionVersion", "/record/data/version", String)];
-const DEADLOCK: &[Field] = &[
-    Field::required("EventPosition", "/record/data/position", String),
-    Field::required("FileId", "/record/data/file_id", String),
-    Field::required("FileOffset", "/record/data/file_offset", ExactCounter),
-    Field::required("GraphOrdinal", "/record/data/graph_ordinal", Long),
-    Field::required("EventAt", "/record/data/at", Timestamp),
-    Field::required("Pattern", "/record/data/pattern", String),
-    Field::required("ProcessCount", "/_projection/process_count", Long),
-    Field::required("ResourceCount", "/_projection/resource_count", Long),
-    Field::required("VictimCount", "/_projection/victim_count", Long),
-    Field::required("DetailState", "/_projection/detail_state", String),
-    Field::required("DetailSha256", "/_projection/detail_sha256", String),
-    Field::optional("Details", "/_projection/details", JsonContainer),
-];
+columns! {
+    Operational {
+        native_source => "NativeSource": required String,
+        measurement_scope => "MeasurementScope": required String,
+        fact_kind => "FactKind": required String,
+        fact_key => "FactKey": required String,
+        observation_envelope => "ObservationEnvelope": optional JsonContainer,
+        detail_state => "DetailState": required String,
+        detail_sha256 => "DetailSha256": required String,
+        details => "Details": optional JsonContainer,
+    }
+}
+
+columns! {
+    NativeFact {
+        native_source => "NativeSource": required String,
+        fact_kind => "FactKind": required String,
+        fact_key => "FactKey": required String,
+        detail_state => "DetailState": required String,
+        detail_sha256 => "DetailSha256": required String,
+        details => "Details": optional JsonContainer,
+    }
+}
+
+columns! {
+    ObjectVersion {
+        definition_version => "DefinitionVersion": required String,
+    }
+}
+
+columns! {
+    Deadlock {
+        event_position => "EventPosition": required String,
+        file_id => "FileId": required String,
+        file_offset => "FileOffset": required ExactCounter,
+        graph_ordinal => "GraphOrdinal": required Long,
+        event_at => "EventAt": required Timestamp,
+        pattern => "Pattern": required String,
+        process_count => "ProcessCount": required Long,
+        resource_count => "ResourceCount": required Long,
+        victim_count => "VictimCount": required Long,
+        detail_state => "DetailState": required String,
+        detail_sha256 => "DetailSha256": required String,
+        details => "Details": optional JsonContainer,
+    }
+}
+
 pub fn operational(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritOperationalV1", common.iter().chain(OPERATIONAL).copied())
+    LogicalSchema::new("CulpritOperationalV1", common.iter().chain(Operational::FIELDS).copied())
 }
 pub fn replication(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritReplicationV1", common.iter().chain(FACT).copied())
+    LogicalSchema::new("CulpritReplicationV1", common.iter().chain(NativeFact::FIELDS).copied())
 }
 pub fn tuning(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritTuningV1", common.iter().chain(FACT).copied())
+    LogicalSchema::new("CulpritTuningV1", common.iter().chain(NativeFact::FIELDS).copied())
 }
 pub fn objects(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritObjectsV1", common.iter().chain(FACT).chain(OBJECT).copied())
+    LogicalSchema::new(
+        "CulpritObjectsV1",
+        common.iter().chain(NativeFact::FIELDS).chain(ObjectVersion::FIELDS).copied(),
+    )
 }
 pub fn deadlocks(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritDeadlocksV1", common.iter().chain(DEADLOCK).copied())
+    LogicalSchema::new("CulpritDeadlocksV1", common.iter().chain(Deadlock::FIELDS).copied())
 }

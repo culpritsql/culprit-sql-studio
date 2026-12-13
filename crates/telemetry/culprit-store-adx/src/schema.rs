@@ -12,9 +12,9 @@ const MAX_COLUMNS: usize = 128;
 
 use culprit_evidence::analytical::RowProjection;
 pub use culprit_evidence::analytical::schema::Field;
-use culprit_evidence::analytical::schema::LogicalSchema;
 pub use culprit_evidence::analytical::schema::OutputColumn;
 use culprit_evidence::analytical::schema::encode_row;
+use culprit_evidence::analytical::schema::{LogicalSchema, ProjectedRow};
 fn has_presence(field: Field) -> bool {
     field.nullable && field.kind == ScalarType::String
 }
@@ -63,10 +63,10 @@ impl Schema {
     pub fn columns(&self) -> &[OutputColumn] {
         &self.columns
     }
-    pub fn project(&self, source: &Value) -> Result<Vec<Value>> {
+    pub fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         let mut values = Vec::with_capacity(self.columns.len());
         for field in &self.fields {
-            let value = source.pointer(field.pointer).unwrap_or(&Value::Null);
+            let value = field.value(source)?;
             if has_presence(*field) {
                 values.push(Value::Bool(!value.is_null()));
                 values.push(if value.is_null() {
@@ -182,7 +182,7 @@ impl RowProjection for Schema {
     fn columns(&self) -> &[OutputColumn] {
         self.columns()
     }
-    fn project(&self, source: &Value) -> Result<Vec<Value>> {
+    fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         self.project(source)
     }
     fn encode(&self, values: &[Value]) -> Result<Vec<u8>> {

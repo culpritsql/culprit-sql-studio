@@ -1,7 +1,7 @@
 //! A dialect-neutral JSON physical layout for proof-reader fixtures, never a shipped warehouse adapter.
 use super::super::{
     RowProjection, projection,
-    schema::{LogicalSchema, OutputColumn},
+    schema::{LogicalSchema, OutputColumn, ProjectedRow},
 };
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -39,7 +39,7 @@ impl RowProjection for JsonProjection {
     fn columns(&self) -> &[OutputColumn] {
         &self.columns
     }
-    fn project(&self, source: &Value) -> Result<Vec<Value>> {
+    fn project(&self, source: &ProjectedRow) -> Result<Vec<Value>> {
         self.logical.project(source)
     }
     fn encode(&self, values: &[Value]) -> Result<Vec<u8>> {

@@ -1,37 +1,51 @@
 //! Query measurements expose native identity, optional definitions and explicitly unit-bearing metrics.
 use super::*;
-use ScalarType::*;
 
-const KEY: &[Field] = &[
-    Field::required("NativeRowId", "/record/data/key/native/id", String),
-    Field::required("NativeDimensions", "/record/data/key/native/qualifiers", JsonContainer),
-    Field::optional("NativeCohort", "/record/data/key/cohort", JsonContainer),
-    Field::required("NativeReferences", "/record/data/key/references", JsonContainer),
-    Field::optional("QueryDefinitionId", "/record/data/key/references/query/definition_id", String),
-    Field::optional("PlanDefinitionId", "/record/data/key/references/plan/definition_id", String),
-];
-const RUNTIME: &[Field] = &[
-    Field::required("Executions", "/record/data/executions", ExactCounter),
-    Field::required("Metrics", "/record/data/metrics", JsonContainer),
-    Field::optional("PageServerReads", "/record/data/page_server_reads", JsonContainer),
-    Field::optional("FirstExecutionAt", "/record/data/first_execution_at", Timestamp),
-    Field::optional("LastExecutionAt", "/record/data/last_execution_at", Timestamp),
-];
-const WAITS: &[Field] = &[
-    Field::required("WaitCategory", "/record/data/category", String),
-    Field::required("TimeUnit", "/record/data/unit/kind", String),
-    Field::required("TotalWait", "/record/data/total", JsonContainer),
-    Field::optional("AverageWait", "/record/data/average", Real),
-    Field::optional("MinimumWait", "/record/data/minimum", JsonContainer),
-    Field::optional("MaximumWait", "/record/data/maximum", JsonContainer),
-    Field::optional("LastWait", "/record/data/last", JsonContainer),
-    Field::optional("WaitStandardDeviation", "/record/data/standard_deviation", Real),
-    Field::optional("WaitCategoryDescription", "/record/data/category_description", String),
-    Field::optional("ExecutionOutcomeDescription", "/record/data/outcome_description", String),
-];
+columns! {
+    StatementIdentity {
+        native_row_id => "NativeRowId": required String,
+        native_dimensions => "NativeDimensions": required JsonContainer,
+        native_cohort => "NativeCohort": optional JsonContainer,
+        native_references => "NativeReferences": required JsonContainer,
+        query_definition_id => "QueryDefinitionId": optional String,
+        plan_definition_id => "PlanDefinitionId": optional String,
+    }
+}
+
+columns! {
+    Runtime {
+        executions => "Executions": required ExactCounter,
+        metrics => "Metrics": required JsonContainer,
+        page_server_reads => "PageServerReads": optional JsonContainer,
+        first_execution_at => "FirstExecutionAt": optional Timestamp,
+        last_execution_at => "LastExecutionAt": optional Timestamp,
+    }
+}
+
+columns! {
+    Waits {
+        wait_category => "WaitCategory": required String,
+        time_unit => "TimeUnit": required String,
+        total_wait => "TotalWait": required JsonContainer,
+        average_wait => "AverageWait": optional Real,
+        minimum_wait => "MinimumWait": optional JsonContainer,
+        maximum_wait => "MaximumWait": optional JsonContainer,
+        last_wait => "LastWait": optional JsonContainer,
+        wait_standard_deviation => "WaitStandardDeviation": optional Real,
+        wait_category_description => "WaitCategoryDescription": optional String,
+        execution_outcome_description => "ExecutionOutcomeDescription": optional String,
+    }
+}
+
 pub fn runtime(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritQueryRuntimeV1", common.iter().chain(KEY).chain(RUNTIME).copied())
+    LogicalSchema::new(
+        "CulpritQueryRuntimeV1",
+        common.iter().chain(StatementIdentity::FIELDS).chain(Runtime::FIELDS).copied(),
+    )
 }
 pub fn waits(common: &[Field]) -> Result<LogicalSchema> {
-    LogicalSchema::new("CulpritQueryWaitsV1", common.iter().chain(KEY).chain(WAITS).copied())
+    LogicalSchema::new(
+        "CulpritQueryWaitsV1",
+        common.iter().chain(StatementIdentity::FIELDS).chain(Waits::FIELDS).copied(),
+    )
 }
