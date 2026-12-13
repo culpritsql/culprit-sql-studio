@@ -11,6 +11,7 @@ import {
   misestimate,
   noShareReason,
   percent,
+  planCost,
   planKindLabel,
   planShares,
   predicateLabel,
@@ -178,7 +179,7 @@ export function PlanView({
             ` · ${
               plan.facts.estimated_cost_unavailable
                 ? t("ui.common.plan_cost_unavailable")
-                : t("ui.common.plan_cost", { cost: (plan.total_cost || plan.root.subtree_cost).toFixed((plan.total_cost || plan.root.subtree_cost) < 10 ? 3 : 1) })
+                : t("ui.common.plan_cost", { cost: planCost(plan.total_cost || plan.root.subtree_cost) })
             }`}
         </span>
         {plan.warnings.length > 0 && (
