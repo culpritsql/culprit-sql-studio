@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt};
 use ts_rs::TS;
 
+pub mod counters;
+
 pub const MAX_NATIVE_WAIT_CATEGORIES: usize = 256;
 pub const MAX_NATIVE_WAIT_CATEGORY_BYTES: usize = 128;
 pub const MAX_NATIVE_WAIT_NAME_BYTES: usize = 256;
