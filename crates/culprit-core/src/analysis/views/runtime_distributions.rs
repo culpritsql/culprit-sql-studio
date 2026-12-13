@@ -1,120 +1,14 @@
-//! Recorded quantiles describe their own populations, never a parameter cause, complete workload or safe delta.
-use culprit_model::{Error, MeasurementScope, Metric, Result, format, key, locate_error, t};
-use culprit_model::{
-    coverage::{SourceOutcome, SourceState},
-    workload::RuntimeQuantile,
-};
-use culprit_mysql_portable::reports::{RuntimeDistributionExplanation, RuntimeDistributionReport};
-use std::collections::{BTreeMap, BTreeSet};
-
-const MAX_OBSERVATIONS: usize = 256;
+//! Select typed runtime distributions from original observation envelopes.
+use culprit_model::{Result, coverage::SourceOutcome};
+use culprit_mysql_knowledge::runtime_distribution_report::{self, RecordedDistribution};
+use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
 pub fn explain(observations: &[&crate::Observation], sources: &[SourceOutcome]) -> Result<RuntimeDistributionReport> {
-    if observations.len() > MAX_OBSERVATIONS || sources.is_empty() || sources.len() > 128 {
-        return Err(locate_error!(invalid()));
-    }
-    let mut declared = BTreeMap::new();
-    for source in sources {
-        if declared.insert(source.source.as_str(), source).is_some() {
-            return Err(locate_error!(invalid()));
-        }
-        let count = observations.iter().filter(|row| *row.source == *source.source).count();
-        if match source.state {
-            SourceState::Collected => count == 0,
-            SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => count > 0,
-            SourceState::Partial => false,
-        } {
-            return Err(locate_error!(invalid()));
-        }
-    }
-    let mut keys = BTreeSet::new();
-    let mut entries = Vec::with_capacity(observations.len());
-    for row in observations {
-        if !row.is_valid() || !declared.contains_key(row.source.as_str()) || !keys.insert(&row.key) {
-            return Err(locate_error!(invalid()));
-        }
-        let crate::ObservationBody::RuntimeDistribution(point) = &row.body else {
-            return Err(locate_error!(invalid()));
-        };
-        if point.scope != MeasurementScope::Database {
-            return Err(locate_error!(invalid()));
-        }
-        let distribution = &point.distribution;
-        let mut metrics = Vec::new();
-        for (quantile, sample, upper) in [
-            (
-                &distribution.p50,
-                key!("view.runtime_distributions.metric.p50_sample"),
-                key!("view.runtime_distributions.metric.p50_upper"),
-            ),
-            (
-                &distribution.p95,
-                key!("view.runtime_distributions.metric.p95_sample"),
-                key!("view.runtime_distributions.metric.p95_upper"),
-            ),
-            (
-                &distribution.p99,
-                key!("view.runtime_distributions.metric.p99_sample"),
-                key!("view.runtime_distributions.metric.p99_upper"),
-            ),
-        ] {
-            if let Some(quantile) = quantile {
-                let value = format::duration(quantile.upper_ms().ok_or_else(|| locate_error!(invalid()))?);
-                let label = if matches!(quantile, RuntimeQuantile::SampleValue { .. }) { sample } else { upper };
-                metrics.push(Metric::said_text(label, value));
-            }
-        }
-        if let Some(samples) = distribution.population.sample_count() {
-            metrics.push(Metric::said_text(key!("view.runtime_distributions.metric.samples"), samples.to_string()));
-        }
-        entries.push(RuntimeDistributionExplanation {
-            observation_key: row.key.clone(),
-            identity: point.identity.clone(),
-            observed_at: point.observed_at.as_str().to_owned(),
-            reset: point.reset.clone(),
-            title: t!("view.runtime_distributions.entry.title", statement = &point.identity.id),
-            explanation: if distribution.is_usable() {
-                t!("view.runtime_distributions.entry.observed", source = &distribution.source)
-            } else {
-                t!("view.runtime_distributions.entry.unavailable", source = &distribution.source)
-            },
-            metrics,
-            investigation: t!("view.runtime_distributions.investigation"),
-            verify: t!("view.runtime_distributions.verify"),
-        });
-    }
-    entries.sort_by(|left, right| left.observation_key.cmp(&right.observation_key));
-    let mut sources = sources.to_vec();
-    sources.sort_by(|left, right| left.source.cmp(&right.source));
-    let mut limitations = vec![
-        t!("view.runtime_distributions.limit.population"),
-        t!("view.runtime_distributions.limit.reset"),
-        t!("view.runtime_distributions.limit.non_atomic"),
-        t!("view.runtime_distributions.limit.identity"),
-        t!("view.runtime_distributions.limit.monitoring"),
-    ];
-    if sources.iter().any(|source| source.state != SourceState::Collected && source.state != SourceState::Empty) {
-        limitations.push(t!("view.runtime_distributions.limit.coverage"));
-    }
-    Ok(RuntimeDistributionReport {
-        sources,
-        title: t!("view.runtime_distributions.title"),
-        summary: if entries.is_empty() {
-            t!("view.runtime_distributions.summary.empty")
-        } else {
-            t!(
-                "view.runtime_distributions.summary.observed",
-                n = entries.len(),
-                count = format::count(entries.len() as f64)
-            )
-        },
-        limitations,
-        entries,
-    })
-}
-
-fn invalid() -> Error {
-    Error::invalid(t!("collection.invalid_source"))
+    let distributions = observations.iter().map(|row| {
+        let crate::ObservationBody::RuntimeDistribution(point) = &row.body else { return None };
+        Some(RecordedDistribution { sample: row.observed_sample(), scope: row.scope, point })
+    });
+    runtime_distribution_report::explain(distributions, sources)
 }
 
 #[cfg(test)]

@@ -111,7 +111,12 @@ impl SourceReadFocus {
                         && episode.matches_recorded_request_origin(&continuation.request)
                 },
             ),
-            SourceReadPrerequisite::Mssql(proof) => episode.matches_mssql_basis(&self.basis, proof),
+            SourceReadPrerequisite::Mssql(proof) => {
+                proof.matches_episode_basis(&self.basis, &episode.first)
+                    && proof
+                        .recorded_execution_request()
+                        .is_none_or(|request| episode.matches_recorded_request_origin(request))
+            }
             _ => *self.basis == episode.first,
         }
     }

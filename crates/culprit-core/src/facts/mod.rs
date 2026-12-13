@@ -1146,16 +1146,8 @@ impl EngineFact {
         limitations: &mut Vec<String>,
     ) -> culprit_model::error::Result<crate::MaintenanceProgressEntry> {
         match self {
-            Self::Postgres(fact) => {
-                let entry = fact.maintenance_progress_entry()?;
-                PostgresFact::collect_maintenance_limitations([fact], limitations);
-                Ok(entry)
-            }
-            Self::Yugabyte(fact) => {
-                let entry = fact.maintenance_progress_entry()?;
-                YugabyteFact::collect_maintenance_limitations([fact], limitations);
-                Ok(entry)
-            }
+            Self::Postgres(fact) => fact.maintenance_progress_entry(limitations),
+            Self::Yugabyte(fact) => fact.maintenance_progress_entry(limitations),
             _ => Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
                 "view.maintenance_progress.invalid"
             )))),

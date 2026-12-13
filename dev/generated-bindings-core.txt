@@ -96,9 +96,7 @@ ObjectDefinitionFact.ts
 ObjectDefinitionRecord.ts Observation.ts ObservationBody.ts ObservedProbeAttempt.ts
 ObservedScanAttempt.ts OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
-OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
-OutputBlockingDependency.ts OutputBlockingEvidence.ts
-OutputBlockingReport.ts
+OutboxEntry.ts OutboxStatus.ts
 ParallelWorkerCounts.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
