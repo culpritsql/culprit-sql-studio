@@ -55,11 +55,11 @@ async fn cancelled(
     }
     let before = reader.queries();
     let before_deadline = reader.owner.deadline;
-    let before_metrics = reader.receipt(reader.owner.source_metrics());
+    let before_metrics = reader.owner.source_metrics();
     assert!(reader.owner.measurement_window(budget).is_err(), "active native work cannot receive a new budget");
     assert_eq!(reader.queries(), before);
     assert_eq!(reader.owner.deadline, before_deadline);
-    assert_eq!(reader.receipt(reader.owner.source_metrics()), before_metrics);
+    assert_eq!(reader.owner.source_metrics(), before_metrics);
     let shutdown = reader.close().await;
     let quiet = reader.observer.is_quiet().await?;
     assert!(quiet, "the exact original native request survived close");
