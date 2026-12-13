@@ -205,7 +205,7 @@ impl<R: NativeRead> NativeFrozenCapture for ChangeCaptureReader<R> {
                 Err(error) => sources.push(crate::read::source_failure(name.into(), error)?),
             }
         }
-        let (until, _) = native_clock::clock(&mut self.io).await?;
+        let (until, _) = native_clock(&mut self.io).await?;
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }

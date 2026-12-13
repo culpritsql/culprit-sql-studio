@@ -123,7 +123,7 @@ impl<R: NativeRead> NativeFrozenCapture for CleanupReader<R> {
             };
             sources.push(coverage);
         }
-        let (until, _) = super::native_clock::clock(&mut self.io).await?;
+        let (until, _) = super::native_clock(&mut self.io).await?;
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }

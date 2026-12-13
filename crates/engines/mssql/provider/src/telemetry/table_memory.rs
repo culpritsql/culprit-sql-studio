@@ -101,7 +101,7 @@ impl<R: NativeRead> NativeFrozenCapture for TableMemoryReader<R> {
         } else {
             None
         };
-        let (until, _) = native_clock::clock(&mut self.io).await?;
+        let (until, _) = native_clock(&mut self.io).await?;
         if ObservationBounds::new(&selected.metadata.observed_at, &until).is_none()
             || before.connection_generation() != self.io.connection_generation()
         {

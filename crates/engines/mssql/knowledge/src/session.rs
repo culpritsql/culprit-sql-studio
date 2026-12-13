@@ -3,10 +3,10 @@
 //! The driver controls transport, cancellation and observation. A reader sees the admitted profile,
 //! typed parameters, strict rows and settlement of the original connection.
 use crate::{
-    row::{NativeRow, invalid_data},
+    row::{NativeRow, integer, invalid_data, text},
     sql_parameter::SqlParameter,
 };
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
 use culprit_protocol::CollectionStop;
 
 #[derive(Debug)]
@@ -93,4 +93,13 @@ pub async fn one<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Nativ
         return Err(invalid_data());
     }
     Ok(rows.remove(0))
+}
+
+pub const CLOCK: &str = r#"SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at,
+ HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility"#;
+
+pub async fn clock<R: SqlServerSession>(reader: &mut R) -> Result<(String, bool)> {
+    let rows = reader.query(CLOCK, vec![], 1).await.map_err(ReadError::into_error)?;
+    let row = rows.first().ok_or_else(invalid_data)?;
+    Ok((canonical_time(&text(row, "observed_at")?)?, integer(row, "metadata_visibility")? == 1))
 }
