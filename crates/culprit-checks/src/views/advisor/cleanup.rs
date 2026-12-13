@@ -29,8 +29,8 @@ pub fn index_cleanups<'a>(
         let exact = row.same_keys(other);
         // An unread keeper makes a reversible first step important. It cannot establish
         // the read history of a younger index or one without measured counters.
-        let keeper_unused = catalog.usage.proves_unused(other, catalog.taken_at);
-        let both_unused = keeper_unused && catalog.usage.proves_unused(row, catalog.taken_at);
+        let keeper_unused = catalog.usage.proves_unused(other.index, catalog.taken_at);
+        let both_unused = keeper_unused && catalog.usage.proves_unused(row.index, catalog.taken_at);
         let (kind, reason) = covered_reason(exact, both_unused, since, other.index.name.as_str());
         let caveats = if kind == CleanupKind::Prefix {
             vec![t!("view.advisor.cleanup.prefix_caveat", index = row.index.name.as_str())]

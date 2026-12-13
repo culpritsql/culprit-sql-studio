@@ -134,7 +134,7 @@ fn rebind(baseline: &mut Baseline) {
 
 fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
     PageWaitObservation {
-        source: "page-wait-targets".into(),
+        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
         observed_from: "2020-01-01T00:02:00Z".into(),
         observed_until: "2020-01-01T00:02:01Z".into(),
         request: original.participant().original.clone(),

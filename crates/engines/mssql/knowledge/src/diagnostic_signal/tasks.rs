@@ -16,8 +16,7 @@ pub struct TaskPoint<'a> {
 
 impl TaskPoint<'_> {
     pub fn belongs_to<Source>(&self, scope: &DiagnosticScope<Source>) -> bool {
-        self.parent.source_scope_id != self.page.source_scope_id
-            && scope.native_epoch.is_some()
+        scope.native_epoch.is_some()
             && scope.source == ACTIVITY_SESSIONS_SOURCE
             && crate::page_wait_blocking::owns_task_population(&scope.target, &scope.partition, scope.measurement_scope)
     }

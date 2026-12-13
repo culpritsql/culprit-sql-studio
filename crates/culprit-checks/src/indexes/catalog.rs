@@ -105,15 +105,6 @@ impl<'a> SearchIndex<'a> {
         self.index.opclasses.as_deref().and_then(|classes| classes.get(position)).map_or("", |class| class.trim())
     }
 
-    pub fn age_days(&self, taken_at: &str) -> Option<f64> {
-        let created = epoch_seconds(self.index.created_at_latest.as_deref()?)?;
-        Some(((epoch_seconds(taken_at)? - created) / 86_400.0).max(0.0))
-    }
-
-    pub fn too_new(&self, taken_at: &str) -> bool {
-        self.age_days(taken_at).is_some_and(|age| age < MIN_INDEX_DAYS)
-    }
-
     pub(crate) fn identity(&self) -> (&str, &str, &str) {
         (self.index.schema.as_str(), self.index.table.as_str(), self.index.name.as_str())
     }
@@ -161,6 +152,15 @@ impl<'a> SearchIndex<'a> {
     }
 }
 
+pub(super) fn age_days(index: &IndexStat, taken_at: &str) -> Option<f64> {
+    let created = epoch_seconds(index.created_at_latest.as_deref()?)?;
+    Some(((epoch_seconds(taken_at)? - created) / 86_400.0).max(0.0))
+}
+
+pub(super) fn too_new(index: &IndexStat, taken_at: &str) -> bool {
+    age_days(index, taken_at).is_some_and(|age| age < MIN_INDEX_DAYS)
+}
+
 /// Scope and age of the index counters, supplied by the admitted owner.
 #[derive(Clone, Copy, EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -173,17 +173,19 @@ impl Usage {
         self.watched_days.is_some_and(|d| d >= MIN_INDEX_DAYS)
     }
 
-    pub fn proves_unused(self, row: &SearchIndex<'_>, taken_at: &str) -> bool {
-        !row.index.is_primary_key
-            && !row.index.is_unique
-            && !row.index.is_clustered
-            && !row.index.is_disabled
-            && row.index.partition_of.is_none()
+    /// One week of complete observations and an old enough index are required for
+    /// absence. A key, constraint or storage index remains necessary even with no reads.
+    pub fn proves_unused(self, index: &IndexStat, taken_at: &str) -> bool {
+        !index.is_primary_key
+            && !index.is_unique
+            && !index.is_clustered
+            && !index.is_disabled
+            && index.partition_of.is_none()
             && self.all_read_members
             && self.covers_week()
-            && row.index.reads == Some(0.0)
-            && row.index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
-            && !row.too_new(taken_at)
+            && index.reads == Some(0.0)
+            && index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
+            && !too_new(index, taken_at)
     }
 }
 
@@ -268,7 +270,7 @@ fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_inv
             })
             .filter(|(_, other)| {
                 row.index.is_disabled
-                    || !(usage.proves_unused(other, taken_at) && row.index.reads.is_some_and(|r| r > 0.0))
+                    || !(usage.proves_unused(other.index, taken_at) && row.index.reads.is_some_and(|r| r > 0.0))
             });
         if let Some((b, _)) = keeper {
             pairs.push((a, b));
@@ -297,8 +299,8 @@ fn overlapping(
             || row.index.filter.is_some()
             || row.index.partition_of.is_some()
             || redundant
-            || usage.proves_unused(row, taken_at)
-            || row.too_new(taken_at)
+            || usage.proves_unused(row.index, taken_at)
+            || too_new(row.index, taken_at)
         {
             continue;
         }
@@ -330,7 +332,7 @@ fn unused(
     rows.iter()
         .enumerate()
         .filter(|(i, row)| {
-            usage.proves_unused(row, taken_at)
+            usage.proves_unused(row.index, taken_at)
                 && !redundant.iter().any(|(position, _)| {
                     let other = &rows[*position];
                     row.identity() == other.identity()

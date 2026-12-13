@@ -27,18 +27,16 @@ impl WriteFacts {
         };
         let catalog = cx.catalog.get_or_init(|| TableCatalogIndex::build(&snapshot.tables, grammar));
         let plan = admitted_plan(query, proof).map(PlanInput::wire);
-        let Ok(Some(target)) = catalog.write_target(query, plan, grammar) else { return facts };
-        let table = &snapshot.tables[target.table];
-        let indexes = || {
-            snapshot.indexes.iter().enumerate().filter(|(_, row)| {
-                row.schema.eq_ignore_ascii_case(&table.schema) && row.table.eq_ignore_ascii_case(&table.name)
-            })
+        let Ok(Some(target)) = catalog.write_target(query, plan, &snapshot.server.database, grammar) else {
+            return facts;
         };
+        let table = &snapshot.tables[target.table];
         facts.repeats_insert_key = target.verb == "insert"
-            && facts.insert.as_ref().is_none_or(|input| input.key(indexes().map(|(_, index)| index)).can_repeat());
-        facts.unused_indexes = indexes()
-            .filter(|(position, _)| cx.support.unused_index(*position))
-            .map(|(_, row)| row.name.clone())
+            && facts.insert.as_ref().is_none_or(|input| input.key(target.indexes(snapshot)).can_repeat());
+        facts.unused_indexes = target
+            .indexes(snapshot)
+            .filter(|index| cx.usage.proves_unused(index, snapshot.taken_at.as_str()))
+            .map(|index| index.name.clone())
             .collect();
         facts.triggers = target_table_triggers(table, target.verb);
         facts

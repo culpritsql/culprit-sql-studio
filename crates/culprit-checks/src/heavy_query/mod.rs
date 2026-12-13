@@ -44,7 +44,7 @@ pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
 pub use shared::{average_metrics, describe_node, reads_table};
 pub use writes::WriteFacts;
 
-use crate::indexes::catalog::{KeyLayout, SearchIndex};
+use crate::indexes::catalog::{KeyLayout, SearchIndex, Usage};
 use crate::indexes::filtered_scan::plan_target_in;
 use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
@@ -78,7 +78,6 @@ pub struct QueryProof {
 pub trait Observations: Send + Sync {
     fn read(&self, position: usize) -> QueryProof;
     fn lock_holder(&self, position: usize) -> LockHolder;
-    fn unused_index(&self, position: usize) -> bool;
     fn index_epoch(&self) -> String;
     fn catalog_has_index_evidence(&self) -> bool;
 }
@@ -91,6 +90,7 @@ pub struct Context<'a> {
     pub wait_source: fn(WaitSource, &str) -> String,
     pub history: IntervalHistoryPolicy,
     pub complete: bool,
+    usage: Usage,
     catalog: std::cell::OnceCell<crate::table_catalog::TableCatalogIndex>,
 }
 
@@ -109,6 +109,7 @@ impl Context<'_> {
 pub struct HeavyDiagnosis<'a> {
     decl: CheckDecl,
     positions: Contributed<Vec<usize>>,
+    usage: Usage,
     support: Box<dyn Observations + 'a>,
     handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
     wait_source: fn(WaitSource, &str) -> String,
@@ -119,6 +120,7 @@ impl<'a> HeavyDiagnosis<'a> {
     pub fn bind(
         id: CheckId,
         positions: Contributed<Vec<usize>>,
+        usage: Usage,
         support: Box<dyn Observations + 'a>,
         handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
         wait_source: fn(WaitSource, &str) -> String,
@@ -129,7 +131,7 @@ impl<'a> HeavyDiagnosis<'a> {
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
         })];
-        Self { decl, positions, support, handle, wait_source, history }
+        Self { decl, positions, usage, support, handle, wait_source, history }
     }
 
     pub fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
@@ -139,6 +141,7 @@ impl<'a> HeavyDiagnosis<'a> {
         Context {
             snapshot: base,
             profile,
+            usage: self.usage,
             support: self.support.as_ref(),
             handle: self.handle,
             wait_source: self.wait_source,

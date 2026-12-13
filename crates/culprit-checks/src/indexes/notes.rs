@@ -130,7 +130,7 @@ fn unread(
     if covered {
         return None;
     }
-    let text = if row.too_new(catalog.taken_at) {
+    let text = if super::catalog::too_new(row.index, catalog.taken_at) {
         match row.index.created_at_latest.as_deref().map(|c| format::friendly_date(c, catalog.taken_at)) {
             Some(date) => t!("view.index_notes.new_since", date = date),
             None => t!("view.index_notes.new"),

@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
+use super::window::Definition;
 use super::{
-    CounterPoint, CounterRow, Definition, Definitions, StatementWindows, difference_sample, exact_calls,
-    postgres_sample_metrics, project_population,
+    CounterPoint, Definitions, StatementWindows, difference_sample, exact_calls, postgres_sample_metrics,
+    project_population,
 };
 use crate::statements::{guarded_sample_owner, is_top_level};
 use culprit_model::{
@@ -13,7 +14,7 @@ use culprit_model::{
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     workload::StatementOrigin,
 };
-use culprit_protocol::{NativeReadContext, SourcePartition, StatementCounterSample};
+use culprit_protocol::{NativeReadContext, SourcePartition, StatementCounterRow, StatementCounterSample};
 
 fn sample(calls: &str, observed_at: &str) -> StatementCounterSample {
     let mut qualifiers = BTreeMap::new();
@@ -140,8 +141,8 @@ fn a_statement_population_cannot_mix_databases_or_server_generations() {
     second.identity.qualifiers.insert("userid".into(), "11".into());
     let admitted = |other: &StatementCounterSample| {
         let rows = [
-            CounterRow { position: 0, record_id: None, sample: &first },
-            CounterRow { position: 1, record_id: None, sample: other },
+            StatementCounterRow { position: 0, record_id: None, sample: &first },
+            StatementCounterRow { position: 1, record_id: None, sample: other },
         ];
         CounterPoint::guarded(&owner, &rows).is_some()
     };
@@ -159,14 +160,14 @@ fn zero_calls_cannot_connect_statement_windows_across_native_owners() {
     let earlier = context(1, 2);
     let later = context(3, 4);
     let old = measured("42", 0, &earlier.observed_until);
-    let baseline = [CounterRow { position: 0, record_id: None, sample: &old }];
+    let baseline = [StatementCounterRow { position: 0, record_id: None, sample: &old }];
     let previous = CounterPoint::guarded(&earlier, &baseline).unwrap();
     let mut current = measured("43", 3, &later.observed_until);
     let since = "2026-10-01T02:30:00.000000000Z";
     current.identity.qualifiers.insert("stats_since".into(), since.into());
     current.reset = ResetMarker::At(since.into());
     let comparable = |sample: &StatementCounterSample| {
-        let rows = [CounterRow { position: 0, record_id: None, sample }];
+        let rows = [StatementCounterRow { position: 0, record_id: None, sample }];
         let point = CounterPoint::guarded(&later, &rows).unwrap();
         previous
             .interval_until(point, &Definitions::default(), |_| panic!("new entry has no prior receipt"))
@@ -190,8 +191,9 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
     let internal = measured("51", 50, &context.observed_until);
     let rows = [&app, &unknown, &internal]
         .into_iter()
+        .zip(["0", "1", "2"])
         .enumerate()
-        .map(|(position, sample)| CounterRow { position, record_id: Some(position.to_string()), sample })
+        .map(|(position, (sample, id))| StatementCounterRow { position, record_id: Some(id), sample })
         .collect::<Vec<_>>();
     let point = CounterPoint::guarded(&context, &rows).unwrap();
     let sql =
@@ -222,7 +224,7 @@ fn unknown_work_stays_in_the_denominator_and_only_application_rows_get_evidence(
     assert_eq!(workload.queries.len(), 1);
     assert_eq!(workload.queries[0].waits[0].category, Some(WaitClass::Io));
     assert_eq!(projection.evidence.len(), 1);
-    assert_eq!(projection.evidence[0].definition.position, 3);
+    assert_eq!(projection.evidence[0].definition, 3);
     assert_eq!(projection.evidence[0].counter, 0);
 }
 
@@ -231,7 +233,7 @@ fn an_evicted_entry_with_unknown_origin_withholds_the_interval_until_proven_inte
     let earlier = context(0, 1);
     let later = context(2, 3);
     let evicted = measured("42", 10, &earlier.observed_until);
-    let previous = [CounterRow { position: 0, record_id: None, sample: &evicted }];
+    let previous = [StatementCounterRow { position: 0, record_id: None, sample: &evicted }];
     let earlier_point = CounterPoint::guarded(&earlier, &previous).unwrap();
     let current_point = CounterPoint::guarded(&later, &[]).unwrap();
     let mut definitions = Definitions::default();

@@ -94,9 +94,8 @@ pub use mssql::{
     table_memory_from_original, validate_change_capture, worker_point_fits_source,
 };
 pub(crate) use mssql::{
-    backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
-    database_properties_point_fits_source, instance_resource_point_fits_source, qualified_backup_original,
-    qualified_columnstore_original, request_grant_fits_source, retained_suspect_pages_from_captured,
+    component_fits_source, component_read, database_file_fits_source, database_properties_point_fits_source,
+    instance_resource_point_fits_source, request_grant_fits_source, retained_suspect_pages_from_captured,
     selected_suspect_pages_description,
 };
 pub use mssql::{

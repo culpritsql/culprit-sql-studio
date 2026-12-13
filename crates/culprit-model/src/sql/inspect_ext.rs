@@ -4,6 +4,7 @@ use super::inspect::identifier_without_escapes;
 use super::lexer::{Token, readings_for_grammar};
 use super::without_parameter_list;
 use crate::dialect::{CompilationDirective, GrammarProfile};
+use crate::{PlanRelationName, SqlIdent};
 
 /// A read may return results to its caller or route all of them elsewhere.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -288,6 +289,125 @@ pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Opt
     let readings = readings_for_grammar(without_parameter_list(text), grammar).ok()?;
     let first = read(readings.first()?, grammar)?;
     readings.iter().all(|t| read(t, grammar).as_deref() == Some(first.as_str())).then_some(first)
+}
+
+/// Keep each qualifier separate and require all lexical modes to resolve the
+/// same written relation. A joined relation alone cannot authorize write advice.
+pub fn write_relation_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<PlanRelationName> {
+    let body = super::statement_body(text);
+    let main = super::main_statement(body);
+    if body.len() != main.len() {
+        if let Some(base) = cte_write_target_for_grammar(body, grammar) {
+            // The CTE reader admits only names whose parts contain no embedded dots.
+            return relation_from_parts(&base.split('.').map(SqlIdent::new).collect::<crate::Result<Vec<_>>>().ok()?);
+        }
+        let target = read_write_relation(main, grammar)?;
+        if target.schema.is_none()
+            && readings_for_grammar(body, grammar)
+                .ok()?
+                .iter()
+                .any(|tokens| super::inspect::shadows_table(tokens, target.relation.as_str(), grammar))
+        {
+            return None;
+        }
+        return Some(target);
+    }
+    read_write_relation(main, grammar)
+}
+
+fn read_write_relation(text: &str, grammar: &GrammarProfile) -> Option<PlanRelationName> {
+    let mut agreed = None;
+    for &mode in grammar.modes {
+        let tokens = super::lexer::lex_for_grammar(text, grammar, mode).ok()?;
+        let target = write_relation(&tokens, grammar)?;
+        if agreed.as_ref().is_some_and(|earlier| earlier != &target) {
+            return None;
+        }
+        agreed = Some(target);
+    }
+    agreed
+}
+
+fn write_relation(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Option<PlanRelationName> {
+    use crate::dialect::maintenance::name_end;
+    let tokens = match tokens {
+        [one @ .., Token::Semicolon(_)] => one,
+        _ => tokens,
+    };
+    let [Token::Word(verb), body @ ..] = tokens else { return None };
+    let mut rest = body;
+    if !["insert", "update", "delete", "merge"].iter().any(|keyword| verb.eq_ignore_ascii_case(keyword))
+        || rest.iter().any(|token| matches!(token, Token::Semicolon(_)))
+    {
+        return None;
+    }
+    while let [Token::Word(word), after @ ..] = rest {
+        if word.eq_ignore_ascii_case("top") {
+            rest = after_limit(after);
+            if rest.len() == after.len() {
+                return None;
+            }
+            if crate::dialect::maintenance::word(rest, 0, "percent") {
+                rest = &rest[1..];
+            }
+        } else if ["into", "from", "only", "low_priority", "quick", "ignore", "delayed", "high_priority"]
+            .iter()
+            .any(|keyword| word.eq_ignore_ascii_case(keyword))
+        {
+            rest = after;
+        } else {
+            break;
+        }
+    }
+    let end = name_end(rest, 0)?;
+    if matches!(rest.get(end), Some(Token::Punct(','))) {
+        return None;
+    }
+    let direct = relation_from_tokens(&rest[..end], grammar)?;
+    if direct.schema.is_some() || verb.eq_ignore_ascii_case("insert") || verb.eq_ignore_ascii_case("merge") {
+        return Some(direct);
+    }
+    // A write can name an alias whose full relation appears later in FROM.
+    // The display alias map deliberately omits database qualifiers.
+    let mut matches = Vec::new();
+    super::inspect::visit_table_refs(&rest[end..], grammar, |name, alias| {
+        let Some(alias) = alias else { return };
+        let target = direct.relation.as_str();
+        if alias == target || (grammar.catalog_identifier_case_may_be_ambiguous && alias.eq_ignore_ascii_case(target)) {
+            matches.push(relation_from_tokens(name, grammar));
+        }
+    });
+    match matches.len() {
+        0 => Some(direct),
+        1 => matches.pop()?,
+        _ => None,
+    }
+}
+
+fn relation_from_tokens(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Option<PlanRelationName> {
+    let decode = |token: &Token<'_>| {
+        let part = identifier_without_escapes(token, grammar)?;
+        if part.starts_with('@') {
+            return None;
+        }
+        if grammar.lowercase_bare_catalog_identifiers && matches!(token, Token::Word(_)) {
+            SqlIdent::new(part.to_ascii_lowercase()).ok()
+        } else {
+            SqlIdent::new(part).ok()
+        }
+    };
+    relation_from_parts(&tokens.iter().step_by(2).map(decode).collect::<Option<Vec<_>>>()?)
+}
+
+fn relation_from_parts(parts: &[SqlIdent]) -> Option<PlanRelationName> {
+    let (relation, prefix) = parts.split_last()?;
+    let (catalog, schema) = match prefix {
+        [] => (None, None),
+        [schema] => (None, Some(schema.clone())),
+        [catalog, schema] => (Some(catalog.clone()), Some(schema.clone())),
+        _ => return None,
+    };
+    Some(PlanRelationName { catalog, schema, relation: relation.clone() })
 }
 
 pub fn resolve_write_targets_for_grammar<P, C, V, W>(

@@ -1,12 +1,11 @@
-use super::{
-    CollectionDescription, NativeReadContext, SourceContinuity, SourceObservation, StateSourceCoverage,
-    columnstore_point_fits_source,
-};
+use super::{CollectionDescription, NativeReadContext, columnstore_point_fits_source};
+use crate::telemetry::SourceObservation;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, RecipeSelector, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mssql::columnstore_rowgroups::ColumnstoreSelection;
 use culprit_mssql::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use culprit_mssql::columnstore_rowgroups::SOURCE as MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;

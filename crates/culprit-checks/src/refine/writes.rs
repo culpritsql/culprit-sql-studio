@@ -61,7 +61,10 @@ fn written_table<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     q: &QueryStat<P, C, V, W>,
 ) -> Option<(&'static str, String)> {
-    let target = cx.catalog().write_target(q, admitted_query_plan(q, cx.plans), cx.profile.grammar()).ok()??;
+    let target = cx
+        .catalog()
+        .write_target(q, admitted_query_plan(q, cx.plans), &cx.snapshot.server.database, cx.profile.grammar())
+        .ok()??;
     matches!(target.verb, "insert" | "update" | "merge")
         .then(|| (target.verb, cx.snapshot.tables[target.table].qualified().to_ascii_lowercase()))
 }

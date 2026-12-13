@@ -1,4 +1,6 @@
-use super::{CollectionDescription, Result, SourceObservation, table_memory_from_original};
+use crate::telemetry::SourceObservation;
+
+use super::{CollectionDescription, Result, table_memory_from_original};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, SourceState, StateSourceCoverage};
 use culprit_model::{

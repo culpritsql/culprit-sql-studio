@@ -250,12 +250,12 @@ pub(super) fn cases<'a>(
                     let key = &rows[*i];
                     key.identity() == row.identity()
                 });
-                let may_remove = catalog.usage.proves_unused(row, since)
+                let may_remove = catalog.usage.proves_unused(row.index, since)
                     || redundant
                     || (row.index.is_disabled
                         && row.index.maintained == Some(true)
                         && !row.index.is_unique
-                        && !row.too_new(since)
+                        && !super::catalog::too_new(row.index, since)
                         && (invalid || row.index.reads == Some(0.0)));
                 may_remove.then_some(*pos)
             })

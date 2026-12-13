@@ -56,18 +56,19 @@ impl<'a> MappedWait<'a> {
             && origin.database_writable.is_some()
     }
 
-    fn new(
-        origin: RequestOrigin<'a>,
+    fn new<N: RequestSession, L: ActivityLock>(
+        participant: &'a culprit_protocol::activity::ActivityRequestFocus<RequestPoint<N, L>>,
         reference: &'a DiagnosticEvidenceRef,
         resource: &'a ObservedWaitResource,
         address: PageWaitAddress,
         target: &'a MappedPageTarget,
         task: Option<&MssqlPageTaskWait>,
     ) -> Option<Self> {
+        let origin = participant.request_origin();
         (Self::accepts_waiter(origin, resource)
             && reference.is_valid()
             && address.matches_focused_target(resource, target)
-            && matches_page_receipt(reference, origin.actor, resource, task))
+            && matches_page_receipt(&participant.parent, reference, origin.actor, resource, task))
         .then_some(Self { origin, reference, resource, address, target })
     }
 

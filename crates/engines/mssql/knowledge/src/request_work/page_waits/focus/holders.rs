@@ -104,8 +104,7 @@ pub struct PageTaskHolderFocus<Row> {
 
 impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>> {
     fn native_selection(&self) -> Option<TaskSelection<'_>> {
-        if self.participant.parent.capture == self.page.capture
-            || !self.participant.is_valid()
+        if !self.participant.is_valid()
             || self.participant.source != ACTIVITY_SESSIONS_SOURCE
             || self.participant.original.scope != ActivityScopeBasis::RequestDatabase
         {
@@ -113,7 +112,8 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
         }
         let origin = self.participant.request_origin();
         let task = &self.task;
-        let wait = MappedWait::new(origin, &self.page, &task.resource, self.address, &self.target, Some(task))?;
+        let wait =
+            MappedWait::new(&self.participant, &self.page, &task.resource, self.address, &self.target, Some(task))?;
         let observed_until = self.original_observed_until.as_str();
         (task.is_valid()
             && task.matches_activity_key(origin.actor)

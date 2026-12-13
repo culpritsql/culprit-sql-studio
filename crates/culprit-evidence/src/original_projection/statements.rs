@@ -1,5 +1,8 @@
 //! Choose a unique definition read or a preceding, disjoint counter roster.
 //! Ties stay ambiguous regardless of the order in which the originals arrived.
+mod roster;
+pub use roster::{CounterRoster, SelectedDefinitions, StatementRecord};
+
 use super::{
     ExportProjection, OriginalProjection,
     catalog::{CatalogSource, ReadOwner},
@@ -10,7 +13,7 @@ use culprit_model::{Result, parse_utc_instant};
 use culprit_protocol::{DatasetFields, NativeReadContext, RetainedRecord};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Companion {
+enum Companion {
     Definitions,
     PrecedingCounters,
 }
@@ -20,7 +23,7 @@ type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
 impl Companion {
     /// The caller orders originals with the primary capture first. A second interval can
     /// start at a previous capture, but the original primary can never serve as its own input.
-    pub fn select<'a, Row: RetainedRecord>(
+    fn select<'a, Row: RetainedRecord>(
         self,
         primary: Original<'_, Row>,
         originals: &[Original<'a, Row>],

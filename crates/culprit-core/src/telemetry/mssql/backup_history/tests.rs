@@ -1,10 +1,10 @@
-use super::{
-    CollectionDescription, Result, SourceContinuity, SourceObservation, StateSourceCoverage, backup_history_context,
-};
+use super::{CollectionDescription, Result, backup_history_context};
+use crate::telemetry::SourceObservation;
 use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity};
+use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::backup_history::MssqlBackupHistoryObservation;
 use culprit_mssql::backup_history::backup_history_roster_is_unique;

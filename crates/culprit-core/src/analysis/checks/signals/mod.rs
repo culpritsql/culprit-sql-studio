@@ -7,12 +7,12 @@ pub(crate) use crate::analysis::support::{
     check_monitoring_query, check_queries_touching, log_lock_waits, query_handle_of,
 };
 pub(crate) use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
-pub(crate) use culprit_check_kit::statement_handle::{first_verb, names_table};
+pub(crate) use culprit_check_kit::statement_handle::first_verb;
 #[cfg(test)]
 pub(crate) use culprit_model::Severity;
+#[cfg(test)]
 pub(crate) use culprit_model::engine_access::EngineAccess;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::sql::main_statement;
 pub(crate) use culprit_model::t;
 #[cfg(test)]
 pub(crate) use culprit_model::{FileKind, resources::FileIo};

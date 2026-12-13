@@ -148,7 +148,7 @@ fn catalog_spelling_matches(token: &Token<'_>, target: &str, grammar: &GrammarPr
 
 /// A bare reference may resolve to a named common table expression in this statement.
 /// Explicitly schema-qualified names, including those in its body, remain observable.
-fn shadows_table(tokens: &[Token<'_>], table: &str, grammar: &GrammarProfile) -> bool {
+pub(super) fn shadows_table(tokens: &[Token<'_>], table: &str, grammar: &GrammarProfile) -> bool {
     let word =
         |i: usize, expected: &str| matches!(tokens.get(i), Some(Token::Word(w)) if w.eq_ignore_ascii_case(expected));
     let Some(first) = (0..tokens.len()).find(|&i| word(i, "with")) else { return false };
@@ -178,7 +178,7 @@ fn shadows_table(tokens: &[Token<'_>], table: &str, grammar: &GrammarProfile) ->
     })
 }
 
-fn visit_table_refs<'a>(
+pub(super) fn visit_table_refs<'a>(
     tokens: &[Token<'a>],
     grammar: &GrammarProfile,
     mut visit: impl FnMut(&[Token<'a>], Option<&'a str>),

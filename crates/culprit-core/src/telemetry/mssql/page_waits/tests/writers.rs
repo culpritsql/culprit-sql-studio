@@ -11,9 +11,7 @@ use crate::telemetry::{
     CollectionDescription, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, SnapshotDataset,
 };
 use culprit_model::SharedResourceKind;
-use culprit_model::{
-    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
-};
+use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -32,10 +30,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::{ActivityWaitOwner, UnknownWaitOwner};
-use culprit_protocol::{
-    CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition,
-    TelemetryStream, batch_id,
-};
+use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 
 /// Structurally valid controlled shared authority; no actual native read or production qualification is claimed.
 pub(in crate::telemetry::mssql::page_waits) fn shared_target(
@@ -67,29 +62,7 @@ pub(in crate::telemetry::mssql::page_waits) fn shared_target(
     target
 }
 
-fn reference(key: NativeRecordIdentity, stream: TelemetryStream, ordinal: u32) -> DiagnosticEvidenceRef {
-    let capture = CaptureIdentity {
-        observation_id: "original-roster".into(),
-        revision: Some(CaptureRevision {
-            outbox_id: "writer-model-fixture".into(),
-            owner_epoch: "1".into(),
-            sequence: "1".into(),
-        }),
-    };
-    DiagnosticEvidenceRef {
-        batch_id: batch_id(&capture.observation_id, stream).unwrap(),
-        capture,
-        manifest_sha256: digest(b"original-manifest"),
-        source_scope_id: digest(b"original-scope"),
-        stream,
-        native_key: key,
-        record_id: digest(&ordinal.to_be_bytes()),
-        payload_sha256: digest(b"original-payload"),
-        representation_version: REPRESENTATION_VERSION,
-        row_ordinal: ordinal,
-    }
-}
-
+use crate::test_support::captures::page_investigation_reference;
 pub(in crate::telemetry::mssql::page_waits) fn fixture()
 -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
@@ -105,8 +78,7 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
         .qualified("index_type", "1")
         .qualified("index_id", "1");
     page.request.statement_identity = page.statement_identity.clone();
-    let parent =
-        reference(NativeRecordIdentity::Activity(page.request.key.clone()), TelemetryStream::ActivityObservations, 0);
+    let parent = page_investigation_reference(NativeRecordIdentity::Activity(page.request.key.clone()), 0);
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
             engine: culprit_portable_roster::engine_ids::MSSQL,
@@ -144,19 +116,14 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
         culprit_model::plan::DefinitionPayload::sql_with_grammar("INSERT INTO dbo.orders VALUES (1)", mssql.grammar());
     request.command = Some("INSERT".into());
     let candidate = PageWaitWriterRequest {
-        parent: reference(
-            NativeRecordIdentity::Activity(request.key.clone()),
-            TelemetryStream::ActivityObservations,
-            1,
-        ),
+        parent: page_investigation_reference(NativeRecordIdentity::Activity(request.key.clone()), 1),
         key: request.key.clone(),
         statement_identity: request.statement_identity.clone().unwrap(),
     };
     let focus = PageWaitWriterFocus {
         waiter,
-        page: reference(
+        page: page_investigation_reference(
             NativeRecordIdentity::Operational { source: SOURCE.into(), key: page.key().unwrap() },
-            TelemetryStream::OperationalSamples,
             0,
         ),
         address: page.observed_address.unwrap(),
@@ -235,6 +202,24 @@ fn a_writer_focus_cannot_reopen_an_unrelated_mapped_page_key() {
     assert!(focus.page.is_valid());
     assert!(!focus.is_valid());
     assert!(focus.key().is_err());
+}
+
+#[test]
+fn the_writer_and_the_waiter_need_separate_originals_from_the_registered_page_source() {
+    let (original, ..) = fixture();
+    let mut reused = original.clone();
+    reused.page.capture = reused.waiter.participant.parent.capture.clone();
+    reused.page.batch_id = culprit_protocol::batch_id(&reused.page.capture.observation_id, reused.page.stream).unwrap();
+    let mut foreign = original.clone();
+    let NativeRecordIdentity::Operational { source, .. } = &mut foreign.page.native_key else { panic!() };
+    *source = crate::source_id::SESSIONS.into();
+    let mut scope = original;
+    scope.page.source_scope_id.clone_from(&scope.waiter.participant.parent.source_scope_id);
+    for changed in [reused, scope, foreign] {
+        assert!(changed.page.is_valid());
+        assert!(!changed.is_valid());
+        assert!(changed.key().is_err());
+    }
 }
 
 #[test]

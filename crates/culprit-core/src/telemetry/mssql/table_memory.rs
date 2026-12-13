@@ -1,10 +1,9 @@
 use super::{CollectionDescription, NativeReadContext, Result};
 use crate::facts::{EngineFact, MssqlFact};
 use crate::telemetry::CapturedOperationalRead;
-use crate::telemetry::SourceObservation;
 use crate::{Observation, ObservationBody};
-use culprit_model::SourceContinuity;
-use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
+use culprit_mssql::facts::selected::SelectedRead;
+use culprit_mssql::operations::table_memory::MssqlTableMemory;
 use culprit_mssql::operations::table_memory::{TableMemoryRead, TableMemoryReport};
 use culprit_protocol::CollectionStop;
 
@@ -14,22 +13,10 @@ pub fn table_memory_context(source: &CollectionDescription) -> Result<NativeRead
 }
 
 fn original(source: &CollectionDescription) -> Result<TableMemoryRead<'_>> {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: None,
-        scope: Some(EngineFact::Mssql(MssqlFact::TableMemoryScope { target, metadata, database_writable })),
-    } = &source.observation
-    else {
+    let SelectedRead::TableMemory(read) = source.selected_mssql_read()? else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    let context = snapshot.read_context(&source.target, &source.partition, Some(*database_writable));
-    if source.source != MSSQL_TABLE_MEMORY_SOURCE
-        || source.continuity != SourceContinuity::Unverified
-        || !source.observation.covers_request()
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    TableMemoryRead::from_original(context, target, metadata, &snapshot.sources[0], snapshot.records)
+    Ok(read)
 }
 
 pub fn table_memory_point_fits_source(point: &MssqlTableMemory, source: &CollectionDescription) -> bool {
@@ -41,7 +28,7 @@ pub fn table_memory_from_capture(read: &CapturedOperationalRead) -> Result<Table
     if !read.is_valid() {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    table_memory_from_original(&read.description, &read.observations.iter().collect::<Vec<_>>(), read.read_complete)
+    explain_rows(&read.description, read.observations.iter(), read.read_complete)
 }
 
 pub fn table_memory_from_original(
@@ -49,10 +36,18 @@ pub fn table_memory_from_original(
     observations: &[&Observation],
     read_complete: bool,
 ) -> Result<TableMemoryReport> {
+    explain_rows(source, observations.iter().copied(), read_complete)
+}
+
+fn explain_rows<'a>(
+    source: &CollectionDescription,
+    mut observations: impl Iterator<Item = &'a Observation>,
+    read_complete: bool,
+) -> Result<TableMemoryReport> {
     let read = original(source)?;
-    let point = match observations {
-        [] => None,
-        [row] if row.is_valid() => match &row.body {
+    let point = match (observations.next(), observations.next()) {
+        (None, None) => None,
+        (Some(row), None) if row.is_valid() => match &row.body {
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlTableMemory(point))) => Some(point.as_ref()),
             _ => return Err(culprit_model::locate_error!(invalid())),
         },
