@@ -17,8 +17,6 @@ use culprit_model::{
     locate_error,
     resources::{CleanupHolder, OpenTransaction, TransactionActivity},
 };
-use culprit_mssql::plan_cache::PlanCacheUse;
-use std::collections::BTreeMap;
 
 pub struct RetainedOperationalAnalysis {
     pub report: Report,
