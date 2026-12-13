@@ -13,12 +13,12 @@ use culprit_protocol::WarehouseProjection;
 use culprit_protocol::WindowNativeClock;
 
 use crate::{
-    ResourceSample, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint, WindowReplicationPoint,
-    WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint, WindowTelemetry,
+    ResourceSample, WindowJobsPoint, WindowMemoryClerkPoint, WindowReplicationPoint, WindowResourceCapture,
+    WindowSchemaCatalog, WindowStoragePoint, WindowTelemetry,
     telemetry::{SnapshotDataset, TelemetryCollection},
 };
 use culprit_model::WaitClass;
-use culprit_protocol::{ActivityWaitOwner, wait_semantics::WaitCounterObservation};
+use culprit_protocol::{activity::ActivityIndex, wait_semantics::WaitCounterObservation};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
@@ -115,61 +115,17 @@ pub(super) fn project(
 
         if capture.families().contains(&EvidenceFamily::ActivityObservations) && source.observation.activity().is_some()
         {
-            let mut active_sessions = 0u32;
-            let mut blocked_sessions = 0u32;
-            let mut idle_in_transaction_sessions = 0u32;
-            let mut waiting_on_lock_sessions = 0u32;
-            let mut max_elapsed_ms: Option<u64> = None;
-            let mut max_wait_ms: Option<u64> = None;
-            let mut max_transaction_age_ms: Option<u64> = None;
-
-            for record in capture.records() {
-                let TelemetryRecord::Activity(obs) = &record.row().record else { continue };
-                if !obs.idle {
-                    active_sessions = active_sessions.saturating_add(1);
-                }
-                let has_blocker =
-                    obs.wait.as_ref().is_some_and(|wait| wait.owners.iter().any(ActivityWaitOwner::is_blocker));
-                if has_blocker || obs.waiting_on_lock == Some(true) {
-                    blocked_sessions = blocked_sessions.saturating_add(1);
-                }
-                if obs.idle
-                    && (obs.open_transactions.is_some_and(|count| count > 0) || obs.transaction_age_ms.is_some())
-                {
-                    idle_in_transaction_sessions = idle_in_transaction_sessions.saturating_add(1);
-                }
-                if obs.waiting_on_lock == Some(true) {
-                    waiting_on_lock_sessions = waiting_on_lock_sessions.saturating_add(1);
-                }
-                if let Some(ms) = obs.elapsed_ms.as_deref().and_then(|value| value.parse::<u64>().ok()) {
-                    max_elapsed_ms = Some(max_elapsed_ms.map_or(ms, |prev| prev.max(ms)));
-                }
-                if let Some(ms) = obs
-                    .wait
-                    .as_ref()
-                    .and_then(|wait| wait.elapsed_ms.as_deref())
-                    .and_then(|value| value.parse::<u64>().ok())
-                {
-                    max_wait_ms = Some(max_wait_ms.map_or(ms, |prev| prev.max(ms)));
-                }
-                if let Some(ms) = obs.transaction_age_ms.as_deref().and_then(|value| value.parse::<u64>().ok()) {
-                    max_transaction_age_ms = Some(max_transaction_age_ms.map_or(ms, |prev| prev.max(ms)));
-                }
-            }
-
-            telemetry.activity.push(WindowActivityPoint {
-                original: from_capture(capture)?,
-                native_clock: native_clock.clone(),
-                read_complete: capture.is_read_complete(),
-                active_sessions,
-                blocked_sessions,
-                idle_in_transaction_sessions,
-                waiting_on_lock_sessions,
-                max_elapsed_ms,
-                max_wait_ms,
-                max_transaction_age_ms,
+            let rows = capture.records().iter().filter_map(|record| record.row().record.activity_observation());
+            let frame = ActivityIndex::with_authority(rows, |row| {
+                row.has_session_generation_authority_for_profile(owner.spec())
+            })?;
+            telemetry.activity.push(culprit_evidence::original_projection::activity::window(
+                &frame,
+                from_capture(capture)?,
+                native_clock.clone(),
+                capture.is_read_complete(),
                 blocking,
-            });
+            ));
         }
 
         if source.observation.collection() == TelemetryCollection::DeadlockHistory {

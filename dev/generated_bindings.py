@@ -220,6 +220,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CommitPipelineIncrease CommitPipelineInterval CommitPipelineIntervalGap CommitPipelineIntervalIssue
     CommitPipelineIntervalMechanism CommitPipelineIntervalScope CommitPipelineIntervalValue
     CommitPipelineOriginal CommitPipelineProducerActor CommitPipelineReport CommitPipelineStage
+    WindowActivityPoint
     HeadKind
 """.split())
 

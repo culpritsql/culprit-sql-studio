@@ -199,7 +199,7 @@ WaitCounterSnapshot.ts
 WaitMechanism.ts WaitSample.ts WaitStat.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts
-WarehouseRecovery.ts WindowActivityPoint.ts WindowJobsPoint.ts
+WarehouseRecovery.ts WindowJobsPoint.ts
 WindowMemoryClerkPoint.ts WindowMemoryGrantKind.ts WindowMemoryGrantPoint.ts
 WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts
 WindowReplicationPoint.ts WindowResourceCapture.ts WindowSchemaCatalog.ts
