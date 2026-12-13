@@ -157,7 +157,10 @@ fn change(row: &DerivedChange) -> Result<Change> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CollectionDescription, MAX_DERIVED_RECORD_BYTES, ProjectedRow, TelemetryRecord, Value, detail_digest, digest,
+        project,
+    };
     use crate::{
         derived_diagnosis::tests::{description, incident as incident_record},
         telemetry::{SourceObservation, activity_frame},

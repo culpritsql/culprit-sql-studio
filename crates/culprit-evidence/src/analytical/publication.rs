@@ -18,6 +18,13 @@ pub use domain::{
 };
 use serde_json::{Value, json};
 
+pub(super) fn capture_revision(capture: &culprit_model::CaptureIdentity) -> Result<&culprit_model::CaptureRevision> {
+    capture
+        .revision
+        .as_ref()
+        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.capture_revision"))
+}
+
 pub struct PublicationContent<'a, Metrics> {
     pub source: &'a str,
     pub continuity: &'a SourceContinuity,
@@ -47,11 +54,7 @@ pub fn input_in<'a, D: EvidenceDomain>(
     }).collect::<Result<Vec<_>>>()?;
     let content = content(manifest)?;
     let context = D::capture_context(manifest, range.manifest_digest())?;
-    let revision = manifest
-        .capture
-        .revision
-        .as_ref()
-        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.capture_revision"))?;
+    let revision = capture_revision(&manifest.capture)?;
     let mut output = ProjectedRow::default();
     PublishedRange {
         contract_id: context.contract_id,

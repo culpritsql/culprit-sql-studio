@@ -81,6 +81,7 @@ async fn selected_ticket_context_projects_only_opaque_focus_execution_and_bounde
     for key in ["execution", "result", "cohort", "original", "statement", "parent", "tickets"] {
         assert!(public["data"].get(key).is_none(), "{key}");
     }
-    assert!(!published.to_string().contains("mdl-private-canary"));
-    assert!(!published.to_string().contains("native-login-701"));
+    let serialized = serde_json::to_string(&published).unwrap();
+    assert!(!serialized.contains("mdl-private-canary"));
+    assert!(!serialized.contains("native-login-701"));
 }
