@@ -1,173 +1,86 @@
-//! Compare qualified retained configuration reads through the existing history owner, never a timestamp detector.
+//! Bind the selected configuration originals to the installed native history evaluator.
 use super::{
-    DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, Setting, SettingNature,
-    SnapshotDataset, TelemetryRecord, capacity, invalid,
+    DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, SettingNature, SnapshotDataset,
+    TelemetryRecord,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs;
-use culprit_evidence::original_projection::OriginalProjection;
-use culprit_model::locate_error;
-use culprit_model::{derived_diagnosis::DerivedContextIssue, time::canonical_time};
-use culprit_protocol::{
-    DiagnosticEvidenceRef, IncidentDatabaseSelector,
-    derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription},
+use culprit_evidence::original_projection::{
+    OriginalProjection, SelectedOriginals,
+    settings::{Comparison, ComparisonPlan, Configurations, Selection, SettingsSource},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_model::derived_diagnosis::DerivedContextIssue;
+use culprit_protocol::{IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription};
 
-type Configurations = BTreeMap<Vec<u8>, Setting>;
-pub(super) struct SettingsComparison<'a> {
-    previous: &'a dyn OriginalProjection<NativeProjection>,
-    current: &'a dyn OriginalProjection<NativeProjection>,
-    before: Configurations,
-    after: Configurations,
-    evaluation: DerivedChangeEvaluation,
+pub(super) fn select<'a>(
+    selection: &SelectedOriginals<'a, NativeProjection>,
+    engine: RetainedAccess<'_>,
+) -> Result<ComparisonPlan<'a, NativeProjection>> {
+    let selected = Selection::select(selection, |original| {
+        let source = original.source();
+        let header = catalogs::selection::catalog_snapshot(source)
+            .filter(|header| header.dataset == SnapshotDataset::Settings)?;
+        Some(SettingsSource {
+            name: &source.source,
+            partition: &source.partition,
+            observed_from: &header.observed_from,
+            observed_until: &header.observed_until,
+            qualified: catalogs::selection::same_scope_with(selection.primary(), original, engine),
+        })
+    })?;
+    for endpoint in selected.endpoints() {
+        crate::retained_synthesis::original_projection::verified_range(endpoint)?;
+    }
+    Ok(selected.compare(|original| configurations(original, engine.id())))
 }
-pub(super) struct ComparisonPlan<'a> {
-    comparison: Option<SettingsComparison<'a>>,
-    pub issues: Vec<DerivedContextIssue>,
-}
-impl<'a> ComparisonPlan<'a> {
-    pub fn select(
-        primary: &dyn OriginalProjection<NativeProjection>,
-        originals: &[&'a dyn OriginalProjection<NativeProjection>],
-        engine: RetainedAccess<'_>,
-    ) -> Result<Self> {
-        let mut plan = Self { comparison: None, issues: vec![] };
-        let as_of = time(primary.collected_from())?;
-        let mut candidates = Vec::new();
-        for (index, &original) in originals.iter().enumerate() {
-            if catalogs::selection::dataset(original) != Some(SnapshotDataset::Settings) {
-                continue;
-            }
-            if !catalogs::selection::same_scope_with(primary, original, engine) {
-                plan.issue(DerivedContextIssue::UnqualifiedCatalogScope);
-                continue;
-            }
-            let until = time(original.collected_until())?;
-            if original.capture() != primary.capture() && until > as_of {
-                plan.issue(DerivedContextIssue::CatalogNotRetainedAsOf);
-                continue;
-            }
-            candidates.push((until, index, original));
-        }
-        candidates.sort_by_key(|candidate| candidate.0);
-        let count = candidates.len();
-        if count < 2 {
-            return Ok(plan);
-        }
-        let (before_at, previous_input, previous) = &candidates[count - 2];
-        let (after_at, current_input, current) = &candidates[count - 1];
-        if before_at == after_at || count > 2 && candidates[count - 3].0 == *before_at {
-            plan.issue(DerivedContextIssue::AmbiguousCatalog);
-            return Ok(plan);
-        }
-        if previous.source().source != current.source().source
-            || previous.source().partition != current.source().partition
-        {
-            plan.issue(DerivedContextIssue::UnqualifiedCatalogScope);
-            return Ok(plan);
-        }
-        if time(previous.collected_until())? > time(current.collected_from())? || !native_ordered(*previous, *current)?
-        {
-            plan.issue(DerivedContextIssue::UnknownCatalogClock);
-            return Ok(plan);
-        }
-        for endpoint in [*previous, *current] {
-            crate::retained_synthesis::original_projection::verified_range(endpoint)?;
-        }
-        let (before, after) = match configurations(*previous, engine.id())
-            .and_then(|before| configurations(*current, engine.id()).map(|after| (before, after)))
-        {
-            Ok(pair) => pair,
-            Err(issue) => {
-                plan.issue(issue);
-                return Ok(plan);
-            }
+
+pub(super) fn project_in(
+    comparison: Comparison<'_, NativeProjection>,
+    description: &DerivedDiagnosisDescription,
+    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    engine: RetainedAccess<'_>,
+    budget: &mut OutputBudget,
+) -> Result<Vec<DerivedChange>> {
+    let (previous, before, observed_after) = comparison.before();
+    let (current, after, observed_until) = comparison.after();
+    let roster = engine.roster();
+    let previous = crate::retained_synthesis::collected_evidence::settings_snapshot_in(
+        previous,
+        before,
+        observed_after,
+        pipeline,
+        roster,
+    )?;
+    let current = crate::retained_synthesis::collected_evidence::settings_snapshot_in(
+        current,
+        after,
+        observed_until,
+        pipeline,
+        roster,
+    )?;
+    let database = current.identity.as_ref().map(IncidentDatabaseSelector::from_route).transpose()?;
+    let mut output = Vec::new();
+    let owner = engine.owner();
+    let access = EngineAccess::admitted(owner);
+    access.require_owner(previous.server.engine.clone())?;
+    access.require_owner(current.server.engine.clone())?;
+    let changes = culprit_core::analysis::history_diff::diff_in(Some(&previous), &current, vec![], access);
+    for change in changes {
+        let inputs = comparison.references(change.object.as_deref())?;
+        let mut row = DerivedChange {
+            analysis_id: description.analysis_id.clone(),
+            database: database.clone(),
+            display: description.display.clone(),
+            change,
+            inputs,
         };
-        if before.is_empty() || before.keys().ne(after.keys()) {
-            plan.issue(DerivedContextIssue::PartialCatalog);
-            return Ok(plan);
-        }
-        let evaluation = DerivedChangeEvaluation::Settings {
-            previous_input: (*previous_input).try_into().map_err(|_| capacity())?,
-            current_input: (*current_input).try_into().map_err(|_| capacity())?,
-            // A value was read somewhere within each capture. Use the earliest prior acquisition bound
-            // and latest current bound, not a native DDL time or a falsely exact change instant.
-            observed_after: canonical_time(previous.collected_from())?,
-            observed_until: canonical_time(current.collected_until())?,
-        };
-        plan.comparison =
-            Some(SettingsComparison { previous: *previous, current: *current, before, after, evaluation });
-        Ok(plan)
+        row.redact_for_grammar(owner.grammar());
+        budget.admit(&row)?;
+        output.push(row);
     }
-    pub fn evaluation(&self) -> Option<DerivedChangeEvaluation> {
-        self.comparison.as_ref().map(|comparison| comparison.evaluation.clone())
-    }
-    pub(super) fn project_in(
-        &self,
-        description: &DerivedDiagnosisDescription,
-        pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-        engine: RetainedAccess<'_>,
-        budget: &mut OutputBudget,
-    ) -> Result<Vec<DerivedChange>> {
-        let Some(comparison) = &self.comparison else { return Ok(vec![]) };
-        let DerivedChangeEvaluation::Settings { observed_after, observed_until, .. } = &comparison.evaluation else {
-            return Err(locate_error!(invalid()));
-        };
-        let roster = engine.roster();
-        let previous = crate::retained_synthesis::collected_evidence::settings_snapshot_in(
-            comparison.previous,
-            comparison.before.values().cloned().collect(),
-            observed_after,
-            pipeline,
-            roster,
-        )?;
-        let current = crate::retained_synthesis::collected_evidence::settings_snapshot_in(
-            comparison.current,
-            comparison.after.values().cloned().collect(),
-            observed_until,
-            pipeline,
-            roster,
-        )?;
-        let database = current.identity.as_ref().map(IncidentDatabaseSelector::from_route).transpose()?;
-        let mut output = Vec::new();
-        let owner = engine.owner();
-        let access = EngineAccess::admitted(owner);
-        access.require_owner(previous.server.engine.clone())?;
-        access.require_owner(current.server.engine.clone())?;
-        let changes = culprit_core::analysis::history_diff::diff_in(Some(&previous), &current, vec![], access);
-        for change in changes {
-            let inputs = references(comparison, change.object.as_deref())?;
-            let mut row = DerivedChange {
-                analysis_id: description.analysis_id.clone(),
-                database: database.clone(),
-                display: description.display.clone(),
-                change,
-                inputs,
-            };
-            row.redact_for_grammar(owner.grammar());
-            budget.admit(&row)?;
-            output.push(row);
-        }
-        Ok(output)
-    }
-    fn issue(&mut self, issue: DerivedContextIssue) {
-        if !self.issues.contains(&issue) {
-            self.issues.push(issue);
-        }
-    }
+    Ok(output)
 }
-fn time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
-}
-fn native_ordered(
-    previous: &dyn OriginalProjection<NativeProjection>,
-    current: &dyn OriginalProjection<NativeProjection>,
-) -> Result<bool> {
-    let before = previous.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let after = current.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    Ok(time(&before.observed_until)? <= time(&after.observed_from)?)
-}
+
 fn configurations(
     original: &dyn OriginalProjection<NativeProjection>,
     engine: EngineId,
@@ -175,9 +88,8 @@ fn configurations(
     if !catalogs::complete(original) {
         return Err(DerivedContextIssue::PartialCatalog);
     }
-    let mut settings = BTreeMap::new();
-    let mut names = BTreeSet::new();
-    for row in original.records() {
+    let mut settings = Configurations::default();
+    for (position, row) in original.records().iter().enumerate() {
         let TelemetryRecord::Setting(value) = &row.row().record else {
             return Err(DerivedContextIssue::PartialCatalog);
         };
@@ -187,27 +99,7 @@ fn configurations(
             SettingNature::Configuration => {}
         }
         let setting = catalogs::settings::project_with_owner(original, value, engine.clone())?;
-        let key = serde_json::to_vec(&(&value.source, &value.namespace, &value.name, value.scope))
-            .map_err(|_| DerivedContextIssue::PartialCatalog)?;
-        if settings.insert(key, setting.clone()).is_some() || !names.insert(setting.name.to_ascii_lowercase()) {
-            return Err(DerivedContextIssue::AmbiguousCatalog);
-        }
+        settings.record(position, &value.source, &value.namespace, &value.name, value.scope, setting)?;
     }
     Ok(settings)
-}
-fn references(comparison: &SettingsComparison<'_>, name: Option<&str>) -> Result<Vec<DiagnosticEvidenceRef>> {
-    // Folded many-setting events use the two authenticated capture-wide inputs, rather than an arbitrary row.
-    let Some(name) = name else { return Ok(vec![]) };
-    let mut references = Vec::new();
-    for original in [comparison.previous, comparison.current] {
-        for (position, row) in original.records().iter().enumerate() {
-            let TelemetryRecord::Setting(setting) = &row.row().record else { continue };
-            if setting.nature == SettingNature::Configuration
-                && catalogs::settings::project(original, setting).is_ok_and(|setting| setting.name == name)
-            {
-                references.push(original.reference(position)?);
-            }
-        }
-    }
-    Ok(references)
 }

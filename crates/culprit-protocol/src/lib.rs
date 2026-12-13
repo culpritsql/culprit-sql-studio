@@ -96,7 +96,7 @@ mod collected_window;
 mod stream;
 mod subject;
 pub mod synthesis_archived_advice;
-mod synthesis_catalog;
+pub mod synthesis_catalog;
 mod synthesis_contract;
 pub mod synthesis_output_budget;
 mod warehouse_artifact;

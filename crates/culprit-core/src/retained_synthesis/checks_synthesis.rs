@@ -8,7 +8,6 @@ use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantMechanism};
 use culprit_model::{
     ComponentVersion, EngineId, LocalizedText, ResolvedEngine,
-    catalog::Setting,
     coverage::SourceOutcome,
     engine_access::EngineAccess,
     error::Error,
@@ -20,7 +19,7 @@ use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 
-use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals};
+use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals, settings::ComparisonPlan};
 use std::sync::Arc;
 mod catalog_findings;
 mod causal_actors;
@@ -119,7 +118,7 @@ impl ChecksSynthesizer {
         } else {
             CatalogContext::from_originals_with(primary, originals, engine)?
         };
-        let changes = changes::ComparisonPlan::select(primary, originals, engine)?;
+        let changes = changes::select(&selection, engine)?;
         let job_executions = job_executions::JobExecutionPlan::select(primary)?;
         let replication = replication_trends::ReplicationComparison::select(originals)?;
         Ok(NativeReplay {
@@ -157,7 +156,7 @@ pub struct NativeReplay<'a> {
     engine: RetainedAccess<'a>,
     standalone_catalog: Option<Box<RetainedCatalogAnalysis>>,
     catalogs: CatalogContext,
-    changes: changes::ComparisonPlan<'a>,
+    changes: ComparisonPlan<'a, NativeProjection>,
     job_executions: Option<job_executions::JobExecutionPlan<'a>>,
     replication: Option<replication_trends::ReplicationComparison<'a>>,
 }
@@ -178,7 +177,7 @@ impl SynthesisProjection for NativeReplay<'_> {
 
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>> {
         let mut evaluations = Vec::new();
-        evaluations.extend(self.changes.evaluation());
+        evaluations.extend(self.changes.comparison.as_ref().map(|settings| settings.evaluation()));
         if let Some(comparison) = &self.replication {
             evaluations.push(comparison.evaluation()?);
         }
@@ -237,7 +236,10 @@ impl SynthesisProjection for NativeReplay<'_> {
             result.findings = Some(findings.len());
             output.findings = findings;
         }
-        output.changes = changes.project_in(description, builder, engine, budget)?;
+        output.changes = match changes.comparison {
+            Some(settings) => changes::project_in(settings, description, builder, engine, budget)?,
+            None => Vec::new(),
+        };
         if let Some(comparison) = replication {
             output.changes.extend(comparison.project(description, engine, budget)?);
         }

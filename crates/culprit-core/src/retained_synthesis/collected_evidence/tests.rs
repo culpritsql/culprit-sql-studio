@@ -957,7 +957,7 @@ async fn borrowed_catalogs_require_the_issued_scope_and_payload_in_both_roles() 
     assert!(accepted.is_empty(), "accepted invalid catalog receipts: {accepted:?}");
 }
 
-async fn settings_interval(target: CollectionTarget, hour: u8) -> EvidenceCapture {
+async fn settings_interval(target: CollectionTarget, hour: u8, sequence: u64) -> EvidenceCapture {
     let (mut source, rows) = captures::settings();
     let SourceObservation::Snapshot {
         snapshot,
@@ -974,14 +974,57 @@ async fn settings_interval(target: CollectionTarget, hour: u8) -> EvidenceCaptur
     snapshot.observed_until = format!("2020-01-01T{hour:02}:00:01Z");
     execution.observed_from.clone_from(&snapshot.observed_from);
     execution.observed_until.clone_from(&snapshot.observed_until);
-    ReadOnlyFixture::capture_selected(
-        source,
-        rows,
-        460 + u64::from(hour),
-        &from,
-        &[EvidenceFamily::SettingObservations],
-    )
-    .await
+    ReadOnlyFixture::capture_selected(source, rows, sequence, &from, &[EvidenceFamily::SettingObservations]).await
+}
+
+#[tokio::test]
+async fn settings_decline_ties_at_either_selected_endpoint_but_preserve_earlier_context_positions() {
+    use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+    use culprit_evidence::original_projection::SelectedOriginals;
+    use culprit_model::derived_diagnosis::DerivedContextIssue;
+    use culprit_protocol::{SynthesisProjection, derived_diagnosis::DerivedChangeEvaluation};
+
+    let (source, rows) = captures::orders_history();
+    let older = settings_interval(source.target.clone(), 9, 469).await;
+    let before = settings_interval(source.target.clone(), 10, 470).await;
+    let after = settings_interval(source.target.clone(), 11, 471).await;
+    let target = source.target.clone();
+    let query =
+        ReadOnlyFixture::capture_selected(source, rows, 472, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
+            .await;
+    let older = older.verified_original().unwrap();
+    let before = before.verified_original().unwrap();
+    let after = after.verified_original().unwrap();
+    let query = query.verified_original().unwrap();
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
+    let analyzer = ChecksSynthesizer::new(pipeline, BUILTIN_RULES_VERSION).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+
+    for hour in [9, 10, 11] {
+        let duplicate = settings_interval(target.clone(), hour, 473).await;
+        let duplicate = duplicate.verified_original().unwrap();
+        let inputs: [&dyn OriginalProjection<NativeProjection>; 5] = [&query, &after, &older, &duplicate, &before];
+        let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
+        let changes = plan.change_evaluations().unwrap();
+        if hour == 9 {
+            let [
+                DerivedChangeEvaluation::Settings {
+                    previous_input: 4,
+                    current_input: 1,
+                    observed_after,
+                    observed_until,
+                },
+            ] = changes.as_slice()
+            else {
+                panic!("an older tie cannot change the measured pair: {changes:?}")
+            };
+            assert_eq!(observed_after, "2020-01-01T10:00:00.000000000Z");
+            assert_eq!(observed_until, "2020-01-01T11:00:01.000000000Z");
+        } else {
+            assert!(changes.is_empty());
+            assert!(plan.context_issues().contains(&DerivedContextIssue::AmbiguousCatalog));
+        }
+    }
 }
 
 #[tokio::test]
@@ -991,8 +1034,8 @@ async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_compari
     use culprit_protocol::{SynthesisProjection, derived_diagnosis::DerivedChangeEvaluation};
 
     let (source, rows) = captures::orders_history();
-    let before = settings_interval(source.target.clone(), 10).await;
-    let after = settings_interval(source.target.clone(), 11).await;
+    let before = settings_interval(source.target.clone(), 10, 470).await;
+    let after = settings_interval(source.target.clone(), 11, 471).await;
     let query =
         ReadOnlyFixture::capture_selected(source, rows, 472, "2020-01-01T12:00:00Z", &[EvidenceFamily::QueryRuntime])
             .await;

@@ -5,14 +5,6 @@ use crate::evidence::NativeProjection;
 use culprit_model::{EngineId, MeasurementScope, derived_diagnosis::DerivedContextIssue as Issue};
 use culprit_protocol::SourcePartition;
 
-/// The same native-to-Setting mapping is used by scans, retained analysis and historical comparisons.
-pub fn project(
-    original: &dyn OriginalProjection<NativeProjection>,
-    value: &SettingObservation,
-) -> std::result::Result<Setting, Issue> {
-    project_with_owner(original, value, original.source().target.engine())
-}
-
 fn has_qualified_server_partition(source: &CollectionDescription) -> bool {
     matches!(source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
         || source.observation.snapshot_acquisition_context().is_some_and(|ctx| {
@@ -58,6 +50,7 @@ pub(super) fn project_for_checks(
     project_with_owner(original, value, engine).map(Some)
 }
 
+/// Scans, retained analysis and historical comparisons use the admitted owner for the same native mapping.
 pub(crate) fn project_with_owner(
     original: &dyn OriginalProjection<NativeProjection>,
     value: &SettingObservation,
