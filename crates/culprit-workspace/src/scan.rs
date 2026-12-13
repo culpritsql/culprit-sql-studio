@@ -804,8 +804,11 @@ mod tests {
             crate::Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let options = SnapshotOptions::default();
         let scan = workspace.scan("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
-        let with_log =
-            workspace.scan_with_log("unused", &options, None, culprit_core::ProviderOperationObservation::unobserved());
+        let with_log = workspace.scan(
+            "unused",
+            crate::ScanRequest { options: &options, query_log: Some(root.path()) },
+            culprit_core::ProviderOperationObservation::unobserved(),
+        );
         let populations =
             workspace.scan_populations("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
         let verify = workspace.verify("unused", Default::default());

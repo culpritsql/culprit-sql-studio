@@ -636,7 +636,7 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
             .connections()
-            .test_draft(&new, operation)
+            .probe(culprit_workspace::ProbeRequest::Draft(&new), operation)
             .await)
         .await
         .expect("test unsaved connection")
@@ -647,7 +647,7 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
             .connections()
-            .probe("unsaved", operation)
+            .probe(culprit_workspace::ProbeRequest::Saved("unsaved"), operation)
             .await)
         .await
         .unwrap_err()
@@ -686,7 +686,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
     assert_eq!(
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
             .connections()
-            .probe("replayed", operation)
+            .probe(culprit_workspace::ProbeRequest::Saved("replayed"), operation)
             .await)
         .await
         .expect("probe")
@@ -1367,7 +1367,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
 
     for name in ["nodriver-pw", "nodriver-token"] {
         let probe_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-            ws.connections().probe(name, op).await
+            ws.connections().probe(culprit_workspace::ProbeRequest::Saved(name), op).await
         })
         .await
         .unwrap_err();
@@ -1375,9 +1375,14 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
 
         let settings_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
             ws.connections()
-                .test_settings(
-                    name,
-                    &culprit_workspace::ConnectionSettings { environment: Environment::Production, security: None },
+                .probe(
+                    culprit_workspace::ProbeRequest::Settings {
+                        name: name,
+                        settings: &culprit_workspace::ConnectionSettings {
+                            environment: Environment::Production,
+                            security: None,
+                        },
+                    },
                     op,
                 )
                 .await
@@ -1388,13 +1393,15 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
 
         let ssh_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
             ws.connections()
-                .test_ssh(
-                    name,
-                    Some(culprit_core::SshConfig {
-                        destination: "canary-bastion.invalid".into(),
-                        port: None,
-                        identity_file: None,
-                    }),
+                .probe(
+                    culprit_workspace::ProbeRequest::Ssh {
+                        name: name,
+                        ssh: Some(culprit_core::SshConfig {
+                            destination: "canary-bastion.invalid".into(),
+                            port: None,
+                            identity_file: None,
+                        }),
+                    },
                     op,
                 )
                 .await
@@ -1427,7 +1434,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
     assert_clean(&draft_validate_err);
 
     let draft_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
-        ws.connections().test_draft(&draft, op).await
+        ws.connections().probe(culprit_workspace::ProbeRequest::Draft(&draft), op).await
     })
     .await
     .unwrap_err();

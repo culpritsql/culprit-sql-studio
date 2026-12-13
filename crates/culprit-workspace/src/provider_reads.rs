@@ -1,8 +1,49 @@
-//! Pure current-operation projection. Source/Outbox history stays a separate input and display.
+//! Observe, settle and present a single provider operation. Historical telemetry stays separate.
+use crate::ProbeRequest;
 use culprit_core::{
     ObservedProbeAttempt, OriginalProbeResult, ProbeOutcome, ProviderAttempt, ProviderReadDisposition, ServerInfo,
 };
 use culprit_model::Roster;
+use std::pin::Pin;
+
+/// Scan options and the optional external query log used by file databases.
+#[derive(Clone, Copy, Debug)]
+pub struct ScanRequest<'a> {
+    pub options: &'a culprit_core::SnapshotOptions,
+    pub query_log: Option<&'a std::path::Path>,
+}
+
+impl<'a> From<&'a culprit_core::SnapshotOptions> for ScanRequest<'a> {
+    fn from(options: &'a culprit_core::SnapshotOptions) -> Self {
+        Self { options, query_log: None }
+    }
+}
+
+/// A settled read and the acquisition information that may be published with it.
+/// Publication refusal withholds both the receipt and the original provider failure.
+pub struct ProjectedRead<T> {
+    pub result: culprit_core::Result<T>,
+    pub acquisition: Option<culprit_core::ProviderAcquisitionReport>,
+    pub original_failure: Option<culprit_core::Error>,
+}
+
+impl<T> ProjectedRead<T> {
+    pub fn finish(
+        observation: culprit_core::ProviderReadObservation,
+        call: culprit_core::Result<culprit_core::ProviderCall<T>>,
+    ) -> Self {
+        let attempt = observation.finish_call(call);
+        Self {
+            acquisition: attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain),
+            original_failure: attempt.original_failure().cloned(),
+            result: attempt.into_result(),
+        }
+    }
+}
+
+/// The caller can schedule or cancel the native future. Workspace keeps the receipt until it settles.
+pub type ProbeTask<'a> =
+    Pin<Box<dyn Future<Output = culprit_core::Result<culprit_core::ProviderCall<ServerInfo>>> + Send + 'a>>;
 
 #[test]
 fn shared_scan_boundary_rejects_bad_windows_before_provider_work() {
@@ -33,7 +74,7 @@ pub(crate) fn bind_probe_owner(
     culprit_core::ProviderCall::completed(result, finalization, acquisition)
 }
 
-pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_core::Result<ObservedProbeAttempt> {
+fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_core::Result<ObservedProbeAttempt> {
     let (original, finalization, summary) = attempt.into_parts()?;
     let acquisition = culprit_core::analysis::provider_acquisition::explain(&summary);
     let original = match original {
@@ -61,7 +102,7 @@ pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_co
 }
 
 /// Admit any server carried in the reply after the operation has finalized.
-pub fn project_probe_attempt_in(
+fn project_probe_attempt_in(
     attempt: ProviderAttempt<ServerInfo>,
     roster: &Roster,
 ) -> culprit_core::Result<ObservedProbeAttempt> {
@@ -104,7 +145,7 @@ pub(crate) fn requested_call(
     call.map(|reports| reports.requested)
 }
 
-pub fn project_scan_attempt(
+fn project_scan_attempt(
     attempt: ProviderAttempt<Box<culprit_core::Report>>,
 ) -> culprit_core::Result<culprit_core::ObservedScanAttempt> {
     let (original, finalization, summary) = attempt.into_parts()?;
@@ -133,25 +174,56 @@ pub fn project_scan_attempt(
 }
 
 impl crate::Workspace {
-    /// Start, settle and project one scan under the existing acquisition contract.
-    pub async fn observed_scan(
-        &self,
-        name: &str,
-        options: &culprit_core::SnapshotOptions,
-        query_log: Option<&std::path::Path>,
-    ) -> culprit_core::Result<culprit_core::ObservedScanAttempt> {
-        self.observed_scan_with_recovery(name, options, query_log, None).await.map(|(attempt, _)| attempt)
+    /// Run one probe under the caller's scheduler and settle even a cancelled request before presenting it.
+    pub async fn observed_probe<'a, F>(
+        &'a self,
+        request: ProbeRequest<'a>,
+        schedule: impl FnOnce(ProbeTask<'a>) -> F,
+    ) -> culprit_core::Result<ObservedProbeAttempt>
+    where
+        F: Future<Output = culprit_core::Result<culprit_core::ProviderCall<ServerInfo>>>,
+    {
+        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
+        let operation = observation.operation()?;
+        let editing_settings = matches!(&request, ProbeRequest::Settings { .. });
+        let task = Box::pin(async move { self.connections().probe(request, operation).await });
+        let result = schedule(task).await;
+        // A disappearing connection invalidates the settings editor itself.
+        let missing = result
+            .as_ref()
+            .err()
+            .filter(|error| editing_settings && error.code == culprit_core::ErrorCode::NotFound)
+            .cloned();
+        let attempt = observation.finish_call(result);
+        if let Some(error) = missing {
+            return Err(error);
+        }
+        project_probe_attempt_in(attempt, self.roster())
     }
 
-    /// Return the exact saved route that supplied the scan's admission, including pre-admission failures.
-    pub async fn observed_scan_with_recovery(
+    /// The caller can select a captured or already-bound scan while Workspace owns its observation.
+    pub async fn scan_attempt<T, F>(
+        &self,
+        start: impl FnOnce(culprit_core::ProviderOperationObservation) -> F,
+    ) -> culprit_core::Result<ProjectedRead<T>>
+    where
+        F: Future<Output = culprit_core::Result<culprit_core::ProviderCall<T>>>,
+    {
+        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+        let result = start(observation.operation()?).await;
+        Ok(ProjectedRead::finish(observation, result))
+    }
+
+    /// Return the exact saved route that supplied admission, including pre-admission failures.
+    pub async fn observed_scan<'a>(
         &self,
         name: &str,
-        options: &culprit_core::SnapshotOptions,
-        query_log: Option<&std::path::Path>,
+        request: impl Into<ScanRequest<'a>>,
         retry: Option<&culprit_protocol::ScanRecoveryRoute>,
     ) -> culprit_core::Result<(culprit_core::ObservedScanAttempt, Option<culprit_protocol::ScanRecoveryRoute>)> {
         use crate::source_operation::scan_recovery_route;
+
+        let ScanRequest { options, query_log } = request.into();
 
         let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
         let operation = observation.operation()?;
@@ -179,7 +251,7 @@ impl crate::Workspace {
             }
             Err(error) => (Err(error), retry.cloned()),
         };
-        let call = call.map(|call| call.map(|reports| reports.requested));
+        let call = call.map(requested_call);
         Ok((project_scan_attempt(observation.finish_call(call))?, target))
     }
 
@@ -193,6 +265,31 @@ impl crate::Workspace {
         let attempt = project_probe_attempt_in(observation.finish_call(Ok(call)), self.roster())?;
         Ok((connection, attempt))
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn scheduled_probes_keep_cancellation_and_missing_settings_distinct() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace =
+        crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let settings = crate::ConnectionSettings { environment: culprit_core::Environment::Local, security: None };
+    let request = || ProbeRequest::Settings { name: "missing", settings: &settings };
+    let missing = workspace.observed_probe(request(), std::convert::identity).await.unwrap_err();
+    assert_eq!(missing.code, culprit_core::ErrorCode::NotFound);
+
+    let saved = workspace.observed_probe(ProbeRequest::Saved("missing"), std::convert::identity).await.unwrap();
+    assert!(matches!(saved.outcome, ProbeOutcome::Failed { error } if error.code == culprit_core::ErrorCode::NotFound));
+
+    let canceled = workspace
+        .observed_probe(request(), |_unstarted| async {
+            Err(culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, "cancelled before dispatch"))
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(canceled.outcome, ProbeOutcome::Failed { error } if error.code == culprit_core::ErrorCode::QueryFailed)
+    );
 }
 
 #[cfg(all(test, feature = "collector"))]

@@ -91,6 +91,14 @@ struct ProbePreparation {
     target: EstablishedTarget,
 }
 
+/// A probe uses a saved route, a proposed change to it, or a wholly unsaved draft.
+pub enum ProbeRequest<'a> {
+    Saved(&'a str),
+    Draft(&'a NewConnection),
+    Settings { name: &'a str, settings: &'a ConnectionSettings },
+    Ssh { name: &'a str, ssh: Option<culprit_core::SshConfig> },
+}
+
 enum SavedProbe<'a> {
     Current,
     Settings(&'a ConnectionSettings),
@@ -334,7 +342,7 @@ impl Connections<'_> {
     }
 
     /// Keep the presentation metadata and the probe on the same captured connection.
-    pub async fn probe_with_metadata(
+    pub(crate) async fn probe_with_metadata(
         &self,
         name: &str,
         observation: culprit_core::ProviderOperationObservation,
@@ -563,15 +571,6 @@ impl Connections<'_> {
         })?;
         self.evict_cached_provider(name);
         self.get(name)
-    }
-
-    pub async fn test_settings(
-        &self,
-        name: &str,
-        settings: &ConnectionSettings,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.probe_saved(name, SavedProbe::Settings(settings), observation).await
     }
 
     async fn settings_spec(&self, route: &SavedRoute, settings: &ConnectionSettings) -> Result<ProbePreparation> {
@@ -1313,15 +1312,6 @@ impl Connections<'_> {
         Ok((spec, target))
     }
 
-    pub async fn test_ssh(
-        &self,
-        name: &str,
-        ssh: Option<culprit_core::SshConfig>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.probe_saved(name, SavedProbe::Ssh(ssh), observation).await
-    }
-
     async fn draft_spec(&self, new: &NewConnection) -> Result<(ConnectionSpec, EstablishedTarget)> {
         let (mut spec, target) = self.establish_draft(new)?;
         self.validate_token_provider(None, &target, &spec.auth)?;
@@ -1339,18 +1329,15 @@ impl Connections<'_> {
     }
     pub async fn probe(
         &self,
-        name: &str,
+        request: ProbeRequest<'_>,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        self.probe_saved(name, SavedProbe::Current, observation).await
-    }
-
-    async fn probe_saved(
-        &self,
-        name: &str,
-        probe: SavedProbe<'_>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
+        let (name, probe) = match request {
+            ProbeRequest::Draft(draft) => return self.probe_draft(draft, observation).await,
+            ProbeRequest::Saved(name) => (name, SavedProbe::Current),
+            ProbeRequest::Settings { name, settings } => (name, SavedProbe::Settings(settings)),
+            ProbeRequest::Ssh { name, ssh } => (name, SavedProbe::Ssh(ssh)),
+        };
         observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
         let route = self.saved_route(name)?;
         self.probe_saved_route(route, probe, observation).await
@@ -1391,7 +1378,7 @@ impl Connections<'_> {
         Ok(ProbePreparation { spec, target })
     }
 
-    pub async fn test_draft(
+    async fn probe_draft(
         &self,
         draft: &NewConnection,
         observation: culprit_core::ProviderOperationObservation,
@@ -1955,9 +1942,11 @@ mod tests {
         let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let result = ws
             .connections()
-            .test_settings(
-                "saved",
-                &ConnectionSettings { environment: Environment::Staging, security: None },
+            .probe(
+                crate::ProbeRequest::Settings {
+                    name: "saved",
+                    settings: &ConnectionSettings { environment: Environment::Staging, security: None },
+                },
                 owner.operation().unwrap(),
             )
             .await;
@@ -2015,9 +2004,11 @@ mod tests {
         let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let result = ws
             .connections()
-            .test_settings(
-                "saved",
-                &ConnectionSettings { environment: Environment::Staging, security: None },
+            .probe(
+                crate::ProbeRequest::Settings {
+                    name: "saved",
+                    settings: &ConnectionSettings { environment: Environment::Staging, security: None },
+                },
                 owner.operation().unwrap(),
             )
             .await;

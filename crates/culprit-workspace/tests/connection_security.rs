@@ -69,14 +69,14 @@ impl Provider for Probe {
 
 async fn probe_draft(workspace: &Workspace, draft: &NewConnection) -> Result<ServerInfo> {
     crate::observed::run(workspace, culprit_core::ProviderReadKind::Probe, async |operation| {
-        workspace.connections().test_draft(draft, operation).await
+        workspace.connections().probe(culprit_workspace::ProbeRequest::Draft(draft), operation).await
     })
     .await
 }
 
 async fn probe_saved(workspace: &Workspace, name: &str) -> Result<ServerInfo> {
     crate::observed::run(workspace, culprit_core::ProviderReadKind::Probe, async |operation| {
-        workspace.connections().probe(name, operation).await
+        workspace.connections().probe(culprit_workspace::ProbeRequest::Saved(name), operation).await
     })
     .await
 }
@@ -153,11 +153,13 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     )
     .unwrap();
     let new_test = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().test_draft(&new, operation).await
+        ws.connections().probe(culprit_workspace::ProbeRequest::Draft(&new), operation).await
     })
     .await;
     let saved_test = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().test_settings("saved", &settings, operation).await
+        ws.connections()
+            .probe(culprit_workspace::ProbeRequest::Settings { name: "saved", settings: &settings }, operation)
+            .await
     })
     .await;
     for (command, error) in [
@@ -217,7 +219,9 @@ async fn absent_security_preserves_valid_legacy_tls_and_refuses_invalid_modes_be
             serde_json::from_value(serde_json::json!({ "environment": "staging" })).unwrap();
         assert!(settings.security.is_none());
         let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-            ws.connections().test_settings("saved", &settings, operation).await
+            ws.connections()
+                .probe(culprit_workspace::ProbeRequest::Settings { name: "saved", settings: &settings }, operation)
+                .await
         })
         .await;
         assert_eq!(std::fs::read(&file).unwrap(), before.as_bytes());
@@ -341,7 +345,9 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
         security: Some(ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() }),
     };
     let error = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().test_settings("imported", &settings, operation).await
+        ws.connections()
+            .probe(culprit_workspace::ProbeRequest::Settings { name: "imported", settings: &settings }, operation)
+            .await
     })
     .await
     .unwrap_err();
@@ -383,7 +389,7 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
         ..Default::default()
     };
     crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().test_draft(&new, operation).await
+        ws.connections().probe(culprit_workspace::ProbeRequest::Draft(&new), operation).await
     })
     .await
     .unwrap();
@@ -391,7 +397,7 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
     let saved = ws.connections().add(new).unwrap();
     assert_eq!(saved.security.unwrap().settings.mode.as_deref(), Some("disable"));
     crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().probe("new", operation).await
+        ws.connections().probe(culprit_workspace::ProbeRequest::Saved("new"), operation).await
     })
     .await
     .unwrap();
@@ -443,11 +449,13 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
         crate::observed::run(&task_ws, culprit_core::ProviderReadKind::Probe, async |operation| {
             task_ws
                 .connections()
-                .test_settings(
-                    "saved",
-                    &ConnectionSettings {
-                        environment: Environment::Local,
-                        security: Some(ConnectionSecurity { mode: Some("disable".into()), ..Default::default() }),
+                .probe(
+                    culprit_workspace::ProbeRequest::Settings {
+                        name: "saved",
+                        settings: &ConnectionSettings {
+                            environment: Environment::Local,
+                            security: Some(ConnectionSecurity { mode: Some("disable".into()), ..Default::default() }),
+                        },
                     },
                     operation,
                 )
@@ -613,7 +621,7 @@ async fn assert_raw_tls_refusal(engine: EngineId, input: &str) {
     let parsed = ws.connections().parse(input, None, false);
     let parsed_with_ssh = ws.connections().parse(input, None, true);
     let probed = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().test_draft(&new, operation).await
+        ws.connections().probe(culprit_workspace::ProbeRequest::Draft(&new), operation).await
     })
     .await;
     let saved = ws.connections().add(new);
@@ -675,7 +683,9 @@ async fn saved_settings_with_no_object_refuse_incompatible_certificates_without_
     let before = std::fs::read(&file).unwrap();
     let settings = ConnectionSettings { environment: Environment::Production, security: None };
     let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().test_settings("legacy", &settings, operation).await
+        ws.connections()
+            .probe(culprit_workspace::ProbeRequest::Settings { name: "legacy", settings: &settings }, operation)
+            .await
     })
     .await;
     let saved = ws.connections().set_settings("legacy", &settings);
@@ -793,7 +803,7 @@ async fn legacy_sql_server_tls_spellings_parse_test_save_and_reopen_with_the_ove
         let draft = NewConnection { name: spelling.into(), input: input.as_str().into(), ..Default::default() };
         let parsed = ws.connections().parse(&input, None, false);
         let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-            ws.connections().test_draft(&draft, operation).await
+            ws.connections().probe(culprit_workspace::ProbeRequest::Draft(&draft), operation).await
         })
         .await;
         let saved = ws.connections().add(draft);
@@ -915,7 +925,7 @@ async fn misspelled_sql_server_mode_is_refused_before_test_or_save_with_or_witho
         outcomes.push(ws.connections().parse(&input, None, true).err());
         outcomes.push(
             crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-                ws.connections().test_draft(&draft, operation).await
+                ws.connections().probe(culprit_workspace::ProbeRequest::Draft(&draft), operation).await
             })
             .await
             .err(),
@@ -984,7 +994,9 @@ async fn unlisted_mode_in_a_legacy_sql_server_row_is_refused_at_open_and_setting
     assert_unknown_raw_tls(native_error, "encrypt", "false, true, strict");
     let settings = ConnectionSettings { environment: Environment::Production, security: None };
     let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.connections().test_settings("legacy", &settings, operation).await
+        ws.connections()
+            .probe(culprit_workspace::ProbeRequest::Settings { name: "legacy", settings: &settings }, operation)
+            .await
     })
     .await;
     assert_unknown_raw_tls(tested.unwrap_err(), "encrypt", "false, true, strict");
@@ -1154,7 +1166,13 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
         let settings_err = crate::observed::run(&restricted, culprit_core::ProviderReadKind::Probe, async |op| {
             restricted
                 .connections()
-                .test_settings(name, &ConnectionSettings { environment: Environment::Production, security: None }, op)
+                .probe(
+                    culprit_workspace::ProbeRequest::Settings {
+                        name: name,
+                        settings: &ConnectionSettings { environment: Environment::Production, security: None },
+                    },
+                    op,
+                )
                 .await
         })
         .await
@@ -1164,13 +1182,15 @@ async fn excluded_engine_refuses_metadata_and_connection_paths_before_secrets_or
         let ssh_err = crate::observed::run(&restricted, culprit_core::ProviderReadKind::Probe, async |op| {
             restricted
                 .connections()
-                .test_ssh(
-                    name,
-                    Some(culprit_core::SshConfig {
-                        destination: "canary-bastion.invalid".into(),
-                        port: None,
-                        identity_file: None,
-                    }),
+                .probe(
+                    culprit_workspace::ProbeRequest::Ssh {
+                        name: name,
+                        ssh: Some(culprit_core::SshConfig {
+                            destination: "canary-bastion.invalid".into(),
+                            port: None,
+                            identity_file: None,
+                        }),
+                    },
                     op,
                 )
                 .await

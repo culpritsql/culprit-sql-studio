@@ -1,5 +1,6 @@
 use culprit_checks::history::trends::{
-    Counters, PlanHotspot, StepKind, evictions_baseline, from_scans, last_seen_from_scans, query_step, step_kind,
+    Counters, PlanHotspot, StepKind, TREND_QUERIES, evictions_baseline, from_scans, last_seen_from_scans, query_step,
+    step_kind,
 };
 use culprit_core::analysis::history::{Preparation, counters as snapshot_counters};
 use culprit_core::{MeasurementContext, SnapshotDraft as Snapshot, TimelineSource, Workload, WorkloadKind};

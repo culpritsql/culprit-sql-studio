@@ -12,9 +12,7 @@ use crate::{
 };
 
 pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-    let (info, call) = ws.connections().probe_with_metadata(connection, observation.operation()?).await?;
-    let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(Ok(call)), ws.roster())?;
+    let (info, attempt) = ws.observed_connection_probe(connection).await?;
     let server = match attempt.require_connected() {
         Ok(server) => server,
         Err(error) => {
@@ -41,22 +39,23 @@ fn doctor_checks(
 
 pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8> {
     out.progress(&t!("cli.scanning", connection = &args.connection));
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
-    let result = crate::scan_capture::scan(ws, &args, observation.operation()?).await;
-    let attempt = observation.finish_call(result);
-    let current = attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain);
-    let report = match attempt.into_result() {
-        Ok(report) => report,
-        Err(error) => {
-            if let Some(current) = &current {
-                out.acquisition_failure(current, &error);
-            }
-            return Err(error);
-        }
-    };
+    let attempt = ws.scan_attempt(|operation| crate::scan_capture::scan(ws, &args, operation)).await?;
+    let (report, _) = finish_scan(attempt, out)?;
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
     out.scan(&admitted, args.full, &ws.reports().directory(&args.connection)?)?;
     Ok(fail_code(&report, args.fail_on))
+}
+
+pub(super) fn finish_scan<T>(
+    attempt: culprit_workspace::ProjectedRead<T>,
+    out: &Out,
+) -> Result<(T, Option<culprit_core::ProviderAcquisitionReport>)> {
+    let result = attempt.result.inspect_err(|error| {
+        if let Some(current) = &attempt.acquisition {
+            out.acquisition_failure(current, error);
+        }
+    })?;
+    Ok((result, attempt.acquisition))
 }
 
 pub(super) fn findings(ws: &Workspace, args: FindingsArgs, out: &Out) -> Result<u8> {

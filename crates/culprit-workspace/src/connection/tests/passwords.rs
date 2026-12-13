@@ -642,7 +642,8 @@ async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation
         )
         .unwrap();
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
-    let call = ws.connections().test_draft(&draft, observation.operation().unwrap()).await.unwrap();
+    let call =
+        ws.connections().probe(crate::ProbeRequest::Draft(&draft), observation.operation().unwrap()).await.unwrap();
     assert!(call.into_result().is_err());
     assert_eq!(observed_password.lock().unwrap().as_deref(), std::env::var("PATH").ok().as_deref());
 }
@@ -720,7 +721,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
     assert_eq!(
         ws.connections()
-            .test_draft(&nodriver_draft(), obs.operation().unwrap())
+            .probe(crate::ProbeRequest::Draft(&nodriver_draft()), obs.operation().unwrap())
             .await
             .unwrap()
             .into_result()
@@ -751,7 +752,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     let obs = full.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
     assert_eq!(
         full.connections()
-            .test_draft(&unsupported_mssql_draft(), obs.operation().unwrap())
+            .probe(crate::ProbeRequest::Draft(&unsupported_mssql_draft()), obs.operation().unwrap())
             .await
             .unwrap()
             .into_result()

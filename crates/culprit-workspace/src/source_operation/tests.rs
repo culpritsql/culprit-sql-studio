@@ -972,7 +972,7 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
     assert!(
         crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
             .connections()
-            .probe("pilot", operation)
+            .probe(crate::ProbeRequest::Saved("pilot"), operation)
             .await)
         .await
         .is_err()
@@ -2017,8 +2017,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     assert_eq!(busy.detail, Some(culprit_core::ErrorDetail::SourceAdmissionBusy));
     drop(owning_second);
 
-    let (attempt, target) =
-        ws.observed_scan_with_recovery("orders", &SnapshotOptions::default(), None, None).await.unwrap();
+    let (attempt, target) = ws.observed_scan("orders", &SnapshotOptions::default(), None).await.unwrap();
     let error = match attempt {
         ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
         _ => panic!("a fenced route cannot start a scan"),
@@ -2056,8 +2055,7 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].status.observation_id.as_deref(), Some(first_id.as_str()));
     for name in ["orders", "moved"] {
-        let (attempt, retry) =
-            ws.observed_scan_with_recovery(name, &SnapshotOptions::default(), None, Some(&target)).await.unwrap();
+        let (attempt, retry) = ws.observed_scan(name, &SnapshotOptions::default(), Some(&target)).await.unwrap();
         let ObservedScanAttempt::Failed { error, .. } = attempt else {
             panic!("a stale recovery action must refuse before provider setup");
         };
@@ -2113,7 +2111,7 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     drop(ws);
     let ws = workspace(home.path(), &state);
     let options = SnapshotOptions::default();
-    let (fenced, target) = ws.observed_scan_with_recovery("pilot", &options, None, None).await.unwrap();
+    let (fenced, target) = ws.observed_scan("pilot", &options, None).await.unwrap();
     let error = match fenced {
         ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
         _ => panic!("a retargeted route with outstanding work must stay fenced"),
@@ -2144,14 +2142,14 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     assert!(!verified.record.status.source_quiescence_required);
     assert!(!verified.can_retry);
 
-    let (stale, _) = ws.observed_scan_with_recovery("pilot", &options, None, Some(&first_binding)).await.unwrap();
+    let (stale, _) = ws.observed_scan("pilot", &options, Some(&first_binding)).await.unwrap();
     let ObservedScanAttempt::Failed { error, .. } = stale else {
         panic!("an outdated retry must fail before provider setup");
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 
-    let (fresh, captured) = ws.observed_scan_with_recovery("pilot", &options, None, None).await.unwrap();
+    let (fresh, captured) = ws.observed_scan("pilot", &options, None).await.unwrap();
     assert!(matches!(fresh, ObservedScanAttempt::Complete { .. }), "{fresh:?}");
     assert_eq!(captured.as_ref(), Some(&latest));
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -2358,7 +2356,8 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
         auth: Some(AuthKind::NONE),
         ..Default::default()
     };
-    let error = ws.connections().test_draft(&draft, next.operation().unwrap()).await.err().unwrap();
+    let error =
+        ws.connections().probe(crate::ProbeRequest::Draft(&draft), next.operation().unwrap()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(ws.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
