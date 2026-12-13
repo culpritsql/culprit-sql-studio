@@ -111,7 +111,8 @@ fn decode(row: &NativeRow, at: &str) -> Result<DatabasePropertiesObservation> {
     let current_id = integer(row, "selected_database_id")?;
     let database = text(row, "database_name")?;
     if database != text(row, "selected_database")?
-        || (integer(row, "native_engine_edition")? != 5 && catalog_id != current_id)
+        || (integer(row, "native_engine_edition")? != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
+            && catalog_id != current_id)
     {
         return Err(CollectionStop::SourceChanged.error());
     }

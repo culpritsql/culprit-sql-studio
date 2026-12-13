@@ -26,7 +26,7 @@ impl NativeDeployment {
 
     pub fn conventional(&self) -> bool {
         match self.engine_edition {
-            Some(2 | 3 | 4 | ENGINE_EDITION_MANAGED_INSTANCE) => true,
+            Some(edition) if INSTANCE_RESOURCE_EDITIONS.contains(&edition) => true,
             Some(ENGINE_EDITION_AZURE_SQL_DATABASE) if !self.hyperscale() => matches!(
                 self.database_edition.as_deref(),
                 Some("Basic" | "Standard" | "Premium" | "General Purpose" | "Business Critical")
@@ -62,6 +62,8 @@ pub const ENGINE_EDITION_MANAGED_INSTANCE: i64 = 8;
 pub const ENGINE_EDITION_SERVERLESS_SYNAPSE: i64 = 11;
 
 pub const BOXED_EDITIONS: &[i64] = &[ENGINE_EDITION_STANDARD, ENGINE_EDITION_ENTERPRISE, ENGINE_EDITION_EXPRESS];
+pub const BOXED_VERSION_EDITIONS: &[u32] =
+    &[ENGINE_EDITION_STANDARD as u32, ENGINE_EDITION_ENTERPRISE as u32, ENGINE_EDITION_EXPRESS as u32];
 pub const INSTANCE_RESOURCE_EDITIONS: &[i64] =
     &[ENGINE_EDITION_STANDARD, ENGINE_EDITION_ENTERPRISE, ENGINE_EDITION_EXPRESS, ENGINE_EDITION_MANAGED_INSTANCE];
 pub const CATALOG_EDITIONS: &[i64] = &[
@@ -78,6 +80,36 @@ pub const CATALOG_EDITIONS: &[i64] = &[
 pub struct EngineEdition(u32);
 
 impl EngineEdition {
+    /// Historical editions use the original unsigned wire representation, including legacy zero.
+    /// No historical code grants a capability unless its edition was explicitly qualified.
+    pub const fn archived(code: u32) -> Self {
+        Self(code)
+    }
+
+    pub const fn supports_agent(self) -> bool {
+        matches!(self.code(), ENGINE_EDITION_STANDARD | ENGINE_EDITION_ENTERPRISE | ENGINE_EDITION_MANAGED_INSTANCE)
+    }
+
+    pub const fn agent_not_applicable(self) -> bool {
+        self.is_express() || self.is_azure_database()
+    }
+
+    pub const fn is_express(self) -> bool {
+        self.code() == ENGINE_EDITION_EXPRESS
+    }
+
+    pub const fn is_managed_instance(self) -> bool {
+        self.code() == ENGINE_EDITION_MANAGED_INSTANCE
+    }
+
+    pub const fn supports_catalog(self) -> bool {
+        self.supports_instance() || self.is_azure_database()
+    }
+
+    pub const fn supports_current_type_schema(self, major: Option<u32>) -> bool {
+        self.is_managed() || matches!(major, Some(13..))
+    }
+
     pub fn from_native(value: i64) -> Result<Self> {
         let value = crate::row::narrow::<u32>(value)?;
         if value == 0 {
@@ -103,8 +135,61 @@ impl EngineEdition {
     }
 
     pub const fn supports_instance(self) -> bool {
-        self.is_boxed() || self.code() == ENGINE_EDITION_MANAGED_INSTANCE
+        self.is_boxed() || self.is_managed_instance()
     }
+}
+
+impl SqlServerVersion {
+    pub fn from_native(edition: i64, major: u32) -> Result<Self> {
+        Ok(Self { edition: EngineEdition::from_native(edition)?.0, major })
+    }
+
+    pub const fn engine_edition(self) -> EngineEdition {
+        EngineEdition::archived(self.edition)
+    }
+
+    pub const fn is_azure_database(self) -> bool {
+        self.engine_edition().is_azure_database()
+    }
+
+    pub const fn is_local_instance(self) -> bool {
+        self.engine_edition().supports_instance() && self.major >= 11
+    }
+
+    pub const fn supports_catalog(self) -> bool {
+        self.engine_edition().supports_catalog() && self.major >= 11
+    }
+
+    pub const fn is_boxed_since(self, minimum_major: u32) -> bool {
+        self.engine_edition().is_boxed() && self.major >= minimum_major
+    }
+
+    pub const fn supports_database_performance_counters(self) -> bool {
+        self.is_boxed_since(16)
+    }
+
+    pub const fn supports_table_memory(self) -> bool {
+        self.engine_edition().is_managed() || self.is_boxed_since(16)
+    }
+
+    pub const fn supports_current_request_work(self) -> bool {
+        self.engine_edition().supports_instance() && self.major >= 16 || self.is_azure_database() && self.major >= 12
+    }
+
+    pub const fn supports_task_space(self) -> bool {
+        self.is_azure_database() && self.major >= 11 || self.is_boxed_since(16)
+    }
+
+    /// The built-in profile reflects versions qualified against a live server.
+    pub const fn supports_builtin_census(self) -> bool {
+        self.engine_edition().is_boxed() && self.major == 16
+            || self.engine_edition().is_managed() && matches!(self.major, 12..=17)
+    }
+}
+
+/// Blocking authority and local recovery share this qualification, while their database roles differ.
+pub const fn qualified_enterprise_2022(edition: i64, major: u32) -> bool {
+    edition == ENGINE_EDITION_ENTERPRISE && major == 16
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,7 +286,7 @@ impl PlatformCapabilities {
     }
 
     pub fn supports_current_type_schema(self) -> bool {
-        self.edition.is_managed() || self.major.is_some_and(|major| major >= 13)
+        self.edition.supports_current_type_schema(self.major)
     }
 
     /// Read-only is not by itself proof that this connection is on a readable replica.
@@ -230,7 +315,7 @@ pub fn database_role(database_writable: Option<bool>, native_secondary: Option<b
 }
 
 pub fn supports_current_type_schema(edition: i64, major: u32) -> bool {
-    EngineEdition::from_native(edition).is_ok_and(|edition| edition.is_managed() || major >= 13)
+    EngineEdition::from_native(edition).is_ok_and(|edition| edition.supports_current_type_schema(Some(major)))
 }
 
 #[cfg(test)]
@@ -283,6 +368,37 @@ mod tests {
         assert_eq!(platform.version(), None);
         assert!(!platform.supports_instance());
         assert!(!platform.supports_current_type_schema());
+    }
+
+    #[test]
+    fn native_and_archived_capabilities_keep_the_same_qualified_boundaries() {
+        for (edition, major, catalog, census, table_memory, task_space, work) in [
+            (3, 10, false, false, false, false, false),
+            (3, 11, true, false, false, false, false),
+            (3, 16, true, true, true, true, true),
+            (4, 17, true, false, true, true, true),
+            (5, 11, true, false, true, true, false),
+            (5, 12, true, true, true, true, true),
+            (8, 15, true, true, true, false, false),
+            (8, 16, true, true, true, false, true),
+            (8, 18, true, false, true, false, true),
+            (6, 16, false, false, false, false, false),
+            (73, 16, false, false, false, false, false),
+        ] {
+            let version = SqlServerVersion::from_native(edition, major).unwrap();
+            assert_eq!(version.supports_catalog(), catalog, "{version:?}");
+            assert_eq!(version.supports_builtin_census(), census, "{version:?}");
+            assert_eq!(version.supports_table_memory(), table_memory, "{version:?}");
+            assert_eq!(version.supports_task_space(), task_space, "{version:?}");
+            assert_eq!(version.supports_current_request_work(), work, "{version:?}");
+            assert_eq!(version.is_local_instance(), crate::instance::supports_profile(edition, major));
+            assert_eq!(version.engine_edition().supports_catalog(), CATALOG_EDITIONS.contains(&edition));
+        }
+
+        let legacy = SqlServerVersion { edition: 0, major: 16 };
+        assert!(!legacy.is_local_instance());
+        assert!(!legacy.supports_catalog());
+        assert!(!legacy.supports_builtin_census());
     }
 
     #[test]

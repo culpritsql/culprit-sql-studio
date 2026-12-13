@@ -217,7 +217,7 @@ impl MssqlManagedInstanceResourceHistory {
 }
 
 pub const fn supported_edition(edition: i64) -> bool {
-    edition == 8
+    edition == crate::platform::ENGINE_EDITION_MANAGED_INSTANCE
 }
 
 pub fn row_limit(budget: &CollectionBudget) -> u32 {

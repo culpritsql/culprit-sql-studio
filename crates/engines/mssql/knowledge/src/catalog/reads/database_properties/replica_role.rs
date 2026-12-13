@@ -156,7 +156,7 @@ fn no_availability_group(
     native_error_number: Option<u32>,
 ) -> Result<MssqlDatabaseReplicaRole> {
     if native_error_number.is_some()
-        || !matches!(integer(row, "native_engine_edition")?, 2..=4 | 8)
+        || !crate::platform::INSTANCE_RESOURCE_EDITIONS.contains(&integer(row, "native_engine_edition")?)
         || optional_integer(row, "local_role_metadata_visibility")? != Some(1)
         || optional_integer(row, "local_role_catalog_state")? != Some(0)
         || optional_integer(row, "local_role_catalog_id")? != optional_integer(row, "catalog_database_id")?
@@ -171,8 +171,10 @@ fn no_availability_group(
 fn local(row: &NativeRow, observed_at: String, native_error_number: Option<u32>) -> Result<MssqlDatabaseReplicaRole> {
     use MssqlDatabaseReplicaRoleSource as S;
     let source = match (integer(row, "local_role_interface")?, integer(row, "native_engine_edition")?) {
-        (HADR_INTERFACE, 2..=4 | 8) => S::HadrDatabaseReplicaStates,
-        (AZURE_INTERFACE, 5) => S::DatabaseReplicaStates,
+        (HADR_INTERFACE, edition) if crate::platform::INSTANCE_RESOURCE_EDITIONS.contains(&edition) => {
+            S::HadrDatabaseReplicaStates
+        }
+        (AZURE_INTERFACE, crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE) => S::DatabaseReplicaStates,
         _ => return Err(invalid_data()),
     };
     let replica_id = crate::replica::id(row, "local_role_replica_id")?.ok_or_else(invalid_data)?;

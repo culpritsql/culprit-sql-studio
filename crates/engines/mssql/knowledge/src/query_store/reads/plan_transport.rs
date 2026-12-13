@@ -15,7 +15,7 @@ impl Transfer {
     pub fn for_layout(layout: Option<NativeLayout>) -> Self {
         // Boxed SQL Server with Query Store is 2016+. Azure SQL Database and Managed Instance also support COMPRESS.
         match layout.map(|layout| layout.edition) {
-            Some(2..=5 | 8) => Self::GzipLargePlans,
+            Some(edition) if crate::platform::CATALOG_EDITIONS.contains(&edition) => Self::GzipLargePlans,
             _ => Self::Text,
         }
     }

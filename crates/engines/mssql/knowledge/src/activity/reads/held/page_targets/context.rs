@@ -20,7 +20,7 @@ pub struct LookupContext {
 }
 impl LookupContext {
     pub fn supports_primary_tempdb_file(&self) -> bool {
-        matches!(self.authority.activity.edition, 2..=4)
+        crate::platform::BOXED_EDITIONS.contains(&self.authority.activity.edition)
             && self.authority.activity.major >= 15
             && self.page_info_available
             && self.authority.is_qualified()
@@ -51,7 +51,7 @@ impl LookupContext {
         if let Some(shared) = self.shared_for(address) {
             return Ok((PageTargetIdentityBasis::LocalDatabaseFileEpoch, shared.database_identity()?));
         }
-        let basis = if self.authority.activity.edition == 5 {
+        let basis = if self.authority.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             PageTargetIdentityBasis::DatabaseIncarnation
         } else {
             PageTargetIdentityBasis::LocalDatabaseFileEpoch

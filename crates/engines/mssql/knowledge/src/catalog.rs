@@ -37,7 +37,7 @@ use crate::row::{NativeRow, integer, invalid_data, text};
 
 pub use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
-pub const EDITIONS: &[i64] = &[2, 3, 4, 5, 8];
+pub const EDITIONS: &[i64] = crate::platform::CATALOG_EDITIONS;
 
 /// The native database ordinal is valid only inside the separately qualified connection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]

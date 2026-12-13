@@ -39,7 +39,7 @@ impl Capture {
     }
 }
 fn require_owner(owner: &Context, target: &MssqlObjectIdentity) -> Result<()> {
-    if !matches!((owner.activity.edition, owner.activity.major), (5 | 8, _) | (2..=4, 16..)) {
+    if !owner.activity.version()?.supports_table_memory() {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !owner.is_qualified()
@@ -68,7 +68,7 @@ impl crate::session::FrozenDeclaration for Capture {
             return Err(CollectionStop::SourceChanged.error());
         }
         let point = if selected.metadata.available() {
-            if before.activity.edition == 5 {
+            if before.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
                 crate::resources::reads::admission::admit_resources(io).await
             } else {
                 crate::resources::reads::instance_admission::admit_instance_resources(io).await

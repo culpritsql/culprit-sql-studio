@@ -241,7 +241,7 @@ fn validate_point(
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    if !["2", "3", "4"].contains(&property(sample, "engine_edition")?)
+    if !crate::platform::BOXED_EDITIONS.contains(&crate::row::narrow(native(property(sample, "engine_edition")?)?)?)
         || native(property(sample, "major")?)? < 11
         || native(property(sample, "started_at_ticks")?)? > native(property(sample, "sample_ms_ticks")?)?
         || canonical_time(property(sample, "observed_at")?)? != property(sample, "observed_at")?

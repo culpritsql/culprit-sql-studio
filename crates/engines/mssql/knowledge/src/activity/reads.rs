@@ -40,6 +40,10 @@ pub struct ActivityContext {
     pub request_page_server_read_capability: page_server_reads::Availability,
 }
 impl ActivityContext {
+    pub fn version(&self) -> Result<crate::SqlServerVersion> {
+        crate::SqlServerVersion::from_native(self.edition, self.major)
+    }
+
     pub fn decode(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<Self> {
         let (context, database_wide) = Self::observed(row, host, port, identity)?;
         if !database_wide {
@@ -61,9 +65,9 @@ impl ActivityContext {
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
     }
     pub fn observed(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {
-        let edition = integer(row, "edition")?;
+        let edition = crate::platform::EngineEdition::from_native(integer(row, "edition")?)?;
         let major = u32::try_from(integer(row, "major")?).map_err(|_| invalid_data())?;
-        if identity == IdentityDetail::AzureDatabase && edition != 5 {
+        if identity == IdentityDetail::AzureDatabase && !edition.is_azure_database() {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.azure_sql_only")));
         }
         let database_wide = crate::row::boolean(row, "database_wide")?;
@@ -86,7 +90,7 @@ impl ActivityContext {
         };
         Ok((
             Self {
-                edition,
+                edition: edition.code(),
                 major,
                 database,
                 epoch,

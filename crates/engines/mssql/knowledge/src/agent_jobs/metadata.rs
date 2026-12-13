@@ -114,14 +114,14 @@ impl MssqlAgentJobsMetadata {
             })
             && match self.availability {
                 MssqlAgentAvailability::Supported => {
-                    [2, 3, 8].contains(&self.engine_edition)
+                    crate::platform::EngineEdition::archived(self.engine_edition).supports_agent()
                         && self
                             .capabilities
                             .iter()
                             .all(|capability| capability.access != MssqlAgentAccess::NotApplicable)
                 }
                 MssqlAgentAvailability::NotApplicable => {
-                    [4, 5].contains(&self.engine_edition)
+                    crate::platform::EngineEdition::archived(self.engine_edition).agent_not_applicable()
                         && self.visibility == MssqlAgentVisibility::Unknown
                         && self.capabilities.iter().all(|capability| {
                             capability.access == MssqlAgentAccess::NotApplicable
@@ -143,7 +143,9 @@ impl MssqlAgentJobsMetadata {
             return false;
         }
         match (target, partition, self.engine_edition) {
-            (CollectionTarget::Database(_), SourcePartition::Target, 5) => {
+            (CollectionTarget::Database(_), SourcePartition::Target, code)
+                if crate::platform::EngineEdition::archived(code).is_azure_database() =>
+            {
                 self.availability == MssqlAgentAvailability::NotApplicable
             }
             (

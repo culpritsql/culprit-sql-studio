@@ -394,7 +394,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
 
     async fn admit_page_headers(&mut self, context: &context::LookupContext) -> Result<()> {
-        if context.authority.activity.edition != 5 {
+        if context.authority.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             // No equivalent Azure resource-stat contract exists for this boxed/MI route. Its small, explicit
             // header budget is not a production load qualification or permission to infer spare capacity.
             return Ok(());

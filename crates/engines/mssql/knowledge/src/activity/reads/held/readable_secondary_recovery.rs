@@ -14,7 +14,11 @@ use culprit_protocol::{CollectionStop, LocalResourceReadScope};
 pub mod redo;
 
 fn validate_native(owner: &Context) -> Result<()> {
-    if owner.activity.major != 16 || owner.activity.edition != 3 || owner.activity.writable != Some(false) {
+    if !crate::replication::permits_local_recovery(
+        owner.activity.edition,
+        owner.activity.major,
+        owner.activity.writable,
+    ) {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     if !owner.is_qualified() || !owner.database_wide {

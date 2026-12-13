@@ -80,7 +80,9 @@ pub fn scope(owner: &Context) -> Result<MssqlReplicationScope> {
         database_id: owner.database_id,
         replica_id: owner.activity.replica_id.clone().ok_or_else(invalid_data)?,
     };
-    if owner.activity.edition != 5 || !scope.is_valid_for(&owner.completed(owner)?) {
+    if owner.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
+        || !scope.is_valid_for(&owner.completed(owner)?)
+    {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     Ok(scope)

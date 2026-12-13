@@ -285,7 +285,9 @@ fn change_feed_unavailable(
         Population::Scans => status.scan_layout_available,
         Population::Errors => status.error_layout_available,
     };
-    let supported = status.native_major >= 16 || matches!(status.native_edition, 5 | 8);
+    let supported = status.native_major >= 16
+        || crate::platform::EngineEdition::from_native(status.native_edition)
+            .is_ok_and(crate::platform::EngineEdition::is_managed);
     let code = if !supported || writable != Some(true) {
         Some(ErrorCode::Unsupported)
     } else if status.has_permission() != Some(true) {

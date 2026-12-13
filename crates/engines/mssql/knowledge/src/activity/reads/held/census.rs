@@ -13,8 +13,7 @@ pub async fn capture<R: SqlServerSession>(
         Some(profile) => PendingActivityFrame::begin_profiled_census(reader, profile).await?,
         None => PendingActivityFrame::begin_census(reader).await?,
     };
-    if !matches!(pending.baseline.frame.context.edition, 2 | 3 | 4 | 5 | 8) || pending.baseline.frame.context.major < 11
-    {
+    if !pending.baseline.frame.context.version()?.supports_catalog() {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
     let completed = pending.finish(reader).await?;

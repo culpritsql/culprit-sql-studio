@@ -26,7 +26,7 @@ use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MIN_NATIVE_MAJOR: i64 = 11;
-const NATIVE_EDITIONS: &[i64] = &[2, 3, 4, 5, 8];
+const NATIVE_EDITIONS: &[i64] = crate::platform::CATALOG_EDITIONS;
 
 pub struct MemoryFrame {
     pub owner: crate::local_source::Context,

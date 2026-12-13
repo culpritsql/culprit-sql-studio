@@ -20,7 +20,7 @@ fn require_owner(point: LocalPoint, owner: &Identity) -> Result<&crate::local_so
         };
         let available = match point {
             LocalPoint::SuspectPages => READ.available_on(version, ReadRoute::Selected),
-            LocalPoint::DatabasePerformanceCounters => matches!(version.edition, 2..=4) && version.major >= 16,
+            LocalPoint::DatabasePerformanceCounters => version.supports_database_performance_counters(),
         };
         if available {
             return Ok(local);

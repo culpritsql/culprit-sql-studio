@@ -13,7 +13,7 @@ pub const MSSQL_TEMPDB_METADATA_CONSUMER_KIND: &str = "sql-server-tempdb-metadat
 pub const MSSQL_TEMPDB_METADATA_FEATURE_KIND: &str = "sql-server-tempdb-metadata-memory-feature";
 pub const MSSQL_TEMPDB_METADATA_MIN_MAJOR: u32 = 16;
 pub const MAX_MSSQL_TEMPDB_METADATA_CONSUMERS: usize = 64;
-pub const MSSQL_TEMPDB_METADATA_EDITIONS: &[i64] = &[2, 3, 4];
+pub const MSSQL_TEMPDB_METADATA_EDITIONS: &[i64] = crate::platform::BOXED_EDITIONS;
 
 pub fn tempdb_metadata_memory_source_is_valid(source: &StateSourceCoverage) -> bool {
     source.source == crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id
