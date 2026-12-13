@@ -573,8 +573,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         }
     }
 
-    pub fn matches_sample_key(&self, key: &str) -> bool {
-        let expected = match self {
+    /// The sample carries its own key unless its source supplies a separate envelope key.
+    pub fn sample_key(&self) -> culprit_model::Result<String> {
+        match self {
             Self::ReadableSecondaryRecovery(point) => point.key(),
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
@@ -611,12 +612,17 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
             Self::ConfiguredLogRateLimits(point) => point.key(),
             Self::ExecutionGrant(grant) => grant.key(),
             Self::CurrentRequestWork(point) => point.key(),
+            _ => Err(crate::row::invalid_data()),
+        }
+    }
+
+    pub fn matches_sample_key(&self, key: &str) -> bool {
+        match self {
             Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) | Self::Queue(_) | Self::FileIo(_) => {
-                return true;
+                true
             }
-            _ => return false,
-        };
-        expected.is_ok_and(|expected| expected == key)
+            _ => self.sample_key().is_ok_and(|expected| expected == key),
+        }
     }
 
     pub fn matches_sample_source(&self, source: &str) -> bool {

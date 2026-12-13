@@ -2,12 +2,13 @@ use super::{EngineFact, MssqlFact};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use crate::{read_adapter::FrozenObservation, telemetry::*};
+use culprit_model::StateSourceCoverage;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::serialization::{JsonSizeError, json_size};
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, NativeReadContext};
 
 pub(super) fn selected_target(request: &CollectionRequest, dataset: MssqlDataset) -> Result<&MssqlFact> {
     request.validate()?;
@@ -26,14 +27,40 @@ pub(super) fn selected_target(request: &CollectionRequest, dataset: MssqlDataset
     Ok(fact)
 }
 
+/// A live frame has all rows admitted by its native read, even when the read itself stopped early.
+/// A later archive projection may retain a subset but cannot repair a foreign point.
+pub(super) fn selected_observation(
+    context: NativeReadContext,
+    coverage: StateSourceCoverage,
+    scope: MssqlFact,
+    points: impl ExactSizeIterator<Item = MssqlFact>,
+) -> Result<FrozenObservation> {
+    if points.len() != coverage.records as usize {
+        return Err(invalid_data());
+    }
+    let source = coverage.source_id()?;
+    let description = super::operational_capture::scoped_snapshot(context, coverage, scope)?;
+    let selected = description.selected_mssql_read()?;
+    let records = points
+        .map(|point| {
+            if !selected.contains(&point) {
+                return Err(invalid_data());
+            }
+            super::operational_capture::native_sample(source.clone(), point).map(TelemetryRecord::Operational)
+        })
+        .collect::<Result<_>>()?;
+    Ok(FrozenObservation { description, records })
+}
+
 pub(super) fn bounded_observation(
-    description: CollectionDescription,
-    records: Vec<TelemetryRecord>,
+    observation: FrozenObservation,
     budget: &CollectionBudget,
 ) -> Result<FrozenObservation> {
-    json_size(&(&description, &records), budget.total_bytes as usize).map_err(|error| match error {
-        JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-        JsonSizeError::Serialization => invalid_data(),
+    json_size(&(&observation.description, &observation.records), budget.total_bytes as usize).map_err(|error| {
+        match error {
+            JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
+            JsonSizeError::Serialization => invalid_data(),
+        }
     })?;
-    Ok(FrozenObservation { description, records })
+    Ok(observation)
 }
