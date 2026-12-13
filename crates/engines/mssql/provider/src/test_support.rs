@@ -156,7 +156,7 @@ pub(crate) async fn assert_no_execution_grant(
 }
 
 /// Optional showplan applies only to source metadata replay. None means unknown, never a zero-grant proof.
-#[cfg(any(test, feature = "native-test-support"))]
+#[cfg(feature = "native-test-support")]
 pub(crate) async fn observe_metadata_execution_grant(
     client: &mut MsClient,
     sql: &str,

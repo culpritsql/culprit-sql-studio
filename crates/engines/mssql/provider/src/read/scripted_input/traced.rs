@@ -12,6 +12,7 @@ use std::sync::{
 
 #[derive(Default)]
 pub struct ReadTrace {
+    #[cfg(feature = "native-test-support")]
     streams: AtomicU32,
     pub(crate) retire_after: AtomicU32,
     pub(crate) pause_at: AtomicUsize,
@@ -29,6 +30,7 @@ impl ReadTrace {
         self.streams.fetch_add(1, Ordering::SeqCst);
         self.record(sql, parameters, limit);
     }
+    #[cfg(feature = "native-test-support")]
     pub fn stream_count(&self) -> u32 {
         self.streams.load(Ordering::SeqCst)
     }

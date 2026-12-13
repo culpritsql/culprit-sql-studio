@@ -83,7 +83,7 @@ mod partitions;
 mod performance;
 mod periods;
 use culprit_mssql_knowledge::plan_capture as mssql;
-#[cfg(all(feature = "native-test-support", debug_assertions))]
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub mod native_test_support;
 #[cfg(test)]
 mod plan_tests;
