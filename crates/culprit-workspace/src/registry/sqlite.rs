@@ -30,31 +30,29 @@ impl SqliteBinding {
 }
 
 #[async_trait::async_trait]
+impl culprit_core::ProviderReads for SqliteBinding {
+    fn collector_version(&self) -> ComponentVersion {
+        component_version()
+    }
+    fn engine(&self) -> ResolvedEngine {
+        self.0.engine()
+    }
+    fn source_shutdown(&self) -> SourceShutdown {
+        self.0.source_shutdown()
+    }
+    async fn probe(&self) -> Result<ServerInfo> {
+        self.0.probe().await
+    }
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+        self.0.acquire(connection, options).await.map(SnapshotAcquisition::from_sqlite)
+    }
+}
+
+#[async_trait::async_trait]
 impl Provider for SqliteBinding {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
-
-    fn collector_version(&self) -> ComponentVersion {
-        component_version()
-    }
-
-    fn engine(&self) -> ResolvedEngine {
-        self.0.engine()
-    }
-
-    fn source_shutdown(&self) -> SourceShutdown {
-        self.0.source_shutdown()
-    }
-
-    async fn probe(&self) -> Result<ServerInfo> {
-        self.0.probe().await
-    }
-
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        self.0.acquire(connection, options).await.map(SnapshotAcquisition::from_sqlite)
-    }
-
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         let plan = self.0.explain(sql, mode).await?;
         let owner = self.engine().id();
@@ -65,15 +63,12 @@ impl Provider for SqliteBinding {
         let scope = culprit_plans::PlanScope { registrations: std::slice::from_ref(registration), admission: None };
         culprit_plans::finish_in(Plan::new(plan)?, scope)
     }
-
     async fn live(&self) -> Result<LiveState> {
         Err(self.engine().refused(Ability::Sessions))
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.run(sql, limit).await
     }
-
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.preview(sql, limit).await
     }

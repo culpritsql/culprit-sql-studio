@@ -50,31 +50,22 @@ impl StatementObserver for ReadObservation {
 }
 
 #[async_trait::async_trait]
-impl Provider for ClickHouseBinding {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
-
+impl culprit_core::ProviderReads for ClickHouseBinding {
     fn engine(&self) -> ResolvedEngine {
         self.0.engine()
     }
-
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }
-
     fn source_shutdown(&self) -> SourceShutdown {
         self.0.source_shutdown()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         self.0.probe().await
     }
-
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         self.0.acquire(connection, options).await.map(SnapshotAcquisition::from_clickhouse)
     }
-
     async fn period_stats(
         &self,
         baseline: &Period,
@@ -104,7 +95,25 @@ impl Provider for ClickHouseBinding {
             ..Default::default()
         }))
     }
+    async fn sampled_execution_plan(&self, target: &DatabaseIdentity, query: &QueryStat) -> Result<Option<Plan>> {
+        let Some(resources) = query.costs.as_ref().and_then(|costs| costs.clickhouse.as_ref()) else {
+            return Ok(None);
+        };
+        let acquired = self.0.sampled_execution_plan_with_resources(target, &query.id, resources).await?;
+        acquired
+            .map(|wire| {
+                let (portable, native) = wire.into_parts();
+                bind_plan(self.engine(), portable, native)
+            })
+            .transpose()
+    }
+}
 
+#[async_trait::async_trait]
+impl Provider for ClickHouseBinding {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
+    }
     async fn live(&self) -> Result<LiveState> {
         let read = self.0.live().await?;
         let sessions = read
@@ -157,20 +166,6 @@ impl Provider for ClickHouseBinding {
             blocking: None,
         })
     }
-
-    async fn sampled_execution_plan(&self, target: &DatabaseIdentity, query: &QueryStat) -> Result<Option<Plan>> {
-        let Some(resources) = query.costs.as_ref().and_then(|costs| costs.clickhouse.as_ref()) else {
-            return Ok(None);
-        };
-        let acquired = self.0.sampled_execution_plan_with_resources(target, &query.id, resources).await?;
-        acquired
-            .map(|wire| {
-                let (portable, native) = wire.into_parts();
-                bind_plan(self.engine(), portable, native)
-            })
-            .transpose()
-    }
-
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         let EstimatedPlan { parsed: ParsedPlan { plan, native }, statement } = self.0.explain(sql, mode).await?;
         let mut plan = bind_plan(self.engine(), plan, native)?;
@@ -180,11 +175,9 @@ impl Provider for ClickHouseBinding {
         })?;
         Ok(plan)
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.run(sql, limit).await
     }
-
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.preview(sql, limit).await
     }

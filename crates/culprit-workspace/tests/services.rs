@@ -131,7 +131,7 @@ struct ParserProvider {
 }
 
 #[async_trait]
-impl Provider for ParserProvider {
+impl culprit_core::ProviderReads for ParserProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -141,6 +141,38 @@ impl Provider for ParserProvider {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("not used"))
     }
+    async fn period_stats(
+        &self,
+        baseline: &culprit_model::changes::Period,
+        recent: &culprit_model::changes::Period,
+        population: Option<&culprit_model::identity::NativeIdentity>,
+    ) -> Result<Option<culprit_model::changes::PeriodData>> {
+        self.calls.lock().unwrap().push((format!("periods:{population:?}"), 0));
+        Ok(Some(culprit_model::changes::PeriodData {
+            source: culprit_model::workload::TimelineSource::IntervalHistory,
+            population: self.period_population.lock().unwrap().clone().unwrap_or_else(|| population.cloned()),
+            baseline: baseline.clone(),
+            recent: recent.clone(),
+            baseline_total: Default::default(),
+            recent_total: Default::default(),
+            baseline_coverage: 1.0,
+            queries: Vec::new(),
+            notes: Vec::new(),
+            unavailable: None,
+            periods_from_scans: None,
+        }))
+    }
+    async fn recorded_changes_in(
+        &self,
+        _: &str,
+        _engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
+        Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
+    }
+}
+
+#[async_trait]
+impl Provider for ParserProvider {
     async fn live(&self) -> Result<LiveState> {
         Ok(crate::session_actions::support::live(engine_ids::MSSQL, "123"))
     }
@@ -169,34 +201,6 @@ impl Provider for ParserProvider {
         _: &culprit_protocol::SessionActionTarget,
         _: culprit_model::SessionAction,
     ) -> Result<culprit_protocol::SessionActionOutcome> {
-        Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
-    }
-    async fn period_stats(
-        &self,
-        baseline: &culprit_model::changes::Period,
-        recent: &culprit_model::changes::Period,
-        population: Option<&culprit_model::identity::NativeIdentity>,
-    ) -> Result<Option<culprit_model::changes::PeriodData>> {
-        self.calls.lock().unwrap().push((format!("periods:{population:?}"), 0));
-        Ok(Some(culprit_model::changes::PeriodData {
-            source: culprit_model::workload::TimelineSource::IntervalHistory,
-            population: self.period_population.lock().unwrap().clone().unwrap_or_else(|| population.cloned()),
-            baseline: baseline.clone(),
-            recent: recent.clone(),
-            baseline_total: Default::default(),
-            recent_total: Default::default(),
-            baseline_coverage: 1.0,
-            queries: Vec::new(),
-            notes: Vec::new(),
-            unavailable: None,
-            periods_from_scans: None,
-        }))
-    }
-    async fn recorded_changes_in(
-        &self,
-        _: &str,
-        _engine: culprit_model::engine_access::EngineAccess,
-    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {

@@ -15,71 +15,59 @@ use culprit_yugabyte_provider::{YugabyteProvider, component_version};
 pub(super) struct YugabyteBinding(pub(super) YugabyteProvider);
 
 #[async_trait::async_trait]
+impl culprit_core::ProviderReads for YugabyteBinding {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        self.0.engine()
+    }
+    fn collector_version(&self) -> culprit_model::ComponentVersion {
+        component_version()
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        self.0.source_shutdown()
+    }
+    async fn probe(&self) -> Result<ServerInfo> {
+        self.0.probe().await
+    }
+    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
+        SnapshotAcquisition::from_yugabyte(self.0.acquire(connection, options).await?, options)
+    }
+    async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+        self.0.stored_plan(query_id, plan_id).await?.map(bind_plan).transpose()
+    }
+    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+        self.0.wait_sample(seconds).await.map(culprit_core::waits::bind_wait_sample)
+    }
+    async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+        self.0.query_progress(id, with_plan).await.map(bind_progress)
+    }
+}
+
+#[async_trait::async_trait]
 impl Provider for YugabyteBinding {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-
-    fn engine(&self) -> culprit_model::ResolvedEngine {
-        self.0.engine()
-    }
-
-    fn collector_version(&self) -> culprit_model::ComponentVersion {
-        component_version()
-    }
-
-    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        self.0.source_shutdown()
-    }
-
-    async fn probe(&self) -> Result<ServerInfo> {
-        self.0.probe().await
-    }
-
-    async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
-        SnapshotAcquisition::from_yugabyte(self.0.acquire(connection, options).await?, options)
-    }
-
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         bind_plan(self.0.explain(sql, mode).await?)
     }
-
     async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
         bind_plan(self.0.explain_hypothetical(sql, indexes).await?)
     }
-
     async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
         bind_plan(self.0.explain_recorded(statement).await?)
     }
-
-    async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
-        self.0.stored_plan(query_id, plan_id).await?.map(bind_plan).transpose()
-    }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.run(sql, limit).await
     }
-
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.preview(sql, limit).await
     }
-
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.execute(sql, limit).await
     }
-
     async fn live(&self) -> Result<LiveState> {
         self.0.live().await.map(|read| bind_sessions(self.0.engine(), read))
     }
-
-    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
-        self.0.wait_sample(seconds).await.map(culprit_core::waits::bind_wait_sample)
-    }
-
-    async fn query_progress(&self, id: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
-        self.0.query_progress(id, with_plan).await.map(bind_progress)
-    }
-
     async fn interrupt_session(
         &self,
         target: &culprit_protocol::SessionActionTarget,

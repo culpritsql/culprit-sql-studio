@@ -21,29 +21,28 @@ use culprit_workspace::{
 struct ReplayProvider(Snapshot);
 
 #[async_trait]
-impl Provider for ReplayProvider {
+impl culprit_core::ProviderReads for ReplayProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&self.0.server.engine).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.0.server.clone())
     }
-
     async fn acquire(&self, connection: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         let mut s = self.0.clone();
         s.connection = connection.into();
         culprit_core::SnapshotAcquisition::from_snapshot(s)
     }
+}
 
+#[async_trait]
+impl Provider for ReplayProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("unused"))
     }
-
     async fn live(&self) -> Result<LiveState> {
         Err(Error::invalid("unused"))
     }
-
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("unused"))
     }

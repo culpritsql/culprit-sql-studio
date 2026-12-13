@@ -44,7 +44,7 @@ struct LiveReplay {
 }
 
 #[async_trait]
-impl Provider for LiveReplay {
+impl culprit_core::ProviderReads for LiveReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -53,12 +53,6 @@ impl Provider for LiveReplay {
     }
     async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.inner.acquire(name, options).await
-    }
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.inner.run(sql, limit).await
-    }
-    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-        Ok(self.inner.report.snapshot.workload.as_ref().unwrap().query(QUERY_ID).unwrap().plan.clone().unwrap())
     }
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
         Ok(None)
@@ -69,6 +63,16 @@ impl Provider for LiveReplay {
             gate.pause();
         }
         self.inner.source_shutdown()
+    }
+}
+
+#[async_trait]
+impl Provider for LiveReplay {
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.inner.run(sql, limit).await
+    }
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        Ok(self.inner.report.snapshot.workload.as_ref().unwrap().query(QUERY_ID).unwrap().plan.clone().unwrap())
     }
     async fn live(&self) -> Result<LiveState> {
         if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Provider) {
@@ -2007,7 +2011,7 @@ fn deadlock_advice_sql(body: &Value) -> &str {
 }
 
 #[async_trait]
-impl Provider for CanarySweepProvider {
+impl culprit_core::ProviderReads for CanarySweepProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -2016,17 +2020,6 @@ impl Provider for CanarySweepProvider {
     }
     async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.inner.acquire(name, options).await
-    }
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.inner.run(sql, limit).await
-    }
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let mut plan = self.inner.explain(sql, mode).await?;
-        plan.edit_portable(|plan_fields| {
-            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
-            Ok(())
-        })?;
-        Ok(plan)
     }
     async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
         self.inner.stored_plan(query_id, plan_id).await
@@ -2142,33 +2135,6 @@ impl Provider for CanarySweepProvider {
             active_sessions: Some(1.0),
             notes: vec!["CANARY_ENGINE_ERR_WAIT_NOTE_canary_secret_login_9214".into()],
         })
-    }
-    async fn live(&self) -> Result<LiveState> {
-        let mut live = self.inner.live().await?;
-        live.notes = vec!["CANARY_ENGINE_ERR_LIVE_NOTE_3319".into()];
-        live.sessions = [
-            json!({
-                "id": "9876542",
-                "state": "running",
-                "user": "canary_secret_login_9214",
-                "host": "canary_secret_host_6352.internal",
-                "application": "canary_secret_app_5109",
-                "sql": SQL,
-            }),
-            json!({
-                "id": "9876543",
-                "state": "waiting",
-                "blocked_by": "9876542",
-                "user": "canary_secret_login_9214",
-                "host": "canary_secret_host_6352.internal",
-                "application": "canary_secret_app_5109",
-                "sql": SQL,
-            }),
-        ]
-        .map(|row| serde_json::from_value(row).unwrap())
-        .into();
-        live.blocking = culprit_core::blocking::analyze_in(self.engine().spec(), &live.sessions, &[], &[]);
-        Ok(live)
     }
     async fn deadlocks_in(
         &self,
@@ -2313,6 +2279,48 @@ impl Provider for CanarySweepProvider {
         .detail("CANARY_ENGINE_ERR_EVENT_DETAIL_3319");
         ev.by = Some("canary_secret_login_9214".into());
         Ok(vec![ev])
+    }
+}
+
+#[async_trait]
+impl Provider for CanarySweepProvider {
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.inner.run(sql, limit).await
+    }
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        let mut plan = self.inner.explain(sql, mode).await?;
+        plan.edit_portable(|plan_fields| {
+            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
+            Ok(())
+        })?;
+        Ok(plan)
+    }
+    async fn live(&self) -> Result<LiveState> {
+        let mut live = self.inner.live().await?;
+        live.notes = vec!["CANARY_ENGINE_ERR_LIVE_NOTE_3319".into()];
+        live.sessions = [
+            json!({
+                "id": "9876542",
+                "state": "running",
+                "user": "canary_secret_login_9214",
+                "host": "canary_secret_host_6352.internal",
+                "application": "canary_secret_app_5109",
+                "sql": SQL,
+            }),
+            json!({
+                "id": "9876543",
+                "state": "waiting",
+                "blocked_by": "9876542",
+                "user": "canary_secret_login_9214",
+                "host": "canary_secret_host_6352.internal",
+                "application": "canary_secret_app_5109",
+                "sql": SQL,
+            }),
+        ]
+        .map(|row| serde_json::from_value(row).unwrap())
+        .into();
+        live.blocking = culprit_core::blocking::analyze_in(self.engine().spec(), &live.sessions, &[], &[]);
+        Ok(live)
     }
 }
 
@@ -3018,7 +3026,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
         report_path: PathBuf,
     }
     #[async_trait]
-    impl Provider for CorruptDuringLive {
+    impl culprit_core::ProviderReads for CorruptDuringLive {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
@@ -3028,14 +3036,18 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
+        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+            self.inner.stored_plan(query_id, plan_id).await
+        }
+    }
+
+    #[async_trait]
+    impl Provider for CorruptDuringLive {
         async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
             self.inner.run(sql, limit).await
         }
         async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
             self.inner.explain(sql, mode).await
-        }
-        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
-            self.inner.stored_plan(query_id, plan_id).await
         }
         async fn live(&self) -> Result<LiveState> {
             // Corrupt only after the dashboard has admitted its source for this request.
@@ -3090,7 +3102,7 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         period_calls: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl Provider for CountingChangesProvider {
+    impl culprit_core::ProviderReads for CountingChangesProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
@@ -3100,17 +3112,8 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
-        async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-            self.inner.run(sql, limit).await
-        }
-        async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-            self.inner.explain(sql, mode).await
-        }
         async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
             self.inner.stored_plan(query_id, plan_id).await
-        }
-        async fn live(&self) -> Result<LiveState> {
-            self.inner.live().await
         }
         async fn period_stats(
             &self,
@@ -3120,6 +3123,19 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         ) -> Result<Option<culprit_model::changes::PeriodData>> {
             self.period_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
+        }
+    }
+
+    #[async_trait]
+    impl Provider for CountingChangesProvider {
+        async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+            self.inner.run(sql, limit).await
+        }
+        async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+            self.inner.explain(sql, mode).await
+        }
+        async fn live(&self) -> Result<LiveState> {
+            self.inner.live().await
         }
     }
 
@@ -3157,7 +3173,7 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
         progress_calls: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl Provider for CountingProgressProvider {
+    impl culprit_core::ProviderReads for CountingProgressProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
@@ -3167,14 +3183,26 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
+        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+            self.inner.stored_plan(query_id, plan_id).await
+        }
+        async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
+            self.progress_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(culprit_core::QueryProgress::unobserved(
+                session,
+                self.inner.engine().id(),
+                "2026-10-11T12:00:00Z".into(),
+            ))
+        }
+    }
+
+    #[async_trait]
+    impl Provider for CountingProgressProvider {
         async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
             self.inner.run(sql, limit).await
         }
         async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
             self.inner.explain(sql, mode).await
-        }
-        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
-            self.inner.stored_plan(query_id, plan_id).await
         }
         async fn live(&self) -> Result<LiveState> {
             self.live_calls.fetch_add(1, Ordering::SeqCst);
@@ -3191,14 +3219,6 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
                 .unwrap(),
             ];
             Ok(live)
-        }
-        async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
-            self.progress_calls.fetch_add(1, Ordering::SeqCst);
-            Ok(culprit_core::QueryProgress::unobserved(
-                session,
-                self.inner.engine().id(),
-                "2026-10-11T12:00:00Z".into(),
-            ))
         }
     }
 

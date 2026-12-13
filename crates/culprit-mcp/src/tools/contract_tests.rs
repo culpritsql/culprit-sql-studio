@@ -1603,7 +1603,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     }
 
     #[async_trait::async_trait]
-    impl Provider for WaitReader {
+    impl culprit_core::ProviderReads for WaitReader {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
@@ -1611,15 +1611,6 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
             unreachable!()
         }
         async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
-            unreachable!()
-        }
-        async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-            unreachable!()
-        }
-        async fn live(&self) -> Result<LiveState> {
-            unreachable!()
-        }
-        async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
             unreachable!()
         }
         async fn wait_sample(&self, _: u32) -> Result<WaitSample> {
@@ -1639,6 +1630,19 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
                 active_sessions: None,
                 notes: vec![],
             })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for WaitReader {
+        async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+            unreachable!()
+        }
+        async fn live(&self) -> Result<LiveState> {
+            unreachable!()
+        }
+        async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+            unreachable!()
         }
     }
 
@@ -1755,7 +1759,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
     }
 
     #[async_trait::async_trait]
-    impl Provider for StoreDamage {
+    impl culprit_core::ProviderReads for StoreDamage {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
@@ -1768,6 +1772,13 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
         async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             Err(self.damage())
         }
+        async fn query_progress(&self, _: &str, _: bool) -> Result<QueryProgress> {
+            Err(self.damage())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for StoreDamage {
         async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
             unreachable!()
         }
@@ -1776,9 +1787,6 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
         }
         async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
             unreachable!()
-        }
-        async fn query_progress(&self, _: &str, _: bool) -> Result<QueryProgress> {
-            Err(self.damage())
         }
     }
 

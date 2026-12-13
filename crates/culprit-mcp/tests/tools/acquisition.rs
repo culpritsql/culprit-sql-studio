@@ -19,7 +19,7 @@ struct ObservedReplay {
     fail_finalization: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
 #[async_trait]
-impl Provider for ObservedReplay {
+impl culprit_core::ProviderReads for ObservedReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -58,6 +58,10 @@ impl Provider for ObservedReplay {
         }
         Ok(vec![])
     }
+}
+
+#[async_trait]
+impl Provider for ObservedReplay {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         self.inner.explain(sql, mode).await
     }

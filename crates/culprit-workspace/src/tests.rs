@@ -239,7 +239,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
 struct Sessions(EngineId, Arc<std::sync::Mutex<Vec<(culprit_protocol::SessionActionTarget, SessionAction)>>>);
 
 #[async_trait::async_trait]
-impl Provider for Sessions {
+impl culprit_core::ProviderReads for Sessions {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.0)).unwrap()
     }
@@ -249,6 +249,13 @@ impl Provider for Sessions {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
+    async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
+        Ok(culprit_core::QueryProgress::unobserved(session, self.0.clone(), "2026-10-24T00:00:00Z".into()))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Sessions {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
@@ -274,9 +281,6 @@ impl Provider for Sessions {
     ) -> Result<culprit_protocol::SessionActionOutcome> {
         self.1.lock().unwrap().push((target.clone(), action));
         Ok(culprit_protocol::SessionActionOutcome::SignalSent)
-    }
-    async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
-        Ok(culprit_core::QueryProgress::unobserved(session, self.0.clone(), "2026-10-24T00:00:00Z".into()))
     }
 }
 

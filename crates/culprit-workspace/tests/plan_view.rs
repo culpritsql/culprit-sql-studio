@@ -113,7 +113,7 @@ struct PlanReader {
 }
 
 #[async_trait]
-impl Provider for PlanReader {
+impl culprit_core::ProviderReads for PlanReader {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -121,15 +121,6 @@ impl Provider for PlanReader {
         Err(Error::invalid("not needed"))
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
-        Err(Error::invalid("not needed"))
-    }
-    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-        Ok(self.plan.clone())
-    }
-    async fn live(&self) -> Result<LiveState> {
-        Err(Error::invalid("not needed"))
-    }
-    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("not needed"))
     }
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
@@ -148,13 +139,25 @@ impl Provider for PlanReader {
         provenance.native_plan = request.plan_id.as_ref().and_then(|id| self.native_plans.get(id)).cloned();
         Ok(RetainedActualPlan { plan, provenance })
     }
-
     async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
         let mut progress =
             culprit_core::QueryProgress::unobserved(session, engine_ids::MSSQL, "2026-10-10T00:00:00Z".into());
         progress.running = Some(true);
         progress.plan = Some(self.plan.clone());
         Ok(progress)
+    }
+}
+
+#[async_trait]
+impl Provider for PlanReader {
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        Ok(self.plan.clone())
+    }
+    async fn live(&self) -> Result<LiveState> {
+        Err(Error::invalid("not needed"))
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        Err(Error::invalid("not needed"))
     }
 }
 
