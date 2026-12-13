@@ -433,7 +433,7 @@ fn verify_gold(
     else {
         return Err(invalid());
     };
-    let report = culprit_core::analysis::current_execution_profile::explain(answer, point)?;
+    let report = answer.explain(point)?;
     if report.mechanisms.iter().any(|line| !incident.mechanism.as_ref().unwrap().contains(line))
         || !incident.developer_action.contains(report.investigation.as_str())
         || !incident.verification.contains(report.verify.as_str())

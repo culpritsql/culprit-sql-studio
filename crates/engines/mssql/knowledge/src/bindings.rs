@@ -16,7 +16,7 @@ use crate::resources::hyperscale_log_components::HyperscaleLogComponent;
 use crate::resources::log_rates::{ConfiguredLogRateLimits, ConfiguredLogRateRead};
 use crate::resources::managed_instance::{MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample};
 use crate::source_read::SharedResourceReadScope;
-use crate::source_read::execution_profile::CurrentExecutionProfileAnswer;
+use crate::source_read::execution_profile::{CurrentExecutionProfileAnswer, CurrentExecutionProfileReport};
 use crate::source_read::output_grant::OutputGrantRetentionAnswer;
 use crate::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
 use crate::source_read::relational_input::{RelationalInputAnswer, RelationalInputGap, RelationalInputSelection};
@@ -287,6 +287,7 @@ fn export_engine_declarations() {
     MemoryFailureSnapshot::export(&config).unwrap();
     MssqlOutOfMemoryObservation::export(&config).unwrap();
     CurrentExecutionProfileAnswer::export(&config).unwrap();
+    CurrentExecutionProfileReport::export(&config).unwrap();
     RelationalInputAnswer::export(&config).unwrap();
     RelationalInputGap::export(&config).unwrap();
     RelationalInputSelection::export(&config).unwrap();

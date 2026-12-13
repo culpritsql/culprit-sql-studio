@@ -6,7 +6,7 @@ use culprit_mssql::request_work::execution_profile::{ExecutionTaskWaitKind, Para
 #[test]
 fn checked_io_task_and_exact_operator_work_select_conditional_read_guidance_without_active_node_or_skew_claim() {
     let fixture = parallel_operator_fixture(Case::IoRead);
-    let report = explain(&fixture.answer, point(&fixture)).unwrap();
+    let report = fixture.answer.explain(point(&fixture)).unwrap();
     let [context] = report.parallel_context.observations.as_slice() else { panic!() };
     assert_eq!(context.kind, ExecutionTaskWaitKind::BufferRead);
     assert_eq!((context.node_id, context.thread_id), (0, 12));
@@ -36,7 +36,7 @@ fn checked_io_task_and_exact_operator_work_select_conditional_read_guidance_with
 #[test]
 fn lock_wait_can_locate_the_affected_task_without_manufacturing_blocker_generation_or_acquiring_sql() {
     let fixture = parallel_operator_fixture(Case::LockOwnerUnknown);
-    let report = explain(&fixture.answer, point(&fixture)).unwrap();
+    let report = fixture.answer.explain(point(&fixture)).unwrap();
     assert_eq!(report.parallel_context.observations[0].kind, ExecutionTaskWaitKind::NativeLock);
     assert!(report.parallel_context.gaps.contains(&ParallelOperatorContextGap::BlockingOwnerIdentityUnavailable));
     assert!(report.investigation.contains(&t!("view.execution_profile.operator_context.lock_action")));
@@ -45,12 +45,12 @@ fn lock_wait_can_locate_the_affected_task_without_manufacturing_blocker_generati
 #[test]
 fn shared_task_multiple_nodes_remain_ambiguous_and_exchange_or_uneven_rows_never_supply_skew() {
     let fixture = parallel_operator_fixture(Case::MultipleNodes);
-    let report = explain(&fixture.answer, point(&fixture)).unwrap();
+    let report = fixture.answer.explain(point(&fixture)).unwrap();
     assert_eq!(report.parallel_context.observations.len(), 1);
     assert!(report.parallel_context.observations.iter().all(|context| context.profiled_nodes_for_task == 2));
     assert!(report.parallel_context.gaps.contains(&ParallelOperatorContextGap::MultipleProfiledOperators));
     let fixture = parallel_operator_fixture(Case::ExchangeOnly);
-    let report = explain(&fixture.answer, point(&fixture)).unwrap();
+    let report = fixture.answer.explain(point(&fixture)).unwrap();
     assert!(report.evidence.nodes[0].rows_returned.uneven());
     assert!(report.parallel_context.observations.is_empty());
     assert!(report.parallel_context.gaps.contains(&ParallelOperatorContextGap::ExchangeCauseUnavailable));
@@ -69,7 +69,7 @@ fn changed_unqualified_limited_or_unknown_native_points_withhold_specific_remedi
         Case::Serial,
     ] {
         let fixture = parallel_operator_fixture(case);
-        let report = explain(&fixture.answer, point(&fixture)).unwrap();
+        let report = fixture.answer.explain(point(&fixture)).unwrap();
         assert!(report.parallel_context.observations.is_empty(), "{case:?}");
         if matches!(case, Case::Serial) {
             assert!(report.parallel_context.gaps.is_empty());

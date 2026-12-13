@@ -92,8 +92,8 @@ mod mysql;
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
     CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionReferences,
-    CompilerAdmissionSnapshot, CompilerWaiterObservation, CurrentExecutionProfileReport, ExecutionGrantObservation,
-    HyperscaleLogComponentRead, MAX_CLEANUP_OBSERVATIONS, MAX_PRESENTED_WORKER_ACTORS, MAX_WAIT_COUNTER_OBSERVATIONS,
+    CompilerAdmissionSnapshot, CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead,
+    MAX_CLEANUP_OBSERVATIONS, MAX_PRESENTED_WORKER_ACTORS, MAX_WAIT_COUNTER_OBSERVATIONS,
     MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPoolOperationalRead,
     MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageTaskHolderObservation,
     PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,

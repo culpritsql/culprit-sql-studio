@@ -9,7 +9,6 @@ pub mod commit_pipeline;
 pub mod configured_log_rates;
 pub mod connection_outcomes;
 pub mod counter_ratios;
-pub mod current_execution_profile;
 pub mod current_request_work;
 pub mod dashboard;
 pub(crate) mod digest;

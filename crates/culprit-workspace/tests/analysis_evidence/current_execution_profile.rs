@@ -1,8 +1,8 @@
 use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
-use culprit_core::analysis::current_execution_profile::*;
 use culprit_core::telemetry::*;
 use culprit_model::t;
+use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileReport;
 fn point(
     fixture: &crate::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
 ) -> &MssqlCurrentExecutionProfilePoint {
@@ -21,7 +21,7 @@ fn point(
 #[test]
 fn observed_thread_ranges_and_native_waits_share_one_pure_explanation_without_skew_or_io_cause_claim() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-    let report = explain(&fixture.answer, point(&fixture)).unwrap();
+    let report = fixture.answer.explain(point(&fixture)).unwrap();
     assert!(report.evidence.nodes[0].rows_returned.uneven());
     assert!(report.mechanisms.iter().any(|line| line.contains("9007199254740993")));
     assert!(report.mechanisms.iter().any(|line| line.contains("LCK_M_S")));
@@ -44,7 +44,7 @@ fn absent_instrumentation_changed_actor_unknown_counters_and_worker_reuse_remain
         ExecutionProfileCase::NoPlanContext,
     ] {
         let fixture = current_execution_profile_fixture(case);
-        let report = explain(&fixture.answer, point(&fixture)).unwrap();
+        let report = fixture.answer.explain(point(&fixture)).unwrap();
         assert!(!report.limitations.is_empty());
         if matches!(case, ExecutionProfileCase::UnknownCounters) {
             assert!(!report.evidence.nodes[0].rows_returned.uneven());
@@ -68,11 +68,11 @@ fn absent_instrumentation_changed_actor_unknown_counters_and_worker_reuse_remain
 fn changed_answer_counts_or_original_native_bounds_cannot_supply_a_pure_success() {
     let mut fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     fixture.answer.evidence.nodes[0].rows_returned.maximum = Some("12".into());
-    assert!(explain(&fixture.answer, point(&fixture)).is_err());
+    assert!(fixture.answer.explain(point(&fixture)).is_err());
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let mut changed = point(&fixture).clone();
     changed.context.observed_until = "2020-01-01T12:00:05Z".into();
-    assert!(explain(&fixture.answer, &changed).is_err());
+    assert!(fixture.answer.explain(&changed).is_err());
 }
 
 mod relational_inputs;

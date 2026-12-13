@@ -13,9 +13,7 @@ impl MssqlAnswer {
                 reasons.push(workers::summary(&value.evidence));
                 reasons.extend(workers::limitations(&value.evidence, crate::telemetry::MAX_PRESENTED_WORKER_ACTORS));
             }
-            MssqlAnswer::CurrentExecutionProfile(value) => {
-                reasons.extend(value.evidence.incident_history_words(value.profiles, value.source_state));
-            }
+            MssqlAnswer::CurrentExecutionProfile(value) => reasons.extend(value.incident_history_words()),
         }
     }
 }
