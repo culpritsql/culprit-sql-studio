@@ -339,8 +339,9 @@ fn typed_count_baselines_distinguish_resets_from_unexplained_shrinking_counters(
     let mut after = snapshot("db.example", "2026-10-11T00:00:00Z", 200.0, 20.0).workload_measurement().unwrap();
     let reference =
         ScanReference { taken_at: "2026-10-10T00:00:00Z".into(), database: Some(before.database.clone()), id: None };
-    let compare =
-        |now, later| CountBaseline::in_context(reference.clone(), Counter::new(10), Counter::new(now), &before, later);
+    let compare = |now, later: &culprit_model::MeasurementContext| {
+        CountBaseline::in_context(reference.clone(), Counter::new(10), Counter::new(now), &before, later)
+    };
     assert!(compare(5, &after).is_none());
     after.reset = ResetMarker::At("2026-10-10T12:00:00Z".into());
     let reset = compare(5, &after).unwrap();
