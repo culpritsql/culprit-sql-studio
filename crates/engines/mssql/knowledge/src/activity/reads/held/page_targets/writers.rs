@@ -255,12 +255,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
 
 fn validate_native_selectors(focus: &WriterLookup) -> Result<()> {
     if !(1..=MAX_PAGE_WAIT_WRITER_CANDIDATES).contains(&focus.candidates.len())
-        || PageAddress::parse(&focus.waiter.resource.native.id)
-            != Some(PageAddress {
-                database: focus.address.database_id,
-                file: focus.address.file_id,
-                page: focus.address.page_id,
-            })
+        || !focus.address.matches_focused_target(&focus.waiter.resource, &focus.target)
     {
         return Err(invalid_data());
     }

@@ -3,7 +3,6 @@ use crate::telemetry::{ActivityFrameEvidence, ActivityRequestFocus, SourceObserv
 use crate::telemetry::{CollectionDescription, PageWaitObservation};
 use culprit_model::error::Result;
 use culprit_model::plan::digest;
-use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityScopeBasis, ObservationBounds};
 use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
@@ -42,12 +41,8 @@ impl PageTaskHolderFocus {
             && self.page.is_valid()
             && self.page.stream == TelemetryStream::OperationalSamples
             && matches!(self.page.native_key, NativeRecordIdentity::Operational { .. })
-            && self.address.is_valid()
-            && self.address.matches_header(&self.target.header)
-            && self.target.writer_target_key().is_ok()
             && self.task.is_valid()
-            && self.task.resource.kind == WaitResourceKind::MemoryPage
-            && PageWaitAddress::parse_sql_server_resource(&self.task.resource.native.id) == Some(self.address)
+            && self.address.matches_focused_target(&self.task.resource, &self.target)
             && self.task.matches_activity_key(&self.participant.original.key)
             && ObservationBounds::new(&self.participant.original_observed_at, &self.task.observed_at).is_some()
             && ObservationBounds::new(&self.task.observed_at, &self.original_observed_until).is_some()

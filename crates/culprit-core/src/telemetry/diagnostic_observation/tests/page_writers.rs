@@ -334,6 +334,29 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
 }
 
 #[test]
+fn a_mapped_header_for_another_page_cannot_start_a_writer_investigation() {
+    let scenario = scenario(2);
+    let mut page = scenario.page;
+    let address = page.observed_address.as_mut().unwrap();
+    address.page_id += 1;
+    page.target.as_mut().unwrap().header.page_id = address.page_id;
+    assert!(page.is_valid(), "ordinary samples preserve source-decoded coordinates");
+    let focused = focus_frame(
+        scenario.original.clone(),
+        PageWaitRequestState::SameStatement,
+        PageWaitRelation::OriginalObserved,
+        vec![page],
+    );
+    let (reference, page) = &focused.2[0];
+    assert!(!supports_page_wait_writers(&focused.0, page, &scenario.original));
+    let frame = frame_evidence(&scenario.baseline, true);
+    assert_eq!(
+        plan_page_wait_writer_focus(&focused.0, page, reference, &scenario.original, &frame).unwrap(),
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
+    );
+}
+
+#[test]
 fn unknown_original_updateability_cannot_authorize_or_advertise_a_writer_question() {
     let scenario = scenario_with_role(2, None);
     let frame = frame_evidence(&scenario.baseline, true);
