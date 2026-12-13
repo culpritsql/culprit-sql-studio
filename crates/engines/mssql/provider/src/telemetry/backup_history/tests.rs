@@ -52,12 +52,12 @@ fn replies(edition: i64, records: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
 fn reader(
     rows: Vec<ReadResult<Vec<Rec>>>,
     budget: &CollectionBudget,
-) -> (BackupHistoryReader<native::Reader>, Arc<Trace>) {
+) -> (FrozenReader<native::Reader, Capture>, Arc<Trace>) {
     let bounded = bounded_budget(budget);
     let mut io = native::reader(rows);
     io.inner = io.inner.with_query_limit(bounded.max_queries);
     let trace = io.trace.clone();
-    (BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, bounded.max_snapshot_rows), trace)
+    (FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, bounded.max_snapshot_rows)), trace)
 }
 
 #[tokio::test]
@@ -227,7 +227,7 @@ async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verif
         if change == "socket" {
             io.change_at = Some(9);
         }
-        let mut reader = BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, MAX_ROWS);
+        let mut reader = FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, MAX_ROWS));
         reader.observe().await.unwrap();
         assert!(!matches!(reader.verify().await, Ok(true)), "{change}");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -253,7 +253,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
         };
         let shutdown = io.inner.shutdown;
         let trace = io.trace.clone();
-        let mut reader = BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, MAX_ROWS);
+        let mut reader = FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, MAX_ROWS));
         assert_eq!(CollectionStop::from_error(&reader.observe().await.err().unwrap()), stopped);
         assert_eq!(reader.query_count(), 6);
         assert_eq!(trace.sql.lock().unwrap().len(), 6);
@@ -262,7 +262,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
     for generation in [None, Some(0)] {
         let mut io = native::reader(replies(3, vec![]));
         io.generation = generation;
-        let mut reader = BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, MAX_ROWS);
+        let mut reader = FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, MAX_ROWS));
         assert_eq!(
             CollectionStop::from_error(&reader.observe().await.err().unwrap()),
             CollectionStop::SourceUnavailable
@@ -273,7 +273,7 @@ async fn cancellation_fences_limits_and_missing_native_owner_never_dispatch_foll
     let mut io = native::reader(replies(3, vec![]));
     io.inner = io.inner.pause_on_query(7);
     let trace = io.trace.clone();
-    let mut reader = BackupHistoryReader::new(io, "fixture.invalid".into(), 1433, MAX_ROWS);
+    let mut reader = FrozenReader::bind(io, Capture::new("fixture.invalid".into(), 1433, MAX_ROWS));
     assert!(tokio::time::timeout(std::time::Duration::from_millis(10), reader.observe()).await.is_err());
     assert_eq!(reader.query_count(), 7);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

@@ -55,7 +55,13 @@ impl Capture {
         admission.map_err(ReadError::into_error)?;
         super::read(io, authority, metadata, limit).await
     }
-    pub async fn observe(&mut self, io: &mut impl SqlServerSession) -> Result<BackupHistoryFrame> {
+}
+
+#[async_trait::async_trait]
+impl crate::session::FrozenDeclaration for Capture {
+    type Frame = BackupHistoryFrame;
+
+    async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<BackupHistoryFrame> {
         self.original = None;
         let authority = Authority::read(io, &self.host, self.port).await?;
         let before = super::metadata(io, &authority).await?;
@@ -103,7 +109,7 @@ impl Capture {
         Ok(BackupHistoryFrame { context, scope: before.scope, coverage, records })
     }
 
-    pub async fn verify(&self, io: &mut impl SqlServerSession) -> Result<bool> {
+    async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool> {
         let (original, witness) = self.original.as_ref().ok_or_else(invalid_data)?;
         let after = original.recheck(io, &self.host, self.port).await?;
         if !original.same_source(&after) || ObservationBounds::new(witness.observed_until(), after.at()).is_none() {

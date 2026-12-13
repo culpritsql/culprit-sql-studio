@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod admission_prerequisites;
 pub(crate) mod connection_work;
+mod frozen;
+pub(crate) use frozen::FrozenReader;
 #[cfg(test)]
 mod fixture_dispatch_tests;
 #[cfg(any(test, feature = "native-test-support"))]

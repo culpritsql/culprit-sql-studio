@@ -1,7 +1,7 @@
 //! Settle interactive and background Extended Event reads on the originating SQL Server connection.
 use crate::{
     conn::Pool,
-    read::{NativeRead, ReadSession},
+    read::{FrozenReader, NativeRead, ReadSession},
     sources,
 };
 #[cfg(test)]
@@ -34,35 +34,7 @@ pub(crate) fn open(
     let budget = collection_budget(budget);
     let capture = Capture::new(subject, budget.max_snapshot_rows, host, port)?;
     let io = ReadSession::collection(pool, budget)?;
-    Ok(Box::new(Reader { io, capture }))
-}
-
-struct Reader<R = ReadSession> {
-    io: R,
-    capture: Capture,
-}
-
-#[async_trait::async_trait]
-impl<R: NativeRead> NativeFrozenCapture for Reader<R> {
-    type Frame = ExtendedEventsFrame;
-    type Work = crate::SourceReadMetrics;
-    async fn observe(&mut self) -> Result<ExtendedEventsFrame> {
-        self.capture.observe(&mut self.io).await
-    }
-    async fn verify(&mut self) -> Result<bool> {
-        self.capture.verify(&mut self.io).await
-    }
-    fn query_count(&self) -> u32 {
-        self.io.queries()
-    }
-
-    fn read_metrics(&self) -> Option<Self::Work> {
-        self.io.source_metrics()
-    }
-
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
-    }
+    Ok(Box::new(FrozenReader::bind(io, capture)))
 }
 
 pub(crate) async fn collect(pool: Arc<Pool>, host: &str, port: u16) -> (Option<MssqlExtendedEventsSnapshot>, Coverage) {

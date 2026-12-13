@@ -336,7 +336,13 @@ impl Capture {
         let limit = MAX_EVENT_ROWS.min(maximum_rows as usize);
         Ok(Self { subject: subject.clone(), limit, host, port, state: None })
     }
-    pub async fn observe(&mut self, io: &mut impl SqlServerSession) -> Result<ExtendedEventsFrame> {
+}
+
+#[async_trait::async_trait]
+impl crate::session::FrozenDeclaration for Capture {
+    type Frame = ExtendedEventsFrame;
+
+    async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<ExtendedEventsFrame> {
         self.state = None;
         let mut frame = match &self.subject {
             CollectionSubject::Shared { .. } => {
@@ -388,7 +394,7 @@ impl Capture {
         Ok(frame)
     }
 
-    pub async fn verify(&self, io: &mut impl SqlServerSession) -> Result<bool> {
+    async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool> {
         match self.state.as_ref().ok_or_else(invalid_data)? {
             VerifiedOwner::SystemHealth { instance: original_instance, target: original_target } => {
                 let current_target = SystemHealthEventTarget::read(io).await?;
