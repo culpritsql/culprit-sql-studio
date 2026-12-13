@@ -8,6 +8,7 @@ use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
 use crate::retained_synthesis::checks_synthesis::queries;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, CompilerAdmissionSnapshot, ExportedRecord, PageWaitObservation, SourceObservation,
 };
@@ -19,6 +20,7 @@ use culprit_model::{
     i18n::{Message, ReportText},
     message,
 };
+use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::page_waits::MappedPageTarget;
 use culprit_mssql::request_work::{
     memory::ExecutionGrantState,
@@ -26,7 +28,6 @@ use culprit_mssql::request_work::{
         PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation, writers::PageWriterRelation,
     },
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_protocol::DiagnosticEvidenceRef;
@@ -342,22 +343,54 @@ fn mapped_target_detail(target: &MappedPageTarget) -> Message {
     }
 }
 
-pub(super) fn memory_failure_observation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-) -> Result<Explanation> {
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
-        failure,
-    ))) = &match &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record {
-        TelemetryRecord::Operational(point) => point,
-        _ => return Err(locate_error!(invalid())),
+/// The source owner selects a family. Bind only the locator carried by that family's native row.
+pub(super) enum IncidentSample<'a> {
+    TaskSpace(&'a str),
+    MemoryFailure(u32),
+    NoExplanation,
+}
+
+impl NativeDataset {
+    pub(super) fn incident_sample(self, point: Option<&crate::Observation>) -> Result<IncidentSample<'_>> {
+        use crate::facts::MssqlFact;
+        let Some(family) = self.mssql().and_then(DatasetRules::incident_family) else {
+            return Ok(IncidentSample::NoExplanation);
+        };
+        let point = point.ok_or_else(|| locate_error!(invalid()))?;
+        let Some(EngineFact::Mssql(fact)) = point.body.engine_fact() else {
+            return Err(locate_error!(invalid()));
+        };
+        match (family, fact) {
+            (IncidentFamily::TaskSpace, MssqlFact::TaskSpace(_)) => Ok(IncidentSample::TaskSpace(&point.key)),
+            (IncidentFamily::MemoryFailures, MssqlFact::MssqlOutOfMemory(failure)) => {
+                Ok(IncidentSample::MemoryFailure(failure.position))
+            }
+            _ => Err(locate_error!(invalid())),
+        }
     }
-    .body
-    else {
-        return Err(locate_error!(invalid()));
-    };
+}
+
+impl IncidentSample<'_> {
+    pub(super) fn explain(
+        self,
+        original: &dyn OriginalProjection<NativeProjection>,
+        position: usize,
+        access: RetainedAccess<'_>,
+    ) -> Result<Explanation> {
+        match self {
+            Self::TaskSpace(key) => task_space_observation(original, position, key, access),
+            Self::MemoryFailure(failure) => memory_failure_observation(original, failure),
+            Self::NoExplanation => Ok(Explanation::default()),
+        }
+    }
+}
+
+fn memory_failure_observation(
+    original: &dyn OriginalProjection<NativeProjection>,
+    failure_position: u32,
+) -> Result<Explanation> {
     let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
-    let Some(entry) = report.entries.iter().find(|entry| entry.position == failure.position) else {
+    let Some(entry) = report.entries.iter().find(|entry| entry.position == failure_position) else {
         return Ok(Explanation::default());
     };
     let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
@@ -366,17 +399,14 @@ pub(super) fn memory_failure_observation(
     Ok(explanation)
 }
 
-pub(super) fn task_space_observation(
+fn task_space_observation(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
+    key: &str,
     access: RetainedAccess<'_>,
 ) -> Result<Explanation> {
     let report = task_space_report(original, access)?;
-    let point = match &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record {
-        TelemetryRecord::Operational(point) => point,
-        _ => return Err(locate_error!(invalid())),
-    };
-    let Some(entry) = report.entries.iter().find(|entry| entry.observation_key == point.key) else {
+    let Some(entry) = report.entries.iter().find(|entry| entry.observation_key == key) else {
         return Ok(Explanation::default());
     };
     let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
@@ -427,25 +457,6 @@ pub(super) fn task_space_request(
     let mut candidate = queries::from_qualified_request(request, original.reference(position)?);
     candidate.sql = qualified.statement.clone();
     Ok(Some(candidate))
-}
-
-struct DatasetObserver {
-    accepts: fn(&crate::facts::MssqlFact) -> bool,
-    explain: fn(&dyn OriginalProjection<NativeProjection>, usize, RetainedAccess<'_>) -> Result<Explanation>,
-}
-
-fn dataset_observer(dataset: MssqlDataset) -> Option<DatasetObserver> {
-    match dataset {
-        MssqlDataset::TaskSpace => Some(DatasetObserver {
-            accepts: |value| matches!(value, crate::facts::MssqlFact::TaskSpace(_)),
-            explain: task_space_observation,
-        }),
-        MssqlDataset::MemoryFailures => Some(DatasetObserver {
-            accepts: |value| matches!(value, crate::facts::MssqlFact::MssqlOutOfMemory(_)),
-            explain: |original, position, _| memory_failure_observation(original, position),
-        }),
-        _ => None,
-    }
 }
 
 // The selected page is independently authenticated and remains distinct from the focused report body.
@@ -564,23 +575,6 @@ impl DiagnosticEpisode {
     }
 }
 
-pub(super) fn explain_retained_observation(
-    dataset: MssqlDataset,
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    access: RetainedAccess<'_>,
-) -> Result<Explanation> {
-    match dataset_observer(dataset) {
-        Some(observer) => (observer.explain)(original, position, access),
-        None => Ok(Explanation::default()),
-    }
-}
-
-pub(super) fn accepts_retained_observation(dataset: MssqlDataset, fact: Option<&EngineFact>) -> bool {
-    dataset_observer(dataset)
-        .is_none_or(|observer| matches!(fact, Some(EngineFact::Mssql(fact)) if (observer.accepts)(fact)))
-}
-
 impl TelemetryRecord {
     pub(super) fn retained_cleanup_point(&self) -> Option<&crate::Observation> {
         match self {
@@ -651,21 +645,29 @@ impl TelemetryRecord {
 
 #[cfg(test)]
 mod dataset_tests {
-    use super::{MssqlDataset, accepts_retained_observation};
+    use super::{IncidentSample, NativeDataset};
     use crate::test_support::captures;
+    use culprit_mssql_portable::capture::MssqlDataset;
 
     #[test]
     fn a_native_dataset_requires_its_own_observation_before_interpretation() {
         let task = captures::task_row();
         let memory = captures::memory_row();
-        let task = task.operational().unwrap().body.engine_fact();
-        let memory = memory.operational().unwrap().body.engine_fact();
-        let task_dataset = MssqlDataset::TaskSpace;
-        let memory_dataset = MssqlDataset::MemoryFailures;
-        assert!(accepts_retained_observation(task_dataset, task));
-        assert!(accepts_retained_observation(memory_dataset, memory));
-        assert!(!accepts_retained_observation(task_dataset, memory));
-        assert!(!accepts_retained_observation(memory_dataset, task));
-        assert!(!accepts_retained_observation(task_dataset, None));
+        let task = task.operational().unwrap();
+        let memory = memory.operational().unwrap();
+        let task_dataset = NativeDataset::Mssql(MssqlDataset::TaskSpace);
+        let memory_dataset = NativeDataset::Mssql(MssqlDataset::MemoryFailures);
+        assert!(
+            matches!(task_dataset.incident_sample(Some(task)), Ok(IncidentSample::TaskSpace(key)) if key == task.key)
+        );
+        assert!(matches!(memory_dataset.incident_sample(Some(memory)), Ok(IncidentSample::MemoryFailure(_))));
+        assert!(task_dataset.incident_sample(Some(memory)).is_err());
+        assert!(memory_dataset.incident_sample(Some(task)).is_err());
+        assert!(task_dataset.incident_sample(None).is_err());
+        assert!(memory_dataset.incident_sample(None).is_err());
+        assert!(matches!(
+            NativeDataset::Mssql(MssqlDataset::WaitCounters).incident_sample(None),
+            Ok(IncidentSample::NoExplanation)
+        ));
     }
 }

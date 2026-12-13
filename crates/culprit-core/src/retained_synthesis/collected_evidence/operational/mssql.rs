@@ -4,10 +4,11 @@ use super::{
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
+use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
 use culprit_mssql::operations::transactions::oldest_open_transaction;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 
 fn populate_backup_history(original: &dyn OriginalProjection<NativeProjection>, snapshot: &mut Snapshot) -> Result<()> {
@@ -68,14 +69,16 @@ fn populate_wait_counters(original: &dyn OriginalProjection<NativeProjection>, s
     Ok(())
 }
 
-pub(super) fn retained_projector(dataset: MssqlDataset) -> Option<Projection> {
-    match dataset {
-        MssqlDataset::PlanCacheSummary => Some(populate_plan_cache),
-        MssqlDataset::WaitCounters => Some(populate_wait_counters),
-        MssqlDataset::BackupHistory => Some(populate_backup_history),
-        _ => None,
+impl NativeDataset {
+    pub(super) fn operational_projection(self) -> Option<Projection> {
+        Some(match self.mssql()?.database_analysis()? {
+            DatabaseAnalysis::PlanCache => populate_plan_cache,
+            DatabaseAnalysis::Waits => populate_wait_counters,
+            DatabaseAnalysis::LastFullBackup => populate_backup_history,
+        })
     }
 }
+
 impl StorageRead {
     pub(super) fn install_retained_storage(self, snapshot: &mut Snapshot) {
         snapshot.set_spaces(self.projected_spaces());
