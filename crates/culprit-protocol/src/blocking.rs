@@ -201,8 +201,13 @@ pub fn analyze_graph_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     locks: &[LockWait<Native>],
     unqualified_owner_ids: &[String],
 ) -> Option<BlockingGraph<Native>> {
-    let contexts = qualified_contexts(sessions, unqualified_owner_ids);
-    let lock_of: HashMap<&str, &LockWait<Native>> = locks.iter().map(|l| (l.session.as_str(), l)).collect();
+    let mut contexts = unique_by_session(sessions.iter().map(|row| (row.id.as_str(), row)));
+    for id in unqualified_owner_ids {
+        contexts.remove(id.as_str());
+    }
+    // A lock is independent evidence. Ambiguous resources lose only the object
+    // and lock details, never the observed wait edges or a qualified session.
+    let lock_of = unique_by_session(locks.iter().map(|lock| (lock.session.as_str(), lock)));
     let mut children: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for s in sessions {
         if let Some(blocker) = s.blocked_by.as_deref().filter(|b| *b != s.id) {
@@ -257,16 +262,12 @@ pub fn build_graph_in<'a, Native: Clone, C: BlockingClassifier + ?Sized>(
     Some(BlockingGraph { chains, waiting })
 }
 
-fn qualified_contexts<'a>(sessions: &'a [Session], unqualified_owner_ids: &[String]) -> HashMap<&'a str, &'a Session> {
+fn unique_by_session<'a, Row>(rows: impl Iterator<Item = (&'a str, &'a Row)>) -> HashMap<&'a str, &'a Row> {
     let mut unique = HashMap::new();
-    for session in sessions {
-        unique.entry(session.id.as_str()).and_modify(|context| *context = None).or_insert(Some(session));
+    for (id, row) in rows {
+        unique.entry(id).and_modify(|entry| *entry = None).or_insert(Some(row));
     }
-    unique
-        .into_iter()
-        .filter(|(id, _)| !unqualified_owner_ids.iter().any(|unqualified| unqualified.as_str() == *id))
-        .filter_map(|(id, context)| context.map(|session| (id, session)))
-        .collect()
+    unique.into_iter().filter_map(|(id, row)| row.map(|value| (id, value))).collect()
 }
 
 fn collect<'a>(id: &'a str, children: &BTreeMap<&'a str, BTreeSet<&'a str>>, placed: &mut BTreeSet<&'a str>) {
@@ -334,7 +335,7 @@ fn descendants<Native>(node: &BlockNodeData<Native>) -> Vec<&BlockNodeData<Nativ
     out
 }
 
-fn most_common<T: Clone + Ord>(items: impl Iterator<Item = T>) -> Option<T> {
+fn most_common<T: Ord>(items: impl Iterator<Item = T>) -> Option<T> {
     let mut counts: BTreeMap<T, usize> = BTreeMap::new();
     for item in items {
         *counts.entry(item).or_default() += 1;
@@ -412,6 +413,17 @@ pub fn lock_phrase_in<Native, C: BlockingClassifier + ?Sized>(
     }
 }
 
+/// Link the most common resource to its recorded waiter. The most common wait
+/// is an independent aggregate and may describe another child entirely.
+fn lock_witness<Native>(direct: &[BlockNodeData<Native>]) -> Option<&BlockNodeData<Native>> {
+    let (object, mode, resource) = most_common(
+        direct.iter().filter_map(|node| node.lock.as_ref()).map(|lock| (&lock.object, &lock.mode, &lock.resource)),
+    )?;
+    direct.iter().find(|node| {
+        node.lock.as_ref().is_some_and(|lock| (&lock.object, &lock.mode, &lock.resource) == (object, mode, resource))
+    })
+}
+
 pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     classifier: &C,
     head: &str,
@@ -430,22 +442,18 @@ pub fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     } else {
         most_common(tree.children.iter().filter_map(|n| n.context.as_ref().and_then(|s| s.wait.clone())))
     };
-    let lock = most_common(
-        tree.children
-            .iter()
-            .filter_map(|n| n.lock.as_ref())
-            .map(|l| (l.object.clone(), l.mode.clone(), l.resource.clone())),
-    )
-    .and_then(|(object, mode, resource)| {
-        tree.children
-            .iter()
-            .filter_map(|n| n.lock.as_ref())
-            .find(|l| (&l.object, &l.mode, &l.resource) == (&object, &mode, &resource))
-            .cloned()
-    });
+    let witness = lock_witness(&tree.children);
+    let lock = witness.and_then(|node| node.lock.clone());
+    let lock_wait = match witness {
+        Some(node) if classifier.session_wait_reports_lock_type() => {
+            node.context.as_ref().and_then(|session| session.wait.as_deref())
+        }
+        Some(_) => None,
+        None => wait_type.as_deref(),
+    };
     let head_ms = session.and_then(|s| s.elapsed_ms);
     let transaction_ms = session.and_then(|s| s.transaction_ms);
-    let behind = match lock_phrase_in(classifier, wait_type.as_deref(), lock.as_ref()) {
+    let behind = match lock_phrase_in(classifier, lock_wait, lock.as_ref()) {
         Some(lock) => t!("core.blocking.behind_on", n = waiters, count = waiters.to_string(), lock = lock),
         None => t!("core.blocking.behind", n = waiters, count = waiters.to_string()),
     };
