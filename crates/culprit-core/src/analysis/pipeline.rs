@@ -23,13 +23,13 @@ use std::sync::Arc;
 
 use super::{RegisteredCheck, portable::ScanInputs};
 use crate::{Check, Finding, Report, SnapshotDraft as Snapshot};
-use culprit_check_kit::Contributions;
+use culprit_check_kit::{Contributions, engine_policy::AnalysisPolicies};
 use culprit_checks::pipeline::{
     MeasurementDecision, apply_check_evidence, evaluate_measurement_context, finalize_and_rank_findings,
     finalize_check_assessments, invalidate_inflated_lock_waits, missing_capabilities_assessment, prepare_index_state,
 };
 use culprit_checks::refine::{BUILTIN_POLICIES, refine_all};
-use culprit_model::t;
+use culprit_model::{Roster, engine_access::EngineAccess, t};
 
 mod configured_log_rates;
 mod connection_outcomes;
@@ -45,6 +45,22 @@ mod runtime_populations;
 mod statement_work;
 mod wait_counters;
 
+/// The same admitted owner, plan roster and policy selection apply throughout each run.
+/// Preparation can borrow a resolved view without making an independent policy choice.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub struct PrepareContext<'a> {
+    pub engine: EngineAccess,
+    pub roster: &'a Roster,
+    pub policies: &'a AnalysisPolicies,
+}
+
+impl<'a> PrepareContext<'a> {
+    pub fn resolve(self, snapshot: &'a Snapshot) -> culprit_model::error::Result<crate::ResolvedSnapshot<'a>> {
+        Ok(crate::ResolvedSnapshot::open(snapshot, self.roster, self.engine.resolved())?.with_policies(self.policies))
+    }
+}
+
 /// A step that corrects the snapshot before any check reads it. It changes what the data says only where the data
 /// contradicts itself or the database (a plan older than the table it describes), never to hide a problem.
 pub trait Prepare: Send + Sync {
@@ -53,8 +69,7 @@ pub trait Prepare: Send + Sync {
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
-        engine: culprit_model::engine_access::EngineAccess,
-        roster: &culprit_model::Roster,
+        context: PrepareContext<'_>,
     ) -> culprit_model::error::Result<()>;
     fn version(&self) -> Option<&str> {
         None
@@ -81,12 +96,12 @@ pub trait Refine: Send + Sync {
 }
 
 /// A built-in preparation step: a name and a function.
-pub(crate) struct Step<F> {
-    pub name: &'static str,
-    pub run: F,
+struct Step {
+    name: &'static str,
+    run: fn(&mut Snapshot, PrepareContext<'_>),
 }
 
-impl Prepare for Step<fn(&mut Snapshot, culprit_model::engine_access::EngineAccess)> {
+impl Prepare for Step {
     fn name(&self) -> &str {
         self.name
     }
@@ -94,10 +109,9 @@ impl Prepare for Step<fn(&mut Snapshot, culprit_model::engine_access::EngineAcce
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
-        engine: culprit_model::engine_access::EngineAccess,
-        _: &culprit_model::Roster,
+        context: PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
-        (self.run)(snapshot, engine);
+        (self.run)(snapshot, context);
         Ok(())
     }
 }
@@ -127,12 +141,9 @@ impl Prepare for PlanCatalogStep {
     fn prepare_in_roster(
         &self,
         snapshot: &mut Snapshot,
-        engine: culprit_model::engine_access::EngineAccess,
-        roster: &culprit_model::Roster,
+        context: PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
-        let owner = roster.require(&engine.id())?;
-        let admitted = crate::ResolvedSnapshot::open(snapshot, roster, owner)?;
-        let plans = (self.project)(admitted)?;
+        let plans = (self.project)(context.resolve(snapshot)?)?;
         Self::apply(snapshot, plans);
         Ok(())
     }
@@ -140,7 +151,7 @@ impl Prepare for PlanCatalogStep {
 
 /// The built-in preparation steps, in the order they run.
 fn preparation() -> Vec<Arc<dyn Prepare>> {
-    let step = |name: &'static str, run: fn(&mut Snapshot, culprit_model::engine_access::EngineAccess)| {
+    let step = |name: &'static str, run: fn(&mut Snapshot, PrepareContext<'_>)| {
         Arc::new(Step { name, run }) as Arc<dyn Prepare>
     };
     vec![
@@ -151,16 +162,16 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("observed runtime groups do not establish complete membership", |snapshot, _| {
             runtime_populations::qualify(snapshot)
         }),
-        step("index availability and maintenance follow the engine", |s, engine| {
-            let profile = engine.profile();
+        step("index availability and maintenance follow the engine", |s, context| {
+            let profile = context.engine.profile();
             for index in &mut s.indexes {
                 let index = &mut index.base;
                 prepare_index_state(index.is_disabled, &mut index.state, &mut index.maintained, profile, &s.server);
             }
         }),
-        step("CTE writes named for their base table", |snapshot, engine| {
+        step("CTE writes named for their base table", |snapshot, context| {
             if let Some(workload) = &mut snapshot.workload {
-                culprit_model::sql::resolve_write_targets_for_grammar(&mut workload.queries, engine.grammar());
+                culprit_model::sql::resolve_write_targets_for_grammar(&mut workload.queries, context.engine.grammar());
             }
         }),
         Arc::new(PlanCatalogStep {
@@ -174,11 +185,13 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("plan operators marked with their index's kind", |snapshot, _| {
             crate::analysis::plan_catalog::mark_snapshot_index_kinds(snapshot)
         }),
-        step("health counters graded only on the evidence", |snapshot, access| {
-            crate::analysis::pressure::grade_on_evidence_in(snapshot, access)
+        step("health counters graded only on the evidence", |snapshot, context| {
+            crate::analysis::pressure::grade_on_evidence_in(snapshot, context.engine)
         }),
         step("lock clocks that included the whole run", lock_time_that_counts_the_run),
-        step("a scan's filter judged by what its runs measured", crate::analysis::indexes::mark_measured_kept),
+        step("a scan's filter judged by what its runs measured", |snapshot, context| {
+            crate::analysis::indexes::mark_measured_kept(snapshot, context.engine)
+        }),
     ]
 }
 
@@ -200,9 +213,9 @@ fn measurement_context(snapshot: &mut Snapshot) {
     }
 }
 
-fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: culprit_model::engine_access::EngineAccess) {
-    let Ok(owner) = culprit_model::ResolvedServer::open(&snapshot.server, engine.resolved()) else { return };
-    let policy = crate::engines::builtin_analysis_policies().statements_for(owner.engine());
+fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, context: PrepareContext<'_>) {
+    let Ok(owner) = culprit_model::ResolvedServer::open(&snapshot.server, context.engine.resolved()) else { return };
+    let policy = context.policies.statements_for(owner.engine());
     if let Some(timing) = (policy.inflated_lock_time)(owner, &snapshot.settings) {
         invalidate_inflated_lock_waits(
             snapshot.workload.as_mut(),
@@ -371,8 +384,9 @@ impl Pipeline {
             previous_analyzer: None,
             baselines: snapshot.baseline_references_for(engine.id()),
         };
+        let context = PrepareContext { engine, roster, policies: self.policies() };
         for step in &self.prepare {
-            step.prepare_in_roster(&mut snapshot, engine, roster)?;
+            step.prepare_in_roster(&mut snapshot, context)?;
             engine.after_prepare(snapshot.server.engine.clone())?;
             roster.admit_value(&snapshot)?;
         }
@@ -380,8 +394,7 @@ impl Pipeline {
         let provenance = Some(provenance);
         let mut sections = operational_reports::explain(&mut snapshot, engine)?;
         let jobs_report = jobs::explain(&mut snapshot, engine, roster)?;
-        let source =
-            crate::ResolvedSnapshot::open(&snapshot, roster, engine.resolved())?.with_policies(self.policies());
+        let source = context.resolve(&snapshot)?;
         // A prepare step may correct evidence, but it cannot transfer supplied evidence to a different acquisition.
         if supplied != &Contributions::default()
             && (snapshot.id != evidence.input.id
@@ -513,7 +526,7 @@ mod owner_output_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, Pipeline, Prepare, Snapshot, preparation, t};
+    use super::{Arc, Pipeline, Prepare, PrepareContext, Snapshot, preparation, t};
     use crate::WaitStat;
     use culprit_model::Capability;
 
@@ -703,8 +716,7 @@ mod tests {
             fn prepare_in_roster(
                 &self,
                 snapshot: &mut Snapshot,
-                _: culprit_model::engine_access::EngineAccess,
-                _: &culprit_model::Roster,
+                _: crate::analysis::PrepareContext<'_>,
             ) -> culprit_model::error::Result<()> {
                 if self.replace_root {
                     snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
@@ -727,8 +739,7 @@ mod tests {
             fn prepare_in_roster(
                 &self,
                 _: &mut Snapshot,
-                _: culprit_model::engine_access::EngineAccess,
-                _: &culprit_model::Roster,
+                _: crate::analysis::PrepareContext<'_>,
             ) -> culprit_model::error::Result<()> {
                 self.0.store(true, Ordering::Relaxed);
                 Ok(())
@@ -851,14 +862,11 @@ mod tests {
         assert!(report.snapshot.notes.iter().any(|note| note.collector == source));
     }
 
-    #[test]
-    fn lock_clock_exclusions_follow_the_exact_recorded_measurement() {
+    fn mixed_lock_clock_snapshot() -> Snapshot {
         use culprit_model::catalog::Setting;
         use culprit_model::waits::WaitClass;
         use culprit_portable_roster::engine_ids::MYSQL;
         let mut snapshot = crate::analysis::waits::snapshot_with(MYSQL);
-        let owner = culprit_portable_roster::builtin_roster().require(&MYSQL).unwrap();
-        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
         snapshot.server.product = "MariaDB 11.8.9".into();
         snapshot.settings = [("slow_query_log", "on"), ("long_query_time", "1"), ("log_output", "NOT_A_TABLE")]
             .into_iter()
@@ -884,13 +892,43 @@ mod tests {
         query.max_time_ms = Some(60.0);
         snapshot.workload.as_mut().unwrap().queries = vec![logged, query];
         snapshot.notes.clear();
+        snapshot
+    }
 
-        super::lock_time_that_counts_the_run(&mut snapshot, access);
+    #[test]
+    fn prepare_respects_an_empty_registry_instead_of_importing_a_native_clock_rule() {
+        use culprit_model::waits::WaitClass;
+        let mut snapshot = mixed_lock_clock_snapshot();
+        snapshot.settings[2].value = "FILE, TABLE".into();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let analyze = |pipeline: Pipeline| pipeline.run_admitted(snapshot.clone(), &roster, owner).unwrap();
+        let native = analyze(Pipeline::builtin());
+        let custom = analyze(Pipeline::builtin().with_policies(Arc::default()));
+        assert_eq!(native.snapshot.queries()[0].observed_wait_ms(WaitClass::Lock), None);
+        assert_eq!(native.snapshot.queries()[1].observed_wait_ms(WaitClass::Lock), Some(50.0));
+        assert_eq!(custom.snapshot.queries().len(), 2);
+        assert!(custom.snapshot.queries().iter().all(|q| q.observed_wait_ms(WaitClass::Lock) == Some(50.0)));
+    }
+
+    #[test]
+    fn lock_clock_exclusions_follow_the_exact_recorded_measurement() {
+        use culprit_model::waits::WaitClass;
+        use culprit_portable_roster::engine_ids::MYSQL;
+        let mut snapshot = mixed_lock_clock_snapshot();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&MYSQL).unwrap();
+        let context = PrepareContext {
+            engine: culprit_model::engine_access::EngineAccess::admitted(owner),
+            roster: &roster,
+            policies: crate::engines::builtin_analysis_policies(),
+        };
+        super::lock_time_that_counts_the_run(&mut snapshot, context);
         assert!(snapshot.notes.is_empty());
         assert!(snapshot.queries().iter().all(|q| q.observed_wait_ms(WaitClass::Lock) == Some(50.0)));
 
         snapshot.settings[2].value = "FILE, TABLE".into();
-        super::lock_time_that_counts_the_run(&mut snapshot, access);
+        super::lock_time_that_counts_the_run(&mut snapshot, context);
         assert_eq!(snapshot.queries()[0].observed_wait_ms(WaitClass::Lock), None);
         assert_eq!(snapshot.queries()[1].observed_wait_ms(WaitClass::Lock), Some(50.0));
         assert_eq!(snapshot.notes.len(), 1);
@@ -922,8 +960,11 @@ mod tests {
                     let engine = roster.require(&s.server.engine).unwrap();
                     step.prepare_in_roster(
                         &mut s,
-                        culprit_model::engine_access::EngineAccess::admitted(engine),
-                        &roster,
+                        PrepareContext {
+                            engine: culprit_model::engine_access::EngineAccess::admitted(engine),
+                            roster: &roster,
+                            policies: crate::engines::builtin_analysis_policies(),
+                        },
                     )
                     .unwrap();
                 }

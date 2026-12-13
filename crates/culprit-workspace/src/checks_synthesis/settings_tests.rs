@@ -127,8 +127,7 @@ impl culprit_core::analysis::pipeline::Prepare for SettingsWitness {
     fn prepare_in_roster(
         &self,
         snapshot: &mut SnapshotDraft,
-        _engine: culprit_model::engine_access::EngineAccess,
-        _: &culprit_model::Roster,
+        _: culprit_core::analysis::PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
         assert!(snapshot.workload.is_none());
         assert!(snapshot.tables.is_empty() && snapshot.indexes.is_empty());

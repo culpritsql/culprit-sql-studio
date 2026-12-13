@@ -106,9 +106,13 @@ pub trait ReplaySource {
     fn replay_origin(&self) -> Option<ReplayOrigin<'_>>;
 }
 
-use crate::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFindingScope};
+use crate::derived_diagnosis::{
+    CachedStatementEvidence, DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFinding,
+    DerivedFindingScope, DerivedIncident, RecordedFinding,
+};
 use crate::synthesis_output_budget::OutputBudget;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, DerivedContextIssue};
+use culprit_model::reports::jobs::NativeJobIdentity;
 use culprit_model::{CheckAssessment, finding::LockedCheck};
 
 /// One assessed population, including the unavailability facts behind its locked checks.
@@ -128,28 +132,28 @@ pub trait EvaluationSink {
     fn record(&mut self, checks: AssessedChecks<'_>) -> Result<()>;
 }
 
-/// Only the native projection knows the concrete incident, finding and change unions.
-/// An evaluated empty family must stay distinct from a family that could not be evaluated.
-#[derive(Default)]
-pub struct ProjectedEvidence {
-    pub incidents: Option<usize>,
-    pub findings: Option<usize>,
-    pub changes: usize,
+/// A family that ran and returned no rows is different from one without a usable source.
+/// Change coverage comes from the ordered change evaluations, even when no events occurred.
+pub struct ProjectedEvidence<P: SynthesisProjection> {
+    pub incidents: Option<Vec<DerivedIncident<P::Session, P::Cached>>>,
+    pub findings: Option<Vec<DerivedFinding<P::Finding>>>,
+    pub changes: Vec<DerivedChange<P::JobIdentity>>,
 }
 
-/// The native owner prepares the interpretations and lends a concrete reply to the portable replay service.
-pub trait SynthesisProjection {
-    type Reply: Serialize;
+/// A native interpretation supplies its concrete records. Synthesis owns the header,
+/// coverage, counts and final validation of the assembled reply.
+pub trait SynthesisProjection: Sized {
+    type Session: Serialize;
+    type Cached: CachedStatementEvidence;
+    type Finding: RecordedFinding;
+    type JobIdentity: NativeJobIdentity;
 
     fn context_issues(&self) -> Vec<DerivedContextIssue>;
     fn change_evaluations(&self) -> Result<Vec<DerivedChangeEvaluation>>;
-    fn empty(description: DerivedDiagnosisDescription) -> Self::Reply;
     fn project(
         self,
-        output: &mut Self::Reply,
+        description: &DerivedDiagnosisDescription,
         budget: &mut OutputBudget,
         evaluations: &mut dyn EvaluationSink,
-    ) -> Result<ProjectedEvidence>;
-    fn description(output: &mut Self::Reply) -> &mut DerivedDiagnosisDescription;
-    fn validate(output: &Self::Reply) -> Result<()>;
+    ) -> Result<ProjectedEvidence<Self>>;
 }

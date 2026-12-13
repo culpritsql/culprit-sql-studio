@@ -231,8 +231,7 @@ impl culprit_core::analysis::pipeline::Prepare for CatalogWitness {
     fn prepare_in_roster(
         &self,
         snapshot: &mut SnapshotDraft,
-        _: culprit_model::engine_access::EngineAccess,
-        _: &culprit_model::Roster,
+        _: culprit_core::analysis::PrepareContext<'_>,
     ) -> culprit_model::error::Result<()> {
         self.0.store(true, Ordering::SeqCst);
         assert_eq!(snapshot.tables.len(), 1);

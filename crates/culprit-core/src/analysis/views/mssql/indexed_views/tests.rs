@@ -119,8 +119,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
         fn prepare_in_roster(
             &self,
             snapshot: &mut Snapshot,
-            _: culprit_model::engine_access::EngineAccess,
-            _: &culprit_model::Roster,
+            _: crate::analysis::PrepareContext<'_>,
         ) -> culprit_model::error::Result<()> {
             crate::facts::mssql::set_indexed_views(snapshot, Some(Box::new(self.0.clone())));
             Ok(())

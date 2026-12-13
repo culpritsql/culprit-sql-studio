@@ -10,7 +10,7 @@ use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::Roster;
 use culprit_model::{
     NativeActivityIdentity,
-    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage},
+    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap},
     error_detail::DeliveryProblem,
     identity::SessionLifecycle,
     time::{SourceContinuity, canonical_time},
@@ -50,6 +50,10 @@ fn replay_with_both_policies(
     );
     assert_eq!(full.description.inputs, scoped.description.inputs);
     assert_eq!(full.description.analysis_id, scoped.description.analysis_id);
+    assert_eq!(full.description.output_coverage, scoped.description.output_coverage);
+    for output in [&full, &scoped] {
+        assert_eq!(Some(output.description.counts), output.counts());
+    }
     (full, scoped)
 }
 
@@ -67,6 +71,11 @@ async fn scoped_incident_redaction_preserves_the_serialized_incident() {
     let (full, scoped) = replay_with_both_policies(&primary, &[]);
     assert_eq!(full.description.inputs[0].role, DerivedInputRole::Revision);
     assert_eq!(full.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
+    assert_eq!(
+        full.description.output_coverage.findings,
+        DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::AnalysisSourceUnavailable }
+    );
+    assert!(full.findings.is_empty());
     assert_eq!(full.incidents.len(), 1);
     assert_eq!(serde_json::to_vec(&full.incidents).unwrap(), serde_json::to_vec(&scoped.incidents).unwrap());
 }
@@ -144,6 +153,11 @@ async fn scoped_replication_redaction_preserves_the_serialized_change() {
     assert_eq!(full.description.observed_from, canonical_time(earlier.collected_from()).unwrap());
     assert_eq!(full.description.observed_until, canonical_time(later.collected_until()).unwrap());
     assert_eq!(full.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert_eq!(
+        full.description.output_coverage.incidents,
+        DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::NoDiagnosticRevisions }
+    );
+    assert!(full.incidents.is_empty());
     assert_eq!(full.description.counts.changes, 1);
     assert_eq!(full.changes.len(), 1);
     assert_eq!(full.changes[0].change.kind, culprit_model::events::EventKind::Replication);
