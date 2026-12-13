@@ -71,7 +71,7 @@ pub trait ScanDriver: Sync {
 }
 
 #[cfg(test)]
-fn fixture_owner() -> ResolvedEngine {
+pub(crate) fn fixture_owner() -> ResolvedEngine {
     let owner = &culprit_yugabyte_portable::ID;
     culprit_model::Roster::new([&culprit_yugabyte_portable::PROFILE], &[owner]).unwrap().require(owner).unwrap()
 }

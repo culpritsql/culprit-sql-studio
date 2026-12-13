@@ -17,9 +17,7 @@ fn collection(route: Route) -> TelemetryCollection {
         Route::Activity => TelemetryCollection::Activity,
         Route::MaintenanceProgress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
         Route::Operational => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-        Route::Snapshot(recipe) => {
-            TelemetryCollection::Snapshot(culprit_core::read_adapter::yugabyte_page_dataset(recipe))
-        }
+        Route::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
     }
 }
 fn selector(route: Route) -> RecipeSelector {

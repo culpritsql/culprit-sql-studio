@@ -1,0 +1,117 @@
+use super::*;
+use crate::plan_capture::decode_retained_plan;
+use culprit_protocol::text_query::Row;
+const NODE: &str = "0123456789abcdef0123456789abcdef";
+const DATABASE: u32 = 16384;
+const BUDGET: usize = 512;
+
+fn plan_row(bytes: Option<&str>, text: Option<&str>) -> Row {
+    Row::from_fields(
+        [
+            ("queryid", Some("-42")),
+            ("userid", Some("10")),
+            ("dbid", Some("16384")),
+            ("planid", Some("11")),
+            ("calls", Some("9")),
+            ("mean_ms", Some("2.0")),
+            ("max_ms", Some("5")),
+            ("first_used", Some("2026-01-02T03:04:05Z")),
+            ("last_used", Some("2026-01-02T03:04:06Z")),
+            ("plan_bytes", bytes),
+            ("plan", text),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.map(str::to_owned))),
+    )
+}
+
+#[test]
+fn the_plan_cache_projection_requires_consistent_presence_and_native_byte_limits() {
+    let decode = |length, text| decode_retained_plan(&plan_row(length, text), NODE, DATABASE, BUDGET);
+    assert!(matches!(decode(Some("2"), Some("{}")).unwrap().body, PlanBody::Observed(_)));
+    assert!(matches!(decode(Some("513"), None).unwrap().body, PlanBody::Unavailable(PayloadUnavailable::Oversized)));
+    assert!(matches!(decode(None, None).unwrap().body, PlanBody::Unavailable(PayloadUnavailable::Missing)));
+    assert!(decode(Some("513"), Some("{}")).is_err());
+    assert!(decode(None, Some("{}")).is_err());
+    assert!(decode(Some("2"), None).is_err());
+    assert!(decode(Some("512"), Some(&"x".repeat(BUDGET + 1))).is_err());
+}
+
+#[test]
+fn plan_cache_identity_requires_the_same_qualified_node_as_a_statement_read() {
+    let row = plan_row(None, None);
+    assert!(decode_retained_plan(&row, NODE, DATABASE, BUDGET).is_ok());
+    assert!(decode_retained_plan(&row, "", DATABASE, BUDGET).is_err());
+    assert!(decode_retained_plan(&row, "00000000000000000000000000000000", DATABASE, BUDGET).is_err());
+    assert!(decode_retained_plan(&row, NODE, DATABASE + 1, BUDGET).is_err());
+}
+
+struct Capture;
+impl culprit_protocol::query_definitions::DefinitionSource for Capture {
+    fn scoped_definition(
+        &self,
+        domain: &'static str,
+        identity: &impl serde::Serialize,
+    ) -> culprit_model::Result<String> {
+        culprit_protocol::capture_digest(&(domain, identity))
+    }
+}
+
+fn header(read: PageRead) -> PageHeader {
+    PageHeader {
+        read,
+        owner: crate::reads::fixture_owner(),
+        target: DatabaseIdentity::server(culprit_yugabyte_portable::ID, "shop", "test.invalid", 5433, None),
+        partition: SourcePartition::Target,
+        node: NODE.into(),
+        database_oid: DATABASE,
+        version: "2025.2.0.0".into(),
+        observed_from: "2026-01-02T03:04:07Z".into(),
+        max_sql_bytes: BUDGET,
+    }
+}
+
+#[test]
+fn the_plan_receipt_owns_its_node_database_and_independent_counters_even_when_oversized() {
+    use culprit_model::plan::DefinitionPayload;
+    let read = header(PageRead::Plans);
+    let decode = |node, db| {
+        let row = plan_row(Some("513"), None);
+        decode_retained_plan(&row, node, db, BUDGET).unwrap()
+    };
+    let plan = read.retained(decode(NODE, DATABASE), &Capture).unwrap();
+    assert!(plan.is_valid());
+    assert_eq!(plan.counters.identity.id, plan.definition.id);
+    assert_eq!(plan.counters.identity.qualifiers["node"], NODE);
+    assert_eq!(plan.counters.properties["cache-lifetime"], "independent");
+    assert_eq!(plan.definition.source_text_bytes.as_deref(), Some("513"));
+    assert!(matches!(plan.definition.plan, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }));
+    assert!(read.retained(decode("11111111111111111111111111111111", DATABASE), &Capture).is_err());
+    let mut another = header(PageRead::Plans);
+    another.database_oid += 1;
+    assert!(another.retained(decode(NODE, DATABASE), &Capture).is_err());
+    assert!(header(PageRead::Definitions).retained(decode(NODE, DATABASE), &Capture).is_err());
+}
+
+#[test]
+fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaration() {
+    use crate::{family::statements::StatementIdentity, statements::local_identity};
+    let read = header(PageRead::Definitions);
+    let original = StatementDefinition {
+        identity: StatementIdentity { database_oid: DATABASE, user_oid: 10, query_id: -42, top_level: Some(false) },
+        text: None,
+        text_bytes: None,
+    };
+    let id = local_identity(original.identity, DATABASE, NODE).unwrap();
+    let definition = read.statement(id.clone(), original.clone(), &Capture).unwrap();
+    assert!(definition.is_valid() && definition.matches_source(&Capture).unwrap());
+    assert_eq!(definition.identity, id);
+    for (field, foreign) in
+        [("userid", "11"), ("node", "11111111111111111111111111111111"), ("database_oid", "1"), ("toplevel", "true")]
+    {
+        let mut changed = id.clone();
+        changed.qualifiers.insert(field.into(), foreign.into());
+        assert!(read.statement(changed, original.clone(), &Capture).is_err(), "{field}");
+    }
+    assert!(header(PageRead::Statements).statement(id, original, &Capture).is_err());
+}
