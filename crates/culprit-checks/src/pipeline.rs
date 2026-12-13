@@ -3,6 +3,7 @@
 use culprit_model::catalog::IndexStat;
 use culprit_model::check_evidence::{CheckAssessment, CheckEvidence, CheckStatus};
 use culprit_model::finding::{Actionability, CheckInfo, Finding, LockedCheck};
+use culprit_model::i18n::Message;
 use culprit_model::time::MeasurementContext;
 use culprit_model::waits::{RecordedWait, WaitClass};
 use culprit_model::workload::{QueryStat, RuntimePopulationCatalog, Workload};
@@ -32,18 +33,14 @@ pub fn evaluate_measurement_context(
 ) -> MeasurementDecision {
     let Some(context) = context else { return MeasurementDecision::Unchanged };
     let reason = if context.scope != MeasurementScope::Database {
-        Some(t!("pipeline.note.workload_not_isolated"))
+        Some(message!("pipeline.note.workload_not_isolated"))
     } else if !names_this_database {
-        Some(t!("pipeline.note.workload_of_another_database"))
+        Some(message!("pipeline.note.workload_of_another_database"))
     } else {
         None
     };
     if let Some(message) = reason {
-        return MeasurementDecision::DropWorkload(CollectorNote {
-            collector: "workload".into(),
-            message: LocalizedText::raw(message),
-            table: None,
-        });
+        return MeasurementDecision::DropWorkload(CollectorNote::recorded("workload", message));
     }
     MeasurementDecision::SetWindowHours(context.period.hours())
 }
@@ -105,7 +102,7 @@ pub fn invalidate_inflated_lock_waits<P, C, V, W: RecordedWait, T, Wait>(
     notes: &mut Vec<CollectorNote>,
     counts_run: impl Fn(&QueryStat<P, C, V, W, T>) -> bool,
     wait_category: impl Fn(&Wait) -> &str,
-    note_message: impl FnOnce(usize) -> String,
+    note_message: impl FnOnce(usize) -> Message,
 ) {
     let Some(workload) = workload else { return };
     let logged_runs = workload.kind() == Some(WorkloadKind::SlowLog);
@@ -125,11 +122,7 @@ pub fn invalidate_inflated_lock_waits<P, C, V, W: RecordedWait, T, Wait>(
     if logged_runs {
         waits.retain(|w| WaitClass::from_label(wait_category(w)) != Some(WaitClass::Lock));
     }
-    notes.push(CollectorNote {
-        collector: "workload".into(),
-        message: LocalizedText::raw(note_message(inflated.len())),
-        table: None,
-    });
+    notes.push(CollectorNote::recorded("workload", note_message(inflated.len())));
 }
 
 /// Build the unavailable assessment and locked-check entry when a check's required capabilities were not collected.
