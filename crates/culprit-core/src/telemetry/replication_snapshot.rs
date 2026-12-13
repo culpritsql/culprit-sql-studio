@@ -125,13 +125,7 @@ impl CollectionDescription {
             return Ok(None);
         };
         let Some((scope, database_writable)) = fact.replication_topology_header() else { return Ok(None) };
-        let context = NativeReadContext {
-            target: self.target.clone(),
-            partition: self.partition.clone(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-            database_writable: Some(database_writable),
-        };
+        let context = snapshot.read_context(&self.target, &self.partition, Some(database_writable));
         if snapshot.dataset != SnapshotDataset::Replication
             || !snapshot.is_valid()
             || !scope.validates_original(&context, &snapshot.sources)

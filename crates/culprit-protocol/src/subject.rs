@@ -207,7 +207,7 @@ impl SourcePartition {
     }
 
     pub fn qualifies_database(&self, database: &DatabaseIdentity) -> bool {
-        self.is_valid_for(&CollectionTarget::Database(database.clone())) && self.is_qualified()
+        self.is_qualified_for(&CollectionTarget::Database(database.clone()))
     }
 
     /// Native interval discovery uses the same database, source and partition namespace as the retained capture.
@@ -218,7 +218,7 @@ impl SourcePartition {
         interval: &culprit_model::TelemetryInterval,
     ) -> Result<crate::CapturedRange> {
         let target = CollectionTarget::Database(database.clone());
-        if !self.is_valid_for(&target) || !self.is_qualified() {
+        if !self.is_qualified_for(&target) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Ok(crate::CapturedRange {
@@ -248,6 +248,11 @@ impl SourcePartition {
                 }) && epoch.as_deref().is_none_or(valid_key)
             }
         }
+    }
+
+    /// An admitted resource and a qualified partition are both needed for native reads.
+    pub fn is_qualified_for(&self, target: &CollectionTarget) -> bool {
+        !matches!(target, CollectionTarget::ConfiguredConnection(_)) && self.is_valid_for(target) && self.is_qualified()
     }
 
     /// Only a declared target namespace or a known member and native generation can establish continuity.

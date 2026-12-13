@@ -22,13 +22,7 @@ impl CollectionDescription {
         if !self.observation.covers_request() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let context = NativeReadContext {
-            target: self.target.clone(),
-            partition: self.partition.clone(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-            database_writable: Some(*database_writable),
-        };
+        let context = snapshot.read_context(&self.target, &self.partition, Some(*database_writable));
         DatabaseCounterRead::bind(context, native_database, &snapshot.sources)
     }
 }
