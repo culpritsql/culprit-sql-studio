@@ -7,32 +7,21 @@ use super::mssql_pool_settings_membership;
 use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, CollectionDescription, TelemetryRecord};
 use culprit_model::error::Error;
 use culprit_model::error::Result;
-use culprit_mssql::resources::pool::settings::{MSSQL_POOL_SETTING_NAMES, MssqlPoolSettingsMembership};
+use culprit_mssql::resources::pool::settings::PoolSettingsRows;
 use culprit_protocol::{CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub fn validate_mssql_pool_settings_read<'a>(
     source: &'a CollectionDescription,
-    rows: &[&SettingObservation],
+    rows: impl IntoIterator<Item = &'a SettingObservation>,
     read_complete: bool,
-) -> Result<&'a MssqlPoolSettingsMembership> {
+) -> Result<PoolSettingsRows<'a>> {
     let membership = mssql_pool_settings_membership(source)?.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    if !source.partition_is_consistent()
-        || !source.observation.covers_request()
-        || rows.len() > MSSQL_POOL_SETTING_NAMES.len()
-    {
+    if !source.partition_is_consistent() || !source.observation.covers_request() {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let native = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    let mut names = std::collections::BTreeSet::new();
-    if rows.iter().any(|row| !super::setting_fits_membership(row, Some(membership)) || !names.insert(row.name.as_str()))
-        || rows.len() > native.records as usize
-        || read_complete && rows.len() != native.records as usize
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(membership)
+    membership.checked_rows(rows, read_complete).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -58,13 +47,12 @@ impl CapturedPoolSettingsRead {
         read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
-        validate_mssql_pool_settings_read(
-            &self.description,
-            &self.observations.iter().collect::<Vec<_>>(),
-            self.read_complete,
-        )
-        .is_ok()
-            && self.origin.validate(&self.description, self.records(), self.read_complete).is_ok()
+        self.verified_rows().is_ok()
+    }
+    pub(crate) fn verified_rows(&self) -> Result<PoolSettingsRows<'_>> {
+        let rows = validate_mssql_pool_settings_read(&self.description, &self.observations, self.read_complete)?;
+        self.origin.validate(&self.description, self.records(), self.read_complete)?;
+        Ok(rows)
     }
     pub fn captured_references(&self) -> Result<Vec<DiagnosticEvidenceRef>> {
         if !self.is_valid() {

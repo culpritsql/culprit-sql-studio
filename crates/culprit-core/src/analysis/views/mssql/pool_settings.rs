@@ -2,7 +2,7 @@
 use crate::telemetry::*;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::pool::settings::report::PoolSettingsReport;
-use culprit_mssql::resources::pool::settings::report::{self as owner, PoolSettingInput};
+use culprit_mssql::resources::pool::settings::{PoolSettingsRows, report as owner};
 use culprit_protocol::settings::SettingObservation;
 
 pub struct PoolSettingsEvidence<'a> {
@@ -12,34 +12,22 @@ pub struct PoolSettingsEvidence<'a> {
 }
 
 pub fn explain(evidence: PoolSettingsEvidence<'_>) -> Result<PoolSettingsReport> {
-    let membership = validate_mssql_pool_settings_read(evidence.source, evidence.observations, evidence.read_complete)?;
-    let native = evidence.source.observation.snapshot().ok_or_else(|| locate_error!(owner::invalid()))?;
-    let source = native.sources.first().ok_or_else(|| locate_error!(owner::invalid()))?;
-    let context = evidence.source.snapshot_read_context()?;
-    let rows = evidence
-        .observations
-        .iter()
-        .map(|row| PoolSettingInput { name: row.name.as_str(), value: row.value.as_deref(), unit: row.unit.as_deref() })
-        .collect::<Vec<_>>();
-    owner::explain_read(
-        evidence.source.target.clone(),
-        context,
-        source.clone(),
-        membership,
-        &rows,
+    let rows = validate_mssql_pool_settings_read(
+        evidence.source,
+        evidence.observations.iter().copied(),
         evidence.read_complete,
-    )
+    )?;
+    report(evidence.source, rows)
 }
 
 pub fn explain_captured(read: &CapturedPoolSettingsRead) -> Result<PoolSettingsReport> {
-    if !read.is_valid() {
-        return Err(locate_error!(owner::invalid()));
-    }
-    explain(PoolSettingsEvidence {
-        source: &read.description,
-        observations: &read.observations.iter().collect::<Vec<_>>(),
-        read_complete: read.read_complete,
-    })
+    report(&read.description, read.verified_rows()?)
+}
+
+fn report(description: &CollectionDescription, rows: PoolSettingsRows<'_>) -> Result<PoolSettingsReport> {
+    let native = description.observation.snapshot().ok_or_else(|| locate_error!(owner::invalid()))?;
+    let source = native.sources.first().ok_or_else(|| locate_error!(owner::invalid()))?;
+    owner::explain_read(description.target.clone(), description.snapshot_read_context()?, source.clone(), rows)
 }
 
 #[cfg(test)]
