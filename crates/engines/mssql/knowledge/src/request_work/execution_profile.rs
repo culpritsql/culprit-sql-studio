@@ -41,6 +41,7 @@ mod output_rows;
 pub mod projection;
 mod proofs;
 mod relational_inputs;
+pub mod report;
 pub use evidence::{
     CurrentExecutionProfileEvidence, ExecutionProfileNodeEvidence, ExecutionProfileThreadEvidence,
     ExecutionTaskContext, ExecutionThreadRange,
