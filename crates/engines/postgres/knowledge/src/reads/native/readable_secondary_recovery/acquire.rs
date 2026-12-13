@@ -25,7 +25,7 @@ async fn actor<R: QueryRead>(
     let pid = original.actor.session.id.parse::<u32>().map_err(|_| native::invalid())?;
     native_activity::observe_rows(
         reader,
-        &native_activity::target_query(true, pid, "'client backend'", ""),
+        &native_activity::actor_query(meta.version, pid, ""),
         &meta.database_oid_string(),
         budget,
     )

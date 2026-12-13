@@ -20,13 +20,15 @@ pub(crate) mod rows {
     pub(crate) use culprit_pgwire::rows::Row;
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_pgwire::rows::tagged;
-    pub(crate) use culprit_pgwire_host::rows::{query, quote_ident_for};
+    pub(crate) use culprit_pgwire_host::rows::query;
+    pub(crate) use culprit_postgres_knowledge::family::quote_ident_for;
 
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn quote_ident(name: &str) -> String {
         quote_ident_for(&culprit_postgres_portable::PROFILE, name).unwrap_or_else(|_| "…".to_owned())
     }
 }
+pub mod safety;
 mod sessions;
 pub mod sources;
 pub use culprit_postgres_knowledge::native_failures::structured_logs;

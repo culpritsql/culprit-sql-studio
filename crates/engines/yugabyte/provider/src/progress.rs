@@ -142,7 +142,7 @@ pub(crate) async fn read_from(
         && !worker
         && !partial
         && progress.statement.is_some()
-        && (row.flag("own") || !culprit_pgwire_host::elevated_read(session).await?);
+        && (row.flag("own") || !culprit_yugabyte_knowledge::family::session::elevated(session).await?);
     Ok((progress, allowed))
 }
 
