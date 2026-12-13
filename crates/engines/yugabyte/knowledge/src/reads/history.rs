@@ -227,6 +227,46 @@ pub(crate) async fn capture(
     }
 }
 
+/// Parse both native identifiers before the driver begins acquiring a session.
+pub struct StoredPlan {
+    query: i64,
+    plan: i64,
+}
+
+impl StoredPlan {
+    pub fn parse(query: &str, plan: &str) -> Result<Self> {
+        let invalid = || Error::invalid(culprit_model::t!("provider.yugabyte.error.plan_ids"));
+        Ok(Self { query: query.parse().map_err(|_| invalid())?, plan: plan.parse().map_err(|_| invalid())? })
+    }
+    pub async fn read(self, session: &mut impl NoticeRead) -> Result<Option<crate::plan_capture::YugabytePlan>> {
+        let probe = super::probe::read_from(session).await?;
+        authorize(&probe)?;
+        self.read_authorized(session, &probe).await
+    }
+    async fn read_authorized(
+        self,
+        session: &mut impl NoticeRead,
+        probe: &Probe,
+    ) -> Result<Option<crate::plan_capture::YugabytePlan>> {
+        let sql = stored_plan_sql(probe.global, probe.oid)?;
+        let rows = match session.query_array_rows(&sql, ArrayParameter::Signed(vec![self.query, self.plan]), 2).await {
+            Ok(rows) => rows,
+            Err(error) if CollectionStop::from_error(&error) == CollectionStop::ByteLimit => {
+                return Err(Error::invalid(culprit_model::message!("provider.yugabyte.error.stored_plan_too_big")));
+            }
+            Err(error) => return Err(error),
+        };
+        crate::reads::probe::require_all_stats_from(session).await?;
+        if rows.len() > 1 {
+            return Err(Error::invalid(culprit_model::message!("provider.yugabyte.error.stored_plan_too_big")));
+        }
+        let Some(raw) = rows.first().and_then(|r| r.text("plan")) else {
+            return Ok(None);
+        };
+        decode_stored(&raw).map(Some)
+    }
+}
+
 pub async fn stored(
     session: &mut impl NoticeRead,
     probe: &Probe,
@@ -239,22 +279,8 @@ pub async fn stored(
         .map_err(|_| Error::invalid(culprit_model::message!("provider.yugabyte.error.query_id")))?;
     let id =
         id.parse::<i64>().map_err(|_| Error::invalid(culprit_model::message!("provider.yugabyte.error.plan_id")))?;
-    let sql = stored_plan_sql(probe.global, probe.oid)?;
-    let rows = match session.query_array_rows(&sql, ArrayParameter::Signed(vec![query, id]), 2).await {
-        Ok(rows) => rows,
-        Err(error) if CollectionStop::from_error(&error) == CollectionStop::ByteLimit => {
-            return Err(Error::invalid(culprit_model::message!("provider.yugabyte.error.stored_plan_too_big")));
-        }
-        Err(error) => return Err(error),
-    };
-    crate::reads::probe::require_all_stats_from(session).await?;
-    if rows.len() > 1 {
-        return Err(Error::invalid(culprit_model::message!("provider.yugabyte.error.stored_plan_too_big")));
-    }
-    let Some(raw) = rows.first().and_then(|r| r.text("plan")) else {
-        return Ok(None);
-    };
-    decode_stored(&raw).map(Some)
+
+    StoredPlan { query, plan: id }.read_authorized(session, probe).await
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
 mod collect;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
-use culprit_yugabyte_knowledge::reads::{global, history, probe, trust};
+use culprit_yugabyte_knowledge::reads::{history, probe, trust};
 pub use native_plan::YugabytePlan;
 mod paged;
 mod progress;
@@ -17,6 +17,7 @@ mod waits;
 mod wire;
 
 /// Opens the provider's wire configuration for a live integration fixture.
+#[cfg(feature = "native-test-support")]
 #[doc(hidden)]
 pub fn native_test_connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
     wire::connector(spec, owner)
@@ -34,7 +35,7 @@ use culprit_model::{
     t,
 };
 use culprit_model::{ErrorCode, Profile};
-use culprit_pgwire_host::{Connector, INTERACTIVE, SqlExecutor, query_one};
+use culprit_pgwire_host::{BorrowedQuery, Connector, INTERACTIVE, SqlExecutor};
 use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
 use culprit_yugabyte_knowledge::interactive::{YsqlProgress, YsqlSessions};
 use culprit_yugabyte_knowledge::scan::YugabyteAcquisition;
@@ -128,13 +129,7 @@ impl YugabyteProvider {
     pub(crate) async fn hypothetical_ysql(&self, sql: &str, indexes: &[String]) -> Result<YugabytePlan> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
         let outcome = async {
-            let client = session.client();
-            if !culprit_yugabyte_knowledge::probe::decode_is_client_backend(
-                query_one(client, culprit_yugabyte_knowledge::probe::BACKEND_TYPE_SQL).await?.as_ref(),
-            ) {
-                return Err(Error::new(ErrorCode::Unsupported, t!("provider.yugabyte.error.pooled_virtual_indexes"))
-                    .with_hint(t!("provider.yugabyte.error.pooled_virtual_indexes_hint")));
-            }
+            probe::require_virtual_index_session(&mut BorrowedQuery(session.client())).await?;
             self.execution.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan).await
         }
         .await;
@@ -147,16 +142,7 @@ impl YugabyteProvider {
         statement: culprit_protocol::RecordedStatement<'_>,
     ) -> Result<String> {
         let mut reader = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
-        let result = async {
-            if !culprit_yugabyte_knowledge::family::session::elevated(&mut reader).await? {
-                return Ok(statement.sql().into());
-            }
-            let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
-            trust::own_ysql_text_from(&mut reader, id, false, self.connector.owner().spec())
-                .await?
-                .ok_or_else(crate::trust::not_its_own)
-        }
-        .await;
+        let result = trust::resolve(&mut reader, statement, false, self.connector.owner().spec()).await;
         reader.finish(result).await
     }
 }
@@ -172,7 +158,7 @@ impl YugabyteProvider {
 
     pub async fn probe(&self) -> Result<ServerInfo> {
         let mut io = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
-        let result = probe::read_from(&mut io).await.map(|probe| probe::server(&probe));
+        let result = probe::server_info(&mut io).await;
         io.finish(result).await
     }
 
@@ -197,36 +183,15 @@ impl YugabyteProvider {
 
     pub async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<YugabytePlan> {
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
-        let result: Result<String> = async {
-            let probe = probe::read_from(&mut session).await?;
-            let text = if culprit_yugabyte_knowledge::family::session::elevated(&mut session).await? {
-                let id = statement.source_id().ok_or_else(crate::trust::not_its_own)?;
-                if probe.cluster {
-                    global::nodes_from(&mut session).await?;
-                }
-                trust::own_ysql_text_from(&mut session, id, probe.cluster, self.connector.owner().spec())
-                    .await?
-                    .ok_or_else(crate::trust::not_its_own)?
-            } else {
-                statement.sql().into()
-            };
-            Ok(text)
-        }
-        .await;
+        let result = trust::recorded(&mut session, statement, self.connector.owner().spec()).await;
         let text = session.finish(result).await?;
         self.explain(&text, ExplainMode::Estimated).await
     }
 
     pub async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<YugabytePlan>> {
-        if query_id.parse::<i64>().is_err() || plan_id.parse::<i64>().is_err() {
-            return Err(Error::invalid(t!("provider.yugabyte.error.plan_ids")));
-        }
+        let lookup = history::StoredPlan::parse(query_id, plan_id)?;
         let mut session = read::interactive_observe(self.connector.clone(), OBSERVE_TIMEOUT);
-        let result = async {
-            let probe = probe::read_from(&mut session).await?;
-            history::stored(&mut session, &probe, query_id, plan_id).await
-        }
-        .await;
+        let result = lookup.read(&mut session).await;
         session.finish(result).await
     }
 
