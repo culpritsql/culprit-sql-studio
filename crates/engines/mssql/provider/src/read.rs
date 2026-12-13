@@ -740,7 +740,7 @@ pub(crate) use culprit_mssql_knowledge::row::invalid_data;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::row::{
     boolean, integer, optional_boolean, optional_counter, optional_integer, optional_signed_integer, optional_text,
-    require_primary, signed_integer, text,
+    signed_integer, text,
 };
 
 #[cfg(test)]
