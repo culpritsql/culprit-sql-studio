@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::SqlServerSession;
 use crate::value::Val;
 
 pub(crate) fn status_row() -> Rec {
