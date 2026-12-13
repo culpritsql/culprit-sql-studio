@@ -85,7 +85,7 @@ fn append_caller(output: &mut String, caller: Option<&DerivedCaller>) {
         return;
     };
     append(output, request_labels::client(caller.client.as_ref()));
-    if let Some(step) = caller.reported_agent_step() {
+    if let Some(step) = culprit_core::telemetry::SessionNativeContext::reported_agent_step(caller) {
         append(
             output,
             t!("incident.cli.caller_agent_step", job = preview(&step.job_id), step = preview(&step.step_id)),

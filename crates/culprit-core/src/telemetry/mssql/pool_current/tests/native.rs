@@ -1,6 +1,6 @@
 use super::{CollectionDescription, SnapshotDataset, source};
+use crate::telemetry::mssql_pool_current_authority;
 use crate::telemetry::{ExportedRecord, SourceObservation, StorageRead, TelemetryRecord};
-use crate::telemetry::{MssqlPoolOperationalRead, pool_accepts_operational};
 use culprit_model::time::ResetMarker;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 use culprit_mssql::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCES;
@@ -213,16 +213,16 @@ fn pool_file_original_requires_observed_member_id_name_and_unknown_reset() {
         panic!()
     };
     file.database = Some("anchor".into());
-    let read = MssqlPoolOperationalRead { source, observations: vec![row] };
-    assert!(read.is_valid());
+    let authority = mssql_pool_current_authority(&source).unwrap().unwrap();
+    let population = authority.operational_population(source.observation.snapshot().unwrap()).unwrap();
+    assert!(population.accepts_read([&row], true));
 
     for (database, native_id, reset) in [
         ("other", "7", ResetMarker::Unknown),
         ("anchor", "8", ResetMarker::Unknown),
         ("anchor", "7", ResetMarker::Generation("another-read".into())),
     ] {
-        let mut read = read.clone();
-        let row = &mut read.observations[0];
+        let mut row = row.clone();
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))) =
             &mut row.body
         else {
@@ -233,7 +233,7 @@ fn pool_file_original_requires_observed_member_id_name_and_unknown_reset() {
         file.native_database_id = native_id.into();
         file.reset = reset;
         assert!(row.is_valid());
-        assert!(!read.is_valid());
+        assert!(!population.accepts_read([&row], true));
     }
 }
 
@@ -250,14 +250,14 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
     else {
         panic!()
     };
-    assert!(pool_accepts_operational(authority, snapshot, &row));
+    assert!(authority.operational_population(snapshot).unwrap().accepts(&row));
 
     let mut equivalent = snapshot.clone();
     equivalent.observed_until = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until)
         .unwrap()
         .to_rfc3339_opts(chrono::SecondsFormat::Nanos, false);
     assert_ne!(equivalent.observed_until, snapshot.observed_until);
-    assert!(pool_accepts_operational(authority, &equivalent, &row));
+    assert!(authority.operational_population(&equivalent).unwrap().accepts(&row));
 
     let mut different = snapshot.clone();
     different.observed_until = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until)
@@ -266,7 +266,7 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
         .unwrap()
         .to_rfc3339();
     assert!(different.is_valid(), "a valid header can still belong to a different acquisition");
-    assert!(!pool_accepts_operational(authority, &different, &row));
+    assert!(authority.operational_population(&different).is_none());
     let foreign_scope = crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope);
     let mut generic = original.clone();
     generic.observation = SourceObservation::engine_snapshot(snapshot.clone(), foreign_scope);
@@ -284,7 +284,11 @@ fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_or
     let roster = culprit_portable_roster::builtin_roster();
     let source = tempdb_source();
     let row = tempdb_row();
-    assert!(MssqlPoolOperationalRead { source: source.clone(), observations: vec![row.clone()] }.is_valid());
+    let authority = mssql_pool_current_authority(&source).unwrap().unwrap();
+    let population = authority.operational_population(source.observation.snapshot().unwrap()).unwrap();
+    assert!(population.accepts_read([&row], true));
+    assert!(!population.accepts_read([&row, &row], false));
+    assert!(!population.accepts_read(std::iter::empty::<&crate::Observation>(), true));
     ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "pool-tempdb-original".into(), revision: None },

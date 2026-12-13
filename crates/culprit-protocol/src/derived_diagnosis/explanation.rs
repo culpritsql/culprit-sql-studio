@@ -1,12 +1,16 @@
 //! Compose the explanations supplied by the selected owners. A follow-up may add
 //! historical context, but cannot confer causality or claim a different original.
-use super::{DerivedDiagnosisDescription, messages::DerivedIncidentMessages};
+use super::{
+    CachedStatementEvidence, DerivedDiagnosisDescription, DerivedIncident, DerivedIncidentQuery,
+    messages::DerivedIncidentMessages,
+};
 use crate::{
+    IncidentDatabaseSelector,
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryEvidence},
-    synthesis_output_budget::incident_queries::{QueryDetail, attribution, limit_details},
+    synthesis_output_budget::incident_queries::{attribution, limit_details},
 };
 use culprit_model::{
-    Result,
+    Result, TelemetryInterval,
     derived_diagnosis::DerivedAttributionStatus,
     error_detail::DeliveryProblem,
     i18n::{Message, ReportText},
@@ -120,22 +124,18 @@ fn append_paragraph(existing: &mut Option<Message>, additional: Option<Message>)
 
 /// A single, bounded population. Attribution and wording are derived only after
 /// the complete native detail has been checked and the final roles are known.
-pub struct ExplainedIncident<Q> {
-    pub entry: IncidentHistoryEntry,
-    pub messages: DerivedIncidentMessages,
-    pub affected: Vec<Q>,
-    pub culprits: Vec<Q>,
-    pub candidates: Vec<Q>,
-    pub attribution_status: DerivedAttributionStatus,
-}
-
-impl<Q: QueryDetail> IncidentExplanation<Q> {
+impl<Session: serde::Serialize + Clone, Cached: CachedStatementEvidence>
+    IncidentExplanation<DerivedIncidentQuery<Session, Cached>>
+{
     pub fn finish(
         mut self,
         mut entry: IncidentHistoryEntry,
-        mut affected: Vec<Q>,
+        mut affected: Vec<DerivedIncidentQuery<Session, Cached>>,
         description: &DerivedDiagnosisDescription,
-    ) -> Result<ExplainedIncident<Q>> {
+        database: Option<IncidentDatabaseSelector>,
+        original_interval: Option<TelemetryInterval>,
+    ) -> Result<DerivedIncident<Session, Cached>> {
+        let revision_reference = entry.original.clone().ok_or_else(|| DeliveryProblem::Integrity.error())?;
         affected.append(&mut self.affected);
         if let Some(reason) = limit_details(&mut affected, &mut self.culprits, &mut self.candidates)? {
             self.add_limitation(reason);
@@ -157,13 +157,27 @@ impl<Q: QueryDetail> IncidentExplanation<Q> {
             self.action,
             self.verify.unwrap_or_else(|| message!("view.synthesis.verify")),
         );
-        Ok(ExplainedIncident {
+        let caller = match affected.as_slice() {
+            [only] => only.caller.clone(),
+            _ => None,
+        };
+        Ok(DerivedIncident {
+            analysis_id: description.analysis_id.clone(),
+            database,
+            display: description.display.clone(),
+            revision_reference,
+            victim_summary: messages.victim_summary.render(),
+            original_interval,
+            affected_queries: affected,
+            culprit_queries: self.culprits,
+            attribution_status,
+            candidate_queries: self.candidates,
+            mechanism: messages.mechanism.as_ref().map(Message::render),
+            developer_action: messages.developer_action.render(),
+            verification: messages.verification.render(),
+            caller,
             entry,
             messages,
-            affected,
-            culprits: self.culprits,
-            candidates: self.candidates,
-            attribution_status,
         })
     }
 }

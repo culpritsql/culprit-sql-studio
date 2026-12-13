@@ -62,6 +62,7 @@ fn label(value: &str) -> bool {
 #[cfg(test)]
 mod tests;
 
+pub mod diagnostic_incident;
 pub mod incident_history;
 pub mod incidents;
 pub mod innodb_history;

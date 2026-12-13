@@ -1,0 +1,216 @@
+//! Incidents, their original evidence and operator guidance belong to the same native owner.
+use crate::{
+    incident_history::counter_events::CounterFailure,
+    replication_errors::PostgresErrorInterval,
+    retention::cleanup::PostgresCleanupPin,
+    timescale::jobs::evidence::{SchedulerIncident, TimescaleJobRun, TimescaleRelationLabel},
+};
+use culprit_model::{
+    Digest, ObservationBounds, UtcInstant, i18n::MessageValue, ids::valid_evidence_key as valid_key,
+    resources::LowSequenceHeadroom,
+};
+use culprit_model::{i18n::Message, message};
+use culprit_protocol::NativeRecordIdentity;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum PostgresDiagnosticIncident {
+    PostgresCleanupHorizon {
+        pin: Box<PostgresCleanupPin>,
+    },
+    PostgresReplicationErrors {
+        interval: Box<PostgresErrorInterval>,
+    },
+    SequenceBoundary {
+        sequence: String,
+        /// Older boundary records carry zero remaining steps in their discriminator alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        remaining_steps: Option<std::num::NonZeroU16>,
+    },
+    ChecksumFailure {
+        at: UtcInstant,
+    },
+    ArchiveFailure {
+        at: UtcInstant,
+        wal: String,
+    },
+    TimescaleMaterializationLate {
+        view: TimescaleRelationLabel,
+        max_lag_minutes: u32,
+    },
+    TimescaleJobFailed {
+        job: String,
+        started_at: UtcInstant,
+        finished_at: UtcInstant,
+        sql_state: Option<String>,
+        extension: Digest,
+        native_run_id: Option<String>,
+    },
+}
+
+impl PostgresDiagnosticIncident {
+    pub fn from_failure(failure: CounterFailure) -> Option<Self> {
+        Some(match failure {
+            CounterFailure::Checksum { at } => Self::ChecksumFailure { at: at.try_into().ok()? },
+            CounterFailure::Archive { at, wal } => Self::ArchiveFailure { at: at.try_into().ok()?, wal },
+        })
+    }
+
+    pub fn from_scheduler(incident: SchedulerIncident<'_>) -> Option<Self> {
+        Some(match incident {
+            SchedulerIncident::MaterializationLate { point, max_lag_minutes } => {
+                Self::TimescaleMaterializationLate { view: point.view.clone(), max_lag_minutes }
+            }
+            SchedulerIncident::JobFailed { run, extension, finished_at } => Self::TimescaleJobFailed {
+                job: run.job_id.clone(),
+                started_at: UtcInstant::parse(&run.started_at).ok()?,
+                finished_at: UtcInstant::parse(finished_at).ok()?,
+                sql_state: run.sql_state.clone(),
+                extension: extension.try_into().ok()?,
+                native_run_id: run.native_run_id.clone(),
+            },
+        })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::PostgresCleanupHorizon { pin } => pin.is_valid(),
+            Self::PostgresReplicationErrors { interval } => interval.increase().is_some(),
+            Self::SequenceBoundary { sequence, remaining_steps } => {
+                valid_key(sequence) && LowSequenceHeadroom::accepts_steps(*remaining_steps)
+            }
+            Self::ChecksumFailure { .. } => true,
+            Self::ArchiveFailure { wal, .. } => valid_key(wal),
+            Self::TimescaleMaterializationLate { view, max_lag_minutes } => view.is_valid() && *max_lag_minutes > 0,
+            Self::TimescaleJobFailed { job, started_at, finished_at, sql_state, native_run_id, .. } => {
+                TimescaleJobRun::valid_identifiers(job, native_run_id.as_deref(), sql_state.as_deref())
+                    && ObservationBounds::new(started_at, finished_at).is_some()
+            }
+        }
+    }
+
+    pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        let NativeRecordIdentity::Operational { source, .. } = identity else { return false };
+        match self {
+            Self::PostgresCleanupHorizon { pin } => source == pin.native_source(),
+            Self::PostgresReplicationErrors { interval } => &interval.after.reference.native_key == identity,
+            Self::SequenceBoundary { .. } => source == crate::catalog_scan::SEQUENCES_SOURCE,
+            Self::ChecksumFailure { .. } => source == crate::operational::SESSIONS_SOURCE,
+            Self::ArchiveFailure { .. } => source == crate::operational::ARCHIVER_SOURCE,
+            Self::TimescaleMaterializationLate { .. } => {
+                source == crate::timescale::jobs::evidence::TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE
+            }
+            Self::TimescaleJobFailed { .. } => source == crate::timescale::jobs::evidence::TIMESCALE_JOB_RUNS_SOURCE,
+        }
+    }
+
+    pub fn recorded_details(&self) -> Vec<Message> {
+        match self {
+            Self::PostgresReplicationErrors { interval } => interval.conflict_details(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn has_generation_bound_subject(&self) -> bool {
+        matches!(self, Self::TimescaleMaterializationLate { .. })
+    }
+
+    pub fn group_namespace(&self) -> Option<&'static str> {
+        matches!(self, Self::TimescaleJobFailed { .. }).then_some("diagnostic-timescale-run-v1")
+    }
+
+    pub fn title(&self) -> Message {
+        match self {
+            Self::SequenceBoundary { sequence, remaining_steps } => {
+                crate::incident_history::sequence_capacity_title(sequence, *remaining_steps)
+            }
+            Self::ChecksumFailure { at } => {
+                message!("incident.native.checksum", at = MessageValue::Timestamp(at.to_string()))
+            }
+            Self::ArchiveFailure { at, wal } => {
+                message!("incident.native.archive", at = MessageValue::Timestamp(at.to_string()), wal = wal)
+            }
+            Self::PostgresCleanupHorizon { pin } => pin.title(),
+            Self::PostgresReplicationErrors { interval } => interval.title(),
+            Self::TimescaleMaterializationLate { view, max_lag_minutes } => message!(
+                "incident.timescale.freshness.title",
+                schema = &view.schema,
+                view = &view.name,
+                minutes = MessageValue::Digits(max_lag_minutes.to_string())
+            ),
+            Self::TimescaleJobFailed { job, finished_at, sql_state, .. } => match sql_state {
+                Some(code) => {
+                    message!(
+                        "incident.native.timescale.failure_code",
+                        job = job,
+                        at = MessageValue::Timestamp(finished_at.to_string()),
+                        code = code
+                    )
+                }
+                None => message!(
+                    "incident.native.timescale.failure",
+                    job = job,
+                    at = MessageValue::Timestamp(finished_at.to_string())
+                ),
+            },
+        }
+    }
+
+    pub fn guidance(&self) -> Message {
+        match self {
+            Self::SequenceBoundary { .. } => {
+                message!("incident.native.sequence.next")
+            }
+            Self::ChecksumFailure { .. } => message!("incident.native.checksum.next"),
+            Self::ArchiveFailure { .. } => message!("incident.native.archive.next"),
+            Self::PostgresCleanupHorizon { pin } => pin.guidance(),
+            Self::PostgresReplicationErrors { interval } => interval.guidance(),
+            Self::TimescaleMaterializationLate { .. } => message!("incident.timescale.freshness.action"),
+            Self::TimescaleJobFailed { .. } => message!("incident.native.timescale.next"),
+        }
+    }
+
+    pub fn verification(&self) -> Message {
+        match self {
+            Self::SequenceBoundary { .. } => {
+                message!("incident.native.sequence.verify")
+            }
+            Self::ChecksumFailure { .. } => message!("incident.native.checksum.verify"),
+            Self::ArchiveFailure { .. } => message!("incident.native.archive.verify"),
+            Self::PostgresCleanupHorizon { .. } => message!("incident.pg_cleanup.verify"),
+            Self::PostgresReplicationErrors { interval } => interval.guidance(),
+            Self::TimescaleMaterializationLate { .. } => message!("incident.timescale.freshness.verify"),
+            Self::TimescaleJobFailed { .. } => message!("incident.native.job.verify"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_job_failures_require_the_same_job_run_and_sql_state_as_native_history() {
+        let recorded = |job: &str, run: &str, sql_state: &str| PostgresDiagnosticIncident::TimescaleJobFailed {
+            job: job.into(),
+            native_run_id: Some(run.into()),
+            started_at: UtcInstant::parse("2026-03-05T00:00:00Z").unwrap(),
+            finished_at: UtcInstant::parse("2026-03-05T00:01:00Z").unwrap(),
+            extension: Digest::parse(&"2".repeat(64)).unwrap(),
+            sql_state: Some(sql_state.into()),
+        };
+        let maximum = recorded("4294967295", "9007199254740993", "22P02");
+        assert!(maximum.is_valid());
+        let serialized = serde_json::to_value(&maximum).unwrap();
+        assert_eq!(serialized["kind"], "timescale-job-failed");
+        assert_eq!(serialized["finished_at"], "2026-03-05T00:01:00Z");
+        assert_eq!(serde_json::from_value::<PostgresDiagnosticIncident>(serialized).unwrap(), maximum);
+        assert!(!recorded("4294967296", "5", "22P02").is_valid());
+        assert!(!recorded("17", "05", "22P02").is_valid());
+        assert!(!recorded("17", "5", "22p02").is_valid());
+    }
+}

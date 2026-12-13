@@ -1,6 +1,6 @@
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DerivedCaller, DerivedFinding, DerivedIncidentQuery,
-    DerivedQueryIdentity, FindingContext, ResolvedSnapshot, Result, TelemetryRecord, finding_rows, invalid,
+    ActivityFrameEvidence, ActivityFrameRow, DerivedCaller, DerivedFinding, DerivedIncidentQuery, DerivedQueryIdentity,
+    FindingContext, ResolvedSnapshot, Result, TelemetryRecord, finding_rows, invalid,
 };
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
@@ -12,7 +12,7 @@ use culprit_evidence::original_projection::{
 };
 use culprit_model::locate_error;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
+use culprit_protocol::IncidentDatabaseSelector;
 
 pub(super) fn findings(
     selection: &super::SelectedOriginals<'_, NativeProjection>,
@@ -130,43 +130,6 @@ pub fn from_record(
         }
         _ => Ok(None),
     }
-}
-
-/// The family interpreter must first qualify this exact native request. Its labels remain DB-reported
-/// context, and its current statement acquires no allocating, blocking or application-owner role here.
-pub(super) fn from_qualified_request(
-    request: &ActivityObservation,
-    reference: DiagnosticEvidenceRef,
-) -> DerivedIncidentQuery {
-    from_qualified_statement(request, request.statement.clone(), reference)
-}
-
-pub(super) fn from_qualified_statement(
-    request: &ActivityObservation,
-    sql: culprit_model::plan::DefinitionPayload,
-    reference: DiagnosticEvidenceRef,
-) -> DerivedIncidentQuery {
-    DerivedIncidentQuery {
-        causal_role: None,
-        identity: Some(DerivedQueryIdentity::Activity {
-            actor: request.key.clone(),
-            statement: request.statement_identity.clone(),
-        }),
-        sql,
-        caller: qualified_caller(request, &reference),
-        evidence: vec![reference],
-    }
-}
-
-pub(super) fn qualified_caller(
-    request: &ActivityObservation,
-    evidence: &DiagnosticEvidenceRef,
-) -> Option<DerivedCaller> {
-    (request.client.is_some() || request.session_context.is_some()).then(|| DerivedCaller {
-        client: request.client.clone(),
-        session_context: request.session_context.clone(),
-        evidence: evidence.clone(),
-    })
 }
 
 #[cfg(test)]

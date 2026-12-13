@@ -43,11 +43,8 @@ CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
 DefinitionCoverage.ts
-DerivedCaller.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
-DerivedIncident.ts DerivedIncidentQuery.ts
-DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
@@ -77,7 +74,6 @@ LogRateGovernanceReason.ts
 MetadataQueueResource.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
-MssqlPoolOperationalRead.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
@@ -154,7 +150,6 @@ TimescaleReportedJobState.ts TransactionActivity.ts
 TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
-WaitCounterSnapshot.ts
 WaitMechanism.ts
 WarehouseAnalysisLimitations.ts WarehouseAwsProfile.ts WarehouseAzureProfile.ts WarehouseConnectionInfo.ts
 WarehouseConnectionRef.ts WarehouseConnectionSettings.ts WarehouseEndpoint.ts WarehouseIncidentView.ts

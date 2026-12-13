@@ -1,7 +1,7 @@
 //! Bind the selected PostgreSQL answer and authenticated continuation to their native owner.
 use super::{DiagnosticEpisode, Explanation, PostgresAnswer, Result};
 use crate::analysis::transaction_metadata::comparison::endpoints;
-use crate::retained_synthesis::checks_synthesis::{IncidentReferences, invalid, queries};
+use crate::retained_synthesis::checks_synthesis::{IncidentReferences, invalid};
 use crate::telemetry::{
     PostgresPrerequisite, SourceReadAnswer, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
 };
@@ -32,7 +32,9 @@ pub fn append(
     let bound = incident.try_map_queries(|candidate| {
         let reference = answer.observation.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let query = match candidate {
-            TransactionCandidate::Overflow(request) => queries::from_qualified_request(request, reference.clone()),
+            TransactionCandidate::Overflow(request) => {
+                DerivedIncidentQuery::from_qualified_request(request, reference.clone())
+            }
             TransactionCandidate::Xmin { actor, client } => DerivedIncidentQuery {
                 causal_role: None,
                 identity: Some(DerivedQueryIdentity::Activity { actor, statement: None }),

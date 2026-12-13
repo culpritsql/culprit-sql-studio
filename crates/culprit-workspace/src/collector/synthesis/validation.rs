@@ -34,7 +34,7 @@ impl AuthenticatedRows {
             let owner = self.owner(&incident.revision_reference)?;
             // A contextual caller speaks the revision's native format only if its own evidence
             // was captured under that owner. The opaque references cannot establish this alone.
-            for caller in incident_callers(incident) {
+            for caller in incident.callers() {
                 if caller.session_context.as_deref().is_some_and(|context| context.native.is_some())
                     && self.owner(&caller.evidence)? != owner
                 {
@@ -46,14 +46,6 @@ impl AuthenticatedRows {
         roster.admit_value(&(description, bound, findings, changes))?;
         Ok(())
     }
-}
-
-fn incident_queries(incident: &DerivedIncident) -> impl Iterator<Item = &DerivedIncidentQuery> {
-    incident.affected_queries.iter().chain(&incident.culprit_queries).chain(&incident.candidate_queries)
-}
-
-fn incident_callers(incident: &DerivedIncident) -> impl Iterator<Item = &DerivedCaller> {
-    incident_queries(incident).filter_map(|query| query.caller.as_ref()).chain(incident.caller.as_ref())
 }
 
 impl SynthesisInput {
@@ -90,14 +82,8 @@ impl SynthesisInput {
         let rows = AuthenticatedRows(authenticated_rows);
         let selected = |reference: &DiagnosticEvidenceRef| rows.owner(reference).map(|_| ());
         for incident in &diagnosis.incidents {
-            selected(&incident.revision_reference)?;
-            for query in incident_queries(incident) {
-                for reference in &query.evidence {
-                    selected(reference)?;
-                }
-            }
-            for caller in incident_callers(incident) {
-                selected(&caller.evidence)?;
+            for reference in incident.referenced_evidence() {
+                selected(reference)?;
             }
         }
         for finding in &diagnosis.findings {

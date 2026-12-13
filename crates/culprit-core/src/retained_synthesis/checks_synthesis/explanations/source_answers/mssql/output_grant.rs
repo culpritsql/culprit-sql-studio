@@ -1,8 +1,8 @@
 //! A held reservation is explained once by the memory interpreter; it does not establish a client/network culprit.
 use super::super::{Explanation, Result, Roster, TelemetryRecord, invalid};
+use crate::DerivedIncidentQuery;
 use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::retained_synthesis::checks_synthesis::explanations::source;
-use crate::retained_synthesis::checks_synthesis::queries;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
@@ -65,7 +65,7 @@ pub fn append(
         else {
             continue;
         };
-        explanation.candidates.push(queries::from_qualified_request(actor, original.reference(position)?));
+        explanation.candidates.push(DerivedIncidentQuery::from_qualified_request(actor, original.reference(position)?));
     }
     // These are concurrent reservations, not causal actors for the original request's output wait.
     deduplicate(&mut explanation.candidates)?;

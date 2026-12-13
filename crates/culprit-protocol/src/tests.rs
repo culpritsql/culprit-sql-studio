@@ -590,6 +590,7 @@ fn export_protocol_declarations() {
     reports::wait_counter_report::WaitCounterIssue::export(&config).unwrap();
     reports::wait_counter_report::WaitCounterReport::export(&config).unwrap();
     wait_semantics::WaitCounterObservation::export(&config).unwrap();
+    wait_semantics::snapshot::WaitCounterSnapshot::<()>::export(&config).unwrap();
     ActivityPolicy::export(&config).unwrap();
     FleetInventory::<(), ()>::export(&config).unwrap();
     FleetSchedule::<()>::export(&config).unwrap();
@@ -659,6 +660,10 @@ fn export_protocol_declarations() {
     derived_diagnosis::DerivedFindingScope::export(&config).unwrap();
     derived_diagnosis::DerivedChangeEvaluation::export(&config).unwrap();
     derived_diagnosis::DerivedChange::<()>::export(&config).unwrap();
+    derived_diagnosis::DerivedCaller::<()>::export(&config).unwrap();
+    derived_diagnosis::DerivedIncident::<(), ()>::export(&config).unwrap();
+    derived_diagnosis::DerivedQueryIdentity::<()>::export(&config).unwrap();
+    derived_diagnosis::DerivedIncidentQuery::<(), ()>::export(&config).unwrap();
     derived_diagnosis::DerivedQuery::export(&config).unwrap();
     derived_diagnosis::DerivedCause::export(&config).unwrap();
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();

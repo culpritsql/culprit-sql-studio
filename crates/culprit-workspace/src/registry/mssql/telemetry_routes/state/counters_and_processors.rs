@@ -257,7 +257,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
             })
             .collect::<Vec<_>>();
         assert_eq!(counters[0].wait_time_ms, "9007199254740993");
-        assert!(WaitCounterSnapshot::from_source(&original, counters, true).unwrap().is_valid());
+        assert!(original.wait_counter_snapshot(counters, true).unwrap().is_valid());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 7);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -274,7 +274,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
         let (mut source, _) = source(data, &instance_req, Some(1));
         let original = source.describe().await.unwrap();
         assert!(drain_stream(source.as_mut(), TelemetryStream::WaitCounterSamples).await.is_empty());
-        assert!(WaitCounterSnapshot::from_source(&original, vec![], true).unwrap().is_valid());
+        assert!(original.wait_counter_snapshot(vec![], true).unwrap().is_valid());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }

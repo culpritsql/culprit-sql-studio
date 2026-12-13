@@ -2,8 +2,9 @@
 // These typed references have no manifest/body proof and are NEVER supplied to backend authentication.
 import { incidentHistoryCase } from "./incident-history";
 import type { WarehouseIncidentView } from "../gen/WarehouseIncidentView";
-import type { DerivedIncidentQuery } from "../gen/DerivedIncidentQuery";
 import type { DiagnosticEvidenceRef } from "../gen/DiagnosticEvidenceRef";
+
+type DerivedIncidentQuery = WarehouseIncidentView["report"]["incidents"][number]["affected_queries"][number];
 
 const displayOnly = (text: string) => ({ kind: "text" as const, text });
 

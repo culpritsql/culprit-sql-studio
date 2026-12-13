@@ -32,7 +32,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
 }
 
 pub fn explain(read: &WaitCounterSnapshot, engine: EngineId) -> Result<WaitCounterReport> {
-    let counters = read.checked_for(engine).ok_or_else(|| locate_error!(invalid()))?;
+    let counters = crate::telemetry::checked_wait_counters(read, &engine).ok_or_else(|| locate_error!(invalid()))?;
     let limitations = read.pool_current.iter().flat_map(|authority| authority.wait_limitations());
     culprit_checks::views::wait_counters::explain(counters, limitations)
 }

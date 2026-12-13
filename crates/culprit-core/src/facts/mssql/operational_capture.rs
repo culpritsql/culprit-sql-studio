@@ -1,6 +1,5 @@
 //! Compose one native operational capture and validate the pool's original rows against its membership.
 
-use culprit_mssql::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCE;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 use crate::{
@@ -35,10 +34,23 @@ fn bind_frame(frame: OperationalFrame, _: &CollectionRequest) -> Result<FrozenOb
         sources: frame.sources,
     };
     let observation = match frame.pool {
-        Some(authority) => SourceObservation::engine_snapshot(
-            snapshot,
-            super::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
-        ),
+        Some(authority) => {
+            if !authority.matches_original(
+                &frame.context.target,
+                source,
+                &frame.context.partition,
+                &SourceContinuity::Unverified,
+            ) || !authority
+                .operational_population(&snapshot)
+                .is_some_and(|population| population.accepts_read(&observations, true))
+            {
+                return Err(culprit_mssql::row::invalid_data());
+            }
+            SourceObservation::engine_snapshot(
+                snapshot,
+                super::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
+            )
+        }
         None => SourceObservation::plain_snapshot(snapshot),
     };
     let description = CollectionDescription {
@@ -48,15 +60,5 @@ fn bind_frame(frame: OperationalFrame, _: &CollectionRequest) -> Result<FrozenOb
         observation,
         continuity: SourceContinuity::Unverified,
     };
-    if source == MSSQL_POOL_OPERATIONAL_SOURCE {
-        let read = MssqlPoolOperationalRead { source: description, observations };
-        if !read.is_valid() {
-            return Err(culprit_mssql::row::invalid_data());
-        }
-        return Ok(FrozenObservation {
-            records: read.observations.into_iter().map(TelemetryRecord::Operational).collect(),
-            description: read.source,
-        });
-    }
     Ok(FrozenObservation { records: observations.into_iter().map(TelemetryRecord::Operational).collect(), description })
 }

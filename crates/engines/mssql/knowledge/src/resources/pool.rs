@@ -10,8 +10,10 @@ use ts_rs::TS;
 
 pub mod history;
 mod observation;
+pub mod operational;
 mod queries;
 pub mod settings;
+mod wait_counters;
 pub use observation::*;
 pub use queries::{
     SETTINGS_LAYOUT_SQL, current_pool_identity_query, pool_current_settings_query, pool_identity_query,

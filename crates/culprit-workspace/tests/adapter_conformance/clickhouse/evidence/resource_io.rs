@@ -136,7 +136,7 @@ async fn missing_wait_body_preserves_original_native_counts_and_bounds_as_an_exp
             row.clone()
         })
         .collect();
-    let read = WaitCounterSnapshot::from_source(capture.source(), rows, capture.is_read_complete()).unwrap();
+    let read = capture.source().wait_counter_snapshot(rows, capture.is_read_complete()).unwrap();
     assert!(!read.read_complete);
     assert_eq!(read.sources, source.observation.snapshot().unwrap().sources);
     assert_eq!(read.sources[0].records, records.len() as u32);
@@ -295,8 +295,8 @@ async fn exact_wait_carriers_preserve_all_native_rows_and_independent_visibility
                 row.clone()
             })
             .collect();
-        let read = WaitCounterSnapshot::from_source(capture.source(), rows, capture.is_read_complete()).unwrap();
-        assert!(read.is_valid_for(source.target.engine()));
+        let read = capture.source().wait_counter_snapshot(rows, capture.is_read_complete()).unwrap();
+        assert!(culprit_core::telemetry::checked_wait_counters(&read, &source.target.engine()).is_some());
         assert_eq!(read.sources, source.observation.snapshot().unwrap().sources);
         assert_eq!(read.observations.len(), records.len());
         assert_eq!(
