@@ -5,11 +5,11 @@ use super::{
 };
 use crate::analysis::views::commit_pipeline::invalid;
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, SnapshotDataset, TelemetryRecord};
-use crate::{CommitPipelineIncrease, CommitPipelineProducerActor};
 use culprit_model::coverage::SourceState;
 use culprit_model::locate_error;
 use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::reports::commit_pipeline::{CommitPipelineIncrease, CommitPipelineProducerActor};
 struct Point<'a> {
     original: &'a Original<'a>,
     context: NativeReadContext,

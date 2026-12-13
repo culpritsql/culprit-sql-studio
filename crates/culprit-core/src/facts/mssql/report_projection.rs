@@ -12,7 +12,10 @@ pub(crate) trait MssqlReportFact {
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
-    fn commit_observation(&self, original: crate::CommitPipelineOriginal) -> Option<crate::CommitPipelineFact>;
+    fn commit_observation(
+        &self,
+        original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
+    ) -> Option<crate::CommitPipelineFact>;
     fn commit_context_summary(&self) -> Option<ReportText>;
     fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker>;
     fn secondary_recovery_context(
@@ -109,7 +112,10 @@ impl MssqlReportFact for MssqlFact {
         }
     }
 
-    fn commit_observation(&self, original: crate::CommitPipelineOriginal) -> Option<crate::CommitPipelineFact> {
+    fn commit_observation(
+        &self,
+        original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
+    ) -> Option<crate::CommitPipelineFact> {
         use crate::CommitPipelineFact;
         use culprit_mssql::commit_evidence;
         match self {

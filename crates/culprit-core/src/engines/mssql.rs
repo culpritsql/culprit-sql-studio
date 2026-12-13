@@ -437,17 +437,15 @@ impl NativeEngineSpec for Mssql {
         source: &str,
         set: &culprit_model::native_counters::NativeCounterSet,
         counter: &culprit_model::native_counters::NativeCounterSample,
-    ) -> Option<crate::CommitPipelineCounterKind> {
-        commit_pipeline::counter_kind(source, set, counter)
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineCounterKind> {
+        culprit_mssql::commit_evidence::counter_kind(source, set, counter)
     }
 
-    fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
-        commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
-            Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
-                Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
-            }
-            _ => None,
-        })
+    fn commit_wait_stage(
+        &self,
+        native_type: &str,
+    ) -> Option<culprit_protocol::reports::commit_pipeline::CommitPipelineStage> {
+        culprit_mssql::commit_evidence::wait_stage(native_type)
     }
 
     fn statistics_storage_warning(
@@ -596,8 +594,6 @@ impl NativeEngineSpec for Mssql {
 }
 
 use culprit_mssql::query_store::QueryStoreReadMode;
-
-mod commit_pipeline;
 
 fn mssql_widening(change: &ExistingIndexChange<'_>) -> culprit_model::error::Result<ExistingIndexAdvice> {
     use culprit_model::SqlIdent;

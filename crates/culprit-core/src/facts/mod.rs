@@ -1153,7 +1153,7 @@ impl EngineFact {
 
     pub(crate) fn commit_observation(
         &self,
-        original: crate::CommitPipelineOriginal,
+        original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
     ) -> Option<crate::CommitPipelineFact> {
         match self {
             Self::Mssql(fact) => fact.commit_observation(original),

@@ -10,6 +10,11 @@ use culprit_model::{
     error_detail::CollectionStop,
     t,
 };
+use culprit_protocol::reports::commit_pipeline::{
+    CommitPipelineContextBinding, CommitPipelineCounter, CommitPipelineCounterKind, CommitPipelineCoverage,
+    CommitPipelineIncrease, CommitPipelineIntervalGap, CommitPipelineIntervalIssue, CommitPipelineOriginal,
+    CommitPipelineStage, MAX_COMMIT_PIPELINE_FACTS,
+};
 use culprit_protocol::{
     ActivityWaitClass, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
     MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, NativeReadContext, SourcePartition,
