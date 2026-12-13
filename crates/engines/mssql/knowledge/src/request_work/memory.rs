@@ -18,6 +18,7 @@ use ts_rs::TS;
 pub mod capture;
 pub mod focus;
 pub mod focused;
+pub mod incident;
 pub mod output_retention;
 pub mod participants;
 pub mod receipts;
@@ -221,6 +222,15 @@ impl<Request> ExecutionGrantObservation<Request> {
 }
 
 impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
+    /// The native relationship must explicitly cover the current statement. Generation authority
+    /// alone identifies a participant, even when its activity row contains a SQL payload.
+    fn observed_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
+        if self.statement_relationship != GrantStatementRelationship::ObservedCurrentStatement {
+            return None;
+        }
+        Some(self.request.as_ref()?.statement())
+    }
+
     /// Source-checked request context, not proof that its current statement acquired the reservation.
     pub fn is_admission_participant(&self, database: &str) -> bool {
         self.is_valid()

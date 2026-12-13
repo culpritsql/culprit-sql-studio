@@ -1,8 +1,7 @@
 //! Project existing native causal roles. A relationship proves neither exclusive cause nor acquiring SQL.
 use super::{
-    ActivityObservation, BlockingReport, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
-    MemoryParticipantExplanation, MemoryParticipantMechanism, OriginalProjection, Result, TelemetryRecord, invalid,
-    queries,
+    ActivityObservation, BlockingReport, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity, OriginalProjection,
+    Result, TelemetryRecord, invalid, queries,
 };
 use crate::evidence::NativeProjection;
 use culprit_model::locate_error;
@@ -76,28 +75,6 @@ pub(super) fn blocking(
     deduplicate(&mut actors.culprits)?;
     deduplicate(&mut actors.candidates)?;
     Ok(actors)
-}
-
-pub(super) fn reservation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    entry: &MemoryParticipantExplanation,
-    request: &ActivityObservation,
-) -> Result<Option<DerivedIncidentQuery>> {
-    // Caller already selected the canonical same-resource roster containing the affected waiter.
-    if entry.mechanism != Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait)
-        || entry.qualified_request.as_ref() != Some(&request.key)
-    {
-        return Ok(None);
-    }
-    actor(
-        original,
-        position,
-        DerivedQueryIdentity::Activity { actor: request.key.clone(), statement: None },
-        DerivedCausalRoleKind::AdmissionReservationContributor,
-        queries::qualified_caller(request, &original.reference(position)?),
-    )
-    .map(Some)
 }
 
 fn actor(
