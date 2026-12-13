@@ -15,6 +15,8 @@ use culprit_protocol::NativeReadContext;
 use super::{CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime};
 use crate::plan_cache::definitions::MssqlCachedPayload;
 
+pub mod binding;
+
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.completed_spills.title"));
 
@@ -213,18 +215,11 @@ pub fn native_source_outcomes(
         .iter()
         .map(|source| {
             let count = counts.get(source.source.as_str()).copied().unwrap_or(0);
-            let missing = !read_complete || count != source.records as usize;
-            Ok(SourceOutcome {
-                source: source.source_id()?,
-                state: if missing
-                    && matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial)
-                {
-                    SourceState::Partial
-                } else {
-                    source.state
-                },
-                reason: missing.then(|| message!("view.completed_spills.limit.partial").into()),
-            })
+            let mut outcome = culprit_model::coverage::read_outcome(source, count, read_complete)?;
+            if !read_complete || count != source.records as usize {
+                outcome.reason = Some(message!("view.completed_spills.limit.partial").into());
+            }
+            Ok(outcome)
         })
         .collect()
 }
