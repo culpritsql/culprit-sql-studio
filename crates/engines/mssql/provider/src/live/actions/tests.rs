@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::Parameter;
 use crate::{
     live::tests::support::{authority, platform, session, signalled, target},
     resources::test_support::{FakeRead, replace},
