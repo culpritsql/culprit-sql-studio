@@ -197,9 +197,8 @@ impl Candidate {
 mod tests {
     use super::*;
 
-    #[test]
-    fn merging_by_shape_preserves_the_optimizer_sources_and_workload_weight() {
-        let request = MissingIndex {
+    fn request() -> MissingIndex {
+        MissingIndex {
             schema: "sales".into(),
             table: "invoice".into(),
             equality: vec!["tenant".into(), "status".into()],
@@ -211,7 +210,37 @@ mod tests {
             avg_impact_pct: 50.0,
             last_used: None,
             query_hashes: vec!["a".into()],
-        };
+        }
+    }
+
+    #[test]
+    fn optimizer_lookups_reject_impossible_counters_before_merging() {
+        let valid = request();
+        for (seeks, scans) in [(f64::MAX, f64::MAX), (f64::MAX, 10.0), (12.0, -1.0), (0.5, 10.0)] {
+            let invalid = MissingIndex { seeks, scans, ..request() };
+            let merged = merge_candidates([&valid, &invalid]);
+            assert_eq!(merged.len(), 1);
+            let accepted = &merged[0];
+            assert_eq!(accepted.requests.len(), 1, "{seeks} seeks and {scans} scans");
+            assert_eq!((accepted.seeks, accepted.scans), (valid.seeks, valid.scans));
+        }
+    }
+
+    #[test]
+    fn maximum_native_counters_remain_finite_even_when_several_requests_merge() {
+        let max = u64::MAX as f64;
+        let request = MissingIndex { seeks: max, scans: max, ..request() };
+        let merged = merge_candidates([&request, &request]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].requests.len(), 2);
+        let lookups = merged[0].seeks + merged[0].scans;
+        assert!(lookups.is_finite());
+        assert_eq!(lookups, max * 4.0);
+    }
+
+    #[test]
+    fn merging_by_shape_preserves_the_optimizer_sources_and_workload_weight() {
+        let request = request();
         let other = MissingIndex {
             equality: vec!["status".into(), "tenant".into()],
             include: vec!["tax".into()],
