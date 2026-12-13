@@ -1,15 +1,12 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
 use super::super::{
-    DeliveryProblem, EvidenceCapture, ObjectDefinitionRecord, Result, SnapshotDataset, SourceOutcome, TelemetryRecord,
-    invalid,
+    DeliveryProblem, EvidenceCapture, ObjectDefinitionRecord, Result, SourceOutcome, TelemetryRecord, invalid,
 };
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
-use crate::telemetry::NativeDataset;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
 use culprit_model::locate_error;
-use culprit_mssql::plan_cache::runtime::read::cached_statement_read_id;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::plan_cache::runtime::read::{StatementInput, cached_statement_read_id};
 
 pub fn completed_spills(
     capture: &EvidenceCapture,
@@ -18,29 +15,9 @@ pub fn completed_spills(
     if definitions.is_some_and(|definitions| definitions.range_id() == capture.range_id()) {
         return Err(DeliveryProblem::InvalidContract.error());
     }
-    let runtime = CapturedSpills::new::<crate::Observation>(
-        capture,
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
-    )?;
+    let runtime = CapturedSpills::new::<crate::Observation>(capture, StatementInput::Runtime)?;
     let definitions = definitions
-        .map(|capture| {
-            CapturedSpills::new::<ObjectDefinitionRecord>(
-                capture,
-                capture
-                    .source()
-                    .observation
-                    .snapshot()
-                    .filter(|snapshot| {
-                        matches!(
-                            snapshot.dataset,
-                            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
-                                | SnapshotDataset::RetainedPlans
-                        )
-                    })
-                    .ok_or_else(|| locate_error!(invalid()))?
-                    .dataset,
-            )
-        })
+        .map(|capture| CapturedSpills::new::<ObjectDefinitionRecord>(capture, StatementInput::Definitions))
         .transpose()?;
     let runtime_rows = runtime.rows()?;
     let definition_rows = definitions.as_ref().map(CapturedSpills::rows).transpose()?;
@@ -63,12 +40,10 @@ struct CapturedSpills<'a> {
     sources: Vec<SourceOutcome>,
 }
 impl<'a> CapturedSpills<'a> {
-    fn new<Point: SnapshotRow<TelemetryRecord>>(
-        capture: &'a EvidenceCapture,
-        dataset: SnapshotDataset,
-    ) -> Result<Self> {
+    fn new<Point: SnapshotRow<TelemetryRecord>>(capture: &'a EvidenceCapture, role: StatementInput) -> Result<Self> {
         culprit_evidence::original_projection::references::validate_capture(capture)?;
         let read_id = cached_statement_read_id(capture.capture())?;
+        let dataset = role.snapshot(capture.source()).ok_or_else(|| locate_error!(invalid()))?.snapshot.dataset;
         let inputs = CapturedRows::<Point>::sources(capture, dataset)?;
         let mut sources = Vec::with_capacity(inputs.len());
         for input in inputs {

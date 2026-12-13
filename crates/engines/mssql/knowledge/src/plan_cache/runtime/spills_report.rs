@@ -55,16 +55,16 @@ pub struct CompletedSpillDefinitionRow<'a> {
     pub reference: &'a CompletedSpillReference,
 }
 
-pub struct CompletedSpillRenderInput<'a> {
-    pub context: NativeReadContext,
-    pub rows: &'a [CompletedSpillRuntimeRow<'a>],
-    pub sources: &'a [SourceOutcome],
-    pub read_complete: bool,
-    pub native_rows: u32,
-    pub definition_context: Option<NativeReadContext>,
-    pub definitions: &'a [CompletedSpillDefinitionRow<'a>],
-    pub definition_sources: &'a [SourceOutcome],
-    pub definition_read_complete: Option<bool>,
+struct CompletedSpillRenderInput<'a> {
+    context: NativeReadContext,
+    rows: &'a [CompletedSpillRuntimeRow<'a>],
+    sources: &'a [SourceOutcome],
+    read_complete: bool,
+    native_rows: u32,
+    definition_context: Option<NativeReadContext>,
+    definitions: &'a [CompletedSpillDefinitionRow<'a>],
+    definition_sources: &'a [SourceOutcome],
+    definition_read_complete: Option<bool>,
 }
 
 type DefinitionIndex<'a> = BTreeMap<(u32, String), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;
@@ -83,7 +83,7 @@ impl Binding {
     }
 }
 
-pub fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillReport> {
+fn render(input: CompletedSpillRenderInput<'_>) -> Result<CompletedSpillReport> {
     let mut index: DefinitionIndex<'_> = BTreeMap::new();
     for row in input.definitions {
         let key = (row.context.database_id, row.context.identity.key().map_err(|_| locate_error!(invalid()))?);

@@ -12,6 +12,12 @@ pub struct CompletedSpillRecord<'a> {
     original: Original<'a>,
 }
 
+impl AsRef<CompletedSpillReference> for CompletedSpillRecord<'_> {
+    fn as_ref(&self) -> &CompletedSpillReference {
+        &self.reference
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Original<'a> {
     Captured(&'a TelemetryRecord),
@@ -40,7 +46,7 @@ impl<'a> CompletedSpillRecord<'a> {
         self.original.native_key()
     }
 
-    pub(super) fn verified_key(&self, source: &CollectionDescription) -> Result<(&str, &str)> {
+    fn verified_key(&self, source: &CollectionDescription) -> Result<(&str, &str)> {
         match (self.original, &self.reference) {
             (Original::Captured(record), CompletedSpillReference::Captured { reference }) => {
                 reference.validate_canonical_record(source, record).map_err(|_| locate_error!(invalid()))?;
@@ -59,15 +65,20 @@ impl<'a> CompletedSpillRecord<'a> {
         }
     }
 
-    pub(super) fn runtime(&self) -> Result<CompletedSpillRuntimeRow<'_>> {
+    pub(super) fn runtime(&self, source: &CollectionDescription) -> Result<(&str, &str, CompletedSpillRuntimeRow<'_>)> {
+        let (source, key) = self.verified_key(source)?;
         let (Original::Native(row) | Original::Captured(TelemetryRecord::Operational(row))) = self.original else {
             return Err(locate_error!(invalid()));
         };
         let sample = row.cached_runtime().ok_or_else(|| locate_error!(invalid()))?;
-        Ok(CompletedSpillRuntimeRow { reference: &self.reference, sample })
+        Ok((source, key, CompletedSpillRuntimeRow { reference: &self.reference, sample }))
     }
 
-    pub(super) fn definition(&self, source: &CollectionDescription) -> Result<CompletedSpillDefinitionRow<'_>> {
+    pub(super) fn definition(
+        &self,
+        source: &CollectionDescription,
+    ) -> Result<(&str, &str, CompletedSpillDefinitionRow<'_>)> {
+        let (name, key) = self.verified_key(source)?;
         let Original::Captured(TelemetryRecord::ObjectDefinition(record)) = self.original else {
             return Err(locate_error!(invalid()));
         };
@@ -77,7 +88,7 @@ impl<'a> CompletedSpillRecord<'a> {
             .map_err(|_| locate_error!(invalid()))?
             .ok_or_else(|| locate_error!(invalid()))?;
         let (context, statement) = native.statement();
-        Ok(CompletedSpillDefinitionRow { context, statement, reference: &self.reference })
+        Ok((name, key, CompletedSpillDefinitionRow { context, statement, reference: &self.reference }))
     }
 }
 

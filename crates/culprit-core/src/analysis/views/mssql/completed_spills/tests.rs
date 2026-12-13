@@ -347,6 +347,23 @@ fn spill_originals_cannot_use_partial_coverage_to_hide_an_incomplete_definition_
 }
 
 #[test]
+fn partial_spill_inputs_keep_their_declared_roles_even_when_no_rows_reopen() {
+    let mut runtime = Evidence::runtime(Some("64"));
+    let mut definitions = Evidence::definition();
+    for input in [&mut runtime, &mut definitions] {
+        input.records.clear();
+        input.references.clear();
+        input.sources[0].state = SourceState::Partial;
+        input.complete = false;
+    }
+    let report = explain(runtime.view(&[]), Some(definitions.view(&[]))).unwrap();
+    assert_eq!((report.native_rows, report.observed_rows), (1, 0));
+    assert_eq!(report.definition_read_complete, Some(false));
+    assert!(explain(definitions.view(&[]), None).is_err());
+    assert!(explain(runtime.view(&[]), Some(runtime.view(&[]))).is_err());
+}
+
+#[test]
 fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
     let input = two_distinct_runtime_rows();
     let read = input.runtime_read();
