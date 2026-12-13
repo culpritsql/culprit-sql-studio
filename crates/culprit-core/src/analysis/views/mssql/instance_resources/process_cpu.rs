@@ -24,18 +24,7 @@ pub fn explain_source(
     }) {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let mut samples = Vec::new();
-    for row in observations {
-        if row.source != coverage.source || !row.is_valid() {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        match &row.body {
-            crate::ObservationBody::CounterSet(sample) => samples.push(sample.as_ref()),
-            crate::ObservationBody::CounterSample(_) => (),
-            _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
-        }
-    }
-    owner::explain_source_samples(context, coverage, &samples, observations.len(), read_complete)
+    owner::explain_source_rows(context, coverage, observations.iter().map(|row| row.cpu_profile_row()), read_complete)
 }
 
 pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<ProcessCpuReport>> {

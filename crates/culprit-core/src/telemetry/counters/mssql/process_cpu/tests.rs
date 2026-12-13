@@ -126,19 +126,7 @@ fn original_raw_export_refuses_another_source_even_with_matching_coverage_and_a_
     let roster = culprit_portable_roster::builtin_roster();
     let (context, sample) = original();
     let row = crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample).unwrap();
-    let source = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: "shared-operational-state".into(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Operational,
-            observed_from: context.observed_from,
-            observed_until: context.observed_until,
-            records: 1,
-            sources: vec![StateSourceCoverage::collected(crate::source_id::PROCESSOR_TOPOLOGY.into(), 1)],
-        }),
-    };
+    let source = operational_source(context, 1);
     let capture = CaptureIdentity { observation_id: "original-cpu-export".into(), revision: None };
     assert!(
         ExportedRecord::new_in(
@@ -179,4 +167,55 @@ fn original_raw_export_refuses_another_source_even_with_matching_coverage_and_a_
         )
         .is_err()
     );
+}
+
+fn operational_source(context: NativeReadContext, records: u32) -> CollectionDescription {
+    CollectionDescription {
+        target: context.target,
+        partition: context.partition,
+        source: "shared-operational-state".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: context.observed_from,
+            observed_until: context.observed_until,
+            records,
+            sources: vec![StateSourceCoverage::collected(crate::source_id::PROCESSOR_TOPOLOGY.into(), records)],
+        }),
+    }
+}
+
+fn topology_report(rows: &[crate::Observation]) -> culprit_model::Result<()> {
+    let source = operational_source(original().0, rows.len() as u32);
+    let coverage = &source.observation.snapshot().unwrap().sources[0];
+    crate::analysis::instance_resources::explain_process_cpu_source(
+        &source,
+        coverage,
+        &rows.iter().collect::<Vec<_>>(),
+        true,
+    )
+    .map(|_| ())
+}
+
+fn topology_rows() -> Vec<crate::Observation> {
+    let topology = culprit_mssql::resources::processor::Topology::new(8, 4, 2, Some(original().1)).unwrap();
+    let rows = crate::facts::mssql::bind_processor_topology(&topology).unwrap();
+    topology_report(&rows).unwrap();
+    rows
+}
+
+#[test]
+fn topology_cannot_count_a_foreign_gauge_as_a_complete_original() {
+    let mut rows = topology_rows();
+    let crate::ObservationBody::CounterSample(gauge) = &mut rows[2].body else { panic!() };
+    gauge.native_object = MSSQL_PROCESS_CPU_OBJECT.into();
+    assert!(rows[2].is_valid());
+    assert!(topology_report(&rows).is_err());
+}
+
+#[test]
+fn topology_cannot_count_the_same_gauge_twice() {
+    let mut rows = topology_rows();
+    rows[2] = rows[1].clone();
+    assert!(topology_report(&rows).is_err());
 }
