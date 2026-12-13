@@ -85,17 +85,20 @@ fn errors_only_points_and_warnings_keep_exact_native_counts_without_rates_or_tem
     let entry = &report.entries[0];
     assert!(entry.work.is_empty());
     assert_eq!(entry.source, errors.source);
-    assert_eq!(entry.outcomes.errors.as_deref(), Some("9007199254740993"));
+    assert_eq!(entry.outcomes.errors, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(entry.outcomes.warnings, None);
     assert_eq!(entry.outcome_metrics[0].text.as_deref(), Some("9007199254740993"));
     assert!(report.limitations.contains(&t!("view.statement_work.limit.outcomes")));
     let warnings = row(RuntimeMetricKey::Warnings, "18446744073709551615");
     let report = report_for(&context(), &[&warnings], None).unwrap();
     assert_eq!(report.entries[0].outcomes.errors, None);
-    assert_eq!(report.entries[0].outcomes.warnings.as_deref(), Some("18446744073709551615"));
+    assert_eq!(report.entries[0].outcomes.warnings, Some(culprit_model::Counter::new(u64::MAX)));
     assert_eq!(report.entries[0].reset, ResetMarker::Unknown);
     let zero = row(RuntimeMetricKey::Errors, "0");
-    assert_eq!(report_for(&context(), &[&zero], None).unwrap().entries[0].outcomes.errors.as_deref(), Some("0"));
+    assert_eq!(
+        report_for(&context(), &[&zero], None).unwrap().entries[0].outcomes.errors,
+        Some(culprit_model::Counter::new(0))
+    );
 }
 
 #[test]

@@ -97,7 +97,7 @@ where
     Source::Record: From<Row>,
 {
     pub fn matches_source(description: &Source) -> bool {
-        runtime_snapshot(description).is_some()
+        StatementInput::Runtime.snapshot(description).is_some()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -118,7 +118,7 @@ where
     where
         Row: 'a,
     {
-        let Some(read) = runtime_snapshot(description) else { return false };
+        let Some(read) = StatementInput::Runtime.snapshot(description) else { return false };
         if !read.is_valid() || !description.partition_is_consistent() {
             return false;
         }
@@ -161,6 +161,12 @@ impl<D> StatementSnapshot<'_, D> {
         valid_cache_target(self.target) && valid_key(self.source) && self.snapshot.is_valid()
     }
 
+    /// Cache evidence accepts a plain snapshot only. It carries no database role claim.
+    pub(in crate::plan_cache) fn read_context(&self) -> Result<culprit_protocol::NativeReadContext> {
+        let context = self.snapshot.read_context(self.target, self.partition, None);
+        (self.plain && context.is_valid()).then_some(context).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    }
+
     pub(in crate::plan_cache) fn canonical_interval(&self) -> Result<(String, String)> {
         Ok((canonical_time(&self.snapshot.observed_from)?, canonical_time(&self.snapshot.observed_until)?))
     }
@@ -170,10 +176,29 @@ pub(in crate::plan_cache) fn valid_cache_target(target: &CollectionTarget) -> bo
     target.database().is_some_and(|db| db.engine == crate::ID) && target.is_valid()
 }
 
-fn runtime_snapshot<S: StatementSource>(source: &S) -> Option<StatementSnapshot<'_, S::Dataset>> {
-    let read = source.statement_snapshot()?;
-    (read.plain && S::cache_dataset(&read.snapshot.dataset)? == DatasetFields::Native(MssqlDataset::CachedRuntime))
-        .then_some(read)
+/// An independently retained statement is either runtime evidence or definition evidence.
+/// A focused lookup cannot stand in for one of these snapshots.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StatementInput {
+    Runtime,
+    Definitions,
+}
+
+impl StatementInput {
+    fn classify<S: StatementSource>(read: &StatementSnapshot<'_, S::Dataset>) -> Option<Self> {
+        match S::cache_dataset(&read.snapshot.dataset)? {
+            DatasetFields::Native(MssqlDataset::CachedRuntime) => Some(Self::Runtime),
+            DatasetFields::Native(MssqlDataset::CachedDefinitions) | DatasetFields::RetainedPlans => {
+                Some(Self::Definitions)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn snapshot<S: StatementSource>(self, source: &S) -> Option<StatementSnapshot<'_, S::Dataset>> {
+        let read = source.statement_snapshot()?;
+        (read.plain && Self::classify::<S>(&read)? == self).then_some(read)
+    }
 }
 
 /// Runtime and separately acquired definitions use the original tagged dataset and interval.
@@ -181,13 +206,7 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
     let read = description.statement_snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let snapshot = read.snapshot;
     if !valid_digest(read_id)
-        || !matches!(
-            S::cache_dataset(&snapshot.dataset),
-            Some(
-                DatasetFields::Native(MssqlDataset::CachedRuntime | MssqlDataset::CachedDefinitions)
-                    | DatasetFields::RetainedPlans
-            )
-        )
+        || StatementInput::classify::<S>(&read).is_none()
         || !read.is_valid()
         || !description.partition_is_consistent()
     {

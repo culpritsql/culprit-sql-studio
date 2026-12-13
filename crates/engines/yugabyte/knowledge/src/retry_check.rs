@@ -1,6 +1,6 @@
 //! Qualify exact retry counters against the captured statement and local member.
 use crate::retries::{
-    RetryCounts, exact_calls, frequent, retry_recommendation, retry_summary, retry_title, retry_verdict,
+    StatementRetryCounts, exact_calls, frequent, retry_recommendation, retry_summary, retry_title, retry_verdict,
 };
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Tense, Verdict,
@@ -23,7 +23,7 @@ pub struct RetryReading {
     pub query_position: usize,
     pub identity: NativeQueryIdentity,
     pub member: SharedResourceIdentity,
-    pub counts: RetryCounts,
+    pub counts: StatementRetryCounts,
 }
 
 pub struct InternalRetriesDiagnosis {
@@ -115,7 +115,7 @@ pub struct RetriedStatement<'a> {
 
 fn qualify<'a>(
     query: &'a QueryStat,
-    counts: &RetryCounts,
+    counts: &StatementRetryCounts,
     member: &SharedResourceIdentity,
     workload: &Workload,
     stopped: bool,

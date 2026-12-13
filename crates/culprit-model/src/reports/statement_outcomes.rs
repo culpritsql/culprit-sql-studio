@@ -6,9 +6,9 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StatementOutcomeCounts<Retries> {
-    pub errors: Option<String>,
-    pub warnings: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errors: Option<crate::Counter>,
+    pub warnings: Option<crate::Counter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub retries: Option<Retries>,
 }

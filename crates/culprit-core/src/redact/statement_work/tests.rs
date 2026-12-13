@@ -159,6 +159,6 @@ fn a_genuine_partial_archive_roster_keeps_its_original_counts_and_exact_positive
     assert_eq!(shared.observations.len(), 1);
     assert!(shared.is_valid_read(false) && !shared.is_valid());
     let crate::ObservationBody::StatementCounters(point) = &shared.observations[0].body else { panic!() };
-    assert_eq!(point.outcomes(None::<()>).unwrap().errors.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.outcomes(None::<()>).unwrap().errors, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(point.reset, ResetMarker::Unknown);
 }

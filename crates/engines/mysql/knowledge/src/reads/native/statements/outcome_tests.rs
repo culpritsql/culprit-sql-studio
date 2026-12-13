@@ -135,6 +135,6 @@ fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_
     assert_eq!(bound.scope, MeasurementScope::Database);
     assert_eq!(bound.reset, ResetMarker::Unknown);
     let outcomes = bound.outcomes(None::<()>).unwrap();
-    assert_eq!(outcomes.errors.as_deref(), Some("9007199254740993"));
-    assert_eq!(outcomes.warnings.as_deref(), Some("0"));
+    assert_eq!(outcomes.errors, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
+    assert_eq!(outcomes.warnings, Some(culprit_model::Counter::new(0)));
 }

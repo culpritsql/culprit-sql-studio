@@ -10,6 +10,7 @@ fn export_engine_declarations() {
     crate::catalog_scan::DocdbTable::export(&config).unwrap();
     crate::catalog_scan::DocdbIndex::export(&config).unwrap();
     crate::statement_metrics::DocdbStatementMetrics::export(&config).unwrap();
+    crate::retries::StatementRetryCounts::export(&config).unwrap();
     crate::maintenance_progress::YsqlIndexBuildProgress::export(&config).unwrap();
     crate::maintenance_progress::YsqlMaintenanceProgressObservation::export(&config).unwrap();
     crate::storage_wait::YsqlStorageOperation::export(&config).unwrap();

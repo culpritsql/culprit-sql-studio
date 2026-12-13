@@ -76,6 +76,7 @@
   "check.sqlite_wal.verify": "Compare WAL allocation across scans and correlate it with application checkpoint progress, latency and filesystem headroom. Reuse of a stable allocated WAL can be healthy; shrinking is not required.",
   "check.unindexed_fk.caveat.sqlite_key": "SQLite looks for matching child rows only on connections that enable PRAGMA foreign_keys; queries that join or filter on the key need the index either way.",
   "check.unindexed_fk.caveat.sqlite_keys": "SQLite looks for matching child rows only on connections that enable PRAGMA foreign_keys; queries that join or filter on the keys need the indexes either way.",
+  "check.unindexed_fk.sqlite.verify_explain": "Explain {n, plural, one {query {query} again: it reads} other {the queries listed again: each reads}} {child} through {index} (`SEARCH … USING INDEX {index}`) instead of reading all of it.",
   "check.unstable_query.summary.sqlite": "Either some values match far more rows than the plan expects, or some runs wait for the file's write lock (up to the application's busy_timeout). Compare the slow runs' values in the log.",
   "common.bring_back.sqlite": "{index} has these keys, but rebuilding it is all SQLite offers; if it was set aside because nothing read it, the queries below now would.",
   "provider.sqlite.catalog_section.high_water": "Recorded high-water rowid",

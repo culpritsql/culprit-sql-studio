@@ -94,7 +94,7 @@ fn install(data: &mut Report, native: StatementCounterSnapshot) {
                 ("view.statement_work.outcome.warnings", &outcomes.warnings),
             ]
             .into_iter()
-            .filter_map(|(key, value)| value.as_ref().map(|value| Metric::said_text(key, value)))
+            .filter_map(|(key, value)| value.as_ref().map(|value| Metric::said_text(key, value.to_string())))
             .collect();
             StatementWorkEntry {
                 source: row.source.to_string(),

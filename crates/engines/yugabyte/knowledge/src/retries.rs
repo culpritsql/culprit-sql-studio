@@ -13,12 +13,12 @@ const MIN_CALLS: u64 = 10;
 const MIN_RETRIES: u64 = 10;
 const CALLS_PER_RETRY: u64 = 2;
 
-use culprit_yugabyte_portable::reports::StatementRetryCounts;
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+/// One original native statement population. A call may retry more than once.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners,
+)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
-#[derive(Default)]
-pub struct RetryCounts {
+pub struct StatementRetryCounts {
     pub total: Option<Counter>,
     pub conflicts: Option<Counter>,
     pub read_restarts: Option<Counter>,
@@ -41,11 +41,11 @@ pub fn outcome_metrics(counts: &StatementRetryCounts) -> Vec<Metric> {
         (key!("view.statement_work.outcome.read_restarts"), counts.read_restarts.as_ref()),
     ]
     .into_iter()
-    .filter_map(|(label, value)| Some(Metric::said_text(label, format::digits(value?.clone()))))
+    .filter_map(|(label, value)| Some(Metric::said_text(label, digits(*value?))))
     .collect()
 }
 
-impl RetryCounts {
+impl StatementRetryCounts {
     /// The native decoder passes the exact integer text for columns known to exist in this instrumentation layout.
     pub fn from_native(
         total: Option<&str>,
@@ -59,9 +59,14 @@ impl RetryCounts {
         })
     }
 
-    pub fn recorded(&self) -> Option<StatementRetryCounts> {
-        let text = |value: Option<Counter>| value.map(|count| count.get().to_string());
-        StatementRetryCounts::recorded(text(self.total), text(self.conflicts), text(self.read_restarts))
+    /// Missing reason columns stay absent. An inconsistent total cannot be reported or graded.
+    pub fn recorded(self) -> Option<Self> {
+        if self.total.is_some() {
+            self.checked_total()?;
+        } else if self.conflicts.is_none() && self.read_restarts.is_none() {
+            return None;
+        }
+        Some(self)
     }
 
     pub fn checked_total(&self) -> Option<Counter> {
@@ -155,11 +160,11 @@ mod tests {
 
     #[test]
     fn native_retry_counts_keep_the_low_bit_above_the_float_limit() {
-        let retries = RetryCounts::from_native(Some("9007199254740993"), Some("0"), None).unwrap();
+        let retries = StatementRetryCounts::from_native(Some("9007199254740993"), Some("0"), None).unwrap();
         assert_eq!(retries.total, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(retries.conflicts, Some(Counter::new(0)));
         assert_eq!(retries.read_restarts, None);
-        assert!(RetryCounts::from_native(Some("1.0"), None, None).is_err());
+        assert!(StatementRetryCounts::from_native(Some("1.0"), None, None).is_err());
     }
 
     #[test]
@@ -175,7 +180,8 @@ mod tests {
             (u64::MAX, Some(u64::MAX / 2), false),
             (u64::MAX, Some(u64::MAX / 2 + 1), true),
         ] {
-            let counts = RetryCounts { total: retries.map(Counter::new), ..Default::default() };
+            let counts =
+                StatementRetryCounts { total: retries.map(Counter::new), conflicts: None, read_restarts: None };
             let case = counts.decide(Counter::new(calls), &node, true);
             assert_eq!(case.is_some(), expected);
             if let Some(case) = case {
@@ -190,9 +196,26 @@ mod exact_retry_counts {
     use super::*;
 
     #[test]
+    fn report_and_grade_share_the_same_exact_retry_population_without_inventing_a_total() {
+        let counts = StatementRetryCounts::from_native(None, None, Some("9007199254740993")).unwrap();
+        assert_eq!(counts.recorded(), Some(counts));
+        assert_eq!(counts.checked_total(), None);
+        let wire = serde_json::to_value(counts).unwrap();
+        assert_eq!(wire["read_restarts"], "9007199254740993");
+        assert!(wire["total"].is_null());
+        let mut malformed = wire;
+        malformed["conflicts"] = serde_json::json!("not a native count");
+        assert!(serde_json::from_value::<StatementRetryCounts>(malformed).is_err());
+        let over_total = StatementRetryCounts { total: Some(Counter::new(1)), ..counts };
+        assert_eq!(over_total.checked_total(), None);
+        assert_eq!(over_total.recorded(), None);
+        assert!(StatementRetryCounts::from_native(None, None, None).unwrap().recorded().is_none());
+    }
+
+    #[test]
     fn reasons_are_exact_and_missing_totals_do_not_become_zero() {
         let checked_total =
-            |total, conflicts, read_restarts| RetryCounts { total, conflicts, read_restarts }.checked_total();
+            |total, conflicts, read_restarts| StatementRetryCounts { total, conflicts, read_restarts }.checked_total();
         let measured_total = Counter::new(9_007_199_254_740_993);
         let measured_reason = Counter::new(9_007_199_254_740_992);
         assert_eq!(

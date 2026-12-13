@@ -6,7 +6,6 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-#[serde(bound(deserialize = "Retries: Deserialize<'de> + Default"))]
 pub struct StatementWorkReport<Retries> {
     pub source: String,
     pub context: Option<Box<crate::NativeReadContext>>,
@@ -20,7 +19,6 @@ pub struct StatementWorkReport<Retries> {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-#[serde(bound(deserialize = "Retries: Deserialize<'de> + Default"))]
 pub struct StatementWorkEntry<Retries> {
     pub source: String,
     pub observation_key: String,

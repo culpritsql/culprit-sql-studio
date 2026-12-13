@@ -12,6 +12,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         statements: culprit_check_kit::query_health::StatementPolicy::EMPTY,
         large_value_advice: None,
         assess_statistics: |_| Default::default(),
+        foreign_key_words: culprit_check_kit::engine_policy::ForeignKeyWords::NONE,
         new_index_cost: Some(culprit_yugabyte_knowledge::index_advice::NEW_INDEX_COST),
         modify_existing_index: culprit_yugabyte_knowledge::index_advice::modify_existing_index,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
@@ -112,19 +113,13 @@ impl NativeEngineSpec for Yugabyte {
         &self,
         source: &str,
         sample: &culprit_protocol::StatementCounterSample,
-    ) -> Option<culprit_yugabyte_portable::reports::StatementRetryCounts> {
-        culprit_yugabyte_knowledge::statement_metrics::statement_retries(source, sample)
+    ) -> Option<(crate::StatementRetryCounts, Vec<culprit_model::Metric>)> {
+        let counts = culprit_yugabyte_knowledge::statement_metrics::statement_retries(source, sample)?;
+        Some((counts, culprit_yugabyte_knowledge::retries::outcome_metrics(&counts)))
     }
 
-    fn query_retries(
-        &self,
-        query: &crate::QueryStat,
-    ) -> Option<(
-        culprit_model::identity::SharedResourceIdentity,
-        culprit_yugabyte_portable::reports::StatementRetryCounts,
-    )> {
-        let (_, member, counts) = qualified_query_retries(query)?;
-        Some((member, counts.recorded()?))
+    fn has_statement_retry_total(&self, query: &crate::QueryStat) -> bool {
+        qualified_query_retries(query).is_some_and(|(_, _, counts)| counts.total.is_some())
     }
 
     fn prepared_owner_checks<'a>(
@@ -157,7 +152,7 @@ fn qualified_query_retries(
 ) -> Option<(
     &culprit_model::identity::NativeQueryIdentity,
     culprit_model::identity::SharedResourceIdentity,
-    culprit_yugabyte_knowledge::retries::RetryCounts,
+    culprit_yugabyte_knowledge::retries::StatementRetryCounts,
 )> {
     let identity = query.native_identity.as_ref()?;
     let costs = query.costs.as_ref()?.docdb.as_ref()?;
