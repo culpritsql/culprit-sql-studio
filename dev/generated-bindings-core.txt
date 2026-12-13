@@ -126,10 +126,9 @@ ProviderReadFailure.ts ProviderReadKind.ts ProviderReaderDisposition.ts
 ProviderReaderSummary.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
-QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
-QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts
-QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
-QueryWaitFragmentReport.ts
+QueryProgress.ts QueryRef.ts
+QueryStat.ts
+QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadPhaseAccounting.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
 RecipeCostScope.ts

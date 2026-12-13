@@ -36,6 +36,8 @@ NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
         PageServerReadAvailability PageServerReadExplanation
         PageServerReadStatistics PageServerReadSummary
+        QueryRuntimeFragmentEntry QueryRuntimeFragmentReport QueryWaitFragmentEntry
+        QueryWaitFragmentReport QueryRuntimeFragmentMetric
         ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
         PageTaskHolderRelation PageTaskHolderReport PageWaitRelation PageWaitRequestState PageWriterTargetState
         QueryStoreScope TuningExplanation TuningReport
