@@ -1536,6 +1536,7 @@ fn finding_prose_keeps_only_the_scoped_deadlock_objects_and_no_adjacent_values()
     let report = snapshot.deadlocks.as_mut().unwrap();
     report.scope = Some(culprit_model::MeasurementScope::Database);
     report.deadlocks[0].objects = vec!["shop73.items42".into(), "shop73.orders82".into()];
+    finding.facts.deadlock_group = Some(report.deadlocks[0].group());
     finding.id = culprit_model::FindingId::parse("deadlocks:key-lookup:shop73.items42+shop73.orders82").unwrap();
     finding.queries.clear();
     finding.facts.base.signal_slot = Some(culprit_model::finding::DashboardSignalSlot::Deadlocks);
@@ -1548,6 +1549,23 @@ fn finding_prose_keeps_only_the_scoped_deadlock_objects_and_no_adjacent_values()
     assert_eq!(shared.title, "? conflicts on shop73.items42 and shop73.orders82");
     assert_eq!(shared.verify, finding.verify);
 
+    assert!(shared.facts.deadlock_group.is_none());
+    let saved: crate::FindingFacts = serde_json::from_slice(&serde_json::to_vec(&finding.facts).unwrap()).unwrap();
+    assert_eq!(saved.deadlock_group(), finding.facts.deadlock_group());
+
+    let mut private = finding.clone();
+    private.facts.deadlock_group.as_mut().unwrap().objects.push("PRIVATE_DEADLOCK_GROUP_4079".into());
+    let sanitized = redact_finding_in(&private, &admitted).unwrap();
+    assert!(sanitized.facts.deadlock_group.is_none());
+    assert!(!serde_json::to_string(&sanitized).unwrap().contains("PRIVATE_DEADLOCK_GROUP_4079"));
+    assert!(!sanitized.title.contains("shop73"));
+
+    finding.facts.deadlock_group = None;
+    let forged = redact_finding_in(&finding, &admitted).unwrap();
+    assert!(!forged.title.contains("shop73"), "the finding ID alone cannot authorize an object");
+
+    finding.facts.deadlock_group = Some(snapshot.deadlocks.as_ref().unwrap().deadlocks[0].group());
+    finding.facts.deadlock_group.as_mut().unwrap().objects.pop();
     finding.id = culprit_model::FindingId::parse("deadlocks:key-lookup:shop73.items42").unwrap();
     let unverified = redact_finding_in(&finding, &admitted).unwrap();
     assert!(!unverified.title.contains("shop73"));

@@ -27,6 +27,10 @@ pub struct FindingFacts {
     pub catalog_refs: Vec<CatalogObjectRef>,
     pub histogram_columns: Vec<String>,
     pub index_keys: Vec<String>,
+    /// The graph group selected by the check, independent of public ID spelling and display names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deadlock_group: Option<crate::plan::deadlock::DeadlockGroup>,
     pub lock_wait: Option<FindingLockWait>,
     pub plan_change: Option<FindingPlanChange>,
     /// Alternate wording from the same diagnosis, used only while composing findings.
@@ -621,6 +625,10 @@ pub enum StatementQuote {
 }
 
 impl FindingFacts {
+    pub fn deadlock_group(&self) -> Option<&crate::plan::deadlock::DeadlockGroup> {
+        self.deadlock_group.as_ref().filter(|_| self.signal_slot == Some(DashboardSignalSlot::Deadlocks))
+    }
+
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }

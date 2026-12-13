@@ -76,10 +76,9 @@ fn references(
             (TelemetryRecord::Operational(obs), "operational-errors") => {
                 matches!(obs.body, crate::ObservationBody::CounterSample(_))
             }
-            (TelemetryRecord::Deadlock(_), "deadlocks") => true,
             _ => native.is_some_and(|projection| projection.includes(&row.row().record, finding)),
         };
         matches.then_some(position)
     });
-    measured.references(original, finding.facts.cause, positions)
+    measured.references(original, &finding.facts.base, positions)
 }

@@ -817,9 +817,43 @@ fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_wi
     assert!(bind(crate::fixture_admission::fixture_engine(engine_ids::SQLITE)).is_err());
     let replay = bind(owner).unwrap();
     let TelemetryRecord::Deadlock(mut event) = sample_deadlock_record() else { unreachable!() };
-    assert!(replay.report([Ok(&event), Ok(&event)].into_iter(), true).is_err());
+    let mut measured = culprit_evidence::original_projection::finding::OperationalEvidence::bind(&buffer.projection());
+    assert!(replay.report([Ok(&event), Ok(&event)].into_iter(), true, &mut measured).is_err());
     event.at.clone_from(&history.until);
     assert!(replay.graph(&event).is_err());
+}
+
+#[test]
+fn retained_deadlock_groups_do_not_borrow_other_objects_event_receipts() {
+    let source = complete_deadlock_history("2020-01-01T11:56:00Z").source;
+    let TelemetryRecord::Deadlock(mut other) = sample_deadlock_record() else { unreachable!() };
+    let mut repeat = other.clone();
+    other.graph_ordinal = 1;
+    repeat.graph_ordinal = 2;
+    for resource in &mut other.resources {
+        resource.object = Some("dbo.Invoices".into());
+    }
+    other.redact_in(crate::fixture_admission::fixture_engine(engine_ids::MSSQL).spec());
+    let capture = DeadlockCaptureBuffer::new(
+        source,
+        "distinct-deadlock-groups",
+        vec![sample_deadlock_record(), TelemetryRecord::Deadlock(other), TelemetryRecord::Deadlock(repeat)],
+    );
+    let original = capture.projection();
+    let gold = policy().analyze_originals(&[&original], RECORDED_AT, &display(), vec![]).unwrap();
+    gold.validate().unwrap();
+    let links = gold
+        .findings
+        .iter()
+        .filter(|row| row.finding.check == "deadlocks")
+        .map(|row| row.inputs.as_slice())
+        .collect::<Vec<_>>();
+    assert_eq!(links.len(), 2);
+    assert!(gold.findings.iter().all(|row| row.finding.facts.deadlock_group.is_none()));
+    let invoices = [original.reference(1).unwrap()];
+    let orders = [original.reference(0).unwrap(), original.reference(2).unwrap()];
+    assert!(links.contains(&invoices.as_slice()));
+    assert!(links.contains(&orders.as_slice()));
 }
 
 #[test]

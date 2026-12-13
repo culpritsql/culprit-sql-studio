@@ -845,9 +845,8 @@ impl Waited {
 /// The tables a finding about tables is about, as `schema.table`: a deadlock's every table, an index's table (the
 /// application reads and writes the table, not its index: a subject `schema.table.index`), else its subject.
 fn finding_tables<Facts: PortableFacts>(finding: &Finding<Facts>) -> Vec<String> {
-    let deadlocked = crate::deadlocks::deadlock_tables(finding);
-    if !deadlocked.is_empty() {
-        return deadlocked;
+    if let Some(group) = finding.facts.portable().deadlock_group().filter(|group| !group.objects.is_empty()) {
+        return group.objects.clone();
     }
     let name = &finding.subject.name;
     match name.rsplit_once('.').filter(|_| finding.subject.kind == SubjectKind::Index) {

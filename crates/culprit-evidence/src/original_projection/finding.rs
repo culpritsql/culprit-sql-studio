@@ -4,8 +4,9 @@ use super::{OriginalProjection, OriginalProjectionTypes, invalid, references::re
 use culprit_model::{
     Result,
     error_detail::DeliveryProblem,
-    finding::{FindingCause, QueryRef},
+    finding::{FindingCause, FindingFacts, QueryRef},
     locate_error,
+    plan::deadlock::DeadlockGroup,
 };
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
@@ -46,28 +47,35 @@ impl FindingEvidence {
 pub struct OperationalEvidence {
     capture: DiagnosticCaptureRef,
     measured: Vec<(FindingCause, usize)>,
+    groups: BTreeMap<DeadlockGroup, Vec<usize>>,
 }
 
 impl OperationalEvidence {
     pub fn bind<D: OriginalProjectionTypes>(original: &dyn OriginalProjection<D>) -> Self {
-        Self { capture: original.original().clone(), measured: Vec::new() }
+        Self { capture: original.original().clone(), measured: Vec::new(), groups: BTreeMap::new() }
     }
 
     pub fn record(&mut self, cause: FindingCause, position: usize) {
         self.measured.push((cause, position));
     }
 
+    pub(super) fn record_graph(&mut self, group: DeadlockGroup, position: usize) {
+        self.groups.entry(group).or_default().push(position);
+    }
+
     pub fn references<D: OriginalProjectionTypes>(
         &self,
         original: &dyn OriginalProjection<D>,
-        cause: Option<FindingCause>,
+        facts: &FindingFacts,
         additional: impl IntoIterator<Item = usize>,
     ) -> Result<Vec<DiagnosticEvidenceRef>> {
         if original.original() != &self.capture {
             return Err(locate_error!(invalid()));
         }
-        let measured = self.measured.iter().filter_map(|&(role, position)| (cause == Some(role)).then_some(position));
-        let positions = selected_positions(measured.chain(additional))?;
+        let measured =
+            self.measured.iter().filter_map(|&(role, position)| (facts.cause == Some(role)).then_some(position));
+        let graphs = facts.deadlock_group().and_then(|group| self.groups.get(group)).into_iter().flatten().copied();
+        let positions = selected_positions(measured.chain(graphs).chain(additional))?;
         positions.into_iter().map(|position| reference_at(original, position)).collect()
     }
 }
