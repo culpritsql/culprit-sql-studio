@@ -3,6 +3,7 @@
 pub use culprit_core::retained_synthesis::collected_resources::*;
 #[cfg(any(test, feature = "collector"))]
 use culprit_core::telemetry::*;
+#[cfg(feature = "collector")]
 use culprit_model::error_detail::DeliveryProblem;
 
 #[cfg(feature = "collector")]
