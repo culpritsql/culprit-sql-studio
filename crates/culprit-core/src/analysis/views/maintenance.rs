@@ -90,7 +90,7 @@ fn explain_frame(
         native_epoch: native.epoch.clone(),
         population: native.population,
         source_state,
-        source_reason: native.coverage.stopped.map(|stop| stop.error().message),
+        source_reason: native.coverage.stopped.map(|stop| stop.message().into()),
         read_complete,
         observed_rows: rows.len() as u32,
         native_rows: native.native_rows,

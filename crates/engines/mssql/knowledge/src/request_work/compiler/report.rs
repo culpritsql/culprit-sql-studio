@@ -76,7 +76,7 @@ pub fn explain_rows(
     limitations.extend(memory_source_limitation(source));
     Ok(CompilerAdmissionReport {
         source_state: source.map(|source| source.state),
-        source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
+        source_reason: source.and_then(SourceOutcome::report_reason),
         title: t!("view.compiler_admission.title"),
         summary: if rows.is_empty() {
             t!("view.compiler_admission.summary.empty")

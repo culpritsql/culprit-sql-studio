@@ -18,7 +18,7 @@ pub struct IndexConfigurationReport {
     pub summary: String,
     pub qualification: String,
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: Option<bool>,
     pub native_rows: Option<u32>,
     pub observed_rows: u32,

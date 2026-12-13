@@ -52,7 +52,7 @@ pub struct CounterRatioEntry {
 #[ts(export)]
 pub struct CounterRatioReport {
     pub source_state: Option<SourceState>,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
     pub read_complete: bool,
     pub declared_ratios: u32,
     pub presented_ratios: u32,
