@@ -45,11 +45,7 @@ fn capture(changed_final: bool) -> CompilerReader<FakeRead> {
         context()
     };
     replies.push(Ok(vec![last]));
-    CompilerReader {
-        reader: reader_with_identity(replies, IdentityDetail::AzureDatabase),
-        lookup: native_lookup(),
-        owner: None,
-    }
+    CompilerReader::new(reader_with_identity(replies, IdentityDetail::AzureDatabase), native_lookup())
 }
 
 #[tokio::test]
@@ -83,11 +79,8 @@ async fn an_absent_or_unverified_waiter_never_declares_an_unread_gateway_populat
         };
         let mut values = replies(Some(row), false);
         values.push(Ok(vec![context()]));
-        let mut reader = CompilerReader {
-            reader: reader_with_identity(values, IdentityDetail::AzureDatabase),
-            lookup: native_lookup(),
-            owner: None,
-        };
+        let mut reader =
+            CompilerReader::new(reader_with_identity(values, IdentityDetail::AzureDatabase), native_lookup());
         let read = reader.observe().await.unwrap();
         assert_eq!(
             read.membership,

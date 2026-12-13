@@ -15,7 +15,7 @@ fn with_io(
     port: u16,
 ) -> WorkerReader<FakeRead> {
     let options = ReadOptions { budget: bounded_budget(budget), identity: IdentityDetail::Endpoint };
-    WorkerReader { reader: ActivityReader::new(io, options, host, port), expected, observation: None }
+    WorkerReader::new(ActivityReader::new(io, options, host, port), expected)
 }
 
 async fn scope(edition: i64, shared: bool, writable: bool) -> WorkerReadScope {

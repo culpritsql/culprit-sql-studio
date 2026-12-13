@@ -1,5 +1,6 @@
 //! A frozen slice of activity and its final proof share one held reader.
 pub mod pages;
+pub mod resources;
 pub mod statements;
 use super::ActivityReader;
 use crate::session::SqlServerSession;
