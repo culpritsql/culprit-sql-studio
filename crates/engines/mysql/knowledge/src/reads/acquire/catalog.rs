@@ -1,9 +1,17 @@
 //! Database catalog, usage counters, configuration and replication role. No plan capture or scan orchestration.
+use crate::catalog::{
+    CatalogRow, INDEX_USAGE_SQL, INNODB_PAGE_SIZE_SQL, IndexPages, InnoDbDictionary, InnoDbLeaf,
+    STATEMENT_STATUS_CONSUMERS_SQL, TABLE_ENGINES, TABLE_FULL_SCAN_SQL, TABLE_IO_SUMMARY_SQL, UNTRACKED_STATEMENTS_SQL,
+    USERSTAT_INDEX_SQL, USERSTAT_TABLE_SQL, WARNING_COUNT_SQL, decode_consumer_status_settings,
+    decode_untracked_statement_settings, index_definition_sql, innodb_analyze_times_query,
+    innodb_dictionary_limited_query, innodb_index_pages_query, innodb_leaves_query, innodb_schema_path,
+    legacy_replica_status_sql, replica_status_sql,
+};
 use crate::reads::session::Value;
 use crate::{
+    probe::Probe,
     reads::Flavor,
     reads::native::catalog::{self, Kind},
-    probe::Probe,
     reads::session::{QueryRead, SameConnection},
     reads::session::{Rec, query, query_one, query_with},
     reads::variables as vars,
@@ -12,14 +20,6 @@ use culprit_model::{
     Result,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     t,
-};
-use crate::catalog::{
-    CatalogRow, INDEX_USAGE_SQL, INNODB_PAGE_SIZE_SQL, IndexPages, InnoDbDictionary, InnoDbLeaf,
-    STATEMENT_STATUS_CONSUMERS_SQL, TABLE_ENGINES, TABLE_FULL_SCAN_SQL, TABLE_IO_SUMMARY_SQL, UNTRACKED_STATEMENTS_SQL,
-    USERSTAT_INDEX_SQL, USERSTAT_TABLE_SQL, WARNING_COUNT_SQL, decode_consumer_status_settings,
-    decode_untracked_statement_settings, index_definition_sql, innodb_analyze_times_query,
-    innodb_dictionary_limited_query, innodb_index_pages_query, innodb_leaves_query, innodb_schema_path,
-    legacy_replica_status_sql, replica_status_sql,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -267,8 +267,10 @@ async fn innodb_keys(conn: &mut impl QueryRead, probe: &Probe) -> Result<Option<
     let mut schema = None;
     let mut leaves = Vec::new();
     for row in rows {
-        let native_schema =
-            row.native_text("stats_schema")?.filter(|name| !name.is_empty()).ok_or_else(crate::reads::native::invalid)?;
+        let native_schema = row
+            .native_text("stats_schema")?
+            .filter(|name| !name.is_empty())
+            .ok_or_else(crate::reads::native::invalid)?;
         if schema.as_ref().is_some_and(|schema| schema != &native_schema) {
             return Err(crate::reads::native::invalid());
         }
@@ -360,7 +362,11 @@ async fn index_pages(conn: &mut impl QueryRead, schema: &str, keys: &mut IndexPa
 
 /// Index reads from MariaDB's userstat counters (since `userstat` was turned on or last flushed). An index missing from
 /// INDEX_STATISTICS on a table that has been read was not used; on a table nobody has touched, usage is unknown.
-async fn userstat_usage(conn: &mut impl crate::reads::session::QueryRead, db: &str, statistics: &[Rec]) -> Result<UsageByIndex> {
+async fn userstat_usage(
+    conn: &mut impl crate::reads::session::QueryRead,
+    db: &str,
+    statistics: &[Rec],
+) -> Result<UsageByIndex> {
     let tables = unique_measurements(
         query_with(conn, USERSTAT_TABLE_SQL, vec![Value::from(db)])
             .await?
@@ -433,7 +439,7 @@ pub async fn replica_role(conn: &mut impl crate::reads::session::QueryRead, prob
 
 pub async fn settings(conn: &mut impl crate::reads::session::QueryRead, flavor: Flavor) -> Result<Vec<Setting>> {
     let names = crate::reads::native::settings::names(flavor)?;
-    let rows = variables::records(conn, reads::variables::VariableSet::Configuration, &names).await?;
+    let rows = vars::records(conn, vars::VariableSet::Configuration, &names).await?;
     let mut settings = Vec::new();
     for row in &rows {
         let native = crate::reads::native::settings::decode(row, flavor)?;
