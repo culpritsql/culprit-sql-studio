@@ -55,7 +55,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
     pub fn from_point<Request: WorkerRequestObservation<BlockingOwner = Owner>>(
         point: &MssqlWorkerStarvationPoint<Request>,
     ) -> Result<Self> {
-        Self::with_session_authority(point, WorkerRequestObservation::has_session_generation_authority)
+        Self::with_session_authority(point, RequestObservation::has_established_session)
     }
 
     pub(super) fn with_session_authority<Request: WorkerRequestObservation<BlockingOwner = Owner>>(

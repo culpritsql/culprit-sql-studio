@@ -112,6 +112,24 @@ pub struct WarehouseWindowReport<Collection, Analysis, Incident, Limitation, Pub
 
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowActivityPoint<Blocking> {
+    pub original: DiagnosticCaptureRef,
+    pub native_clock: WindowNativeClock,
+    pub read_complete: bool,
+    pub active_sessions: u32,
+    pub blocked_sessions: u32,
+    pub idle_in_transaction_sessions: u32,
+    pub waiting_on_lock_sessions: u32,
+    pub max_elapsed_ms: Option<u64>,
+    pub max_wait_ms: Option<u64>,
+    pub max_transaction_age_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocking: Option<Blocking>,
+}
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct WindowWaitDelta {
     pub category: String,
     pub wait_type: Option<String>,

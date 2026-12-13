@@ -125,6 +125,11 @@ impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
         &self.by_key
     }
 
+    /// Count a session once even when several of its concurrent requests qualify.
+    pub fn sessions_with(&self, matches: impl Fn(&Row) -> bool) -> u32 {
+        self.by_session.values().filter(|requests| requests.iter().any(|row| matches(row))).count() as u32
+    }
+
     pub fn by_session(&self) -> &BTreeMap<NativeActivityIdentity, Vec<&'a Row>> {
         &self.by_session
     }
