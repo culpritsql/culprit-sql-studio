@@ -1,4 +1,3 @@
-use super::super::admit_instance_resources;
 use super::*;
 use crate::resources::test_support::{FakeRead, instance_pressure_row, replace};
 use crate::value::{Rec, Val};
@@ -6,7 +5,7 @@ use crate::value::{Rec, Val};
 #[tokio::test]
 async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_or_retry() {
     let mut reader = FakeRead::new(vec![Ok(vec![instance_pressure_row()])]);
-    let point = super::super::read_instance_pressure(&mut reader).await.unwrap();
+    let point = read_instance_pressure(&mut reader).await.unwrap();
     assert_eq!(point.observed_at, "2026-11-18T12:00:00.000000000Z");
     assert!(point.is_complete());
     assert!(point.admit().is_ok());
@@ -184,7 +183,7 @@ async fn optional_native_memory_detail_keeps_exact_large_zero_and_null_without_r
         ],
     );
     let mut reader = FakeRead::new(vec![Ok(vec![row])]);
-    let point: super::super::InstancePressurePoint = read_instance_pressure(&mut reader).await.unwrap();
+    let point: InstancePressurePoint = read_instance_pressure(&mut reader).await.unwrap();
     assert_eq!(point.memory.physical_used_kib, Some(9007199254740993));
     assert_eq!(point.memory.virtual_committed_kib, Some(0));
     assert_eq!(point.memory.virtual_available_kib, None);
