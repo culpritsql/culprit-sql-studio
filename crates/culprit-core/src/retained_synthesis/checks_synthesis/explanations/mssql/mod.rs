@@ -643,14 +643,14 @@ impl TelemetryRecord {
 #[cfg(test)]
 mod dataset_tests {
     use super::{MssqlDataset, SnapshotDataset};
-    use crate::evidence::test_support;
+    use crate::test_support::captures;
 
     #[test]
     fn a_native_dataset_requires_its_own_observation_before_interpretation() {
-        let (_, task) = test_support::task_space_evidence_cases().remove(0);
-        let (_, memory) = test_support::memory_failure_evidence();
-        let task = task[0].operational().unwrap().body.engine_fact();
-        let memory = memory[0].operational().unwrap().body.engine_fact();
+        let task = captures::task_row();
+        let memory = captures::memory_row();
+        let task = task.operational().unwrap().body.engine_fact();
+        let memory = memory.operational().unwrap().body.engine_fact();
         let task_dataset = MssqlDataset::TaskSpace;
         let memory_dataset = MssqlDataset::MemoryFailures;
         assert!(SnapshotDataset::Mssql(task_dataset).accepts_retained_observation(task));

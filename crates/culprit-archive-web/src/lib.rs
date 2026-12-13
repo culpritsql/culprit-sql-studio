@@ -640,6 +640,8 @@ async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send
 
 #[cfg(test)]
 mod tests {
+    mod fleet_fixture;
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1365,8 +1367,6 @@ mod tests {
     #[tokio::test]
     async fn archive_fleet_validates_the_issued_cursor_before_the_warehouse_query() {
         use culprit_auth::CredentialProfile;
-        use culprit_core::evidence::test_support::ReadOnlyFixture;
-        use culprit_core::evidence::test_support::derived_diagnosis_evidence_cases;
         use culprit_core::{WarehouseFleetCursor, WarehouseFleetSort};
         use culprit_evidence::analytical::read_store::AnalyticalReadStore;
         use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
@@ -1374,6 +1374,7 @@ mod tests {
             evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},
             recovery_config::{RecoveryConfig, RecoveryOptions},
         };
+        use fleet_fixture::ReadOnlyFixture;
 
         struct FixtureAdapters(ReadOnlyFixture);
         impl EvidenceRecoveryProvider for FixtureAdapters {
@@ -1403,9 +1404,7 @@ mod tests {
             }
         }
 
-        let (source, rows) = derived_diagnosis_evidence_cases().remove(0);
-        let fixture =
-            ReadOnlyFixture::capture_at(source, rows, 880_001, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
+        let fixture = fleet_fixture::retained_finding().await;
         let adapters = Arc::new(FixtureAdapters(fixture.with_fleet_lookahead()));
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let runtime = EvidenceRuntime::empty(roster.clone(), BuiltinWarehouseReplay::default())

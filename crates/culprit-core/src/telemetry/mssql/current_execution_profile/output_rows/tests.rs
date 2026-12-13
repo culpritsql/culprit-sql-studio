@@ -34,7 +34,7 @@ fn native_point() -> MssqlCurrentExecutionProfilePoint {
         }),
     };
     let original = TelemetryRecord::Activity(serde_json::from_value(focus["original"].clone()).unwrap());
-    let recovery = crate::evidence::test_support::Recovery::capture(
+    let recovery = crate::test_support::captures::Recovery::capture(
         "profile-fixture",
         &"0".repeat(64),
         source,

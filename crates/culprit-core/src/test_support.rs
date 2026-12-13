@@ -1,5 +1,7 @@
 use crate::{ConnectionSpec, EngineId, ResolvedConnection, ResolvedEngine, Roster};
 
+pub(crate) mod captures;
+
 pub(crate) fn engine(roster: &Roster, id: &EngineId) -> ResolvedEngine {
     roster.require(id).expect("fixture owner must be admitted by its roster")
 }

@@ -189,8 +189,9 @@ fn pool_file_original_requires_observed_member_id_name_and_unknown_reset() {
     snapshot.records = 1;
     *snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::FILE_LATENCY).unwrap() =
         StateSourceCoverage::collected(crate::source_id::FILE_LATENCY.into(), 1);
-    let (_, mut records) = crate::evidence::test_support::file_io_evidence_cases().remove(0);
-    let TelemetryRecord::Operational(mut row) = records.remove(0) else { panic!() };
+    let TelemetryRecord::Operational(mut row) = crate::test_support::captures::file_io_row() else {
+        panic!("expected an operational file I/O row")
+    };
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))) =
         &mut row.body
     else {

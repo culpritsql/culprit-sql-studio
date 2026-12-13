@@ -1,0 +1,164 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "postgres",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 5432,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "target"
+    },
+    "source": "statement-counter-capture",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": "statement-counters",
+          "observed_from": "2020-01-01T12:00:00Z",
+          "observed_until": "2020-01-01T12:00:01Z",
+          "records": 2,
+          "sources": [
+            {
+              "source": "native-statement-counters",
+              "state": "collected",
+              "records": 2,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "native-statement-counters",
+        "key": "024408b6786b0b116828e96eb0d20c4445cb1235b6c2f8b073afb7c5b47b9aff",
+        "scope": "database",
+        "body": {
+          "kind": "statement-counters",
+          "data": {
+            "identity": {
+              "query_id": "native-query-0",
+              "qualifiers": {
+                "opaque-context": "native-qualified-identity"
+              }
+            },
+            "scope": "database",
+            "observed_at": "2020-01-01T12:00:00.100000000Z",
+            "reset": {
+              "kind": "unknown"
+            },
+            "totals": [
+              {
+                "key": {
+                  "kind": "temporary-blocks-read"
+                },
+                "unit": {
+                  "kind": "pages",
+                  "bytes_per_page": 8192
+                },
+                "total": {
+                  "kind": "integer",
+                  "value": "0"
+                }
+              },
+              {
+                "key": {
+                  "kind": "temporary-blocks-written"
+                },
+                "unit": {
+                  "kind": "pages",
+                  "bytes_per_page": 8192
+                },
+                "total": {
+                  "kind": "integer",
+                  "value": "9007199254740993"
+                }
+              },
+              {
+                "key": {
+                  "kind": "temporary-read-time"
+                },
+                "unit": {
+                  "kind": "microseconds"
+                },
+                "total": {
+                  "kind": "real",
+                  "value": 1500.25
+                }
+              },
+              {
+                "key": {
+                  "kind": "temporary-write-time"
+                },
+                "unit": {
+                  "kind": "nanoseconds"
+                },
+                "total": {
+                  "kind": "integer",
+                  "value": "0"
+                }
+              }
+            ],
+            "distributions": []
+          }
+        }
+      }
+    },
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "native-statement-counters",
+        "key": "d8070ea64d9be435648c2c027beb18b6ce1ab8ad0cff83f6c7855db377462ed6",
+        "scope": "database",
+        "body": {
+          "kind": "statement-counters",
+          "data": {
+            "identity": {
+              "query_id": "native-query-1",
+              "qualifiers": {
+                "opaque-context": "native-qualified-identity"
+              }
+            },
+            "scope": "database",
+            "observed_at": "2020-01-01T12:00:00.200000000Z",
+            "reset": {
+              "kind": "at",
+              "value": "2020-01-01T10:00:00Z"
+            },
+            "totals": [
+              {
+                "key": {
+                  "kind": "native",
+                  "name": "opaque-native-counter"
+                },
+                "unit": {
+                  "kind": "count"
+                },
+                "total": {
+                  "kind": "integer",
+                  "value": "99"
+                }
+              }
+            ],
+            "distributions": []
+          }
+        }
+      }
+    }
+  ]
+]

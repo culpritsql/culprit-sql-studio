@@ -107,7 +107,7 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
 #[test]
 fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
     use culprit_model::{AdviceIdentifierQuote, AdvicePart, AdviceSql, StatementSqlSource, SuggestedSql};
-    let (source, mut output) = crate::evidence::test_support::derived_diagnosis_output(false, false);
+    let (source, original) = crate::test_support::captures::finding();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&source.target.engine()).unwrap();
     let foreign = roster.require(&crate::engine_ids::POSTGRES).unwrap();
@@ -118,7 +118,6 @@ fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
         AdvicePart::fragment(prefix),
         AdvicePart::schema_object("orders82", AdviceIdentifierQuote::Strict),
     ]);
-    let original = output.findings.remove(0);
     let untyped = serde_json::to_value(&original).unwrap();
     assert!(untyped.get("advice_engine").is_none());
     assert_eq!(serde_json::from_value::<DerivedFinding>(untyped).unwrap(), original);

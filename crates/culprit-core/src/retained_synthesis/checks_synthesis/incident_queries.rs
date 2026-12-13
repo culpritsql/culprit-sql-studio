@@ -80,14 +80,16 @@ mod tests {
     };
 
     fn query(id: usize, cause: bool) -> DerivedIncidentQuery {
-        let (_, output) = crate::evidence::test_support::derived_diagnosis_output(false, false);
-        let mut query = output.incidents[0].affected_queries[0].clone();
-        query.identity = Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
-            id: format!("observed-actor-{id}"),
-            generation: Some("observed-generation".into()),
-        }));
-        query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-        query.causal_role = cause.then(|| DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner));
+        let query = DerivedIncidentQuery {
+            identity: Some(DerivedQueryIdentity::NativeWaitOwner(ActivityWaitOwner::Session {
+                id: format!("observed-actor-{id}"),
+                generation: Some("observed-generation".into()),
+            })),
+            sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            causal_role: cause.then(|| DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner)),
+            caller: None,
+            evidence: vec![crate::test_support::captures::query_reference()],
+        };
         assert!(query.is_valid());
         query
     }

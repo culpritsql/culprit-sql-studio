@@ -1,0 +1,139 @@
+[
+  {
+    "target": {
+      "scope": "shared",
+      "identity": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "private-current-machine",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-current-instance",
+          "qualifiers": {}
+        }
+      }
+    },
+    "partition": {
+      "kind": "target"
+    },
+    "source": "managed-instance-resource-history",
+    "observation": {
+      "kind": "sample-history",
+      "data": {
+        "header": {
+          "kind": "bounded-source",
+          "data": {
+            "from": "2020-01-01T06:00:00Z",
+            "until": "2020-01-01T06:01:00Z",
+            "observed_at": "2020-01-01T06:10:00Z",
+            "coverage": {
+              "source": "managed-instance-resource-history",
+              "state": "collected",
+              "records": 1,
+              "complete_scope": true,
+              "error_code": null,
+              "stopped": null
+            }
+          }
+        },
+        "scope": {
+          "engine": "mssql",
+          "fact": {
+            "kind": "mssql-managed-instance-resources-scope",
+            "data": {
+              "from": "2020-01-01T06:00:00Z",
+              "until": "2020-01-01T06:01:00Z",
+              "native_engine_edition": 8,
+              "observed_at": "2020-01-01T06:10:00Z",
+              "current_reader": {
+                "target": {
+                  "scope": "shared",
+                  "identity": {
+                    "engine": "mssql",
+                    "kind": "instance",
+                    "namespace": {
+                      "id": "private-current-machine",
+                      "qualifiers": {}
+                    },
+                    "native": {
+                      "id": "private-current-instance",
+                      "qualifiers": {}
+                    }
+                  }
+                },
+                "partition": {
+                  "kind": "instance-local",
+                  "member": {
+                    "engine": "mssql",
+                    "kind": "instance",
+                    "namespace": {
+                      "id": "private-current-machine",
+                      "qualifiers": {}
+                    },
+                    "native": {
+                      "id": "private-current-instance",
+                      "qualifiers": {}
+                    }
+                  },
+                  "epoch": "private-current-process"
+                },
+                "observed_from": "2020-01-01T06:10:00Z",
+                "observed_until": "2020-01-01T06:10:00Z",
+                "database_writable": null
+              },
+              "coverage": {
+                "source": "managed-instance-resource-history",
+                "state": "collected",
+                "records": 1,
+                "complete_scope": true,
+                "error_code": null,
+                "stopped": null
+              },
+              "native_rows": 1,
+              "layout": {
+                "interval": "available",
+                "cpu": "available",
+                "virtual_core_count": "available",
+                "reserved_storage_mb": "available",
+                "storage_space_used_mb": "available",
+                "io_request": "available",
+                "io_bytes_read": "available",
+                "io_bytes_written": "available",
+                "resource_type": "available",
+                "resource_name": "available",
+                "sku": "available",
+                "hardware_generation": "unsupported"
+              }
+            }
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "resource-samples",
+      "data": {
+        "kind": "managed-instance",
+        "sample": {
+          "started_at": "2020-01-01T06:00:00.000000000Z",
+          "ended_at": "2020-01-01T06:00:15.000000000Z",
+          "avg_cpu_percent": "12.34",
+          "virtual_core_count": "8",
+          "reserved_storage_mb": "1048576",
+          "storage_space_used_mb": "9007199254740992.25",
+          "io_request": "9007199254740993",
+          "io_bytes_read": "9223372036854775807",
+          "io_bytes_written": "0",
+          "resource_type": "managed_instance",
+          "resource_name": "private-mi-service-name",
+          "sku": "General Purpose",
+          "hardware_generation": null
+        }
+      }
+    }
+  ]
+]

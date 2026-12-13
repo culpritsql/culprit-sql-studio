@@ -412,3 +412,50 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
     };
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
+
+#[tokio::test]
+async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() {
+    use test_support::SuspectPageHistoryCase;
+    for (index, case) in SuspectPageHistoryCase::ALL.into_iter().enumerate() {
+        let (source, rows) = test_support::suspect_page_history_evidence(case);
+        let archive = ReadOnlyFixture::capture_selected(
+            source.clone(),
+            rows.clone(),
+            412 + index as u64,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+        )
+        .await;
+        test_support::assert_suspect_page_history_capture(&archive, &source, &rows);
+        assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
+        let selected = culprit_core::retained_synthesis::collected_resources::suspect_pages(&archive).unwrap();
+        let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages,
+        );
+        let roster = culprit_portable_roster::builtin_roster();
+        let meaning = culprit_core::retained_synthesis::collected_evidence::native_operations::NativeMeaning::default();
+        let (context, report) = culprit_core::retained_synthesis::collected_resources::explain_operational_in(
+            &archive, kind, &roster, &meaning,
+        )
+        .unwrap();
+        let culprit_core::LocalSnapshotReport::Mssql(
+            culprit_core::local_capture_analysis::MssqlSnapshotReport::SuspectPages(section),
+        ) = report
+        else {
+            panic!("unexpected selected report");
+        };
+        assert_eq!(serde_json::to_value(&*section).unwrap(), serde_json::to_value(&*selected.report).unwrap());
+        assert_eq!(context.capture_manifest_sha256, selected.context.capture_manifest_sha256);
+        assert_eq!(context.read_gaps, selected.context.read_gaps);
+        assert_eq!(context.metrics, selected.context.metrics);
+        assert_eq!(selected.context.source, source);
+        assert_eq!(&selected.context.capture, archive.capture());
+        assert_eq!(selected.context.records.len(), rows.len());
+        let provenance = &selected.report.header.provenance;
+        assert_eq!(provenance.engine, culprit_core::engine_ids::MSSQL);
+        assert!(provenance.scan_id.is_none());
+        let native = source.observation.snapshot().unwrap();
+        assert_eq!(provenance.taken_at, culprit_model::UtcInstant::parse(&native.observed_until).unwrap());
+        case.assert_public_section(&serde_json::to_value(&*selected.report).unwrap(), archive.is_read_complete());
+    }
+}

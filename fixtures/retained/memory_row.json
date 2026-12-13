@@ -1,0 +1,47 @@
+{
+  "stream": "operational-samples",
+  "data": {
+    "source": "memory failures",
+    "key": "0fd52a49d3b0ac036b386dea24827c8148b902886ee7dd44bb44941c8c655a38",
+    "scope": "server",
+    "body": {
+      "kind": "engine",
+      "data": {
+        "engine": "mssql",
+        "fact": {
+          "kind": "mssql-out-of-memory",
+          "data": {
+            "position": 0,
+            "event_time_without_offset": "2020-01-01T10:30:00.003",
+            "oom_cause": 11,
+            "oom_cause_desc": "native heuristic cause 11",
+            "oom_factor": 255,
+            "oom_factor_desc": "native internal diagnostic",
+            "available_physical_memory_mb": -2147483648,
+            "process_memory_usage_mb": 2147483647,
+            "non_sos_memory_usage_mb": -7,
+            "committed_memory_target_mb": 0,
+            "committed_memory_mb": 64,
+            "allocation_potential_memory_mb": -1,
+            "initial_job_object_memory_limit_mb": null,
+            "current_job_object_memory_limit_mb": -1,
+            "possible_non_sos_leaked_memory_mb": 0,
+            "oom_resource_pools": {
+              "raw": "null",
+              "qualification": "parsed"
+            },
+            "top_memory_clerks": {
+              "raw": "[{\"clerk_type_name\":\"native-clerk\",\"page_allocated_mb\":-1,\"future_member\":{\"counter\":\"9007199254740993\"}}]",
+              "qualification": "parsed"
+            },
+            "top_resource_pools": null,
+            "possible_leaked_memory_clerks": {
+              "raw": "{unfinished",
+              "qualification": "unparsed"
+            }
+          }
+        }
+      }
+    }
+  }
+}

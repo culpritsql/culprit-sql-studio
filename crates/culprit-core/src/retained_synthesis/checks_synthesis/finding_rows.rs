@@ -58,7 +58,7 @@ impl<'a> FindingRows<'a> {
 mod tests {
     use super::{CatalogObjectRef, FindingRows, OutputBudget, RetainedAccess, Subject, SubjectKind};
     use crate::SnapshotDraft as Snapshot;
-    use crate::evidence::test_support::derived_diagnosis_output;
+    use crate::test_support::captures;
     use serde_json::json;
 
     #[test]
@@ -74,8 +74,12 @@ mod tests {
             .find(|row| row.table == "customers" && row.name == "ix_customers_region")
             .unwrap()
             .name = name.into();
-        let (_, mut envelope) = derived_diagnosis_output(false, false);
-        let mut row = envelope.findings.remove(0);
+        let (source, mut row) = captures::finding();
+        let crate::telemetry::SourceObservation::DerivedDiagnosis(description) = source.observation else {
+            panic!("expected a retained diagnosis")
+        };
+        let envelope =
+            crate::DerivedDiagnosis { description: *description, incidents: vec![], findings: vec![], changes: vec![] };
         row.finding.subject = Subject { kind: SubjectKind::Index, name: name.into() };
         row.finding.facts.catalog_refs = vec![
             CatalogObjectRef::Column { schema: "shop".into(), table: "orders".into(), column: "status".into() },

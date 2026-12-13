@@ -1,0 +1,245 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "target"
+    },
+    "source": "sessions",
+    "observation": {
+      "kind": "activity",
+      "data": {
+        "snapshot": {
+          "epoch": "native-source-generation",
+          "observed_from": "2020-01-01T12:00:00.000000000Z",
+          "observed_until": "2020-01-01T12:00:00.000200000Z",
+          "at": "2020-01-01T12:00:00.000100000Z",
+          "scope": "database",
+          "population": "active-requests-open-transactions-and-blockers",
+          "native_rows": 3,
+          "observations": 3,
+          "coverage": {
+            "source": "sessions",
+            "state": "collected",
+            "records": 3,
+            "complete_scope": true,
+            "error_code": null,
+            "stopped": null
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "activity-observations",
+      "data": {
+        "blocking_status": "known",
+        "waiting_on_lock": true,
+        "key": {
+          "session": {
+            "id": "61",
+            "generation": "2020-01-01T07:00:00.1533333"
+          },
+          "request": {
+            "id": "0",
+            "generation": "native-request-generation"
+          },
+          "transaction": null
+        },
+        "idle": false,
+        "scope": "request-database",
+        "state": "suspended",
+        "database": "db",
+        "command": "SELECT",
+        "last_request_age_ms": null,
+        "open_transactions": null,
+        "elapsed_ms": "9007199254740993",
+        "transaction_age_ms": null,
+        "session_counters": {
+          "cpu_ms": "11",
+          "logical_reads": "18446744073709551615",
+          "physical_reads": null,
+          "writes": null
+        },
+        "request_counters": {
+          "cpu_ms": "0",
+          "logical_reads": null,
+          "physical_reads": "0",
+          "writes": null,
+          "page_server_reads": "9007199254740993"
+        },
+        "wait": {
+          "class": null,
+          "identified_resources": [],
+          "native_type": "LCK_M_X",
+          "elapsed_ms": "40000",
+          "owners": [
+            {
+              "kind": "session",
+              "id": "62",
+              "generation": null
+            }
+          ],
+          "resources": null
+        },
+        "query_hash": null,
+        "statement_identity": {
+          "id": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
+          "qualifiers": {
+            "database_id": "7",
+            "native_object": "sys.dm_exec_requests.sql_handle",
+            "statement_end_offset": "-1",
+            "statement_start_offset": "0"
+          }
+        },
+        "client": {
+          "application": "collector-name",
+          "user": "",
+          "host": null
+        },
+        "statement": {
+          "state": "available",
+          "text": "SELECT payload FROM dbo.orders WHERE tenant_id=? AND token='?'",
+          "sha256": "5c79a703fc239b8d75e5a115881780a929d9d7c9a8236adb2eedcc19b9592fa6",
+          "redaction_version": 2,
+          "recompile_on_execution": false
+        },
+        "statement_maintenance": {
+          "state": "other-statement"
+        }
+      }
+    },
+    {
+      "stream": "activity-observations",
+      "data": {
+        "blocking_status": "unknown",
+        "waiting_on_lock": false,
+        "key": {
+          "session": {
+            "id": "63",
+            "generation": "2020-01-01T07:00:00.1533333"
+          },
+          "request": {
+            "id": "0",
+            "generation": "native-request-generation"
+          },
+          "transaction": null
+        },
+        "idle": false,
+        "scope": "request-database",
+        "state": "suspended",
+        "database": "db",
+        "command": "SELECT",
+        "last_request_age_ms": null,
+        "open_transactions": 0,
+        "elapsed_ms": "1",
+        "transaction_age_ms": null,
+        "session_counters": {
+          "cpu_ms": "11",
+          "logical_reads": "18446744073709551615",
+          "physical_reads": null,
+          "writes": null
+        },
+        "request_counters": {
+          "cpu_ms": "0",
+          "logical_reads": null,
+          "physical_reads": "0",
+          "writes": null,
+          "page_server_reads": "9007199254740993"
+        },
+        "wait": {
+          "class": null,
+          "identified_resources": [
+            {
+              "kind": "memory-page",
+              "native": {
+                "id": "7:1:4144",
+                "qualifiers": {
+                  "source": "native-wait-resource"
+                }
+              }
+            }
+          ],
+          "native_type": "PAGELATCH_EX",
+          "elapsed_ms": null,
+          "owners": [
+            {
+              "kind": "unknown",
+              "native_id": "-5",
+              "reason": "untracked-latch"
+            }
+          ],
+          "resources": []
+        },
+        "query_hash": null,
+        "client": {
+          "application": "collector-name",
+          "user": "",
+          "host": null
+        },
+        "statement": {
+          "state": "unavailable",
+          "reason": "not-collected"
+        },
+        "statement_maintenance": {
+          "state": "other-statement"
+        }
+      }
+    },
+    {
+      "stream": "activity-observations",
+      "data": {
+        "blocking_status": "known",
+        "waiting_on_lock": null,
+        "key": {
+          "session": {
+            "id": "64",
+            "generation": "2020-01-01T07:00:00.1533333"
+          },
+          "request": null,
+          "transaction": "native-transaction"
+        },
+        "idle": true,
+        "scope": "transaction-database",
+        "state": "idle",
+        "database": "db",
+        "command": "SELECT",
+        "last_request_age_ms": null,
+        "open_transactions": 1,
+        "elapsed_ms": null,
+        "transaction_age_ms": "18446744073709551615",
+        "session_counters": {
+          "cpu_ms": "11",
+          "logical_reads": "18446744073709551615",
+          "physical_reads": null,
+          "writes": null
+        },
+        "request_counters": null,
+        "wait": null,
+        "query_hash": null,
+        "client": null,
+        "statement": {
+          "state": "unavailable",
+          "reason": "restricted"
+        },
+        "statement_maintenance": {
+          "state": "other-statement"
+        }
+      }
+    }
+  ]
+]
