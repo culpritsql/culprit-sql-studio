@@ -10,6 +10,7 @@ use ts_rs::TS;
 
 pub mod history;
 mod observation;
+pub mod operational;
 mod queries;
 pub mod settings;
 mod wait_counters;
