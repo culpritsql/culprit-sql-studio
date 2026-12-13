@@ -385,6 +385,35 @@ mod tests {
     }
 
     #[test]
+    fn automatic_indexes_on_intermediate_rows_never_authorize_persistent_advice_after_sharing() {
+        let mut plan = from_fixture_rows(
+            "",
+            &rows(&[
+                (1, 0, "MATERIALIZE recent"),
+                (2, 1, "SCAN transactions"),
+                (3, 0, "SEARCH recent USING AUTOMATIC COVERING INDEX (tag=?)"),
+                (4, 0, "CO-ROUTINE report"),
+                (5, 4, "SCAN events"),
+                (6, 0, "SEARCH report USING AUTOMATIC COVERING INDEX (owner=?)"),
+                (7, 0, "SEARCH orders USING AUTOMATIC COVERING INDEX (region=?)"),
+            ]),
+        )
+        .unwrap();
+        let actionable = |plan: &PortablePlan| {
+            super::super::hooks::engine_built_indexes(plan).into_iter().map(|built| built.node).collect::<Vec<_>>()
+        };
+        assert_eq!(actionable(&plan), [7]);
+        plan.raw = None;
+        for node in &mut plan.root.children {
+            node.detail = None;
+            node.object = None;
+            node.props.clear();
+        }
+        let shared: PortablePlan = serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
+        assert_eq!(actionable(&shared), [7]);
+    }
+
+    #[test]
     fn automatic_index_advice_uses_typed_keys_after_the_raw_description_is_removed() {
         let mut plan = from_fixture_rows(
             "SELECT * FROM orders o JOIN items i ON i.order_id = o.id",
