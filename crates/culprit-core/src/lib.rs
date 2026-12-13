@@ -102,7 +102,6 @@ pub mod operations;
 pub mod provider;
 mod provider_observation;
 mod published_resources;
-pub mod query_temporary_work;
 mod recipe_qualification;
 pub mod reports;
 pub use reports::sections::{NativeDetail, ReportSection, SectionSet, SharedDetail};
@@ -153,7 +152,6 @@ pub use crate::provider_observation::{
     ProviderReaderObserver, ProviderReaderSummary, ProviderSetupAccounting,
 };
 pub use crate::published_resources::{PublishedDatabaseResource, PublishedResources};
-pub use crate::query_temporary_work::{StatementTemporaryWork, TemporaryWorkExplanation};
 pub use crate::recipe_qualification::{
     RecipeQualificationAssessment, RecipeQualificationState, RecipeQualificationSummary,
 };
@@ -181,7 +179,9 @@ pub use crate::reports::retained_failure_report::RetainedFailureReport;
 pub use crate::reports::source_overhead_report::{
     CollectedSourceOverheadAnalysis, SourceOverheadCaptureSummary, SourceOverheadEvidence, SourceOverheadReport,
 };
-pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
+pub use crate::reports::statement_work_report::{
+    StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport, TemporaryWorkExplanation,
+};
 pub use crate::reports::{
     blocking_report, cached_plan_report, jobs_report, maintenance_blocking_report, maintenance_progress_report,
     page_server_read_report, page_wait_report, query_runtime_report, query_wait_report, replication_report,

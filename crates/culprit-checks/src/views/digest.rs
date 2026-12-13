@@ -84,8 +84,8 @@ pub struct DigestComposeInput<'a> {
     pub top: usize,
 }
 
-pub struct DigestQueryCandidate<'a, P, C, V, W, T> {
-    pub query: &'a QueryStat<P, C, V, W, T>,
+pub struct DigestQueryCandidate<'a, P, C, V, W> {
+    pub query: &'a QueryStat<P, C, V, W>,
     pub is_history: bool,
     pub stopped: bool,
     pub statement_share: f64,
@@ -176,8 +176,8 @@ pub fn one_line(text: &str, grammar: &GrammarProfile) -> String {
 }
 
 /// The `n` application queries that use the most database time, ranked active-first then by share.
-pub fn heaviest_queries<P, C, V, W, T>(
-    mut candidates: Vec<DigestQueryCandidate<'_, P, C, V, W, T>>,
+pub fn heaviest_queries<P, C, V, W>(
+    mut candidates: Vec<DigestQueryCandidate<'_, P, C, V, W>>,
     active: &[&DigestFindingInput<'_>],
     total_time_ms: f64,
     grammar: &GrammarProfile,
@@ -368,7 +368,7 @@ fn grouped(active: &[&DigestFindingInput<'_>], top: usize) -> Vec<DigestFinding>
 
 /// Database time in the last 24 hours and the 24 hours before, from the timeline. Buckets that straddle a cut count in
 /// proportion. `None` without a timeline or under a day of it; no day before when the history is shorter than two.
-pub fn day_over_day<P, C, V, W, T>(w: &Workload<P, C, V, W, T>) -> Option<DigestDay> {
+pub fn day_over_day<P, C, V, W>(w: &Workload<P, C, V, W>) -> Option<DigestDay> {
     let t = w.timeline.as_ref()?;
     let end = format::epoch_seconds(UtcInstant::parse(&t.end).ok()?.as_str())?;
     let mut starts: Vec<f64> = t.starts.iter().map(|s| format::epoch_seconds(s)).collect::<Option<_>>()?;

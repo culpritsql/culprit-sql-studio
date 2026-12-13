@@ -38,13 +38,10 @@ fn explain_with(
         let crate::ObservationBody::StatementCounters(sample) = &observation.body else {
             return Err(locate_error!(invalid()));
         };
-        let work = crate::telemetry::statement_temporary_work(sample, &observation.source)
-            .map_err(|_| locate_error!(invalid()))?;
+        let work = sample.temporary_work(&observation.source).map_err(|_| locate_error!(invalid()))?;
         let work = work
             .iter()
-            .map(|work| {
-                temporary_work::evidence(work).map(temporary_work::explain).ok_or_else(|| locate_error!(invalid()))
-            })
+            .map(|work| temporary_work::explain(work).ok_or_else(|| locate_error!(invalid())))
             .collect::<Result<Vec<_>>>()?;
         let mut outcomes = sample.outcomes().map_err(|_| locate_error!(invalid()))?;
         outcomes.retries = id.and_then(|id| crate::native_spec(id).statement_retries(&observation.source, sample));

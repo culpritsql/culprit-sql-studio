@@ -3,20 +3,19 @@ use super::{PlanHistory, QueryStat, Workload};
 use crate::Result;
 
 /// The fields whose representations depend on the plan, counters and measurements of a source.
-pub struct QueryEvidence<P, C, V, W, T> {
+pub struct QueryEvidence<P, C, V, W> {
     pub plan: Option<P>,
     pub plan_history: Option<PlanHistory<P>>,
     pub plans: Vec<V>,
     pub costs: Option<C>,
     pub waits: Vec<W>,
-    pub temporary_work: Option<T>,
 }
 
-impl<P, C, V, W, T> Workload<P, C, V, W, T> {
-    pub fn try_map_queries<Plan, Costs, Variant, Wait, Temporary>(
+impl<P, C, V, W> Workload<P, C, V, W> {
+    pub fn try_map_queries<Plan, Costs, Variant, Wait>(
         self,
-        mut map: impl FnMut(usize, QueryStat<P, C, V, W, T>) -> Result<QueryStat<Plan, Costs, Variant, Wait, Temporary>>,
-    ) -> Result<Workload<Plan, Costs, Variant, Wait, Temporary>> {
+        mut map: impl FnMut(usize, QueryStat<P, C, V, W>) -> Result<QueryStat<Plan, Costs, Variant, Wait>>,
+    ) -> Result<Workload<Plan, Costs, Variant, Wait>> {
         // Each row can carry two plans. Keep the by-value conversion out of nested iterator
         // adapters so a provider scan on a bounded executor stack only moves one row at a time.
         let mut queries = Vec::with_capacity(self.queries.len());
@@ -49,15 +48,11 @@ impl<P, C, V, W, T> Workload<P, C, V, W, T> {
     }
 }
 
-impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
-    pub fn try_map_evidence<Plan, Costs, Variant, Wait, Temporary>(
+impl<P, C, V, W> QueryStat<P, C, V, W> {
+    pub fn try_map_evidence<Plan, Costs, Variant, Wait>(
         self,
-        map: impl FnOnce(
-            &str,
-            Option<&str>,
-            QueryEvidence<P, C, V, W, T>,
-        ) -> Result<QueryEvidence<Plan, Costs, Variant, Wait, Temporary>>,
-    ) -> Result<QueryStat<Plan, Costs, Variant, Wait, Temporary>> {
+        map: impl FnOnce(&str, Option<&str>, QueryEvidence<P, C, V, W>) -> Result<QueryEvidence<Plan, Costs, Variant, Wait>>,
+    ) -> Result<QueryStat<Plan, Costs, Variant, Wait>> {
         let evidence = map(
             &self.id,
             self.plan_id.as_deref(),
@@ -67,7 +62,6 @@ impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
                 plans: self.plans,
                 costs: self.costs,
                 waits: self.waits,
-                temporary_work: self.temporary_work,
             },
         )?;
         Ok(QueryStat {
@@ -90,7 +84,7 @@ impl<P, C, V, W, T> QueryStat<P, C, V, W, T> {
             rows: self.rows,
             logical_reads: self.logical_reads,
             physical_reads: self.physical_reads,
-            temporary_work: evidence.temporary_work,
+            temporary_work: self.temporary_work,
             first_seen: self.first_seen,
             last_seen: self.last_seen,
             plans: evidence.plans,

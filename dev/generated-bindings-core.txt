@@ -190,7 +190,7 @@ SpacePart.ts SpaceUsage.ts
 StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantReference.ts StatementGrantSnapshot.ts
 StatementQuote.ts
-StatementRuntimeDistribution.ts StatementTemporaryWork.ts
+StatementRuntimeDistribution.ts
 StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
 StoragePointRef.ts StorageRead.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts

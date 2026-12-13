@@ -17,13 +17,13 @@ pub struct LockHolder {
 pub type CaptureWords = fn(&ServerInfo, &[Setting], Option<f64>, &Profile) -> LockHolder;
 
 #[allow(clippy::too_many_arguments)]
-pub fn words<P, C, V, W, T>(
+pub fn words<P, C, V, W>(
     advice: LockAdvice,
     server: &ServerInfo,
     settings: &[Setting],
     profile: &Profile,
-    workload: Option<&Workload<P, C, V, W, T>>,
-    query: &QueryStat<P, C, V, W, T>,
+    workload: Option<&Workload<P, C, V, W>>,
+    query: &QueryStat<P, C, V, W>,
     waits: Option<f64>,
     log_waits: CaptureWords,
 ) -> LockHolder {

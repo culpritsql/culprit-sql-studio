@@ -15,9 +15,9 @@ pub enum LockAdvice {
     Log,
 }
 
-pub fn lock_advice<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    query: &QueryStat<P, C, V, W, T>,
+pub fn lock_advice<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    query: &QueryStat<P, C, V, W>,
     complete: bool,
     waits: Option<f64>,
 ) -> LockAdvice {
@@ -37,21 +37,21 @@ pub fn lock_advice<P, C, V, W, T>(
 }
 
 /// A single run has no cadence. It cannot establish that a statement stopped.
-pub fn ran_once<P, C, V, W, T>(query: &QueryStat<P, C, V, W, T>) -> bool {
+pub fn ran_once<P, C, V, W>(query: &QueryStat<P, C, V, W>) -> bool {
     query.executions <= 1.0
 }
 
-pub fn query_is_history<P, C, V, W, T>(
-    workload: &Workload<P, C, V, W, T>,
-    query: &QueryStat<P, C, V, W, T>,
+pub fn query_is_history<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    query: &QueryStat<P, C, V, W>,
     complete: bool,
 ) -> bool {
     ran_once(query) || query_stopped(workload, query, complete).is_some()
 }
 
-pub fn all_stopped<P, C, V, W, T>(
-    workload: &Workload<P, C, V, W, T>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn all_stopped<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    queries: &[&QueryStat<P, C, V, W>],
     complete: bool,
 ) -> bool {
     !queries.is_empty() && queries.iter().all(|query| query_stopped(workload, query, complete).is_some())
@@ -59,9 +59,9 @@ pub fn all_stopped<P, C, V, W, T>(
 
 /// Silence establishes a stopped query only in a complete population and beyond its observed cadence.
 /// A slow-only log cannot establish whether the same query still runs quickly.
-pub fn query_stopped<'q, P, C, V, W, T>(
-    workload: &Workload<P, C, V, W, T>,
-    query: &'q QueryStat<P, C, V, W, T>,
+pub fn query_stopped<'q, P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    query: &'q QueryStat<P, C, V, W>,
     complete: bool,
 ) -> Option<(f64, &'q str)> {
     const QUIET_INTERVALS: f64 = 20.0;
@@ -92,14 +92,14 @@ pub fn query_stopped<'q, P, C, V, W, T>(
     Some((silence, last_text))
 }
 
-fn bucket_width<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>) -> Option<f64> {
+fn bucket_width<P, C, V, W>(workload: &Workload<P, C, V, W>) -> Option<f64> {
     let timeline = workload.timeline.as_ref()?;
     let width = epoch_seconds(timeline.starts.get(1)?)? - epoch_seconds(timeline.starts.first()?)?;
     (width > 0.0).then_some(width)
 }
 
 /// Include the two partially observed buckets around a gap. A missing bucket breaks the interval.
-fn longest_return<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>, query: &QueryStat<P, C, V, W, T>) -> Option<f64> {
+fn longest_return<P, C, V, W>(workload: &Workload<P, C, V, W>, query: &QueryStat<P, C, V, W>) -> Option<f64> {
     let width = bucket_width(workload)?;
     let mut last_active = None;
     let mut longest_empty = 0;

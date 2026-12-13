@@ -11,9 +11,7 @@ use culprit_model::span::{SpanLength, last_span, last_span_message, span_length,
 use culprit_model::workload::{QueryStat, ScanSpan, Workload};
 use culprit_model::{Profile, Severity, WorkloadKind, format, message, t};
 
-fn workload_window_phrase<P, C, V, W, T>(
-    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
-) -> String {
+fn workload_window_phrase<P, C, V, W>(workload: Option<&culprit_model::workload::Workload<P, C, V, W>>) -> String {
     if let Some(workload) = workload {
         if workload.log.is_some() {
             return t!("common.signals.window.over", window = workload.window_phrase());
@@ -42,9 +40,9 @@ fn began_ago(hours: f64) -> String {
     }
 }
 
-pub fn workload_ran_phrase<P, C, V, W, T>(
-    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+pub fn workload_ran_phrase<P, C, V, W>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W>,
 ) -> String {
     workload
         .map(|w| w.cadence(q))
@@ -58,11 +56,11 @@ pub fn share_words(share: f64) -> String {
     if share >= 0.97 { t!("common.signals.almost_all") } else { format::percent(share) }
 }
 
-pub fn workload_at_least<P, C, V, W, T>(
-    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
+pub fn workload_at_least<P, C, V, W>(
+    workload: &culprit_model::workload::Workload<P, C, V, W>,
     server: &culprit_model::ServerInfo,
     profile: &Profile,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W>,
     total: f64,
     per_day: f64,
 ) -> bool {
@@ -77,9 +75,9 @@ pub fn workload_at_least<P, C, V, W, T>(
         || (hours > 0.0 && hours <= 24.0 && total >= per_day)
 }
 
-pub fn statement_evidence<P, C, V, W, T>(
-    workload: &Workload<P, C, V, W, T>,
-    query: &QueryStat<P, C, V, W, T>,
+pub fn statement_evidence<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    query: &QueryStat<P, C, V, W>,
     severity: culprit_model::Severity,
 ) -> Evidence {
     let impact = query_impact(workload, &[query]).expect("one statement has an impact");
@@ -97,9 +95,9 @@ pub fn statement_evidence<P, C, V, W, T>(
 }
 
 /// Identify reads that copy out a whole table, including infrequent unfiltered exports.
-pub fn workload_export<P, C, V, W, T>(
-    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+pub fn workload_export<P, C, V, W>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W>,
 ) -> bool {
     let lower = q.text.to_ascii_lowercase();
     if lower.contains("sql_no_cache") {
@@ -128,9 +126,9 @@ pub struct QueryImpact {
     pub per_day_ms: Option<f64>,
 }
 
-pub fn query_impact<P, C, V, W, T>(
-    workload: &Workload<P, C, V, W, T>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn query_impact<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    queries: &[&QueryStat<P, C, V, W>],
 ) -> Option<QueryImpact> {
     if queries.is_empty() {
         return None;
@@ -152,9 +150,9 @@ pub fn query_impact<P, C, V, W, T>(
 }
 
 /// Rate of a portion of measured statement totals without extrapolating short bursts.
-pub fn rate_per_day_of<P, C, V, W, T>(
-    w: &Workload<P, C, V, W, T>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn rate_per_day_of<P, C, V, W>(
+    w: &Workload<P, C, V, W>,
+    queries: &[&QueryStat<P, C, V, W>],
     value: f64,
 ) -> Option<f64> {
     let (time, runs): (f64, f64) = queries.iter().fold((0.0, 0.0), |(t, r), q| (t + q.total_time_ms, r + q.executions));
@@ -175,9 +173,9 @@ pub fn rate_per_day_of<P, C, V, W, T>(
 }
 
 /// Grade the share and its amount over the same observed workload basis.
-pub fn severity_for_statement_share<P, C, V, W, T>(
-    workload: &Workload<P, C, V, W, T>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn severity_for_statement_share<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    queries: &[&QueryStat<P, C, V, W>],
     share: f64,
 ) -> culprit_model::Severity {
     use crate::evidence::{severity_for_amount, severity_for_share, severity_for_workload_time};
@@ -206,7 +204,7 @@ pub fn times_in(runs: f64, window: String) -> String {
 
 /// "about 48K times a day" over a day or more of history, otherwise the real count: extrapolating 35 minutes to a day
 /// misleads, and so does "0.2 times a day" for one run in six days.
-pub fn runs_phrase<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, executions: f64) -> String {
+pub fn runs_phrase<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, executions: f64) -> String {
     match workload {
         Some(w)
             if w.measurement_hours().is_some_and(|hours| hours >= 20.0)
@@ -229,7 +227,7 @@ pub fn runs_phrase<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, ex
 /// How often statement `q` ran, said whole for a title or a sentence that names no window after it: "30K times on Oct
 /// 17 at 10:17 UTC" for a burst, "120K times on Oct 11 and Oct 17" for runs on a few days, "about 4.2K times a day"
 /// where its runs came that way, otherwise [`runs_phrase`]'s count and window ("4.0K times in 2 hours").
-pub fn runs_of<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, q: &QueryStat<P, C, V, W, T>) -> String {
+pub fn runs_of<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QueryStat<P, C, V, W>) -> String {
     let Some(w) = workload else { return times(q.executions) };
     let cadence = w.cadence(q);
     // On a source of running totals, what Culprit's scans measured where they did: "about 31K times a day over 89
@@ -269,10 +267,7 @@ pub fn total_wait(ms: f64) -> String {
     if rest == 0.0 { format!("{minutes:.0} min") } else { format!("{minutes:.0} min {rest:.0} s") }
 }
 
-pub fn runs_of_all<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    queries: &[&QueryStat<P, C, V, W, T>],
-) -> String {
+pub fn runs_of_all<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, queries: &[&QueryStat<P, C, V, W>]) -> String {
     let runs: f64 = queries.iter().map(|q| q.executions).sum();
     match (queries, workload) {
         ([q], _) => runs_of(workload, q),
@@ -287,9 +282,9 @@ pub fn runs_of_all<P, C, V, W, T>(
 }
 
 /// Rate at the pace this statement ran. A short burst must meet the threshold in whole counted runs.
-pub fn at_least_per_day<P, C, V, W, T>(
-    w: &Workload<P, C, V, W, T>,
-    q: &QueryStat<P, C, V, W, T>,
+pub fn at_least_per_day<P, C, V, W>(
+    w: &Workload<P, C, V, W>,
+    q: &QueryStat<P, C, V, W>,
     total: f64,
     per_day: f64,
 ) -> bool {
@@ -302,9 +297,9 @@ pub fn at_least_per_day<P, C, V, W, T>(
             && total >= per_day)
 }
 
-pub fn statement_runs<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    q: &QueryStat<P, C, V, W, T>,
+pub fn statement_runs<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    q: &QueryStat<P, C, V, W>,
 ) -> (String, String) {
     let Some(w) = workload else { return (times(q.executions), String::new()) };
     let cadence = w.cadence(q);
@@ -328,9 +323,9 @@ pub fn statement_runs<P, C, V, W, T>(
     (count, when)
 }
 
-pub fn scans_sentence<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    q: &QueryStat<P, C, V, W, T>,
+pub fn scans_sentence<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    q: &QueryStat<P, C, V, W>,
     of: &str,
 ) -> Option<String> {
     let w = workload?;
@@ -386,50 +381,42 @@ pub fn scans_sentence<P, C, V, W, T>(
     })
 }
 
-pub fn slow_log_only<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>) -> bool {
+pub fn slow_log_only<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>) -> bool {
     workload.is_some_and(|w| w.kind() == Some(WorkloadKind::SlowLog))
 }
 
 /// The database's time a day over Culprit's scans, where they measured one of `queries` (`Workload::scans_of`): what
 /// a share of database time over them is a share of. `None` where none of them is read by the scans.
-pub fn scans_time_per_day<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn scans_time_per_day<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    queries: &[&QueryStat<P, C, V, W>],
 ) -> Option<f64> {
     let w = workload?;
     queries.iter().find_map(|q| w.scans_of(q)).map(|s| s.per_day(s.workload_time_ms))
 }
 
 /// Whether statement `q`'s runs came in bursts (`Cadence::Burst`): said by when they came, graded on their total.
-pub fn ran_in_bursts<P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, q: &QueryStat<P, C, V, W, T>) -> bool {
+pub fn ran_in_bursts<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QueryStat<P, C, V, W>) -> bool {
     workload.is_some_and(|w| w.cadence(q).is_burst())
 }
 
 /// The hours `severity_for_recent_time` rates statement `q`'s recent time over: `hours`, or for runs that came in
 /// bursts at least a day, so their total is never extrapolated to a day it didn't run.
-pub fn burst_hours<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    q: &QueryStat<P, C, V, W, T>,
-    hours: f64,
-) -> f64 {
+pub fn burst_hours<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QueryStat<P, C, V, W>, hours: f64) -> f64 {
     if ran_in_bursts(workload, q) { hours.max(24.0) } else { hours }
 }
 
 /// Severity for a finding from the database time behind it (`time_ms` in the workload's window, `share` of all of it).
-pub fn severity_for_time<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    time_ms: f64,
-    share: f64,
-) -> Severity {
+pub fn severity_for_time<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, time_ms: f64, share: f64) -> Severity {
     let a_day = workload.and_then(|w| w.rate_per_day(time_ms));
     crate::evidence::severity_for_workload_time(workload, a_day, time_ms, share)
 }
 
 /// [`severity_for_time`] for time spent by statements (`time_ms` of `queries`' time), graded at the pace their runs
 /// came (`rate_per_day_of`): a burst on its total, never extrapolated to a day.
-pub fn severity_for_time_of<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn severity_for_time_of<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    queries: &[&QueryStat<P, C, V, W>],
     time_ms: f64,
     share: f64,
 ) -> Severity {
@@ -438,9 +425,9 @@ pub fn severity_for_time_of<P, C, V, W, T>(
 }
 
 /// [`severity_for_time_of`] for a share of all the workload's database time spent by `queries`.
-pub fn severity_for_share_of<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn severity_for_share_of<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    queries: &[&QueryStat<P, C, V, W>],
     share: f64,
 ) -> Severity {
     let total = workload.map_or(0.0, |w| w.total_time_ms);
@@ -448,9 +435,9 @@ pub fn severity_for_share_of<P, C, V, W, T>(
 }
 
 /// The grade of `queries`' whole impact ([`query_impact`]).
-pub fn severity_for_impact<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn severity_for_impact<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    queries: &[&QueryStat<P, C, V, W>],
     impact: &QueryImpact,
 ) -> Severity {
     match workload {
@@ -461,9 +448,9 @@ pub fn severity_for_impact<P, C, V, W, T>(
 
 /// The amount alone of [`severity_for_statement_share`]: what `share` of database time spent by `queries` comes to a
 /// day, on the basis their share is on, graded as `severity_for_time` grades an amount.
-pub fn amount_severity_of<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn amount_severity_of<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    queries: &[&QueryStat<P, C, V, W>],
     share: f64,
 ) -> Severity {
     match scans_time_per_day(workload, queries) {
@@ -477,10 +464,10 @@ pub fn amount_severity_of<P, C, V, W, T>(
 
 /// Measured workload supporting a query-driven index change, shared by checks and the advisor. Reuse the
 /// existing amount bar and plan materiality bar: fast reads can still matter through sustained aggregate cost.
-pub fn index_work_is_material<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
+pub fn index_work_is_material<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
     complete_workload: bool,
-    queries: &[&QueryStat<P, C, V, W, T>],
+    queries: &[&QueryStat<P, C, V, W>],
 ) -> bool {
     let Some(w) = workload else { return false };
     let current: Vec<_> =
@@ -492,16 +479,16 @@ pub fn index_work_is_material<P, C, V, W, T>(
 
 /// Absolute query cost and its period on the same basis as the share. Mixed scan intervals cannot honestly be
 /// added into a single measured total; in that case retain the individual evidence rather than inventing a period.
-pub fn query_cost_context<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn query_cost_context<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    queries: &[&QueryStat<P, C, V, W>],
 ) -> Option<String> {
     query_cost_message(workload, queries).map(|message| message.render())
 }
 
-pub fn query_cost_message<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    queries: &[&QueryStat<P, C, V, W, T>],
+pub fn query_cost_message<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    queries: &[&QueryStat<P, C, V, W>],
 ) -> Option<Message> {
     let w = workload?;
     let impact = query_impact(w, queries)?;
@@ -532,15 +519,15 @@ pub fn query_cost_message<P, C, V, W, T>(
     }
 }
 
-pub fn query_refs<P, C, V, W, T>(queries: &[&QueryStat<P, C, V, W, T>]) -> Vec<QueryRef> {
+pub fn query_refs<P, C, V, W>(queries: &[&QueryStat<P, C, V, W>]) -> Vec<QueryRef> {
     queries.iter().map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None }).collect()
 }
 
 /// The distinct statements behind the top three active findings.
-pub fn top_queries<'a, P, C, V, W, T, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W, T>>,
+pub fn top_queries<'a, P, C, V, W, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W>>,
     findings: impl IntoIterator<Item = &'a Finding<F>>,
-) -> Vec<&'a QueryStat<P, C, V, W, T>> {
+) -> Vec<&'a QueryStat<P, C, V, W>> {
     let Some(w) = workload else { return Vec::new() };
     let ids: BTreeSet<&str> = findings
         .into_iter()
@@ -552,15 +539,15 @@ pub fn top_queries<'a, P, C, V, W, T, F: 'a>(
 }
 
 /// Absolute cost of the same distinct statements the top-findings share counts.
-pub fn top_findings_cost<'a, P, C, V, W, T, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W, T>>,
+pub fn top_findings_cost<'a, P, C, V, W, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W>>,
     findings: impl IntoIterator<Item = &'a Finding<F>>,
 ) -> Option<String> {
     top_findings_cost_message(workload, findings).map(|message| message.render())
 }
 
-pub fn top_findings_cost_message<'a, P, C, V, W, T, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W, T>>,
+pub fn top_findings_cost_message<'a, P, C, V, W, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W>>,
     findings: impl IntoIterator<Item = &'a Finding<F>>,
 ) -> Option<Message> {
     query_cost_message(workload, &top_queries(workload, findings))
@@ -568,8 +555,8 @@ pub fn top_findings_cost_message<'a, P, C, V, W, T, F: 'a>(
 
 /// Share of database time behind the top three active findings: their distinct queries, each counted once, so
 /// two findings about the same query don't double it.
-pub fn top_findings_share<'a, P, C, V, W, T, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W, T>>,
+pub fn top_findings_share<'a, P, C, V, W, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W>>,
     findings: impl IntoIterator<Item = &'a Finding<F>>,
 ) -> Option<f64> {
     let w = workload?;
@@ -586,8 +573,8 @@ pub fn top_findings_share<'a, P, C, V, W, T, F: 'a>(
 
 /// What the share behind the top three active findings ([`top_findings_share`]) is over, when Culprit's scans measured
 /// every statement behind them: "89 hours of Culprit's scans". `None` otherwise: it is over the workload's window.
-pub fn top_findings_scans_message<'a, P, C, V, W, T, F: 'a>(
-    workload: Option<&'a Workload<P, C, V, W, T>>,
+pub fn top_findings_scans_message<'a, P, C, V, W, F: 'a>(
+    workload: Option<&'a Workload<P, C, V, W>>,
     findings: impl IntoIterator<Item = &'a Finding<F>>,
 ) -> Option<Message> {
     let w = workload?;
@@ -596,14 +583,14 @@ pub fn top_findings_scans_message<'a, P, C, V, W, T, F: 'a>(
 }
 
 /// "the last 7 days" for windowed history, "the 35 minutes since statistics were reset" for cumulative counters.
-pub fn window_phrase<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>) -> String {
+pub fn window_phrase<P, C, V, W>(workload: &Workload<P, C, V, W>) -> String {
     workload.window_phrase()
 }
 
 /// The window a summary names: the one the scan asked for. An engine whose retained interval history keeps whole
 /// intervals can read up to an interval more than requested, and names the rounding via `interval_window_key`.
-pub fn summary_window_with<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
+pub fn summary_window_with<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
     options: Option<&SnapshotOptions>,
     profile: impl FnOnce() -> &'static Profile,
     interval_window_key: Option<culprit_model::i18n::CatalogKey<'static>>,

@@ -9,22 +9,22 @@ use culprit_model::{
 use super::no_workload;
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
-pub struct TopQueryCandidate<'a, P, C, V, W, T> {
-    pub query: &'a QueryStat<P, C, V, W, T>,
+pub struct TopQueryCandidate<'a, P, C, V, W> {
+    pub query: &'a QueryStat<P, C, V, W>,
     pub is_history: bool,
     pub stopped: bool,
     pub ran_once: bool,
 }
 
-pub fn top_queries<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
-    mut candidates: Vec<TopQueryCandidate<'_, P, C, V, W, T>>,
+pub fn top_queries<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
+    mut candidates: Vec<TopQueryCandidate<'_, P, C, V, W>>,
 ) -> Tile {
     let Some(w) = workload else {
         return no_workload(TileKey::TopQueries, t!("view.dashboard.no_workload.top_queries"));
     };
     let total = w.total_time_ms;
-    let share = |q: &QueryStat<P, C, V, W, T>| w.statement_share(q).min(1.0);
+    let share = |q: &QueryStat<P, C, V, W>| w.statement_share(q).min(1.0);
     candidates.retain(|c| c.query.total_time_ms > 0.0);
     candidates.sort_by(|a, b| a.is_history.cmp(&b.is_history).then(share(b.query).total_cmp(&share(a.query))));
     if candidates.is_empty() || total <= 0.0 {

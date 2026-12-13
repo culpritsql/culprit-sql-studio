@@ -1,8 +1,7 @@
 use super::{
-    RuntimeMetricKey, RuntimeMetricUnit, StatementCounterSample, StatementTemporaryWork, statement_temporary_work,
+    Counter, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter, StatementCounterSample, StatementTemporaryWork,
 };
 use culprit_model::{NativeQueryIdentity, runtime_measurement::MeasurementValue};
-use culprit_protocol::StatementCounter;
 
 fn metric(key: RuntimeMetricKey, unit: RuntimeMetricUnit, value: &str) -> StatementCounter {
     StatementCounter { key, unit, total: MeasurementValue::Integer(value.into()) }
@@ -33,23 +32,23 @@ fn mixed_native_families_preserve_exact_counts_without_using_an_engine_or_native
             "9007199254740993",
         ),
     ]);
-    let work = statement_temporary_work(&original, "embedding-native-source").unwrap();
+    let work = original.temporary_work("embedding-native-source").unwrap();
     assert_eq!(
         work,
         vec![
             StatementTemporaryWork::BlockIo {
                 source: "embedding-native-source".into(),
                 bytes_per_block: Some(8192),
-                read_blocks: Some("0".into()),
-                written_blocks: Some("9007199254740993".into()),
+                read_blocks: Some(Counter::new(0)),
+                written_blocks: Some(Counter::new(9_007_199_254_740_993)),
                 read_time_ms: None,
                 write_time_ms: None
             },
             StatementTemporaryWork::TableCreation {
                 source: "embedding-native-source".into(),
-                created_tables: Some("18446744073709551615".into()),
-                disk_tables: Some("0".into()),
-                sort_merge_passes: Some("9007199254740993".into())
+                created_tables: Some(Counter::new(u64::MAX)),
+                disk_tables: Some(Counter::new(0)),
+                sort_merge_passes: Some(Counter::new(9_007_199_254_740_993))
             },
         ]
     );
@@ -60,13 +59,13 @@ fn mixed_native_families_preserve_exact_counts_without_using_an_engine_or_native
 #[test]
 fn zero_is_retained_while_missing_metrics_and_opaque_native_lookalikes_remain_unknown() {
     let zero = sample(vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "0")]);
-    let work = statement_temporary_work(&zero, "native").unwrap();
+    let work = zero.temporary_work("native").unwrap();
     assert_eq!(
         work,
         vec![StatementTemporaryWork::TableCreation {
             source: "native".into(),
             created_tables: None,
-            disk_tables: Some("0".into()),
+            disk_tables: Some(Counter::new(0)),
             sort_merge_passes: None
         }]
     );
@@ -76,7 +75,7 @@ fn zero_is_retained_while_missing_metrics_and_opaque_native_lookalikes_remain_un
         RuntimeMetricUnit::Count,
         "99",
     )]);
-    assert!(statement_temporary_work(&opaque, "native").unwrap().is_empty());
+    assert!(opaque.temporary_work("native").unwrap().is_empty());
 }
 
 #[test]
@@ -94,7 +93,7 @@ fn time_only_native_observations_keep_unknown_block_counts_and_convert_declared_
             total: MeasurementValue::Real(native),
         }]);
         assert_eq!(
-            statement_temporary_work(&row, "native").unwrap(),
+            row.temporary_work("native").unwrap(),
             vec![StatementTemporaryWork::BlockIo {
                 source: "native".into(),
                 bytes_per_block: None,
@@ -128,7 +127,19 @@ fn incompatible_page_sizes_units_duplicate_metrics_and_fractional_counts_are_rej
         vec![metric(RuntimeMetricKey::TemporaryBlocksWritten, RuntimeMetricUnit::Pages { bytes_per_page: 1234 }, "1")],
     ];
     for totals in cases {
-        assert!(statement_temporary_work(&sample(totals), "native").is_err());
+        assert!(sample(totals).temporary_work("native").is_err());
+    }
+}
+
+#[test]
+fn an_invalid_native_counter_cannot_be_removed_to_save_a_partial_result() {
+    for invalid in [
+        metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "01"),
+        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, "+1"),
+        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 1234 }, "1"),
+    ] {
+        let valid = metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, "1");
+        assert!(sample(vec![valid, invalid]).temporary_work("native").is_err());
     }
 }
 
@@ -136,23 +147,23 @@ fn incompatible_page_sizes_units_duplicate_metrics_and_fractional_counts_are_rej
 fn malformed_identity_clock_reset_values_and_unbounded_time_conversion_do_not_yield_work() {
     let good = sample(vec![metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, "1")]);
     for source in ["", " ", "native\nsource"] {
-        assert!(statement_temporary_work(&good, source).is_err());
+        assert!(good.temporary_work(source).is_err());
     }
     let mut bad = good.clone();
     bad.identity.query_id.clear();
-    assert!(statement_temporary_work(&bad, "native").is_err());
+    assert!(bad.temporary_work("native").is_err());
     let mut bad = good.clone();
     bad.reset = culprit_model::time::ResetMarker::At("not-a-time".into());
-    assert!(statement_temporary_work(&bad, "native").is_err());
+    assert!(bad.temporary_work("native").is_err());
     let mut bad = good;
     bad.observed_at = "not-a-time".into();
-    assert!(statement_temporary_work(&bad, "native").is_err());
+    assert!(bad.temporary_work("native").is_err());
     for value in [-1.0, f64::NAN, f64::INFINITY, f64::MAX] {
         let bad = sample(vec![StatementCounter {
             key: RuntimeMetricKey::TemporaryWriteTime,
             unit: RuntimeMetricUnit::Seconds,
             total: MeasurementValue::Real(value),
         }]);
-        assert!(statement_temporary_work(&bad, "native").is_err());
+        assert!(bad.temporary_work("native").is_err());
     }
 }

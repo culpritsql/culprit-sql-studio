@@ -143,8 +143,8 @@ pub fn severity_for_amount(a_day_ms: f64) -> Severity {
         Severity::Low
     }
 }
-pub fn severity_for_workload_time<P, C, V, W, T>(
-    workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
+pub fn severity_for_workload_time<P, C, V, W>(
+    workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
     a_day: Option<f64>,
     time_ms: f64,
     share: f64,
@@ -186,8 +186,8 @@ pub fn assesses_all_queries(
         && workload.queries.iter().all(measured)
 }
 
-pub fn complete_workload<P, C, V, W, T>(
-    workload: &culprit_model::workload::Workload<P, C, V, W, T>,
+pub fn complete_workload<P, C, V, W>(
+    workload: &culprit_model::workload::Workload<P, C, V, W>,
     sources: &[culprit_model::SourceOutcome],
 ) -> bool {
     !source_outcome(sources, workload.evidence_source())

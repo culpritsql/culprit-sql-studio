@@ -12,7 +12,6 @@ type NativeWorkloadPlan<'a> = culprit_checks::plan_runs::WorkloadPlan<
     crate::signals::QueryCosts,
     crate::PlanVariant,
     crate::WaitStat,
-    crate::StatementTemporaryWork,
 >;
 
 fn variant_stats(plan: &PlanVariant) -> PlanVariantRunStats {

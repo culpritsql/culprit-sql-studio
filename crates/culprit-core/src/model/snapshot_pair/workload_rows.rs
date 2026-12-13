@@ -124,14 +124,7 @@ fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::Qu
             })
             .transpose()?;
         evidence = native.into_evidence();
-        Ok(QueryEvidence {
-            plan,
-            plan_history,
-            plans,
-            waits,
-            costs,
-            temporary_work: row.temporary_work.map(portable_temporary).transpose()?,
-        })
+        Ok(QueryEvidence { plan, plan_history, plans, waits, costs })
     })?;
     Ok((portable, evidence))
 }
@@ -167,14 +160,7 @@ fn join_query(position: usize, row: portable_workload::QueryStat, mut native: Qu
             .collect();
         let waits = join_waits(row.waits, native.wait_categories);
         let costs = row.costs.map(|costs| to_wire_costs(costs, native.costs.unwrap_or_default()));
-        Ok(QueryEvidence {
-            plan,
-            plan_history,
-            plans,
-            waits,
-            costs,
-            temporary_work: row.temporary_work.map(Into::into),
-        })
+        Ok(QueryEvidence { plan, plan_history, plans, waits, costs })
     })
 }
 
@@ -242,7 +228,7 @@ fn portable_baseline(row: crate::signals::StatementWorkBaseline) -> Result<porta
         until: row.until,
         executions: row.executions,
         mean_time_ms: row.mean_time_ms,
-        temporary_work: row.temporary_work.map(portable_temporary).transpose()?,
+        temporary_work: row.temporary_work,
         parallel_workers: row.parallel_workers.map(portable_workers).transpose()?,
     })
 }
@@ -253,35 +239,7 @@ fn wire_baseline(row: portable_workload::StatementWorkBaseline) -> crate::signal
         until: row.until,
         executions: row.executions,
         mean_time_ms: row.mean_time_ms,
-        temporary_work: row.temporary_work.map(Into::into),
+        temporary_work: row.temporary_work,
         parallel_workers: row.parallel_workers.map(wire_workers),
     }
-}
-
-pub(crate) fn portable_temporary(
-    value: crate::StatementTemporaryWork,
-) -> Result<portable_workload::StatementTemporaryWork> {
-    use crate::StatementTemporaryWork as From;
-    use portable_workload::StatementTemporaryWork as To;
-    Ok(match value {
-        From::BlockIo { source, bytes_per_block, read_blocks, written_blocks, read_time_ms, write_time_ms } => {
-            To::BlockIo {
-                source,
-                bytes_per_block,
-                read_blocks: read_blocks.as_deref().map(Counter::parse).transpose()?,
-                written_blocks: written_blocks.as_deref().map(Counter::parse).transpose()?,
-                read_time_ms,
-                write_time_ms,
-            }
-        }
-        From::TableCreation { source, created_tables, disk_tables, sort_merge_passes } => To::TableCreation {
-            source,
-            created_tables: created_tables.as_deref().map(Counter::parse).transpose()?,
-            disk_tables: disk_tables.as_deref().map(Counter::parse).transpose()?,
-            sort_merge_passes: sort_merge_passes.as_deref().map(Counter::parse).transpose()?,
-        },
-        From::SpaceUsage { source, bytes_per_page, usage_pages_total } => {
-            To::SpaceUsage { source, bytes_per_page, usage_pages_total }
-        }
-    })
 }

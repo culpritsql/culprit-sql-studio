@@ -27,12 +27,8 @@ impl QueryOrder {
     }
 
     /// Time uses Culprit's measured share where available. Ties keep workload order.
-    pub fn ranked<P, C, V, W, T>(
-        self,
-        workload: &Workload<P, C, V, W, T>,
-        limit: usize,
-    ) -> Vec<&QueryStat<P, C, V, W, T>> {
-        let rank = |query: &QueryStat<P, C, V, W, T>| match self {
+    pub fn ranked<P, C, V, W>(self, workload: &Workload<P, C, V, W>, limit: usize) -> Vec<&QueryStat<P, C, V, W>> {
+        let rank = |query: &QueryStat<P, C, V, W>| match self {
             Self::Time => workload.statement_share(query),
             Self::Cpu => query.cpu_time_ms.unwrap_or(0.0),
             Self::Reads => query.logical_reads.unwrap_or(0.0),

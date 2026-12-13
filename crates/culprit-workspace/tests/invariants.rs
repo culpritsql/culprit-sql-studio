@@ -3,7 +3,7 @@
 //! later scan can show, …). A new rule adds a test here that iterates over [`demo_reports`].
 
 use culprit_core::{CheckEngines, Report, ResolvedSnapshot};
-use culprit_model::engine_access::EngineAccess;
+use culprit_model::{Counter, engine_access::EngineAccess, workload::StatementTemporaryWork};
 use culprit_portable_roster::engine_ids;
 use culprit_workspace::resolve_report;
 
@@ -1052,17 +1052,13 @@ fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
                     ten(v);
                 }
                 if let Some(work) = &mut q.temporary_work {
-                    let count = |value: &mut Option<String>| {
-                        *value = value.as_ref().map(|raw| {
-                            raw.parse::<u64>()
-                                .expect("fixture native count")
-                                .checked_mul(10)
-                                .expect("scaled fixture count fits u64")
-                                .to_string()
+                    let count = |value: &mut Option<Counter>| {
+                        *value = value.map(|count| {
+                            Counter::new(count.get().checked_mul(10).expect("scaled fixture count fits u64"))
                         });
                     };
                     match work {
-                        culprit_core::StatementTemporaryWork::BlockIo {
+                        StatementTemporaryWork::BlockIo {
                             read_blocks,
                             written_blocks,
                             read_time_ms,
@@ -1074,7 +1070,7 @@ fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
                             ten(read_time_ms);
                             ten(write_time_ms);
                         }
-                        culprit_core::StatementTemporaryWork::TableCreation {
+                        StatementTemporaryWork::TableCreation {
                             created_tables,
                             disk_tables,
                             sort_merge_passes,
@@ -1084,9 +1080,7 @@ fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
                             count(disk_tables);
                             count(sort_merge_passes);
                         }
-                        culprit_core::StatementTemporaryWork::SpaceUsage { usage_pages_total, .. } => {
-                            *usage_pages_total *= 10.0
-                        }
+                        StatementTemporaryWork::SpaceUsage { usage_pages_total, .. } => *usage_pages_total *= 10.0,
                     }
                 }
                 ten(&mut q.rows_affected);

@@ -35,8 +35,8 @@ pub struct Absorption<F> {
 }
 
 impl<F: RefinableFinding> Absorption<F> {
-    pub fn decide<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-        s: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+    pub fn decide<P: RefinePlan, C, V, W, Tb: RefineTable>(
+        s: &RefineSnapshot<'_, P, C, V, W, Tb>,
         findings: &[F],
         into: usize,
         from: usize,
@@ -125,10 +125,10 @@ impl<F: RefinableFinding> Absorption<F> {
 
 pub type CompleteQueries<'a, Query> = Option<Vec<&'a Query>>;
 
-pub fn complete_queries<'a, F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    s: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
+pub fn complete_queries<'a, F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    s: &RefineSnapshot<'a, P, C, V, W, Tb>,
     f: &F,
-) -> CompleteQueries<'a, QueryStat<P, C, V, W, T>> {
+) -> CompleteQueries<'a, QueryStat<P, C, V, W>> {
     let w = s.workload?;
     f.finding().queries.iter().map(|r| w.query(&r.id)).collect()
 }

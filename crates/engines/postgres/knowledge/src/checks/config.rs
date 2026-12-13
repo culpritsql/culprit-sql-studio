@@ -250,11 +250,11 @@ fn evidence<'s>(
     decision
 }
 
-fn words<P, C, V, W, T>(
+fn words<P, C, V, W>(
     case: &Case<'_>,
     server: &ServerInfo,
     profile: &Profile,
-    workload: Option<&Workload<P, C, V, W, T>>,
+    workload: Option<&Workload<P, C, V, W>>,
     taken_at: &str,
     clock: CounterClock,
 ) -> Words {
@@ -508,10 +508,10 @@ fn recent_rounds(since: Option<(&str, f64, f64)>) -> Option<(&str, f64, f64)> {
 }
 
 /// The finding about pg_stat_statements' evictions.
-fn statements_evicted_words<P, C, V, W, T>(
+fn statements_evicted_words<P, C, V, W>(
     server: &ServerInfo,
     profile: &Profile,
-    workload: Option<&Workload<P, C, V, W, T>>,
+    workload: Option<&Workload<P, C, V, W>>,
     taken_at: &str,
     evicted: &Evictions,
     since: Option<(&str, f64, f64)>,
