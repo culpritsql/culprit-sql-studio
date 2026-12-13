@@ -71,11 +71,16 @@ impl Host {
     }
 
     pub(in crate::tools) fn new_with_metrics(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>) -> Self {
-        Self::open(metrics, false)
+        Self::open(metrics, true)
     }
 
-    pub(in crate::tools) fn with_saved_reports() -> Self {
-        Self::open(None, true)
+    pub(in crate::tools) fn unprovisioned() -> Self {
+        Self::open(None, false)
+    }
+
+    /// Roster changes share both the original directory and its secret store.
+    pub(in crate::tools) fn reopen(&self, roster: Arc<culprit_model::Roster>) -> Workspace {
+        Workspace::open_in(&self.directory, roster).with_secrets(self.secrets.clone()).unwrap()
     }
 
     fn open(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>, provision_key: bool) -> Self {

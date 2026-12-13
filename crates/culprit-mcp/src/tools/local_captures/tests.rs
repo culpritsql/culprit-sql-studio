@@ -941,7 +941,9 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
-    let ws_full = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
+    let secrets = Arc::new(culprit_workspace::secrets::Memory::default());
+    let ws_full =
+        Workspace::create_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()), secrets.clone()).unwrap();
     ws_full
         .connections()
         .add(NewConnection {
@@ -957,7 +959,7 @@ async fn analyze_capture_enforces_roster_admission_and_captured_engine_equality(
 
     let pg_only =
         Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap());
-    let ws_pg = Arc::new(Workspace::open_in(&dir, pg_only));
+    let ws_pg = Arc::new(Workspace::open_in(&dir, pg_only).with_secrets(secrets).unwrap());
     let calls = Arc::new(AtomicUsize::new(0));
     struct CountingReader(Arc<AtomicUsize>);
     impl LocalCaptureReader for CountingReader {
