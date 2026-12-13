@@ -2,36 +2,46 @@
 mod tests {
     use culprit_model::Properties;
     use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PlanWarning};
-    use culprit_plans::{
-        CompareCatalog, CompareCatalogs, CompareContext, PlanDiff, ScenarioKind, plan_compare::CatalogStatistic,
-    };
+    use culprit_plans::{CompareCatalog, CompareCatalogs, PlanDiff, ScenarioKind, plan_compare::CatalogStatistic};
     use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
 
-    fn compare_fixture(a: &Plan, a_name: &str, b: &Plan, b_name: &str, context: &CompareContext) -> PlanDiff {
-        compare_with_database(a, a_name, b, b_name, context, "local_db")
+    fn compare_fixture(a: &Plan, a_name: &str, b: &Plan, b_name: &str) -> PlanDiff {
+        compare_with_catalog((a, a_name), (b, b_name), "local_db", &[], "")
     }
 
-    fn compare_with_database(
-        a: &Plan,
-        a_name: &str,
-        b: &Plan,
-        b_name: &str,
-        context: &CompareContext,
+    fn compare_with_catalog(
+        (a, a_name): (&Plan, &str),
+        (b, b_name): (&Plan, &str),
         database: &str,
+        statistics: &[CatalogStatistic],
+        taken_at: &str,
     ) -> PlanDiff {
         let [a_catalog, b_catalog] = [a, b].map(|plan| {
             CompareCatalog::from_verified_catalog(
                 plan.portable(),
                 "fixture",
-                context.taken_at.as_deref().unwrap_or_default(),
+                taken_at,
                 "fixture-revision".into(),
                 database,
                 Some(database.into()),
-                context.statistics.clone(),
+                statistics.to_vec(),
             )
         });
         let catalogs = CompareCatalogs::new(Some(a_catalog), Some(b_catalog));
         crate::plan_io::compare((a, a_name), (b, b_name), catalogs, crate::fixture_admission::fixture_roster()).unwrap()
+    }
+
+    fn stale_orders() -> CatalogStatistic {
+        CatalogStatistic {
+            schema: "dbo".into(),
+            table: "orders".into(),
+            name: "ix_status".into(),
+            last_updated: Some("2026-10-05T00:00:00Z".into()),
+            rows: Some(1_000_000.0),
+            rows_sampled: None,
+            modifications: Some(230_000.0),
+            auto_created: false,
+        }
     }
 
     fn node(
@@ -108,7 +118,6 @@ mod tests {
             last_updated: None,
             auto_created: false,
         }];
-        let context = CompareContext { statistics: statistics.to_vec(), taken_at: None };
         let build = |name, estimate: f64| {
             let mut scan = node("Table Scan", NodeKind::Scan, Some(name), None, estimate, vec![]);
             scan.est_rows = estimate;
@@ -117,7 +126,7 @@ mod tests {
         let has_stale_detail = |name, database| {
             let before = build(name, 10.0);
             let after = build(name, 10_000.0);
-            compare_with_database(&before, "Before", &after, "After", &context, database)
+            compare_with_catalog((&before, "Before"), (&after, "After"), database, &statistics, "")
                 .scenarios
                 .iter()
                 .filter_map(|scenario| scenario.detail.as_deref())
@@ -138,7 +147,7 @@ mod tests {
             node("Index Seek", NodeKind::Seek, Some("shop_test.dbo.orders"), Some("ix_status"), 12.0, vec![]),
             culprit_model::plan::PlanFacts::default(),
         );
-        let diff = compare_fixture(&a, "prod", &b, "test", &CompareContext::default());
+        let diff = compare_fixture(&a, "prod", &b, "test");
         assert!(diff.same_shape, "{:#?}", diff.changes);
         assert_eq!(diff.regions.len(), 1);
     }
@@ -161,20 +170,8 @@ mod tests {
                 ..Default::default()
             },
         );
-        let ctx = CompareContext {
-            statistics: vec![CatalogStatistic {
-                schema: "dbo".into(),
-                table: "orders".into(),
-                name: "ix_status".into(),
-                last_updated: Some("2026-10-05T00:00:00Z".into()),
-                rows: Some(1_000_000.0),
-                rows_sampled: None,
-                modifications: Some(230_000.0),
-                auto_created: false,
-            }],
-            taken_at: Some("2026-10-11T00:00:00Z".into()),
-        };
-        let diff = compare_fixture(&a, "Plan 1", &b, "Plan 2", &ctx);
+        let diff =
+            compare_with_catalog((&a, "Plan 1"), (&b, "Plan 2"), "local_db", &[stale_orders()], "2026-10-11T00:00:00Z");
         let kinds: Vec<ScenarioKind> = diff.scenarios.iter().map(|s| s.kind).collect();
         assert!(kinds.contains(&ScenarioKind::Estimator), "{kinds:?}");
         assert!(!kinds.contains(&ScenarioKind::Parameters), "same parameters are not a scenario");
@@ -205,7 +202,7 @@ mod tests {
         });
         let estimated =
             plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), culprit_model::plan::PlanFacts::default());
-        let diff = compare_fixture(&actual, "Actual", &estimated, "Estimated", &CompareContext::default());
+        let diff = compare_fixture(&actual, "Actual", &estimated, "Estimated");
         let spill = diff.scenarios.iter().find(|scenario| scenario.kind == ScenarioKind::Memory).unwrap();
         assert!(spill.title.contains("records a spill warning"));
         let detail = spill.detail.as_deref().unwrap();
@@ -227,7 +224,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let diff = compare_fixture(&a, "plan A", &b, "plan B", &CompareContext::default());
+        let diff = compare_fixture(&a, "plan A", &b, "plan B");
         assert!(!diff.scenarios.iter().any(|s| s.kind == ScenarioKind::Parameters));
         let e = diff.scenarios.iter().find(|s| s.kind == ScenarioKind::Estimates).unwrap();
         let detail = e.detail.as_deref().unwrap();
@@ -243,19 +240,10 @@ mod tests {
         let scan =
             || node("Clustered Index Scan", NodeKind::Scan, Some("dbo.orders"), Some("pk_orders"), 140_000.0, vec![]);
         let facts = culprit_model::plan::PlanFacts::default;
-        let stats = |taken_at: Option<&str>| CompareContext {
-            statistics: vec![CatalogStatistic {
-                schema: "dbo".into(),
-                table: "orders".into(),
-                name: "ix_status".into(),
-                last_updated: Some("2026-10-05T00:00:00Z".into()),
-                rows: Some(1_000_000.0),
-                rows_sampled: None,
-                modifications: Some(230_000.0),
-                auto_created: false,
-            }],
-            taken_at: taken_at.map(str::to_string),
-        };
+        let stale = [stale_orders()];
+        let no_stats: (&[CatalogStatistic], &str) = (&[], "");
+        let stale_at_scan = (stale.as_slice(), "2026-10-11T00:00:00Z");
+        let stale_without_time = (stale.as_slice(), "");
         let kind = |mut p: Plan, kind: PlanKind| {
             crate::plan_boundary::fixture::edit(&mut p, |p| p.kind = kind);
             p
@@ -282,17 +270,11 @@ mod tests {
             root.act_executions = Some(1.0);
             kind(plan(root, facts()), PlanKind::Actual)
         };
-        let ctx = CompareContext::default();
-        let cases: Vec<(&str, Plan, Plan, CompareContext)> = vec![
-            ("statements", plan(seek(), facts()), other_statement, ctx.clone()),
-            ("actual and estimated", kind(plan(seek(), facts()), PlanKind::Actual), plan(seek(), facts()), ctx.clone()),
-            ("estimated and actual", plan(seek(), facts()), kind(plan(seek(), facts()), PlanKind::Actual), ctx.clone()),
-            (
-                "estimated and generic",
-                plan(seek(), facts()),
-                kind(plan(seek(), facts()), PlanKind::Generic),
-                ctx.clone(),
-            ),
+        let cases = [
+            ("statements", plan(seek(), facts()), other_statement, no_stats),
+            ("actual and estimated", kind(plan(seek(), facts()), PlanKind::Actual), plan(seek(), facts()), no_stats),
+            ("estimated and actual", plan(seek(), facts()), kind(plan(seek(), facts()), PlanKind::Actual), no_stats),
+            ("estimated and generic", plan(seek(), facts()), kind(plan(seek(), facts()), PlanKind::Generic), no_stats),
             (
                 "estimator and parameters",
                 plan(
@@ -311,29 +293,30 @@ mod tests {
                         ..facts()
                     },
                 ),
-                ctx.clone(),
+                no_stats,
             ),
-            ("stale", plan(seek(), facts()), plan(scan(), facts()), stats(Some("2026-10-11T00:00:00Z"))),
-            ("stale, no age", plan(seek(), facts()), plan(scan(), facts()), stats(None)),
-            ("estimates", plan(seek(), facts()), plan(scan(), facts()), ctx.clone()),
-            ("misestimate", misestimated(40_000.0), misestimated(12.0), ctx.clone()),
-            ("misestimate, stale", misestimated(12.0), misestimated(40_000.0), stats(Some("2026-10-11T00:00:00Z"))),
-            ("converts", plan(seek(), facts()), converts.clone(), ctx.clone()),
-            ("converts no more", converts, plan(seek(), facts()), ctx.clone()),
+            ("stale", plan(seek(), facts()), plan(scan(), facts()), stale_at_scan),
+            ("stale, no age", plan(seek(), facts()), plan(scan(), facts()), stale_without_time),
+            ("estimates", plan(seek(), facts()), plan(scan(), facts()), no_stats),
+            ("misestimate", misestimated(40_000.0), misestimated(12.0), no_stats),
+            ("misestimate, stale", misestimated(12.0), misestimated(40_000.0), stale_at_scan),
+            ("converts", plan(seek(), facts()), converts.clone(), no_stats),
+            ("converts no more", converts, plan(seek(), facts()), no_stats),
             (
                 "parallel",
                 parallel(Some(8), None),
                 parallel(Some(1), Some("CouldNotGenerateValidParallelPlan")),
-                ctx.clone(),
+                no_stats,
             ),
-            ("serial", parallel(None, None), gathered, ctx.clone()),
-            ("memory", granted(40_000.0), granted(1_024.0), ctx.clone()),
-            ("memory, less", granted(1_024.0), granted(40_000.0), ctx.clone()),
+            ("serial", parallel(None, None), gathered, no_stats),
+            ("memory", granted(40_000.0), granted(1_024.0), no_stats),
+            ("memory, less", granted(1_024.0), granted(40_000.0), no_stats),
         ];
         let mut out = Vec::new();
-        for (name, a, b, ctx) in cases {
+        for (name, a, b, (statistics, taken_at)) in cases {
             out.push(format!("## {name}"));
-            for s in compare_fixture(&a, "plan A", &b, "Plan 2", &ctx).scenarios {
+            let diff = compare_with_catalog((&a, "plan A"), (&b, "Plan 2"), "local_db", statistics, taken_at);
+            for s in diff.scenarios {
                 out.push(format!("{:?}: {} | {}", s.kind, s.title, s.detail.as_deref().unwrap_or("-")));
             }
         }
@@ -381,7 +364,7 @@ Memory: Plan 2 reserves 39.1 MB of memory per run; plan A 1.0 MB. | Sorts and ha
     }
 
     fn estimate_titles(a: &Plan, b: &Plan) -> Vec<String> {
-        let diff = compare_fixture(a, "plan A", b, "plan B", &CompareContext::default());
+        let diff = compare_fixture(a, "plan A", b, "plan B");
         diff.scenarios.into_iter().filter(|s| s.kind == ScenarioKind::Estimates).map(|s| s.title).collect()
     }
 

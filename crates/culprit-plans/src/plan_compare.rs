@@ -123,18 +123,8 @@ pub struct Scenario {
     pub b: Option<u32>,
 }
 
-/// The plan comparison transport accepts standalone statistics without associating them with either plan.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
-pub struct CompareContext {
-    #[serde(default)]
-    pub statistics: Vec<CatalogStatistic>,
-    #[serde(default)]
-    pub taken_at: Option<String>,
-}
-
-/// Statistics projected from a capture. The serialized layout matches the presentation transport.
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(rename = "StatisticsInfo")]
+/// Statistics a verified snapshot supplies for the plans it owns.
+#[derive(Clone, Debug)]
 pub struct CatalogStatistic {
     pub schema: String,
     pub table: String,
@@ -738,5 +728,4 @@ fn export_types() {
     let config = ts_rs::Config::new().with_out_dir(directory);
     <ScenarioKind as ts_rs::TS>::export(&config).unwrap();
     <Scenario as ts_rs::TS>::export(&config).unwrap();
-    <CompareContext as ts_rs::TS>::export(&config).unwrap();
 }

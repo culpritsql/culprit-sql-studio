@@ -34,7 +34,7 @@ const xeXml = parseExtendedEventsXml(exportedEventsXml);
 const file = exportPlan(after, "query plan", "markdown", { redact: true, notes: [] });
 ```
 
-Inputs are decoded text or exact Core model objects. An optional engine hint uses the shared strict native-format parser and rejects an incompatible engine. Comparison accepts optional explicit `CompareContext`; it never discovers a scan. Deadlock parsing returns Core `Deadlock[]`, preserving the parser’s original source and known/unknown clock semantics. Export keeps the shared redaction, HTML escaping and native-text refusal policy; the facade supplies a UTC-minute export footer from its own clock, never a native observation timestamp.
+Inputs are decoded text or exact Core model objects. An optional engine hint uses the shared strict native-format parser and rejects an incompatible engine. The four arguments to `diffPlans` supply two plans and their labels. Comparisons use only facts in the plans. Statistics from a scan require a verified link to that scan in the native application. Deadlock parsing returns Core `Deadlock[]`, preserving the parser’s original source and known/unknown clock semantics. Export keeps the shared redaction, HTML escaping and native-text refusal policy; the facade supplies a UTC-minute export footer from its own clock, never a native observation timestamp.
 
 Parser/export failures throw `ParserError` with the original Core error in `.error` (`code`, `message`, `hint`, optional `detail`). Internal JSON marshalling uses serde’s existing `Result` representation; no domain DTO or parser is duplicated in JavaScript. The lower-level `*Json` exports are implementation details behind the typed package entry.
 

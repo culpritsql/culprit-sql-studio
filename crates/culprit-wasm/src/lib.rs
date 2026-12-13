@@ -1,7 +1,7 @@
 //! Pure operations over the existing models. JSON is the transport, never a second parser or DTO.
 use culprit_model::plan::{NativeLogLimits, PlanReadError, PlanReadStep, PlanRegistration, WireShape};
 use culprit_model::{EngineId, Error, PlanPolicy, Result, t};
-use culprit_plans::{CompareCatalogs, CompareContext, PlanScope, PlanSource};
+use culprit_plans::{CompareCatalogs, PlanScope, PlanSource};
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
@@ -39,14 +39,8 @@ fn parse_with_registrations(
 }
 
 #[wasm_bindgen(js_name = diffPlansJson)]
-pub fn diff_plans(
-    a_json: &str,
-    name_a: &str,
-    b_json: &str,
-    name_b: &str,
-    context_json: &str,
-) -> std::result::Result<String, String> {
-    encode(diff_with_registrations(a_json, name_a, b_json, name_b, context_json, PLAN_REGISTRATIONS))
+pub fn diff_plans(a_json: &str, name_a: &str, b_json: &str, name_b: &str) -> std::result::Result<String, String> {
+    encode(diff_with_registrations(a_json, name_a, b_json, name_b, PLAN_REGISTRATIONS))
 }
 
 fn diff_with_registrations(
@@ -54,13 +48,11 @@ fn diff_with_registrations(
     name_a: &str,
     b_json: &str,
     name_b: &str,
-    context_json: &str,
     registrations: &Registrations,
 ) -> Result<culprit_plans::PlanDiff> {
     let a = WireShape::returned(a_json)?;
     let b = WireShape::returned(b_json)?;
-    // Validate the legacy transport field without lending its unassociated statistics to either plan.
-    let _: CompareContext = decode(context_json)?;
+    // A standalone plan carries no verified snapshot to authorize a statistics catalog.
     let scope = plan_scope(registrations);
     let [a, b] = scope.rebuild_returned_pair(a, b)?;
     culprit_plans::compare_in((&a, name_a), (&b, name_b), CompareCatalogs::default(), scope)
