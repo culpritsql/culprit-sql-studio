@@ -477,7 +477,6 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
         query_plans_or_regression: true,
         failing_query: false,
         large_rows_or_log_or_planning: true,
-        query_family: true,
     },
     preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
     requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,

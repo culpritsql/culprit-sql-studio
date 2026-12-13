@@ -13,7 +13,7 @@ use culprit_model::{CheckId, FindingFacts, Fix, MetricKey, QueryFamilyGrouping, 
 
 pub fn declaration(id: CheckId) -> CheckDecl {
     let mut declaration = CheckDecl::new(id, Category::Queries);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_family);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().query_family_grouping().is_some());
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
 }

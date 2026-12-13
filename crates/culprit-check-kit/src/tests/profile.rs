@@ -280,7 +280,6 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
             query_plans_or_regression: false,
             failing_query: false,
             large_rows_or_log_or_planning: false,
-            query_family: false,
         },
         preserves_generated_index_name_case: false,
         requires_sharding_for_index_catalog,
