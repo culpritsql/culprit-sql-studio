@@ -1,11 +1,7 @@
 pub(crate) use crate::read::{integer, invalid_data as malformed, text};
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::identity::prefixed_query_identity;
-pub(crate) use culprit_mssql_knowledge::query_store::identity::{
-    plan_identity, plan_identity_for_query, query_identity,
-};
-pub(crate) const SQL_SERVER_PAGE_BYTES: u32 =
-    culprit_mssql_knowledge::query_store::page_server_reads::PageServerReadStatistics::BYTES_PER_PAGE;
+pub(crate) use culprit_mssql_knowledge::query_store::identity::{plan_identity, query_identity};
 
 #[cfg(test)]
 use crate::value::Rec;
