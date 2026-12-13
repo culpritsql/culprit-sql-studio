@@ -1,14 +1,6 @@
 //! Attach SQL Server session work and both paid qualification phases to captured client metrics.
-use crate::telemetry::ReadWorkMetrics;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
-
-pub fn bind_reader_work(metrics: SourceReadMetrics) -> ReadWorkMetrics {
-    metrics.into()
-}
-
-#[cfg(test)]
 mod tests {
-    use super::bind_reader_work;
+    use crate::telemetry::ReadWorkMetrics;
     use culprit_model::{
         DatabaseIdentity, NativeActivityIdentity,
         plan::{DefinitionPayload, digest},
@@ -73,7 +65,7 @@ mod tests {
                 interval: None,
             }),
         );
-        let bound_unqualified = bind_reader_work(unqualified.clone());
+        let bound_unqualified = ReadWorkMetrics::from(unqualified.clone());
         assert_eq!(serde_json::to_value(&unqualified).unwrap(), serde_json::to_value(&bound_unqualified).unwrap());
 
         let qualified = SourceReadMetrics {
@@ -109,7 +101,7 @@ mod tests {
                 interval: Some(Box::new(interval("51", 3))),
             }),
         };
-        let bound_qualified = bind_reader_work(qualified.clone());
+        let bound_qualified = ReadWorkMetrics::from(qualified.clone());
         assert_eq!(serde_json::to_value(&qualified).unwrap(), serde_json::to_value(&bound_qualified).unwrap());
     }
 
@@ -130,7 +122,7 @@ mod tests {
             charged_value_bytes: "32".into(),
             client_elapsed_ms: 1.5,
         };
-        let settled = bind_reader_work(SourceReadMetrics {
+        let settled = ReadWorkMetrics::from(SourceReadMetrics {
             client: ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,
@@ -147,7 +139,7 @@ mod tests {
         assert_eq!(summary_json["templates"][0]["statement"]["state"], "unavailable");
         assert!(!serde_json::to_string(&summary).unwrap().contains("SELECT @P1 AS label"));
 
-        let unconfirmed_session = bind_reader_work(SourceReadMetrics {
+        let unconfirmed_session = ReadWorkMetrics::from(SourceReadMetrics {
             client: ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,

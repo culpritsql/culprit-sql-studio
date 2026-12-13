@@ -2,6 +2,7 @@
 
 use crate::telemetry::NativeDataset;
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 use crate::{
     Observation,
@@ -14,19 +15,18 @@ use culprit_mssql::{
     operations::change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily},
     row::invalid_data,
 };
-pub fn bind_change_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ChangeCaptureFrame, Work = W>>,
+pub fn bind_change_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ChangeCaptureFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
     family: MssqlChangeCaptureFamily,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<ChangeCaptureFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<ChangeCaptureFrame, SourceReadMetrics>>> {
     request.subject.require_database()?;
     if request.selection
         != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(family.dataset())))
     {
         return Err(invalid_data());
     }
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame, work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame), request)
 }
 fn bind_frame(frame: ChangeCaptureFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
     let records = frame

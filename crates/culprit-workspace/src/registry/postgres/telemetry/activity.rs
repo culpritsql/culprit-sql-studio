@@ -40,10 +40,7 @@ fn frozen<R: culprit_pgwire_host::NativeRead + 'static>(
     reader: ActivityReader<R>,
     request: &CollectionRequest,
 ) -> Result<Box<dyn TelemetrySource>> {
-    Ok(Box::new(FrozenSource::new(
-        BoundFrozenReader::new(Box::new(reader), bind_postgres_activity, Into::into),
-        request,
-    )?))
+    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_activity), request)?))
 }
 #[cfg(all(test, feature = "collector"))]
 pub(crate) fn fixture_source(

@@ -1,12 +1,11 @@
 //! Bind the original SQL Server catalog reader to its portable selection and host records.
 
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
 
 use super::*;
 use capture_budgets::catalog as bounded_budget;
 use culprit_core::{
-    facts::mssql::{CatalogBinding, bind_catalog_capture, bind_reader_work, catalog_dataset},
+    facts::mssql::{CatalogBinding, bind_catalog_capture, catalog_dataset},
     read_adapter::{BoundPagedReader, SnapshotSource},
 };
 use culprit_model::{
@@ -21,7 +20,7 @@ use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
 mod records;
 
-type Source = SnapshotSource<BoundPagedReader<CatalogCapture, CatalogBinding<SourceReadMetrics>>>;
+type Source = SnapshotSource<BoundPagedReader<CatalogCapture, CatalogBinding>>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
 
 fn batch(row: NativeRow, complete: bool) -> Batch {
@@ -41,7 +40,7 @@ fn bind(read: CatalogRead, request: &CollectionRequest, script: StreamScript) ->
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     let (capture, trace) = script.catalog(read, &request.budget).unwrap();
-    (bind_catalog_capture(capture, &request, read, bind_reader_work).unwrap(), trace)
+    (bind_catalog_capture(capture, &request, read).unwrap(), trace)
 }
 
 fn azure_catalog_source(

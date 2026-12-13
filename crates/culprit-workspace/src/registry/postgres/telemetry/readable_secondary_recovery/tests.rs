@@ -133,7 +133,7 @@ fn with_profile(
         profile.as_ref().map(SourceProfileGuard::native_guard),
         super::super::required_major(profile.as_ref()),
     );
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery, Into::into), request).unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery), request).unwrap()
 }
 #[tokio::test]
 async fn actual_readonly_native_owner_survives_both_endpoints_eof_and_final_guard_with_one_held_reader() {

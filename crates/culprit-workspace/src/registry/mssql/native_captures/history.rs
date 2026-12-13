@@ -54,7 +54,7 @@ async fn owned_boxed_history_keeps_native_acquisition_separate_from_data_identit
 }
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
     let (query, interval) =
-        seed_closed_interval(fixture, directory, cancellation, culprit_core::facts::mssql::bind_reader_work).await?;
+        seed_closed_interval(fixture, directory, cancellation, culprit_core::telemetry::ReadWorkMetrics::from).await?;
     let mut captures = OwnedCaptures::new(fixture.provider())?;
     let capture = captures
         .capture(

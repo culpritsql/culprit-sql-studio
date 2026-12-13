@@ -26,21 +26,19 @@ pub trait ObservationReader: Send {
 pub struct BoundFrozenReader<F, W> {
     native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
     frame: fn(F, &CollectionRequest) -> Result<FrozenObservation>,
-    work: fn(W) -> ReadWorkMetrics,
 }
 
 impl<F: Send, W: Send> BoundFrozenReader<F, W> {
     pub fn new(
         native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
         frame: fn(F, &CollectionRequest) -> Result<FrozenObservation>,
-        work: fn(W) -> ReadWorkMetrics,
     ) -> Self {
-        Self { native, frame, work }
+        Self { native, frame }
     }
 }
 
 #[async_trait::async_trait]
-impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
+impl<F: Send, W: Send + Into<ReadWorkMetrics>> ObservationReader for BoundFrozenReader<F, W> {
     fn check_lifetime(&self) -> Result<()> {
         self.native.check_lifetime()
     }
@@ -57,7 +55,7 @@ impl<F: Send, W: Send> ObservationReader for BoundFrozenReader<F, W> {
     }
 
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.native.read_metrics().map(self.work)
+        self.native.read_metrics().map(Into::into)
     }
 
     async fn close(&mut self) -> SourceShutdown {

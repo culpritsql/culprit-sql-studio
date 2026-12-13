@@ -1,6 +1,7 @@
 //! Admit a local SQL Server allocation inventory and bind its checked participants at publication.
 
 use crate::telemetry::NativeDataset;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlFact, bind_activity_point};
@@ -100,11 +101,10 @@ fn bind_task_space(read: TaskSpaceRead, request: &CollectionRequest) -> Result<F
     };
     Ok(FrozenObservation { description, records })
 }
-pub fn bind_task_space_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = TaskSpaceRead, Work = W>>,
+pub fn bind_task_space_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = TaskSpaceRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<TaskSpaceRead, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<TaskSpaceRead, SourceReadMetrics>>> {
     task_space_request(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_task_space, work), request)
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_task_space), request)
 }

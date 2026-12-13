@@ -171,7 +171,7 @@ fn frozen(
     >,
 > {
     let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_transaction, Into::into), request).unwrap()
+    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_transaction), request).unwrap()
 }
 #[tokio::test]
 async fn held_source_keeps_real_native_flag_and_separate_shared_counters_without_paging_or_finish_reads() {

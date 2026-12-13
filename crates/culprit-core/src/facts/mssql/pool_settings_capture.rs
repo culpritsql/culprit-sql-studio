@@ -1,6 +1,7 @@
 //! Attach pool settings to the database or pool from its original membership observation.
 
 use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
@@ -11,18 +12,17 @@ use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::resources::pool::settings::{PoolSettingsFrame, bounded_budget};
 use culprit_protocol::SourcePartition;
 
-pub fn bind_pool_settings_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PoolSettingsFrame, Work = W>>,
+pub fn bind_pool_settings_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PoolSettingsFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<PoolSettingsFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<PoolSettingsFrame, SourceReadMetrics>>> {
     request.validate()?;
     if request.selection != super::resource_pool_settings_selection() {
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: bounded_budget(&request.budget), ..request.clone() };
     FrozenSource::with_envelope(
-        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame), work),
+        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame)),
         &request,
         super::STATE_RECORD_ENVELOPE,
     )

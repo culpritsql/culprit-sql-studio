@@ -1,6 +1,7 @@
 //! Compose one native operational capture and validate the pool's original rows against its membership.
 
 use culprit_mssql::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCE;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
@@ -10,16 +11,15 @@ use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::operations::current::OperationalFrame;
 
-pub fn bind_operational_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = OperationalFrame, Work = W>>,
+pub fn bind_operational_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = OperationalFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<OperationalFrame, W>>> {
+) -> Result<FrozenSource<BoundFrozenReader<OperationalFrame, SourceReadMetrics>>> {
     request.validate()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Operational) {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame, work), request, super::STATE_RECORD_ENVELOPE)
+    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame), request, super::STATE_RECORD_ENVELOPE)
 }
 fn bind_frame(frame: OperationalFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
     let source = frame.capture_source();

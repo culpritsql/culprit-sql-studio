@@ -64,7 +64,7 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
         &receipt_directory(),
         "owned-page-topology-mapping-controls",
         &serde_json::json!({
-            "successful":true,"native_targets":targets,"header_owner_queries":queries,"header_read_metrics":metrics.map(culprit_core::facts::mssql::bind_reader_work),
+            "successful":true,"native_targets":targets,"header_owner_queries":queries,"header_read_metrics":metrics.map(culprit_core::telemetry::ReadWorkMetrics::from),
             "quiet_original_manifest":quiet.manifest,"quiet_source_queries":QUIET_QUERIES,
             "extra_fixture_setup_dispatches":1,"extra_fixture_rows":129,
             "fixture_gate_lock_dispatches":1,"fixture_gate_rollback_dispatches":1,

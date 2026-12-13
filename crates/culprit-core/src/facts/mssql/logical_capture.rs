@@ -9,6 +9,7 @@ use crate::{
 };
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{
     row::invalid_data,
     source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow},
@@ -16,23 +17,18 @@ use culprit_mssql::{
 use culprit_read::NativePagedCapture;
 use std::convert::Infallible;
 
-pub struct LogicalBinding<W> {
+pub struct LogicalBinding {
     read: LogicalRead,
     focus_key: Option<String>,
-    work: fn(W) -> ReadWorkMetrics,
 }
-impl<W> LogicalBinding<W> {
-    pub fn admit(
-        request: &CollectionRequest,
-        read: LogicalRead,
-        work: fn(W) -> ReadWorkMetrics,
-    ) -> Result<(Self, Option<LogicalFocus>)> {
+impl LogicalBinding {
+    pub fn admit(request: &CollectionRequest, read: LogicalRead) -> Result<(Self, Option<LogicalFocus>)> {
         request.validate()?;
         request.subject.require_database()?;
         if request.selection
             == CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(read.dataset())))
         {
-            return Ok((Self { read, focus_key: None, work }, None));
+            return Ok((Self { read, focus_key: None }, None));
         }
         let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
             return Err(invalid_data());
@@ -47,19 +43,23 @@ impl<W> LogicalBinding<W> {
             }
             _ => None,
         };
-        Ok((Self { read, focus_key: Some(focus.key()?), work }, Some(LogicalFocus { owner: owner.clone(), query_id })))
+        Ok((Self { read, focus_key: Some(focus.key()?) }, Some(LogicalFocus { owner: owner.clone(), query_id })))
     }
     pub fn bind<R>(self, native: R, request: &CollectionRequest) -> Result<SnapshotSource<BoundPagedReader<R, Self>>>
     where
-        R: NativePagedCapture<Header = LogicalHeader, Row = LogicalRow, Settings = Infallible, Work = W>,
-        W: Send,
+        R: NativePagedCapture<
+                Header = LogicalHeader,
+                Row = LogicalRow,
+                Settings = Infallible,
+                Work = SourceReadMetrics,
+            >,
     {
         SnapshotSource::new(BoundPagedReader::new(native, self), request)
     }
 }
-impl<R, W: Send> PageBinding<R> for LogicalBinding<W>
+impl<R> PageBinding<R> for LogicalBinding
 where
-    R: NativePagedCapture<Header = LogicalHeader, Row = LogicalRow, Settings = Infallible, Work = W>,
+    R: NativePagedCapture<Header = LogicalHeader, Row = LogicalRow, Settings = Infallible, Work = SourceReadMetrics>,
 {
     fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
         self.focus_key.is_some() && question == SourceReadQuestion::Mssql(self.read.question())
@@ -108,8 +108,5 @@ where
     }
     fn settings(&self, value: Infallible) -> Result<NativeSettingsContext> {
         match value {}
-    }
-    fn work(&self, work: W) -> ReadWorkMetrics {
-        (self.work)(work)
     }
 }

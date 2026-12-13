@@ -45,10 +45,7 @@ fn open(
         profile.as_ref().map(SourceProfileGuard::native_guard),
         super::required_major(profile.as_ref()),
     );
-    Ok(Box::new(FrozenSource::new(
-        BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking, Into::into),
-        &request,
-    )?))
+    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking), &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
     let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {

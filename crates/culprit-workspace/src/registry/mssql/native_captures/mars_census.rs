@@ -43,12 +43,12 @@ impl CensusArchive for WorkspaceArchive {
     type Original = Captured;
 
     fn measurement_receipt(work: SourceReadMetrics) -> MeasurementReceipt {
-        let bound = culprit_core::facts::mssql::bind_reader_work(work);
+        let bound = culprit_core::telemetry::ReadWorkMetrics::from(work);
         MeasurementReceipt { valid: bound.is_valid(), metrics: serde_json::json!(bound) }
     }
 
     fn validate_measurement(work: &SourceReadMetrics) -> bool {
-        let work = culprit_core::facts::mssql::bind_reader_work(SourceReadMetrics {
+        let work = culprit_core::telemetry::ReadWorkMetrics::from(SourceReadMetrics {
             client: work.client.clone(),
             session: work.session.clone(),
         });

@@ -1,13 +1,12 @@
 //! Exercise the native Hyperscale log-components reader and its host binding on standalone and source-read scopes.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
 use capture_budgets::hyperscale_log_components as bounded_budget;
 use culprit_core::{
-    facts::mssql::{LogicalBinding, bind_reader_work},
+    facts::mssql::LogicalBinding,
     read_adapter::{BoundPagedReader, SnapshotSource},
 };
 use culprit_model::{
@@ -23,7 +22,7 @@ use scripted::{StreamScript, cache as cache_rows};
 
 const STANDALONE_QUERY_COUNT: u32 = 8;
 
-type Source = SnapshotSource<BoundPagedReader<LogicalCapture, LogicalBinding<SourceReadMetrics>>>;
+type Source = SnapshotSource<BoundPagedReader<LogicalCapture, LogicalBinding>>;
 
 fn layout_row() -> NativeRow {
     NativeRow::of(&[
@@ -52,7 +51,7 @@ fn native_row() -> NativeRow {
 }
 
 fn bind(request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
-    let (binding, focus) = LogicalBinding::admit(request, HyperscaleLogComponents, bind_reader_work).unwrap();
+    let (binding, focus) = LogicalBinding::admit(request, HyperscaleLogComponents).unwrap();
     let (native, trace) = script.hyperscale(&request.budget, focus).unwrap();
     (binding.bind(native, request).unwrap(), trace)
 }

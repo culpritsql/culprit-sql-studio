@@ -1,6 +1,7 @@
 //! Bind a connected native cache read to its admitted dataset or exact retained-plan question.
 
 use crate::telemetry::NativeDataset;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{bind_cached_definition, bind_retained_definition};
@@ -25,21 +26,16 @@ pub const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
     }
 }
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext);
-pub struct CacheBinding<W> {
+pub struct CacheBinding {
     read: CacheRead,
     focus_key: Option<String>,
-    work: fn(W) -> ReadWorkMetrics,
 }
-impl<W> CacheBinding<W> {
-    pub fn admit(
-        request: &CollectionRequest,
-        read: CacheRead,
-        work: fn(W) -> ReadWorkMetrics,
-    ) -> Result<(Self, Option<CacheFocus>)> {
+impl CacheBinding {
+    pub fn admit(request: &CollectionRequest, read: CacheRead) -> Result<(Self, Option<CacheFocus>)> {
         request.validate()?;
         request.subject.require_database()?;
         if request.selection == CollectionSelection::plain_snapshot(cache_dataset(read)) {
-            return Ok((Self { read, focus_key: None, work }, None));
+            return Ok((Self { read, focus_key: None }, None));
         }
         let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
             return Err(culprit_mssql::row::invalid_data());
@@ -56,19 +52,18 @@ impl<W> CacheBinding<W> {
             return Err(culprit_mssql::row::invalid_data());
         };
         let selection = CacheFocus { statement: context.as_ref().clone(), owner: owner.clone() };
-        Ok((Self { read, focus_key: Some(focus.key()?), work }, Some(selection)))
+        Ok((Self { read, focus_key: Some(focus.key()?) }, Some(selection)))
     }
     pub fn bind<R>(self, native: R, request: &CollectionRequest) -> Result<SnapshotSource<BoundPagedReader<R, Self>>>
     where
-        R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = W>,
-        W: Send,
+        R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = SourceReadMetrics>,
     {
         SnapshotSource::new(BoundPagedReader::new(native, self), request)
     }
 }
-impl<R, W: Send> PageBinding<R> for CacheBinding<W>
+impl<R> PageBinding<R> for CacheBinding
 where
-    R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = W>,
+    R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = SourceReadMetrics>,
 {
     fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
         self.read == CacheRead::RetainedPlans && self.focus_key.is_some() && question == QUESTION
@@ -135,9 +130,6 @@ where
     }
     fn settings(&self, value: Infallible) -> Result<NativeSettingsContext> {
         match value {}
-    }
-    fn work(&self, work: W) -> ReadWorkMetrics {
-        (self.work)(work)
     }
 }
 fn object(source: &str, fact: MssqlFact) -> Result<TelemetryRecord> {

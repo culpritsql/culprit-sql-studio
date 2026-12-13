@@ -1,6 +1,7 @@
 //! Reattach the exact admitted activity and source-read receipt to the native execution profile.
 
 use crate::telemetry::NativeDataset;
+use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlFact, current_work_origin};
@@ -100,10 +101,9 @@ fn bind_execution_read(point: Box<NativeExecutionPoint>, request: &CollectionReq
     Ok(FrozenObservation { description, records: vec![record] })
 }
 
-pub fn bind_execution_capture<W: Send + 'static>(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = Box<NativeExecutionPoint>, Work = W>>,
+pub fn bind_execution_capture(
+    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = Box<NativeExecutionPoint>, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-    work: fn(W) -> ReadWorkMetrics,
-) -> Result<FrozenSource<BoundFrozenReader<Box<NativeExecutionPoint>, W>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_execution_read, work), request)
+) -> Result<FrozenSource<BoundFrozenReader<Box<NativeExecutionPoint>, SourceReadMetrics>>> {
+    FrozenSource::new(BoundFrozenReader::new(reader, bind_execution_read), request)
 }
