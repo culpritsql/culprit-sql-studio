@@ -859,6 +859,60 @@ fn measured_counter_point(
 }
 
 #[tokio::test]
+async fn a_counter_projection_can_only_issue_receipts_for_the_selected_native_entry_and_windows() {
+    use culprit_core::evidence::NativeRange;
+    use culprit_evidence::original_projection::statements::CounterRoster;
+    use culprit_protocol::StatementContribution;
+
+    let (source, rows) = measured_counter_point("11:15", 35, 320., None, None);
+    let primary =
+        seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:15:00Z", "2020-01-01T11:15:01Z")
+            .await;
+    let entry = |user, sql: &str| {
+        (
+            identity_for("410", user, true, "2020-01-01T08:00:00Z"),
+            StatementOrigin::Application,
+            DefinitionPayload::sql_with_grammar(
+                sql,
+                crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
+            ),
+        )
+    };
+    let (source, rows) = definition_capture_from(
+        primary.source(),
+        "2020-01-01T10:50:00Z",
+        "2020-01-01T10:50:01Z",
+        vec![entry("41", "SELECT id FROM public.accounts"), entry("42", "SELECT id FROM public.customers")],
+    );
+    let definitions =
+        seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, "2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z")
+            .await;
+    let primary = primary.verified_original().unwrap();
+    let definitions = definitions.verified_original().unwrap();
+    let counters = CounterRoster::open::<NativeRange>(&primary).unwrap();
+    let originals = [&primary as &dyn OriginalProjection<NativeProjection>, &definitions];
+    let selected = counters.definitions::<NativeRange>(&originals).unwrap().unwrap();
+    let measured = || StatementContribution {
+        id: counters.entry_id(&counters.rows()[0].sample.identity).unwrap(),
+        definition: 0,
+        counter: 0,
+        earlier: None,
+        baseline: None,
+    };
+    assert!(selected.bind(vec![measured()]).is_ok());
+    for substituted in [
+        StatementContribution { definition: 1, ..measured() },
+        StatementContribution { counter: 1, ..measured() },
+        StatementContribution { id: "another owner".into(), ..measured() },
+        StatementContribution { baseline: Some(primary.reference(0).unwrap()), ..measured() },
+        StatementContribution { earlier: Some(primary.reference(0).unwrap()), ..measured() },
+        StatementContribution { earlier: Some(definitions.reference(0).unwrap()), ..measured() },
+    ] {
+        assert!(selected.bind(vec![substituted]).is_err());
+    }
+}
+
+#[tokio::test]
 async fn three_guarded_statement_points_compare_latency_and_per_call_work_with_all_original_receipts() {
     let mut captures = vec![];
     for (at, calls, elapsed, workers, blocks) in
