@@ -223,7 +223,10 @@ class BrowserCatalogTests(unittest.TestCase):
             (root / "keys").write_text("browser.used\n")
             (root / "en.json").write_text('{"browser.used": "Used", "native.only": "Native"}')
             source = root / "plan.rs"
-            for predicate in ('feature = "native-profile"', 'not(culprit_browser_catalog)', 'test'):
+            excluded = ('feature = "native-profile"', 'not(culprit_browser_catalog)', 'test',
+                        'any(feature = "native-profile", test)', 'all(feature = "native-profile", feature = "plan-codecs")',
+                        'not(any(culprit_browser_catalog, test))')
+            for predicate in excluded:
                 for item in ('const NATIVE: &str = "native.only";', 'fn unused() { t!("native.only"); }'):
                     with self.subTest(predicate=predicate, item=item):
                         source.write_text('const USED: &str = key!("browser.used");\n'
@@ -233,6 +236,16 @@ class BrowserCatalogTests(unittest.TestCase):
                         (root / "keys").write_text("browser.used\nnative.only\n")
                         with self.assertRaisesRegex(RuntimeError, r"no reference in compiler inputs: native\.only"):
                             BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+            for predicate in ('any(feature = "native-profile", feature = "plan-codecs")',
+                              'not(any(test, feature = "native-profile"))', 'all(culprit_browser_catalog, not(test))'):
+                with self.subTest(active=predicate):
+                    source.write_text('const USED: &str = key!("browser.used");\n'
+                                      f'#[cfg({predicate})]\nfn lookup() {{ t!("native.only"); }}')
+                    (root / "keys").write_text("browser.used\nnative.only\n")
+                    BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+                    (root / "keys").write_text("browser.used\n")
+                    with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):
+                        BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
             (root / "keys").write_text("browser.used\n")
             source.write_text('const ALSO_USED: &str = r#"native.only"#;')
             with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):
