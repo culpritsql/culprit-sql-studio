@@ -791,7 +791,7 @@ impl AgentRead<'_> {
         self.finish_visible_read(result)
     }
 
-    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
         self.require_visible_grant()?;
         let result = self.workspace.execution().dashboard_on(self.admission.route(), window_minutes, live).await;
         self.finish_visible_read(result)

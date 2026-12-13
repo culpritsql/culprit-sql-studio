@@ -70,7 +70,7 @@ impl LocalSavedReport<'_> {
         call.map(crate::provider_reads::requested_call)
     }
 
-    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
         self.workspace.execution().dashboard_on(&self.route, window_minutes, live).await
     }
 

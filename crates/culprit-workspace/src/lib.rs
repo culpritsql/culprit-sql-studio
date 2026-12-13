@@ -152,7 +152,7 @@ pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 mod qualification_bindings;
 pub use connection::{Connections, ProbeRequest};
 pub use event_context::Timeline;
-pub use execution::{Execution, PreparedLive, PreparedPlan, QueryPlanRequest};
+pub use execution::{Execution, PreparedDashboard, PreparedLive, PreparedPlan, QueryPlanRequest};
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
 pub use reporting::{
     DigestOptions, LocalSavedReport, ReportOptions, ReportSelection, ReportTarget, Reports, resolve_report,
