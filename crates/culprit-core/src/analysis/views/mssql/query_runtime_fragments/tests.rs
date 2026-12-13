@@ -14,6 +14,7 @@ use culprit_model::{format, t};
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::runtime_fragments::unavailable;
 use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_protocol::captured_snapshot::history::QueryHistoryFragment;
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use culprit_protocol::{
     QueryHistoryDescription, QueryHistoryPopulationBinding, ReferenceCoverage, SourcePartition, TelemetryStream,
@@ -121,7 +122,7 @@ fn original() -> CapturedQueryHistoryRead {
         read,
         ReferenceCoverage::default(),
         ("2020-01-02T00:00:00Z".into(), "2020-01-02T00:00:01Z".into()),
-        rows,
+        rows.into_iter().map(Ok),
         true,
     )
     .unwrap()
@@ -216,10 +217,28 @@ fn history_admission_stops_before_an_invalid_stream_and_at_the_first_repeated_po
             read,
             source.reference_coverage.clone(),
             (source.collected_from.clone(), source.collected_until.clone()),
-            rows,
+            rows.map(Ok),
             false,
         );
         assert!(result.is_err());
         assert_eq!(visited.get(), expected, "{stream:?}");
     }
+}
+
+#[test]
+fn history_admission_preserves_cancellation_without_polling_the_input_again() {
+    use culprit_model::error_detail::CollectionStop;
+    let source = original();
+    let exports = std::iter::once(Err(CollectionStop::Cancelled.error()))
+        .chain(std::iter::once_with(|| panic!("the original owner cancelled the read")));
+    let error = CapturedQueryHistoryRead::from_exports(
+        source.description,
+        source.read,
+        source.reference_coverage,
+        (source.collected_from, source.collected_until),
+        exports,
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
 }

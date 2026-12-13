@@ -514,7 +514,7 @@ fn fragment_read(capture: CompletedQueryHistory, stream: TelemetryStream) -> Res
     let reference_coverage = capture.reference_coverage().clone();
     let clocks = (capture.collected_from().into(), capture.collected_until().into());
     let rows = capture.into_rows().filter(|(row, _)| row.record.stream() == stream);
-    CapturedQueryHistoryRead::from_exports(source, read, reference_coverage, clocks, rows, true)
+    CapturedQueryHistoryRead::from_exports(source, read, reference_coverage, clocks, rows.map(Ok), true)
 }
 
 fn explain_query_waits(capture: CompletedQueryHistory) -> Result<LocalQueryWaitFragments> {

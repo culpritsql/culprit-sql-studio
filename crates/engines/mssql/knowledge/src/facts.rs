@@ -35,8 +35,11 @@ use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::resources::FileIoCounters;
+use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 use culprit_protocol::{
-    capture_history::RecordedRead, captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
+    capture_history::RecordedRead,
+    captured_snapshot::{CapturedSnapshotRead, history::CapturedQueryHistoryRead},
+    settings::SettingObservation,
 };
 
 use crate::backup_history::{MssqlBackupHistoryObservation, MssqlBackupHistoryScope};
@@ -97,7 +100,7 @@ use ts_rs::TS;
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum MssqlFact<Request, Source, Row, CapturedQueryHistoryRead, Session> {
+pub enum MssqlFact<Request, Source, Row, Session> {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
         result: Box<ActivityRequestMemoryFocusResult<Request>>,
@@ -132,8 +135,8 @@ pub enum MssqlFact<Request, Source, Row, CapturedQueryHistoryRead, Session> {
     TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
     CompilerAdmission(Box<CompilerAdmissionSnapshot<Row>>),
     DatabasePerformanceCounters(Box<RecordedRead<CapturedSnapshotRead<Source, Row>>>),
-    RuntimeFragments(Box<RecordedRead<CapturedQueryHistoryRead>>),
-    QueryWaitFragments(Box<RecordedRead<CapturedQueryHistoryRead>>),
+    RuntimeFragments(Box<RecordedRead<CapturedQueryHistoryRead<Source, PageServerReadStatistics>>>),
+    QueryWaitFragments(Box<RecordedRead<CapturedQueryHistoryRead<Source, PageServerReadStatistics>>>),
 
     // Operational sample rows
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
@@ -276,8 +279,8 @@ pub enum MssqlFact<Request, Source, Row, CapturedQueryHistoryRead, Session> {
     PageTaskHoldersSelection(Box<PageTaskHolderFocus<Request>>),
 }
 
-impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, CapturedQueryHistoryRead, Session>
-    MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, CapturedQueryHistoryRead, Session>
+impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
+    MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, Session>
 {
     pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
         match self {

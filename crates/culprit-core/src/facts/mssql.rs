@@ -173,7 +173,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     ActivityObservation,
     CollectionDescription,
     crate::Observation,
-    CapturedQueryHistoryRead,
     NativeSessionReadWork,
 >;
 

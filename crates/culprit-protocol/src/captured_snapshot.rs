@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+pub mod history;
 pub mod population;
 mod read;
 pub use read::{CapturedPopulation, CapturedSnapshotRead, OperationalSource};
