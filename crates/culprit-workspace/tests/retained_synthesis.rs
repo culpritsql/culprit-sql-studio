@@ -3,6 +3,7 @@
 
 use crate::capture_fixtures::{
     ReadOnlyFixture,
+    query_cohorts::measurement_key,
     window::{case, move_interval, rebind, window},
 };
 use culprit_core::evidence::EvidenceCapture;
@@ -220,12 +221,7 @@ async fn retained_plan_provenance_follows_measured_variants_in_either_interval_o
 
         let (source, mut rows) = case(without_plans, Some("controlled-native-database-epoch"));
         rows.retain(|row| !matches!(row, TelemetryRecord::PlanDefinition(_)));
-        for row in &mut rows {
-            let key = match row {
-                TelemetryRecord::QueryRuntime(row) => &mut row.key,
-                TelemetryRecord::QueryWaits(row) => &mut row.key,
-                _ => continue,
-            };
+        for key in rows.iter_mut().filter_map(measurement_key) {
             key.native.qualifiers.remove("plan_id");
             key.references.plan = None;
         }
@@ -377,20 +373,33 @@ async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
     let (source, mut rows) = context_pair(hour, matches!(evidence, PlanEvidence::PlanOnly));
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&source.target.engine()).unwrap();
-    for row in &mut rows {
-        if let TelemetryRecord::PlanDefinition(plan) = row
-            && plan.identity.query.qualifiers["context_settings_id"] == "5"
-        {
-            if matches!(evidence, PlanEvidence::IndependentCache) {
-                plan.query_definition_id = None;
+    let plan = rows
+        .iter_mut()
+        .find_map(|row| match row {
+            TelemetryRecord::PlanDefinition(plan) if plan.identity.query.qualifiers["context_settings_id"] == "5" => {
+                Some(plan)
             }
-            plan.plan = match evidence {
-                PlanEvidence::QueryOnly => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
-                _ => {
-                    culprit_core::telemetry::plan_in(include_str!("insights/pg-heap-fetches.json"), owner.plan_policy())
-                }
-            };
+            _ => None,
+        })
+        .expect("the controlled context has a recorded plan");
+    plan.plan = match evidence {
+        PlanEvidence::QueryOnly => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
+        _ => culprit_core::telemetry::plan_in(include_str!("insights/pg-heap-fetches.json"), owner.plan_policy()),
+    };
+    if matches!(evidence, PlanEvidence::IndependentCache) {
+        // Keep the native plan identity, but neither side can claim a link to the independent cache body.
+        plan.query_definition_id = None;
+        let id = plan.id.clone();
+        let mut detached = 0;
+        for key in rows.iter_mut().filter_map(measurement_key) {
+            if let Some(reference) = &mut key.references.plan
+                && reference.definition_id.as_ref() == Some(&id)
+            {
+                reference.definition_id = None;
+                detached += 1;
+            }
         }
+        assert!(detached > 0);
     }
     let capture = recover_plans(source, rows, u64::from(hour)).await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());

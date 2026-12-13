@@ -218,7 +218,7 @@ fn wait(query: &QueryDefinition, plan: &PlanDefinition, id: &str, total_ms: &str
     })
 }
 
-fn measurement_key(row: &mut TelemetryRecord) -> Option<&mut NativeMeasurementKey> {
+pub(crate) fn measurement_key(row: &mut TelemetryRecord) -> Option<&mut NativeMeasurementKey> {
     match row {
         TelemetryRecord::QueryRuntime(row) => Some(&mut row.key),
         TelemetryRecord::QueryWaits(row) => Some(&mut row.key),
