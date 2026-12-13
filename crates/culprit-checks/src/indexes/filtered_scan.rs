@@ -115,9 +115,7 @@ fn qualify<'a>(base: &'a SnapshotBase, host: &dyn Measurements<'a>, group: ScanG
             && !fk.columns.is_empty()
             && fk.columns.iter().all(|column| group.keys.iter().any(|key| key.eq_ignore_ascii_case(column)))
     });
-    let gone = history
-        && !fields.tables.is_empty()
-        && !fields.tables.iter().any(|row| row.name.eq_ignore_ascii_case(&group.table));
+    let gone = table_gone(&group.table, fields.tables.iter().map(|row| row.name.as_str()), || history);
     let dropped = group.keys.first().and_then(|first| dropped_index(base, &group.schema, &group.table, first));
     let mut include = Vec::new();
     for hint in group.queries.iter().flat_map(|scan| &scan.plan.index_hints) {

@@ -2,8 +2,8 @@
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{
     check_query_plan, counter_days_for_rate, counters_may_be_reset_in, counters_measure_a_day_in,
-    create_filtered_index_sql_in, drop_large_includes_in, fits_index_filter, large_includes_in, query_impact,
-    severity_for_impact, severity_for_time_of, since_phrase_in, supports_online_index_in, writes_per_day,
+    create_filtered_index_sql_in, drop_large_includes_in, large_includes_in, query_impact, severity_for_impact,
+    severity_for_time_of, since_phrase_in, supports_online_index_in, writes_per_day,
 };
 pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
@@ -141,34 +141,6 @@ pub(crate) fn indexable_scans_for<'a>(
         .flat_map(|group| group.queries)
         .map(|scan| scan.node.id)
         .collect()
-}
-
-/// Whether a table the statements behind a finding read is gone: the catalog no longer lists it, and they all stopped
-/// running (a dropped table stops the statements that read it; one the catalog doesn't list, an indexed view, doesn't).
-/// A table of that name in any schema counts as there (a plan can name one without its schema), and so does every table
-/// when the scan read no catalog of tables, or no statement is shown.
-pub(crate) fn table_gone(snapshot: &Snapshot, table: &str, statements: &[&QueryStat]) -> bool {
-    !snapshot.tables.is_empty()
-        && !snapshot.tables.iter().any(|t| t.name.eq_ignore_ascii_case(table))
-        && !statements.is_empty()
-        && statements.iter().all(|q| crate::analysis::query_is_history(snapshot, q))
-}
-
-/// The fix that creates an index on `keys` (including `include`) of a table for `statements`, with `summary`: the one
-/// place an index to add is written. A table that is gone ([`table_gone`]) gets no SQL, which would fail: the fix says
-/// so.
-pub(crate) fn new_index_fix_in(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    target: (&str, &str),
-    keys: &[String],
-    include: &[String],
-    statements: &[&QueryStat],
-    summary: String,
-) -> Fix {
-    let (schema, table) = target;
-    NewIndexAdvice::for_catalog(snapshot, access, schema, table, table_gone(snapshot, table, statements))
-        .word(None, keys, include, summary)
 }
 
 /// The catalog rows admitted by the host. Views can share target selection without

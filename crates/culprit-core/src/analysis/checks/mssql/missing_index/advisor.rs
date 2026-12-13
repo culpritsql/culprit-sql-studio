@@ -35,7 +35,7 @@ fn bind(
     findings: &HashSet<&FindingId>,
     mut candidate: Candidate,
 ) -> Option<IndexCandidate> {
-    let linked = asking_queries(snapshot.queries(), &candidate, Some(plans));
+    let linked = asking_queries(snapshot.queries(), snapshot, &candidate, plans);
     let assessment = Assessment::measure(
         &candidate,
         snapshot.workload.as_ref(),
@@ -62,7 +62,7 @@ fn bind(
             Remedy::Filtered { filter, remainder, sql }
         }
         None => {
-            let fix = catalog::fix(snapshot, candidate.shape(), &linked, engine);
+            let fix = catalog::fix(snapshot, candidate.shape(), snapshot.workload.as_ref(), &linked, engine);
             let rebuilt = fix.rebuilt_row.map(|row| selected_index(row, &snapshot.indexes[row]));
             Remedy::Catalog { fix, rebuilt }
         }
