@@ -47,3 +47,28 @@ fn page_population_context_retains_its_role_and_only_an_opaque_original_activity
         assert!(serde_json::from_value::<SourceObservation>(public).is_err());
     }
 }
+
+#[test]
+fn page_followup_coverage_exposes_only_the_snapshot_focus_key_and_observed_role() {
+    use crate::capture_fixtures::{
+        page_task_holders::{PageTaskHolderCase, page_task_holder_fixture},
+        page_writers::{PageWriterCase, page_writer_fixture},
+    };
+
+    let holder = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth).source;
+    let writer = page_writer_fixture(PageWriterCase::TargetWriter).source;
+    for (source, kind, key) in [
+        (&holder, "page-task-holders-context", holder.page_task_holder_focus().unwrap().key().unwrap()),
+        (&writer, "page-wait-writers-context", writer.page_wait_writer_focus().unwrap().key().unwrap()),
+    ] {
+        let expected = serde_json::json!({
+            "kind":kind,
+            "data":{
+                "snapshot":source.observation.snapshot().unwrap(),
+                "focus_key":key,
+                "database_writable":true,
+            },
+        });
+        assert_eq!(observation(source).unwrap(), expected);
+    }
+}

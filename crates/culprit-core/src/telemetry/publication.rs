@@ -2,7 +2,7 @@
 mod capture;
 mod columns;
 mod context;
-pub(crate) use context::{MssqlPublicationContext, project_mysql_observation};
+pub(crate) use context::project_mysql_observation;
 mod decode;
 mod investigations;
 mod mssql;
