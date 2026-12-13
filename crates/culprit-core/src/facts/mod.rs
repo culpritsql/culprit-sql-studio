@@ -99,12 +99,12 @@ impl From<SqliteFact> for EngineFact {
     }
 }
 
-fn native_failure_rows<T: Clone>(
-    observations: &[crate::Observation],
+pub(crate) fn native_failure_rows<'a, T: Clone + 'a>(
+    observations: impl IntoIterator<Item = &'a crate::Observation>,
     point: impl Fn(&EngineFact) -> Option<&T>,
 ) -> culprit_model::error::Result<Vec<T>> {
     observations
-        .iter()
+        .into_iter()
         .map(|observation| {
             observation.body.engine_fact().and_then(&point).cloned().ok_or_else(|| CollectionStop::InvalidPage.error())
         })
@@ -319,13 +319,13 @@ impl EngineFact {
         }
     }
 
-    pub fn native_failures_from_observations(
+    pub fn native_failures_from_observations<'a>(
         engine: culprit_model::EngineId,
         source: String,
         observed_from: String,
         observed_until: String,
         resource: Option<culprit_model::identity::SharedResourceIdentity>,
-        observations: &[crate::Observation],
+        observations: impl IntoIterator<Item = &'a crate::Observation>,
     ) -> culprit_model::error::Result<Self> {
         use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
         use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
