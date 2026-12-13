@@ -1,5 +1,10 @@
 //! SQL Server reports a blocking SESSION, not its acquiring request or exact locked object/mode.
-use culprit_model::{ActivityKey, ObservationBounds, time::canonical_time};
+use culprit_model::{
+    ActivityKey, ObservationBounds,
+    i18n::{Message, MessageValue},
+    message,
+    time::canonical_time,
+};
 use culprit_protocol::{MAX_BLOCKING_LOOKUPS, activity::NativeBlockingOwnerContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -10,6 +15,32 @@ pub use object::{
     MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker, MssqlObjectLockMode,
     MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,
 };
+
+/// A matching object data-lock request allows investigating escalation. It cannot
+/// identify the acquiring statement or establish that escalation actually occurred.
+pub fn focused_lock_guidance<Native>(
+    head: &str,
+    wait_type: &str,
+    lock: &culprit_protocol::activity::LockWait<Native>,
+) -> Option<(Message, Message)> {
+    let mode = lock.mode.as_deref()?;
+    if !lock.resource.as_deref()?.eq_ignore_ascii_case("OBJECT")
+        || wait_type.strip_prefix("LCK_M_") != Some(mode)
+        || !matches!(MssqlObjectLockMode::from_native(mode), MssqlObjectLockMode::Other(_))
+    {
+        return None;
+    }
+    let object = lock.object.as_deref().unwrap_or_default();
+    Some((
+        message!(
+            "view.blocking.synthesis.object_escalation.mechanism",
+            head = head,
+            has_object = MessageValue::keyword(if object.is_empty() { "no" } else { "yes" }),
+            object = object
+        ),
+        message!("view.blocking.synthesis.object_escalation.action"),
+    ))
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

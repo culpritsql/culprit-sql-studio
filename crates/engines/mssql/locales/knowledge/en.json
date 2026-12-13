@@ -892,6 +892,8 @@
   "view.backup_history.summary.unavailable": "Database backup metadata is unavailable.",
   "view.backup_history.title": "Database backup history",
   "view.backup_history.verify": "Confirm retention and restore requirements through the backup operator’s existing verification process.",
+  "view.blocking.synthesis.object_escalation.action": "Check for lock escalation events during the wait. If a large UPDATE or DELETE caused them, test smaller batches such as TOP (1000). Check indexes on child foreign keys and whether READ_COMMITTED_SNAPSHOT would help readers.",
+  "view.blocking.synthesis.object_escalation.mechanism": "The request waited behind session {head} for an OBJECT lock{has_object, select, yes { on {object}} other {}}. SQL Server may attempt escalation when a statement takes about 5,000 locks on a single table reference or when memory for locks runs low. This wait alone cannot confirm escalation.",
   "view.cache_entry_memory.comparison.additional": "This SET context is additionally observed in the later selected set. Its creation and its presence outside these selections are not established.",
   "view.cache_entry_memory.comparison.limit.selected": "These are supplied selected sets. Changed selections can change their footprint; an additionally observed context does not establish creation, eviction, global cache growth or waste. Counter deltas are withheld for unmatched incarnations or inconsistent native counters.",
   "view.cache_entry_memory.comparison.metric.byte_change": "Retained entry byte change",

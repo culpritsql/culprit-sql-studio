@@ -380,9 +380,15 @@ async fn retained_idle_transaction_keeps_sql_server_prevention_when_only_an_open
 
 #[tokio::test]
 async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation() {
-    for (wait, mode) in
-        [(None, Some("Sch-M")), (None, None), (Some("LCK_M_SCH_M"), Some("Sch-M")), (Some("LCK_M_X"), Some("Sch-M"))]
-    {
+    for (wait, mode) in [
+        (None, Some("Sch-M")),
+        (None, None),
+        (Some("LCK_M_SCH_M"), Some("Sch-M")),
+        (Some("LCK_M_X"), Some("Sch-M")),
+        (Some("LCK_M_X"), None),
+        (Some("LCK_M_X"), Some("S")),
+        (Some("LCK_M_OTHER"), Some("OTHER")),
+    ] {
         let explanation = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, wait, mode).await;
         let action = explanation.action.unwrap().render();
         let mechanism = explanation.mechanism.unwrap().render();
@@ -393,12 +399,11 @@ async fn retained_object_lock_requires_a_data_lock_before_suggesting_escalation(
     }
     let mssql_exp = object_lock_explanation(MssqlMetadataQueueCase::RunningHolder, Some("LCK_M_X"), Some("X")).await;
     assert!(
-        mssql_exp
-            .mechanism
-            .as_ref()
-            .map(|message| message.render())
-            .as_deref()
-            .is_some_and(|text| text.contains("dbo.Orders") && text.contains("OBJECT") && text.contains("5,000")),
+        mssql_exp.mechanism.as_ref().map(|message| message.render()).as_deref().is_some_and(|text| text
+            .contains("dbo.Orders")
+            && text.contains("OBJECT")
+            && text.contains("5,000")
+            && text.contains("cannot confirm escalation")),
         "{:?}",
         mssql_exp.mechanism
     );
