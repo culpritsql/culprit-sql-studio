@@ -393,7 +393,7 @@ pub const REPLICA_SETTING: &str = "replica";
 #[cfg(not(culprit_browser_catalog))]
 pub enum TableDdlSource {
     /// Prefer the original and allow reconstruction from the captured schema.
-    Catalog { missing_generated: crate::i18n::CatalogKey<'static> },
+    Catalog { missing_generated: crate::TextSpec },
     /// Use the original alone, or explain why no definition is available.
     CapturedOnly(Message),
     /// The catalog entry cannot describe the complete table, even with its native text.
@@ -403,7 +403,12 @@ pub enum TableDdlSource {
 #[cfg(not(culprit_browser_catalog))]
 impl TableDdlSource {
     pub const fn catalog() -> Self {
-        Self::Catalog { missing_generated: crate::catalog_key!("ui.schema_model.generated_column_missing") }
+        Self::Catalog {
+            missing_generated: crate::TextSpec {
+                key: crate::catalog_key!("ui.schema_model.generated_column_missing"),
+                args: &[],
+            },
+        }
     }
 }
 

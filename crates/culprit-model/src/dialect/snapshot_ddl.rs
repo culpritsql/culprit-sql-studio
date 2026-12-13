@@ -84,7 +84,7 @@ pub fn table_ddl_for(
         None => {
             let (Some(syntax), Some(ddl)) = (syntax, ddl) else {
                 return single(TableDdlItem::note(if columns.iter().any(|column| column.generated) {
-                    Message::catalog(missing_generated, &[])
+                    missing_generated.to_message()
                 } else {
                     crate::message!("common.error.database.unavailable")
                 }));
@@ -113,7 +113,7 @@ pub fn table_ddl_for(
                 if c.generated {
                     let Some(clauses) = spec.table_ddl_generated_column_clauses(c.nullable, c.default.as_deref())
                     else {
-                        return single(TableDdlItem::note(Message::catalog(missing_generated, &[])));
+                        return single(TableDdlItem::note(missing_generated.to_message()));
                     };
                     b.push_advice(clauses);
                 } else {
