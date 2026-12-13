@@ -148,7 +148,7 @@ fn archive_choice<T: Copy + Send + Sync + 'static>(
     choices: &'static [T],
     name: fn(T) -> &'static str,
 ) -> impl clap::builder::TypedValueParser<Value = T> {
-    crate::arguments::choices(choices.iter().copied().map(|value| (name(value), value)))
+    crate::arguments::choices(choices.iter().copied().map(move |value| (name(value), value)))
 }
 
 impl CommonArgs {

@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::{HistoryReader, HistoryWindow};
-use crate::views::history_diff::HISTORY_DAYS;
 use culprit_model::{
     Comparison, ComparisonReason, CounterTransition, MeasurementContext, ResetMarker, WorkloadKind,
     changes::iso,
@@ -52,48 +51,39 @@ impl<P, C, V, W, T> WorkloadPreparation<'_, P, C, V, W, T> {
             return None;
         }
         let history = reader.counters(window);
+        let mut points = comparable_points(&history, current, window);
+        let evictions = evictions_baseline(&points, current, window.before);
         match self {
             Self::Scan { previous } => {
                 if let Some(previous) = previous {
                     infer_window(workload, current, previous);
                 }
                 if workload.timeline.is_none() {
-                    from_scans(workload, current, &history);
+                    timeline_from_scans(workload, current, window.before, &points);
                 }
-                last_seen_from_scans(workload, current, &history);
+                last_seen_from_scans(workload, current, &mut points);
             }
-            Self::Replay if !native_timeline => rebuild_timeline(workload, current, &history),
+            Self::Replay if !native_timeline => timeline_from_scans(workload, current, window.before, &points),
             Self::Replay => {}
         }
-        evictions_baseline(&history, current)
+        evictions
     }
 }
 
-/// Preserve captured trends if local history is missing or belongs to a different counter series.
-fn rebuild_timeline<P, C, V, W, T>(workload: &mut Workload<P, C, V, W, T>, current: &Counters, history: &[Counters]) {
-    if !workload.is_cumulative()
-        || workload.timeline.as_ref().is_some_and(|timeline| timeline.source != TimelineSource::Scans)
-    {
-        return;
-    }
-    if workload.timeline.is_none() {
-        workload.history_inputs.retain(|reference| reference.purpose != culprit_model::BaselinePurpose::WorkloadTrend);
-        for query in &mut workload.queries {
-            query.trend = None;
-        }
-    }
-    if history.is_empty() {
-        return;
-    }
-    let saved = workload.timeline.take();
-    let trends = workload.queries.iter_mut().map(|query| query.trend.take()).collect::<Vec<_>>();
-    from_scans(workload, current, history);
-    if workload.timeline.is_none() {
-        workload.timeline = saved;
-        for (query, trend) in workload.queries.iter_mut().zip(trends) {
-            query.trend = trend;
-        }
-    }
+/// Collection clocks can be rounded to seconds. A reading within the current second cannot establish growth.
+fn comparable_points<'a>(
+    history: &'a [Counters],
+    current: &Counters,
+    window: HistoryWindow,
+) -> Vec<(f64, &'a Counters)> {
+    let mut points: Vec<_> = history
+        .iter()
+        .filter(|c| c.same_series(current))
+        .filter_map(|c| Some((epoch(&c.taken_at)?, c)))
+        .filter(|(at, _)| *at >= window.since && *at < window.before - 1.0)
+        .collect();
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    points
 }
 
 /// The number of queries ranked by total cost that receive a trend line.
@@ -285,23 +275,18 @@ impl Counters {
 /// oldest earlier scan of the same database and source, at least a day back ([`PER_DAY_MIN_HOURS`]),
 /// whose count this one continues (no statistics reset since, no count that shrank). `None` without one: the scan
 /// before is the baseline then.
-pub fn evictions_baseline(history: &[Counters], current: &Counters) -> Option<CountBaseline> {
+fn evictions_baseline(points: &[(f64, &Counters)], current: &Counters, at: f64) -> Option<CountBaseline> {
     let now = current.evictions?;
     let measured = current.measurement.as_ref()?;
-    let at = epoch(&current.taken_at)?;
-    history
-        .iter()
-        .filter(|c| c.same_series(current))
-        .filter_map(|c| Some((epoch(&c.taken_at)?, c, c.evictions?)))
-        .filter(|(t, _, _)| *t <= at - PER_DAY_MIN_HOURS * 3600.0)
-        .filter_map(|(t, c, then)| {
-            let mut baseline = CountBaseline::in_context(&c.taken_at, then, now, c.measurement.as_ref()?, measured)?;
-            baseline.reference = Some(c.scan_reference());
-            Some((t, baseline))
-        })
-        .filter(|(_, b)| !b.restarted)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, b)| b)
+    points.iter().take_while(|(t, _)| *t <= at - PER_DAY_MIN_HOURS * 3600.0).find_map(|(_, c)| {
+        let mut baseline =
+            CountBaseline::in_context(&c.taken_at, c.evictions?, now, c.measurement.as_ref()?, measured)?;
+        if baseline.restarted {
+            return None;
+        }
+        baseline.reference = Some(c.scan_reference());
+        Some(baseline)
+    })
 }
 
 /// How the step from one scan's running totals (`a`, taken at `ta`) to the next (`b`) reads.
@@ -411,26 +396,31 @@ struct Step {
     queries: Vec<Option<[f64; 2]>>,
 }
 
-/// Fill `workload.timeline` and the heaviest queries' trends from earlier scans of the same database and source.
-/// Leaves the workload alone when there is no earlier scan to compare with.
-pub fn from_scans<P, C, V, W, T>(workload: &mut Workload<P, C, V, W, T>, current: &Counters, history: &[Counters]) {
-    let taken_at = current.taken_at.as_str();
-    let Some(now) = epoch(taken_at) else { return };
-    let mut points: Vec<(f64, &Counters)> = history
-        .iter()
-        .filter(|c| c.same_series(current))
-        .filter_map(|c| Some((epoch(&c.taken_at)?, c)))
-        .filter(|(t, _)| *t < now - 1.0 && *t >= now - HISTORY_DAYS * 86_400.0)
-        .collect();
+/// Keep a captured timeline intact when its original files have been pruned. Otherwise replace the
+/// timeline, its query trends and its provenance together, including stale, unanchored query trends.
+fn timeline_from_scans<P, C, V, W, T>(
+    workload: &mut Workload<P, C, V, W, T>,
+    current: &Counters,
+    now: f64,
+    points: &[(f64, &Counters)],
+) {
+    if points.is_empty() && workload.timeline.is_some() {
+        return;
+    }
+    // Keep evidence in its recorded order relative to window inference and query-activity references.
+    let trend = |r: &culprit_model::BaselineReference| r.purpose == culprit_model::BaselinePurpose::WorkloadTrend;
+    let offset = workload.history_inputs.iter().position(trend).unwrap_or(workload.history_inputs.len());
+    workload.history_inputs.retain(|r| !trend(r));
+    for query in &mut workload.queries {
+        query.trend = None;
+    }
     if points.is_empty() {
         return;
     }
-    points.sort_by(|a, b| a.0.total_cmp(&b.0));
-    workload.history_inputs.retain(|r| r.purpose != culprit_model::BaselinePurpose::WorkloadTrend);
-    workload
-        .history_inputs
-        .extend(points.iter().map(|(_, c)| c.baseline_reference(culprit_model::BaselinePurpose::WorkloadTrend)));
-    points.push((now, current));
+    workload.history_inputs.splice(
+        offset..offset,
+        points.iter().map(|(_, c)| c.baseline_reference(culprit_model::BaselinePurpose::WorkloadTrend)),
+    );
 
     let mut tracked: Vec<&QueryStat<P, C, V, W, T>> = workload.queries.iter().collect();
     tracked.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
@@ -444,10 +434,12 @@ pub fn from_scans<P, C, V, W, T>(workload: &mut Workload<P, C, V, W, T>, current
     let first_seen: HashMap<&str, f64> =
         tracked.iter().filter_map(|q| Some((q.id.as_str(), epoch(q.first_seen.as_deref()?)?))).collect();
 
+    let following = points.iter().copied().skip(1).chain(std::iter::once((now, current)));
     let steps: Vec<Step> = points
-        .windows(2)
-        .map(|pair| {
-            let ((ta, a), (tb, b)) = (pair[0], pair[1]);
+        .iter()
+        .copied()
+        .zip(following)
+        .map(|((ta, a), (tb, b))| {
             let kind = step_kind(a, b);
             let first = |id: &str| first_seen.get(id).copied();
             let queries = ids.iter().map(|id| query_step(kind, ta, a, b, id, first(id))).collect();
@@ -472,7 +464,7 @@ pub fn from_scans<P, C, V, W, T>(workload: &mut Workload<P, C, V, W, T>, current
     workload.timeline = Some(Timeline {
         source: TimelineSource::Scans,
         starts: merged.iter().map(|s| iso(s.start)).collect(),
-        end: taken_at.to_string(),
+        end: current.taken_at.clone(),
         time_ms: merged.iter().map(|s| Some(round(s.time_ms))).collect(),
         executions: merged.iter().map(|s| Some(s.executions.round())).collect(),
         unknown: merged.iter().any(|s| s.unknown).then(|| merged.iter().map(|s| s.unknown).collect()),
@@ -531,38 +523,23 @@ fn round(ms: f64) -> f64 {
     (ms * 100.0).round() / 100.0
 }
 
-/// Earlier scans of the same database and source, newest first, within [`HISTORY_DAYS`] before `now`.
-fn earlier<'a>(history: &'a [Counters], current: &Counters, now: f64) -> Vec<(f64, &'a Counters)> {
-    let mut points: Vec<(f64, &Counters)> = history
-        .iter()
-        .filter(|c| c.same_series(current))
-        .filter_map(|c| Some((epoch(&c.taken_at)?, c)))
-        .filter(|(t, _)| *t < now - 1.0 && *t >= now - HISTORY_DAYS * 86_400.0)
-        .collect();
-    points.sort_by(|a, b| b.0.total_cmp(&a.0));
-    points
-}
-
 /// When each statement last ran, for a source that doesn't say (pg_stat_statements): by the latest scan its run count
 /// had grown. It last ran after the scan before that one, so this is the latest it can have run, and the time since is
 /// how long it has been quiet at least. A statement no earlier scan tracked, or whose entry started over, is left
 /// unknown; one that hasn't run since the oldest scan that tracked it last ran by then.
-pub fn last_seen_from_scans<P, C, V, W, T>(
+fn last_seen_from_scans<P, C, V, W, T>(
     workload: &mut Workload<P, C, V, W, T>,
     current: &Counters,
-    history: &[Counters],
+    points: &mut [(f64, &Counters)],
 ) {
-    if !workload.is_cumulative() {
+    if points.is_empty() || workload.queries.iter().all(|q| q.last_seen.is_some()) {
         return;
     }
-    let Some(now) = epoch(&current.taken_at) else { return };
-    let points = earlier(history, current, now);
-    if points.is_empty() {
-        return;
-    }
+    // Visit newest first, preserving the original order of scans with tied collection clocks.
+    points.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut visited = std::collections::BTreeSet::new();
     for q in workload.queries.iter_mut().filter(|q| q.last_seen.is_none()) {
-        q.last_seen = last_ran(&points, current, &q.id, q.executions, &mut visited);
+        q.last_seen = last_ran(points, current, &q.id, q.executions, &mut visited);
     }
     if !visited.is_empty() {
         workload.history_inputs.retain(|r| r.purpose != culprit_model::BaselinePurpose::QueryActivity);
