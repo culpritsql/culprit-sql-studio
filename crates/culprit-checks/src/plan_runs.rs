@@ -18,19 +18,19 @@ pub struct PlanVariantRunStats {
 }
 
 /// A run projection from the exact row and attached plan in a checked snapshot.
-pub struct WorkloadPlan<'a, F: NativePlanFacts, C, V, W, T> {
+pub struct WorkloadPlan<'a, F: NativePlanFacts, C, V, W> {
     plan: PlanView<'a, F>,
     context: PlanRunContext,
-    row: &'a QueryStat<PlanWire<F>, C, V, W, T>,
+    row: &'a QueryStat<PlanWire<F>, C, V, W>,
 }
 
-impl<'a, F: NativePlanFacts, C, V, W, T> WorkloadPlan<'a, F, C, V, W, T> {
+impl<'a, F: NativePlanFacts, C, V, W> WorkloadPlan<'a, F, C, V, W> {
     pub fn open_with(
         view: PlanView<'a, F>,
-        queries: &'a [QueryStat<PlanWire<F>, C, V, W, T>],
+        queries: &'a [QueryStat<PlanWire<F>, C, V, W>],
         engine: ResolvedEngine,
         roster: &Roster,
-        row: &'a QueryStat<PlanWire<F>, C, V, W, T>,
+        row: &'a QueryStat<PlanWire<F>, C, V, W>,
         variant_stats: impl FnOnce(&V) -> PlanVariantRunStats,
     ) -> Option<Self>
     where
@@ -54,7 +54,7 @@ impl<'a, F: NativePlanFacts, C, V, W, T> WorkloadPlan<'a, F, C, V, W, T> {
         &self.context
     }
 
-    pub fn row(&self) -> &'a QueryStat<PlanWire<F>, C, V, W, T> {
+    pub fn row(&self) -> &'a QueryStat<PlanWire<F>, C, V, W> {
         self.row
     }
 
@@ -63,8 +63,8 @@ impl<'a, F: NativePlanFacts, C, V, W, T> WorkloadPlan<'a, F, C, V, W, T> {
     }
 }
 
-pub fn query_run_context_for<P, C, V: VariantIdentity, W, T>(
-    query: &QueryStat<P, C, V, W, T>,
+pub fn query_run_context_for<P, C, V: VariantIdentity, W>(
+    query: &QueryStat<P, C, V, W>,
     read_unit: ReadUnit,
     variant_stats: impl FnOnce(&V) -> PlanVariantRunStats,
 ) -> PlanRunContext {

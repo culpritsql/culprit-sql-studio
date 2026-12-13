@@ -203,7 +203,6 @@ mod storage;
 pub use storage::{OperationalSpaceExt, StoragePointRef, StorageRead};
 mod subject;
 mod task_space;
-mod temporary_work;
 mod tuning;
 mod wait_semantics;
 mod yugabyte;
@@ -331,7 +330,6 @@ pub use state::{PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescript
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
-pub use temporary_work::{runtime_temporary_space, statement_temporary_work};
 pub use tuning::{TuningFact, TuningObservation};
 pub use wait_semantics::WaitCounterBinding;
 pub use yugabyte::StorageWaitObservation;

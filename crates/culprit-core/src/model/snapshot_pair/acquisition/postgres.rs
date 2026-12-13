@@ -89,7 +89,6 @@ impl PostgresPending {
                             costs: row.costs,
                             plans: row.plans,
                             waits: row.waits,
-                            temporary_work: row.temporary_work,
                         })
                     })
                 })

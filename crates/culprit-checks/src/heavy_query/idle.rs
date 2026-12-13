@@ -51,12 +51,12 @@ pub struct WaitWords<'a> {
 }
 
 impl<'a> WaitWords<'a> {
-    pub fn new<P, C, V, W, T>(
+    pub fn new<P, C, V, W>(
         profile: &'a Profile,
         server_name: &'a str,
         wait_source: fn(WaitSource, &str) -> String,
-        workload: Option<&culprit_model::workload::Workload<P, C, V, W, T>>,
-        query: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+        workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
+        query: &culprit_model::workload::QueryStat<P, C, V, W>,
     ) -> Self {
         Self {
             profile,
@@ -331,8 +331,8 @@ impl DominantWait<'_> {
 
 /// The largest recognized material wait total. Comparing it with runtime chooses what to explain; it does not
 /// establish a portion of elapsed time, a physical resource or a blocking owner.
-pub fn dominant_wait<P, C, V, W: ExaminedWait, T>(
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+pub fn dominant_wait<P, C, V, W: ExaminedWait>(
+    q: &culprit_model::workload::QueryStat<P, C, V, W>,
 ) -> Option<DominantWait<'_>> {
     if !q.total_time_ms.is_finite() || q.total_time_ms <= 0.0 {
         return None;
@@ -359,9 +359,9 @@ pub fn dominant_wait<P, C, V, W: ExaminedWait, T>(
         .max_by(|a, b| a.wait_ms.total_cmp(&b.wait_ms))
 }
 
-pub fn idle_time<P, C, V, W: ExaminedWait, T>(
+pub fn idle_time<P, C, V, W: ExaminedWait>(
     source: WaitSource,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W>,
     read_unit: ReadUnit,
     no_temporary_work: bool,
 ) -> Option<Idle> {

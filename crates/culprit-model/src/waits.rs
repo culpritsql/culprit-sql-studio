@@ -280,7 +280,7 @@ impl RecordedWait for WaitStat {
     }
 }
 
-impl<P, C, V, W: RecordedWait, T> crate::workload::QueryStat<P, C, V, W, T> {
+impl<P, C, V, W: RecordedWait> crate::workload::QueryStat<P, C, V, W> {
     fn waits_for(&self, class: WaitClass) -> impl Iterator<Item = &W> {
         self.waits.iter().filter(move |wait| wait.class() == Some(class))
     }

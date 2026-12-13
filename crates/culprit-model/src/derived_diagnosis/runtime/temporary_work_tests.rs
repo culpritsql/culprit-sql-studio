@@ -1,8 +1,8 @@
 use super::{RuntimeMeasurement, RuntimeMetricKey, RuntimeMetricUnit, StatementTemporaryWork, runtime_temporary_space};
-use culprit_model::NativeIdentity;
-use culprit_model::runtime_measurement::{NativeMeasurementKey, RuntimeMetric};
+use crate::NativeIdentity;
+use crate::runtime_measurement::{NativeMeasurementKey, RuntimeMetric};
 
-fn row(executions: &str, average: Option<f64>) -> RuntimeMeasurement {
+fn row(executions: &str, average: Option<f64>) -> RuntimeMeasurement<std::convert::Infallible> {
     RuntimeMeasurement {
         key: NativeMeasurementKey {
             cohort: None,

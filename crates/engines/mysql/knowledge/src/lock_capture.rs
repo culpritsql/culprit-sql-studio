@@ -354,9 +354,9 @@ pub fn inflated_lock_time_note(statements: usize) -> Message {
     message!("pipeline.note.mariadb_lock_time", n = statements, count = MessageValue::Digits(statements.to_string()))
 }
 
-pub fn lock_time_counts_the_run<P, C, V, W: culprit_model::waits::RecordedWait, T>(
+pub fn lock_time_counts_the_run<P, C, V, W: culprit_model::waits::RecordedWait>(
     settings: &[culprit_model::catalog::Setting],
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W>,
     product: Option<&culprit_model::ProductDescriptor>,
 ) -> bool {
     let setting = |name: &str| {

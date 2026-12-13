@@ -1,32 +1,23 @@
-//! Native temporary resource work has several meanings. Counts and space use do not establish spill duration,
-//! memory exhaustion, peak concurrent demand or the operator that performed the work.
+//! Statement counters retain their native units. Counts and space use cannot establish
+//! spill duration, memory exhaustion, peak concurrency or which operator performed work.
+use crate::Counter;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct TemporaryWorkExplanation {
-    pub title: String,
-    pub summary: String,
-    pub metrics: Vec<culprit_model::Metric>,
-    pub limitations: Vec<String>,
-    pub investigation: String,
-    pub verify: String,
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate)]
 pub enum StatementTemporaryWork {
     /// Statement resource totals can include planning and execution. Reported zero timings do not establish
     /// complete historical timing coverage, and parallel I/O time is not an exclusive elapsed-time component.
     BlockIo {
         source: String,
         bytes_per_block: Option<u32>,
-        read_blocks: Option<String>,
-        written_blocks: Option<String>,
+        #[ts(as = "Option<String>")]
+        read_blocks: Option<Counter>,
+        #[ts(as = "Option<String>")]
+        written_blocks: Option<Counter>,
         read_time_ms: Option<f64>,
         write_time_ms: Option<f64>,
     },
@@ -34,44 +25,24 @@ pub enum StatementTemporaryWork {
     /// directly; zero disk tables does not establish that all temporary work stayed in memory.
     TableCreation {
         source: String,
-        created_tables: Option<String>,
-        disk_tables: Option<String>,
-        sort_merge_passes: Option<String>,
+        #[ts(as = "Option<String>")]
+        created_tables: Option<Counter>,
+        #[ts(as = "Option<String>")]
+        disk_tables: Option<Counter>,
+        #[ts(as = "Option<String>")]
+        sort_merge_passes: Option<Counter>,
     },
     /// Weighted sum of native per-execution space-use observations, such as Query Store averages. This is not
     /// write traffic, simultaneous allocation, retained footprint or a measured peak for the selected interval.
     SpaceUsage { source: String, bytes_per_page: u32, usage_pages_total: f64 },
 }
 
-impl From<culprit_model::workload::StatementTemporaryWork> for StatementTemporaryWork {
-    fn from(value: culprit_model::workload::StatementTemporaryWork) -> Self {
-        use crate::StatementTemporaryWork as To;
-        use culprit_model::workload::StatementTemporaryWork as From;
-        match value {
-            From::BlockIo { source, bytes_per_block, read_blocks, written_blocks, read_time_ms, write_time_ms } => {
-                To::BlockIo {
-                    source,
-                    bytes_per_block,
-                    read_blocks: read_blocks.map(String::from),
-                    written_blocks: written_blocks.map(String::from),
-                    read_time_ms,
-                    write_time_ms,
-                }
-            }
-            From::TableCreation { source, created_tables, disk_tables, sort_merge_passes } => To::TableCreation {
-                source,
-                created_tables: created_tables.map(String::from),
-                disk_tables: disk_tables.map(String::from),
-                sort_merge_passes: sort_merge_passes.map(String::from),
-            },
-            From::SpaceUsage { source, bytes_per_page, usage_pages_total } => {
-                To::SpaceUsage { source, bytes_per_page, usage_pages_total }
-            }
-        }
-    }
-}
-
 impl StatementTemporaryWork {
+    /// A measurement identifies a nonblank, bounded evidence source.
+    pub fn valid_source(source: &str) -> bool {
+        crate::ids::valid_evidence_key(source) && !source.trim().is_empty()
+    }
+
     /// Native zeros are measurements; source names and unit metadata alone are not.
     pub fn has_measurements(&self) -> bool {
         if !self.is_valid() {
@@ -90,17 +61,14 @@ impl StatementTemporaryWork {
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::BlockIo { source, bytes_per_block, read_blocks, written_blocks, read_time_ms, write_time_ms } => {
-                valid_source(source)
+            Self::BlockIo { source, bytes_per_block, read_time_ms, write_time_ms, .. } => {
+                Self::valid_source(source)
                     && bytes_per_block.is_none_or(valid_page_size)
-                    && valid_counts([read_blocks, written_blocks])
                     && [read_time_ms, write_time_ms].into_iter().all(|value| value.is_none_or(nonnegative))
             }
-            Self::TableCreation { source, created_tables, disk_tables, sort_merge_passes } => {
-                valid_source(source) && valid_counts([created_tables, disk_tables, sort_merge_passes])
-            }
+            Self::TableCreation { source, .. } => Self::valid_source(source),
             Self::SpaceUsage { source, bytes_per_page, usage_pages_total } => {
-                valid_source(source) && valid_page_size(*bytes_per_page) && nonnegative(*usage_pages_total)
+                Self::valid_source(source) && valid_page_size(*bytes_per_page) && nonnegative(*usage_pages_total)
             }
         }
     }
@@ -123,20 +91,12 @@ impl StatementTemporaryWork {
     }
 }
 
-fn valid_source(source: &str) -> bool {
-    !source.trim().is_empty() && source.len() <= 512
-}
-
 fn valid_page_size(bytes: u32) -> bool {
     bytes.is_power_of_two() && (512..=1_048_576).contains(&bytes)
 }
 
-fn valid_counts<'a>(values: impl IntoIterator<Item = &'a Option<String>>) -> bool {
-    values.into_iter().flatten().all(|value| value.len() <= 20 && value.parse::<u64>().is_ok())
-}
-
-fn positive_counts<'a>(values: impl IntoIterator<Item = &'a Option<String>>) -> bool {
-    values.into_iter().flatten().any(|value| value.parse::<u64>().is_ok_and(|value| value > 0))
+fn positive_counts<'a>(values: impl IntoIterator<Item = &'a Option<Counter>>) -> bool {
+    values.into_iter().flatten().any(|value| value.get() > 0)
 }
 
 fn nonnegative(value: f64) -> bool {

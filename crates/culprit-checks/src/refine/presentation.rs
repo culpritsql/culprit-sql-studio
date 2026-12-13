@@ -135,9 +135,9 @@ impl Change {
     }
 }
 
-fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> Vec<Decision> {
     let s = &cx.snapshot;
@@ -215,9 +215,9 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
     out
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut [F],
 ) -> Vec<RefinementDecision> {
     let decisions = decide(policy, cx, findings);

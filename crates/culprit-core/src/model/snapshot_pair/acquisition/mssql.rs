@@ -37,13 +37,6 @@ fn split_query(
         if let Some(attachments) = attachments.into_evidence() {
             native.queries.insert(position, attachments);
         }
-        Ok(QueryEvidence {
-            plan: bound.direct,
-            plan_history: bound.history,
-            plans,
-            waits: row.waits,
-            costs,
-            temporary_work: row.temporary_work,
-        })
+        Ok(QueryEvidence { plan: bound.direct, plan_history: bound.history, plans, waits: row.waits, costs })
     })
 }

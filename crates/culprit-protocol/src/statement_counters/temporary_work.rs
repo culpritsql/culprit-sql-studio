@@ -3,7 +3,6 @@ use super::{StatementCounter, StatementCounterSample};
 use crate::CollectionStop;
 use culprit_model::{
     Counter, Error, Result,
-    ids::valid_evidence_key as valid_key,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     workload::StatementTemporaryWork,
 };
@@ -11,7 +10,7 @@ use culprit_model::{
 impl StatementCounterSample {
     /// An observation may record both block I/O and table creation. Native names have no analytical meaning here.
     pub fn temporary_work(&self, source: &str) -> Result<Vec<StatementTemporaryWork>> {
-        if !self.is_valid() || !valid_key(source) || source.trim().is_empty() {
+        if !self.is_valid() || !StatementTemporaryWork::valid_source(source) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let mut blocks = BlockWork::default();
@@ -34,30 +33,28 @@ impl StatementCounterSample {
                 _ => {}
             }
         }
-        let mut work = Vec::new();
-        if blocks.read.is_some() || blocks.written.is_some() || blocks.read_ms.is_some() || blocks.write_ms.is_some() {
-            work.push(StatementTemporaryWork::BlockIo {
+        let work = [
+            StatementTemporaryWork::BlockIo {
                 source: source.into(),
                 bytes_per_block: blocks.page_bytes,
                 read_blocks: blocks.read,
                 written_blocks: blocks.written,
                 read_time_ms: blocks.read_ms,
                 write_time_ms: blocks.write_ms,
-            });
-        }
-        if tables.created.is_some() || tables.disk.is_some() || tables.passes.is_some() {
-            work.push(StatementTemporaryWork::TableCreation {
+            },
+            StatementTemporaryWork::TableCreation {
                 source: source.into(),
                 created_tables: tables.created,
                 disk_tables: tables.disk,
                 sort_merge_passes: tables.passes,
-            });
+            },
+        ];
+        // Invalid evidence rejects the point, even when the other family is valid.
+        // Only a valid family without any observed metric may be absent.
+        if !work.iter().all(StatementTemporaryWork::is_valid) {
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        if work.iter().all(StatementTemporaryWork::is_valid) {
-            Ok(work)
-        } else {
-            Err(culprit_model::locate_error!(invalid()))
-        }
+        Ok(work.into_iter().filter(StatementTemporaryWork::has_measurements).collect())
     }
 }
 
@@ -97,7 +94,7 @@ fn count(metric: &StatementCounter) -> Result<Counter> {
 fn milliseconds(metric: &StatementCounter) -> Result<f64> {
     let value = match &metric.total {
         MeasurementValue::Integer(value) => {
-            value.parse::<u64>().map_err(|_| culprit_model::locate_error!(invalid()))? as f64
+            Counter::from_native_decimal(value).ok_or_else(|| culprit_model::locate_error!(invalid()))?.get() as f64
         }
         MeasurementValue::Real(value) => *value,
     };
@@ -107,3 +104,6 @@ fn milliseconds(metric: &StatementCounter) -> Result<f64> {
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests;

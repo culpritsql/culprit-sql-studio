@@ -43,11 +43,11 @@ pub struct StatementInputs {
 
 /// Key actionable findings by both statement and semantic role before walking the workload.
 /// Repeated references and several findings for one role contribute the worst severity once.
-pub fn assess<'a, P, C, V, W, T, F: 'a>(
-    workload: &Workload<P, C, V, W, T>,
+pub fn assess<'a, P, C, V, W, F: 'a>(
+    workload: &Workload<P, C, V, W>,
     findings: impl Iterator<Item = &'a Finding<F>>,
     facts: impl Fn(&F) -> &FindingFacts,
-    inputs: impl Fn(&QueryStat<P, C, V, W, T>) -> StatementInputs,
+    inputs: impl Fn(&QueryStat<P, C, V, W>) -> StatementInputs,
 ) -> WorkloadAssessment {
     let mut warnings = HashMap::<&str, Warnings>::new();
     for finding in findings.filter(|finding| finding.is_actionable()) {

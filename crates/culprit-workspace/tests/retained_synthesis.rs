@@ -25,6 +25,7 @@ use culprit_model::{
     time::canonical_time,
     waits::WaitClass,
 };
+use culprit_protocol::CollectedWindowGap;
 use culprit_protocol::{CollectionTarget, MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow};
 
 mod comparison;
@@ -151,6 +152,9 @@ async fn newest_same_owner_interval_revision_replaces_prior_counts_and_retains_e
     assert_eq!(result.superseded[0].previous.capture, *old.capture());
     assert_eq!(result.superseded[0].selected.capture, *new.capture());
     assert!(result.gaps.is_empty());
+
+    let newest_first = analyze_window(&[&new, &old, &new], &window(6, 7)).unwrap();
+    assert_eq!(serde_json::to_value(newest_first).unwrap(), serde_json::to_value(result).unwrap());
 }
 #[tokio::test]
 async fn native_epoch_and_unknown_identity_never_become_one_time_window_total() {
@@ -269,6 +273,29 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     assert_eq!(analyze_window(&copies, &window(6, 7)).unwrap_err().detail, DeliveryProblem::Capacity.error().detail);
     assert!(capture.is_read_complete());
     assert_eq!(capture.records().len(), 8);
+}
+
+#[tokio::test]
+async fn borrowed_window_inputs_enforce_the_same_window_and_capacity_before_grouping() {
+    use culprit_evidence::original_projection::OriginalProjection;
+    let capture = standard(6, 1).await;
+    let verified = capture.verified_original().unwrap();
+    let original = &verified as &dyn OriginalProjection<culprit_core::evidence::NativeProjection>;
+    let analyze = |count, requested: &PublishedResourceWindow| {
+        analyze_originals(
+            &vec![original; count],
+            requested,
+            &culprit_core::analysis::Pipeline::builtin(),
+            crate::fixture_admission::fixture_roster(),
+            &|| Ok(()),
+        )
+    };
+    let invalid = window(6, 6);
+    assert_eq!(analyze(0, &invalid).unwrap_err().detail, DeliveryProblem::InvalidContract.error().detail);
+    assert_eq!(
+        analyze(MAX_COLLECTED_WINDOW_INPUTS + 1, &window(6, 7)).unwrap_err().detail,
+        DeliveryProblem::Capacity.error().detail
+    );
 }
 
 #[tokio::test]

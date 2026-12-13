@@ -10,7 +10,7 @@ use crate::{
 };
 use std::{cmp::Ordering, collections::BTreeMap};
 
-type QueryFragment<P, C, R, W, T> = QueryStat<P, C, PlanVariant<R>, W, T>;
+type QueryFragment<P, C, R, W> = QueryStat<P, C, PlanVariant<R>, W>;
 
 pub struct QueryWindow<R> {
     pub runtime: RuntimeSummary,
@@ -19,9 +19,9 @@ pub struct QueryWindow<R> {
 
 /// Missing measurements stay unknown. Standard deviations and remote-page observations
 /// apply to a single population and cannot be copied to a combined one.
-pub fn combine_disjoint<P, C, R: Clone, W, T>(
+pub fn combine_disjoint<P, C, R: Clone, W>(
     id: &str,
-    queries: &[QueryFragment<P, C, R, W, T>],
+    queries: &[QueryFragment<P, C, R, W>],
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<QueryWindow<R>>> {
     let first = queries.first().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;

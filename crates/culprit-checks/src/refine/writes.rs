@@ -59,9 +59,9 @@ struct Decision {
 
 /// A modifying plan or parsed SQL resolves to exactly one catalog table. An unqualified name shared by schemas is
 /// insufficient evidence; a formatted query handle is never an identity.
-fn written_table<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    s: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
-    q: &QueryStat<P, C, V, W, T>,
+fn written_table<P: RefinePlan, C, V, W, Tb: RefineTable>(
+    s: &RefineSnapshot<'_, P, C, V, W, Tb>,
+    q: &QueryStat<P, C, V, W>,
     grammar: &GrammarProfile,
     plans: Option<CheckPlans<'_>>,
 ) -> Option<(&'static str, String)> {
@@ -91,8 +91,8 @@ struct WriteProof {
     table: String,
 }
 
-fn write_proofs<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+fn write_proofs<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'_, P, C, V, W, Tb>,
     findings: &[F],
     grammar: &GrammarProfile,
     plans: Option<CheckPlans<'_>>,
@@ -109,9 +109,9 @@ fn write_proofs<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>
         .collect()
 }
 
-fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
     writes: &BTreeMap<String, WriteProof>,
 ) -> Option<Decision> {
@@ -176,9 +176,9 @@ fn writes_rows(text: &str) -> bool {
     text.len() <= MAX_REFINE_SQL_BYTES && first_verb(text).is_some_and(|(_, word)| word != "select")
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, T, Tb: RefineTable>(
+pub fn apply<F: RefinableFinding, P: RefinePlan, C: RefineQueryCosts, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut Vec<F>,
 ) -> Vec<RefinementDecision> {
     let s = &cx.snapshot;
@@ -337,16 +337,16 @@ fn log_name_message(profile: &Profile) -> culprit_model::i18n::Message {
 }
 
 /// Log a statement wrote for each row it changed, when it counted them.
-fn per_row<P, C, V, W, T>(q: &QueryStat<P, C, V, W, T>, bytes: f64) -> Option<f64> {
+fn per_row<P, C, V, W>(q: &QueryStat<P, C, V, W>, bytes: f64) -> Option<f64> {
     q.rows.filter(|r| *r > 0.0).map(|rows| bytes / rows)
 }
 
 /// The log the writes of a large-rows table made, said once for all of them.
 type LogWriters<'a, Query> = [(&'a Query, &'static str, f64)];
 
-fn log_of_writers_message<F, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
-    writers: &LogWriters<'_, QueryStat<P, C, V, W, T>>,
+fn log_of_writers_message<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
+    writers: &LogWriters<'_, QueryStat<P, C, V, W>>,
 ) -> Option<culprit_model::i18n::Message> {
     use culprit_model::i18n::{Message, MessageValue};
     let log = log_name_message(cx.profile);

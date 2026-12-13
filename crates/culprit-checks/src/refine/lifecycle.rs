@@ -73,16 +73,16 @@ pub struct Decision {
     pub change: Change,
 }
 
-pub fn has_measured_index_work<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    s: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+pub fn has_measured_index_work<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    s: &RefineSnapshot<'_, P, C, V, W, Tb>,
     f: &F,
 ) -> bool {
     let Some(w) = s.workload else { return false };
     complete_queries(s, f).is_some_and(|q| index_work_is_material(Some(w), !s.workload_absence_problem, &q))
 }
 
-pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    s: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    s: &RefineSnapshot<'_, P, C, V, W, Tb>,
     f: &F,
     grammar: &GrammarProfile,
 ) -> bool {
@@ -105,17 +105,17 @@ pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, 
         })
 }
 
-pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> Vec<Decision> {
     decide_with_limitations(policy, cx, findings).0
 }
 
-pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> (Vec<Decision>, Vec<(usize, RefineLimitation)>) {
     let s = &cx.snapshot;
@@ -311,17 +311,17 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, T
     (decisions, limitations)
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut [F],
 ) -> Vec<RefinementDecision> {
     apply_with_limitations(policy, cx, findings).0
 }
 
-pub fn apply_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn apply_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut [F],
 ) -> (Vec<RefinementDecision>, Vec<(usize, RefineLimitation)>) {
     let (decisions, limitations) = decide_with_limitations(policy, cx, findings);
@@ -421,9 +421,9 @@ impl Decision {
         }
     }
 
-    pub fn render<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+    pub fn render<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
         &self,
-        cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+        cx: &RefineContext<'_, F, P, C, V, W, Tb>,
         f_entry: &mut F,
     ) {
         let s = &cx.snapshot;

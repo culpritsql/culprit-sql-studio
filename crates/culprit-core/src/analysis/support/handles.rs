@@ -108,7 +108,7 @@ pub fn query_handle(q: &QueryStat) -> String {
 }
 
 /// What [`query_handle`] names statement `q` by.
-pub fn query_handle_of<P, C, V, W, T>(q: &culprit_model::workload::QueryStat<P, C, V, W, T>) -> Handle {
+pub fn query_handle_of<P, C, V, W>(q: &culprit_model::workload::QueryStat<P, C, V, W>) -> Handle {
     culprit_check_kit::statement_handle::query_handle_of_with(q, culprit_mssql::statistics_maintenance_table)
 }
 

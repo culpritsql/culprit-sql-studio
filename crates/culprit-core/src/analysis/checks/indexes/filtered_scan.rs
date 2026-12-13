@@ -211,8 +211,7 @@ pub(crate) fn disabled_leading_index<'a, Q>(
             && i.table.eq_ignore_ascii_case(&g.table)
             && i.is_disabled
             && existing.len() >= wanted.len()
-            && lower_set(&existing[..wanted.len()].iter().map(|s| s.to_string()).collect::<Vec<_>>())
-                == lower_set(wanted)
+            && lower_set(&existing[..wanted.len()]) == lower_set(wanted)
     })
 }
 
@@ -243,8 +242,7 @@ pub(crate) fn leading_index<'a>(
             && i.table.eq_ignore_ascii_case(table)
             && !i.is_disabled
             && existing.len() >= wanted.len()
-            && lower_set(&existing[..wanted.len()].iter().map(|s| s.to_string()).collect::<Vec<_>>())
-                == lower_set(wanted)
+            && lower_set(&existing[..wanted.len()]) == lower_set(wanted)
     })
 }
 

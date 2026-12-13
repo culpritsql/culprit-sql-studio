@@ -3,12 +3,11 @@
 mod native;
 pub use native::{PlanAttachment, QueryCostsNative, QueryNative, WorkloadNative, WorkloadPlanSlot};
 
-use crate::{StatementTemporaryWork, WaitStat, signals::QueryCosts};
+use crate::{WaitStat, signals::QueryCosts};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
-pub type Workload = culprit_model::workload::Workload<Plan, QueryCosts, PlanVariant, WaitStat, StatementTemporaryWork>;
-pub type QueryStat =
-    culprit_model::workload::QueryStat<Plan, QueryCosts, PlanVariant, WaitStat, StatementTemporaryWork>;
+pub type Workload = culprit_model::workload::Workload<Plan, QueryCosts, PlanVariant, WaitStat>;
+pub type QueryStat = culprit_model::workload::QueryStat<Plan, QueryCosts, PlanVariant, WaitStat>;
 pub type PlanHistory = culprit_model::workload::PlanHistory<Plan>;
 
 pub type PlanVariant =

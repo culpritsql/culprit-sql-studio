@@ -21,7 +21,9 @@ pub(crate) mod runtime;
 mod runtime_fields;
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::reads::definitions;
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::query_store::reads::payload;
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use reader::Reader;
 pub(crate) mod plan_transport;
 #[cfg(test)]
@@ -34,6 +36,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod native_tests;
 
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod costs;
 
 pub(crate) mod tuning;

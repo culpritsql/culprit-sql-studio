@@ -121,9 +121,8 @@ pub struct Regression<
     C = culprit_model::workload::QueryCosts,
     V = PlanVariant,
     W = culprit_model::waits::WaitStat,
-    T = culprit_model::workload::StatementTemporaryWork,
 > {
-    pub query: &'s QueryStat<P, C, V, W, T>,
+    pub query: &'s QueryStat<P, C, V, W>,
     pub timeline: &'s Timeline,
     pub shift: Shift,
     /// When the slow period began: the start of its first bucket.
@@ -143,18 +142,18 @@ pub struct Regression<
 }
 
 /// The six statements that got slower by the most, of those whose step is a real part of the workload.
-pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W, T>(
-    workload: &'s Workload<P, C, V, W, T>,
+pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W>(
+    workload: &'s Workload<P, C, V, W>,
     started_at: Option<&str>,
-    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W, T>>,
-) -> Vec<Regression<'s, P, C, V, W, T>> {
+    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
+) -> Vec<Regression<'s, P, C, V, W>> {
     let Some(timeline) = workload.timeline.as_ref().filter(|t| t.len() >= 4) else { return Vec::new() };
     // A bucket of the slow query log averages the runs it kept, the slow ones: a wider tail (one lock episode) reads as
     // the statement getting slower while its typical run didn't change.
     if matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog) {
         return Vec::new();
     }
-    let mut cases: Vec<Regression<'s, P, C, V, W, T>> = queries
+    let mut cases: Vec<Regression<'s, P, C, V, W>> = queries
         .filter_map(|q| {
             // Only the buckets that account for the statement (`Timeline::statement_bucket`): never one the source
             // can't account for in full, nor one where it ran more than the whole database did.
@@ -171,13 +170,13 @@ pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W, T>(
     cases
 }
 
-fn regression_of<'s, P, C, V: PlanVariantTiming, W, T>(
-    workload: &Workload<P, C, V, W, T>,
+fn regression_of<'s, P, C, V: PlanVariantTiming, W>(
+    workload: &Workload<P, C, V, W>,
     started_at: Option<&str>,
     timeline: &'s Timeline,
-    q: &'s QueryStat<P, C, V, W, T>,
+    q: &'s QueryStat<P, C, V, W>,
     s: Shift,
-) -> Option<Regression<'s, P, C, V, W, T>> {
+) -> Option<Regression<'s, P, C, V, W>> {
     let (since, _) = timeline.bounds(s.start);
     let since_epoch = parse_epoch_seconds(since)?;
     let end_epoch = parse_epoch_seconds(&timeline.end)?;
@@ -236,7 +235,7 @@ pub fn measured_time(buckets: &[Option<f64>]) -> Option<f64> {
     buckets.iter().try_fold(0.0, |total, time| Some(total + (*time)?))
 }
 
-fn regression_verdict<P, C, V, W, T>(case: &Regression<'_, P, C, V, W, T>) -> Verdict {
+fn regression_verdict<P, C, V, W>(case: &Regression<'_, P, C, V, W>) -> Verdict {
     Verdict {
         severity: case.severity,
         confidence: case.confidence,
@@ -445,18 +444,18 @@ fn words(
 
 /// The step in a regression's runs, as its own finding says it ("Until Oct 11, 10:44 UTC it averaged …"), or
 /// (`told_elsewhere`) as a finding that takes it in says it (prefixed with the timeline source's name).
-pub fn step_sentence<P, C, V, W, T>(
+pub fn step_sentence<P, C, V, W>(
     time: String,
-    regression: &Regression<'_, P, C, V, W, T>,
+    regression: &Regression<'_, P, C, V, W>,
     told_elsewhere: bool,
 ) -> String {
     step_sentence_message(culprit_model::i18n::Message::from(time), regression, told_elsewhere).render()
 }
 
 /// Typed catalog-message form of [`step_sentence`] so post-record refinement preserves argument kinds.
-pub fn step_sentence_message<P, C, V, W, T>(
+pub fn step_sentence_message<P, C, V, W>(
     time: culprit_model::i18n::Message,
-    regression: &Regression<'_, P, C, V, W, T>,
+    regression: &Regression<'_, P, C, V, W>,
     told_elsewhere: bool,
 ) -> culprit_model::i18n::Message {
     use culprit_model::i18n::MessageValue;
@@ -511,11 +510,11 @@ pub fn step_sentence_message<P, C, V, W, T>(
 }
 
 /// The step in `query`'s runs as a finding that takes its regression in says it, where this scan shows one.
-pub fn regression_timeline_with<'s, P, C, V: PlanVariantTiming, W, T>(
-    workload: &'s Workload<P, C, V, W, T>,
+pub fn regression_timeline_with<'s, P, C, V: PlanVariantTiming, W>(
+    workload: &'s Workload<P, C, V, W>,
     started_at: Option<&str>,
     query: &str,
-    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W, T>>,
+    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
     time_noun: String,
 ) -> Option<String> {
     regression_timeline_message_with(
@@ -529,11 +528,11 @@ pub fn regression_timeline_with<'s, P, C, V: PlanVariantTiming, W, T>(
 }
 
 /// Typed catalog-message form of [`regression_timeline_with`].
-pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W, T>(
-    workload: &'s Workload<P, C, V, W, T>,
+pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W>(
+    workload: &'s Workload<P, C, V, W>,
     started_at: Option<&str>,
     query: &str,
-    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W, T>>,
+    queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
     time_noun: culprit_model::i18n::Message,
 ) -> Option<culprit_model::i18n::Message> {
     let regression = regression_cases(workload, started_at, queries).into_iter().find(|r| r.query.id == query)?;
@@ -541,9 +540,9 @@ pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W, T>(
 }
 
 /// A plan that first ran around the start of the slow period and is slower than an earlier one.
-fn plan_change<'a, P, C, V: PlanVariantTiming, W, T>(
+fn plan_change<'a, P, C, V: PlanVariantTiming, W>(
     timeline: &Timeline,
-    q: &'a QueryStat<P, C, V, W, T>,
+    q: &'a QueryStat<P, C, V, W>,
     s: &Shift,
 ) -> Option<PlanChange<'a, V>> {
     if q.workload_plans().len() < 2 {

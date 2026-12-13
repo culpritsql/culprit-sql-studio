@@ -22,22 +22,22 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 
 /// A previous observation of the same database. Only a fresh scan can infer its measurement period.
-pub struct PreviousWindow<'a, P, C, V, W, T> {
-    pub workload: &'a Workload<P, C, V, W, T>,
+pub struct PreviousWindow<'a, P, C, V, W> {
+    pub workload: &'a Workload<P, C, V, W>,
     pub measurement: MeasurementContext,
     pub scan: culprit_model::ScanReference,
 }
 
 /// Scan and replay share counter selection. Replay keeps the recorded activity and window evidence.
-pub enum WorkloadPreparation<'a, P, C, V, W, T> {
-    Scan { previous: Option<&'a PreviousWindow<'a, P, C, V, W, T>> },
+pub enum WorkloadPreparation<'a, P, C, V, W> {
+    Scan { previous: Option<&'a PreviousWindow<'a, P, C, V, W>> },
     Replay,
 }
 
-impl<P, C, V, W, T> WorkloadPreparation<'_, P, C, V, W, T> {
+impl<P, C, V, W> WorkloadPreparation<'_, P, C, V, W> {
     pub fn apply(
         self,
-        workload: &mut Workload<P, C, V, W, T>,
+        workload: &mut Workload<P, C, V, W>,
         current: &Counters,
         reader: &impl HistoryReader,
     ) -> Option<CountBaseline> {
@@ -225,8 +225,8 @@ impl Counters {
     }
 
     /// What a scan's workload counted, with the scan's measurement context when it knows which database it read.
-    pub fn capture<P, C, V, W, T>(
-        workload: &Workload<P, C, V, W, T>,
+    pub fn capture<P, C, V, W>(
+        workload: &Workload<P, C, V, W>,
         reference: culprit_model::ScanReference,
         database: &str,
         measurement: Option<MeasurementContext>,
@@ -246,9 +246,9 @@ impl Counters {
     }
 
     /// The persisted sidecar also supports period comparisons. A live preparation needs only totals.
-    pub fn with_query_details<P, C, V, W, T>(
+    pub fn with_query_details<P, C, V, W>(
         mut self,
-        workload: &Workload<P, C, V, W, T>,
+        workload: &Workload<P, C, V, W>,
         mark: impl Fn(&P) -> (String, PlanHotspot),
     ) -> Self {
         self.meta = workload
@@ -398,8 +398,8 @@ struct Step {
 
 /// Keep a captured timeline intact when its original files have been pruned. Otherwise replace the
 /// timeline, its query trends and its provenance together, including stale, unanchored query trends.
-fn timeline_from_scans<P, C, V, W, T>(
-    workload: &mut Workload<P, C, V, W, T>,
+fn timeline_from_scans<P, C, V, W>(
+    workload: &mut Workload<P, C, V, W>,
     current: &Counters,
     now: f64,
     points: &[(f64, &Counters)],
@@ -422,12 +422,12 @@ fn timeline_from_scans<P, C, V, W, T>(
         points.iter().map(|(_, c)| c.baseline_reference(culprit_model::BaselinePurpose::WorkloadTrend)),
     );
 
-    let mut tracked: Vec<&QueryStat<P, C, V, W, T>> = workload.queries.iter().collect();
+    let mut tracked: Vec<&QueryStat<P, C, V, W>> = workload.queries.iter().collect();
     tracked.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
     let mut rest = tracked.split_off(TREND_QUERIES.min(tracked.len()));
     // What each grew by since the oldest scan: all of it for an entry that scan didn't have.
     let oldest = points[0].1;
-    let grown = |q: &QueryStat<P, C, V, W, T>| q.total_time_ms - oldest.queries.get(&q.id).map_or(0.0, |v| v[0]);
+    let grown = |q: &QueryStat<P, C, V, W>| q.total_time_ms - oldest.queries.get(&q.id).map_or(0.0, |v| v[0]);
     rest.sort_by(|a, b| grown(b).total_cmp(&grown(a)));
     tracked.extend(rest.into_iter().filter(|q| grown(q) > 0.0).take(RECENT_QUERIES));
     let ids: Vec<String> = tracked.iter().map(|q| q.id.clone()).collect();
@@ -527,8 +527,8 @@ fn round(ms: f64) -> f64 {
 /// had grown. It last ran after the scan before that one, so this is the latest it can have run, and the time since is
 /// how long it has been quiet at least. A statement no earlier scan tracked, or whose entry started over, is left
 /// unknown; one that hasn't run since the oldest scan that tracked it last ran by then.
-fn last_seen_from_scans<P, C, V, W, T>(
-    workload: &mut Workload<P, C, V, W, T>,
+fn last_seen_from_scans<P, C, V, W>(
+    workload: &mut Workload<P, C, V, W>,
     current: &Counters,
     points: &mut [(f64, &Counters)],
 ) {
@@ -608,10 +608,10 @@ fn last_ran(
 /// leaves the window unknown. The scan before, of the same database, narrows it: if the statements it tracked kept
 /// counting, these are the same counters and started when it said (still unknown if it didn't know); if they started
 /// over, they did after it, so its time is the earliest they can have started, and the window at most that long.
-fn infer_window<P, C, V, W, T>(
-    workload: &mut Workload<P, C, V, W, T>,
+fn infer_window<P, C, V, W>(
+    workload: &mut Workload<P, C, V, W>,
     current: &Counters,
-    previous: &PreviousWindow<'_, P, C, V, W, T>,
+    previous: &PreviousWindow<'_, P, C, V, W>,
 ) {
     let before = previous.workload;
     let measurement = &previous.measurement;
@@ -652,7 +652,7 @@ fn infer_window<P, C, V, W, T>(
 
 /// Whether running totals started over between two scans: they shrank, and the statements both tracked counted less
 /// (an eviction shrinks the totals too, but the entries that stay keep counting).
-fn started_over<P, C, V, W, T>(before: &Workload<P, C, V, W, T>, after: &Workload<P, C, V, W, T>) -> bool {
+fn started_over<P, C, V, W>(before: &Workload<P, C, V, W>, after: &Workload<P, C, V, W>) -> bool {
     let shrank = after.total_executions < before.total_executions || after.total_time_ms < before.total_time_ms - 0.5;
     if !shrank {
         return false;
