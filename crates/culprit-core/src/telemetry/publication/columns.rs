@@ -2,10 +2,9 @@
 #[cfg(test)]
 mod activity;
 mod derived;
-mod samples;
 
 use super::prepared;
-use crate::telemetry::{CollectionDescription, TelemetryRecord};
+use crate::telemetry::{CollectionDescription, NativeResourceReplicaRole, ResourceSampleRecord, TelemetryRecord};
 use culprit_evidence::analytical::schema::{
     ProjectedRow,
     activity::Activity,
@@ -14,7 +13,7 @@ use culprit_evidence::analytical::schema::{
     definitions::{PlanDefinition, QueryDefinition},
     facts::{Deadlock, ObjectVersion},
     queries::{Runtime, Waits},
-    samples::{Setting, WaitCounter},
+    samples::{Resource, Setting, WaitCounter},
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 
@@ -39,7 +38,20 @@ pub(crate) fn project_into(
         TelemetryRecord::PlanDefinition(row) => PlanDefinition::project(row, output),
         TelemetryRecord::Setting(row) => Setting::from_observation(row)?.append_to(output),
         TelemetryRecord::WaitCounter(row) => WaitCounter::from_observation(row)?.append_to(output),
-        TelemetryRecord::ResourceSample(row) => samples::resources(row, &source.target, output),
+        TelemetryRecord::ResourceSample(row) => {
+            let scope = source.target.measurement_scope();
+            match row {
+                ResourceSampleRecord::Portable(sample) => {
+                    Resource::from_measurement(sample, scope, None::<&ResourceSampleRecord>)
+                }
+                ResourceSampleRecord::ManagedInstance(sample) => Resource::from_measurement(
+                    &sample.analytical_measurement::<NativeResourceReplicaRole>(),
+                    scope,
+                    Some(row),
+                ),
+            }?
+            .append_to(output)
+        }
         TelemetryRecord::Activity(row) => Activity::project(row, &native.payloads, output),
         TelemetryRecord::Operational(row) => prepared::operational(&mut native, row, output),
         TelemetryRecord::Deadlock(row) => Deadlock::from_event(row)?.append_to(output),
