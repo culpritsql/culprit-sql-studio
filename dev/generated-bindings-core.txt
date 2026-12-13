@@ -43,7 +43,6 @@ CommitPipelineFact.ts
 Confidence.ts
 ConnectionOutcomeSnapshot.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
-CurrentExecutionPrerequisite.ts
 CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
@@ -87,7 +86,6 @@ MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlPoolOperationalRead.ts
-MssqlPrerequisite.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
