@@ -56,6 +56,39 @@ fn local(owner: EngineId, kind: SharedResourceKind) -> SourcePartition {
 }
 
 #[test]
+fn every_sql_server_original_preserves_its_flat_record_and_requires_the_observed_owner() {
+    for original in [
+        r#"{"kind":"mssql-out-of-memory"}"#,
+        r#"{"kind":"mssql-worker-queue"}"#,
+        r#"{"kind":"mssql-extended-event"}"#,
+        r#"{"kind":"mssql-cleanup-boundary","session":{"id":"55","generation":"session-1"},"transaction":{"id":"117","generation":"transaction-1"}}"#,
+        concat!(
+            r#"{"kind":"mssql-temporary-space","request":{"session":{"id":"55","generation":"session-1"},"#,
+            r#""request":{"id":"0","generation":"request-1"},"transaction":null},"statement_identity":{"id":"stmt","qualifiers":{}}}"#,
+        ),
+        concat!(
+            r#"{"kind":"mssql-query-history","execution_type":4,"query":{"id":"101","qualifiers":{"context_settings_id":"12","#,
+            r#""initial_compile_at":"2020-01-01T00:00:00Z","object_id":"0","query_hash":"1234567890abcdef"}},"#,
+            r#""plan":{"id":"53","qualifiers":{"initial_compile_at":"2020-01-01T00:00:00Z"}},"#,
+            r#""cohort":{"id":"query-store-execution-population","qualifiers":{"execution_type":"4"}}}"#,
+        ),
+    ] {
+        let condition: DiagnosticOriginalCondition = serde_json::from_str(original).unwrap();
+        assert_eq!(serde_json::to_string(&condition).unwrap(), original);
+        culprit_model::OwnerVisitor::walk(&condition, &mut |id| id == &MSSQL).unwrap();
+        assert!(culprit_model::OwnerVisitor::walk(&condition, &mut |id| id == &MYSQL).is_err());
+    }
+    for invalid in [
+        r#"{"kind":"mssql","data":{"kind":"mssql-worker-queue"}}"#,
+        r#"{"kind":"mssql-work-queue"}"#,
+        r#"{"kind":"mssql-cleanup-boundary","session":{"id":"55","generation":"session-1"}}"#,
+        r#"{"kind":"mssql-cleanup-boundary","session":{"id":"55","generation":"1"},"transaction":{"id":"117","generation":"1"},"unverified":true}"#,
+    ] {
+        assert!(serde_json::from_str::<DiagnosticOriginalCondition>(invalid).is_err());
+    }
+}
+
+#[test]
 fn a_saved_worker_queue_needs_the_native_owner_and_server_measurement() {
     use MeasurementScope::{Database, Server};
     use SharedResourceKind::{Instance, Node};
