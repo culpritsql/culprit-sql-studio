@@ -3,14 +3,9 @@ use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionStop, DiagnosticEvidenceRef,
     DiagnosticFocus, DiagnosticFocusPlan, Result,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticSignal};
 use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
-
-impl ActivityRequestFocus {
-    pub fn is_current_request_work_focus(&self) -> bool {
-        CurrentRequestWorkProfile::ALL.into_iter().any(|profile| profile.accepts_focus(self))
-    }
-}
 
 impl DiagnosticEpisode {
     pub fn matches_current_request_work_focus(&self, focus: &ActivityRequestFocus) -> bool {

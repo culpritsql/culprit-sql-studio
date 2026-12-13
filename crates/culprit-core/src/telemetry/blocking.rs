@@ -28,12 +28,6 @@ pub struct ActivityBlockingFocusResult {
 
 use culprit_model::identity::BlockingRequestState;
 
-impl ActivityRequestFocus {
-    pub fn is_blocking_focus(&self) -> bool {
-        self.is_valid() && self.original.waiting_on_lock == Some(true)
-    }
-}
-
 impl ActivityBlockingFocusResult {
     pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
         self.focus.is_blocking_focus()

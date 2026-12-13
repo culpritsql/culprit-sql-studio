@@ -1,6 +1,7 @@
 //! The native follow-up question and the typed witness it publishes.
 use crate::metadata_locks::queue::{MetadataLockQueueEvidence, valid_projection};
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState, i18n::Message};
+use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
     NativeRecordIdentity, SourcePartition, TelemetryStream,
@@ -140,8 +141,25 @@ impl<Evidence> MysqlAnswer<Evidence> {
     }
 }
 
+pub trait MysqlMetadataLockFocus {
+    fn is_metadata_lock_focus(&self) -> bool;
+}
+
+impl<N: RequestSession, L: ActivityLock> MysqlMetadataLockFocus for ActivityRequestFocus<RequestPoint<N, L>> {
+    fn is_metadata_lock_focus(&self) -> bool {
+        self.is_blocking_focus()
+            && is_selected_metadata_wait(
+                &self.target.engine(),
+                &self.source,
+                &self.original.key,
+                &self.statement_identity,
+                self.original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
+            )
+    }
+}
+
 /// Validate the native wait status and exact statement event before nominating the follow-up.
-pub fn is_selected_metadata_wait(
+fn is_selected_metadata_wait(
     owner: &culprit_model::EngineId,
     source: &str,
     key: &ActivityKey,

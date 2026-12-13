@@ -11,6 +11,7 @@ use crate::telemetry::{
     MetadataLockContextDescription, SourceObservation, SourceReadExecutionScope, SourceReadPrerequisite,
     SourceReadQuestion, TelemetryRecord,
 };
+use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
@@ -30,18 +31,6 @@ impl CollectionDescription {
     }
 }
 
-impl ActivityRequestFocus {
-    pub fn is_metadata_lock_focus(&self) -> bool {
-        self.is_blocking_focus()
-            && culprit_mysql_knowledge::source_question::is_selected_metadata_wait(
-                &self.target.engine(),
-                &self.source,
-                &self.original.key,
-                &self.statement_identity,
-                self.original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()),
-            )
-    }
-}
 impl SourceReadFocus {
     pub fn for_metadata_lock_request(request: ActivityRequestFocus) -> Result<Self> {
         let focus = Self {

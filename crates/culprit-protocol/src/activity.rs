@@ -22,6 +22,10 @@ pub use context::{
     BlockingClosureDescription, BlockingClosureStatus, BlockingContextSelection, MAX_BLOCKING_DEPTH, all_observed,
     bounded_context_for, bounded_context_for_index,
 };
+mod focus;
+pub use focus::{
+    ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, OriginalActivity, RequestPoint, RequestSession,
+};
 mod index;
 pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};
 pub mod selection;

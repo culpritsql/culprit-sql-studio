@@ -1,5 +1,6 @@
 //! Real PG18 physical recovery, normal default enrollment, selected source and canonical Gold publication.
 
+use culprit_core::telemetry::RequestFocusPolicy;
 use culprit_postgres_knowledge::secondary_recovery::{PostgresRecoveryConflictKind, RecoveryConflictChange};
 
 use super::*;

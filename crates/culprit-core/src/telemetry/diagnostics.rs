@@ -10,6 +10,7 @@ use super::{
     ReplicationPressurePoint, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS,
     TelemetryRecord, exact_counter, replication_scope_complete,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::valid_key;
 use culprit_model::coverage::SourceState;
 use culprit_model::{

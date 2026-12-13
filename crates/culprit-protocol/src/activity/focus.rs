@@ -1,0 +1,269 @@
+//! An admitted lookup binds one original participant and native identity to its source receipt.
+use super::{ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, NativeSessionDetails};
+use crate::{
+    CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    SourcePartition, StatementPayload, TelemetryStream,
+    custody::digest_value,
+    invalid_page,
+    request_work::RequestOrigin,
+    secondary_recovery::{RecoveryFocus, RecoveryRequest},
+    valid_key,
+};
+use culprit_model::{
+    ActivityScopeBasis, EngineId, NativeIdentity, Profile, Result,
+    plan::DefinitionPayload,
+    time::canonical_time,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// The session and lock payloads retain the original reader's types.
+pub type RequestPoint<N, L> = ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>;
+
+/// A heterogeneous activity row needs the profile selected by its capture.
+pub trait RequestSession: NativeSessionDetails {
+    fn profile_for_engine(engine: &EngineId) -> Option<&'static Profile>;
+}
+
+/// An original snapshot with the scope derived from its capture.
+pub struct OriginalActivity<'a> {
+    pub source: &'a str,
+    pub scope_id: String,
+    pub snapshot: &'a ActivitySnapshotDescription,
+}
+
+/// A focused lookup can name a different capture from its parent.
+pub trait ActivityFocusSource {
+    fn target_partition(&self) -> (&CollectionTarget, &SourcePartition);
+    fn partition_is_consistent(&self) -> bool;
+    fn original_activity(&self) -> Option<OriginalActivity<'_>>;
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, owner = Self::admission_owner)]
+pub struct ActivityRequestFocus<Row> {
+    pub parent: DiagnosticEvidenceRef,
+    pub target: CollectionTarget,
+    pub partition: SourcePartition,
+    /// Observed database updateability at the parent point, not routing intent, permission or member identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub database_writable: Option<bool>,
+    pub source: String,
+    pub epoch: String,
+    /// The original native observation clock, distinct from a later lookup's bounds.
+    pub original_observed_at: String,
+    /// Original SQL availability, counters and client context remain owned by this exact parent row.
+    pub original: Row,
+    /// Required source-owned native statement token; a query hash or display SQL is insufficient.
+    pub statement_identity: NativeIdentity,
+}
+
+impl<Row> ActivityRequestFocus<Row> {
+    fn admission_owner(&self) -> Option<EngineId> {
+        Some(self.target.engine())
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
+    pub fn request_origin(&self) -> RequestOrigin<'_> {
+        RequestOrigin {
+            target: &self.target,
+            partition: &self.partition,
+            database_writable: self.database_writable,
+            observed_at: &self.original_observed_at,
+            actor: &self.original.key,
+            statement_identity: &self.statement_identity,
+        }
+    }
+
+    /// A shared follow-up needs the original native member; a database route cannot confer shared authority.
+    pub fn is_valid_for(&self, subject: &CollectionSubject) -> bool {
+        self.is_valid()
+            && match subject {
+                CollectionSubject::Database => true,
+                CollectionSubject::ConfiguredConnection { .. } => false,
+                CollectionSubject::Shared { resource } => matches!(
+                    &self.partition,
+                    SourcePartition::InstanceLocal { member: Some(member), .. } if member == resource
+                ),
+            }
+    }
+
+    /// Scope consistency only. The native reader still rechecks the original participant and both resource owners;
+    /// the caller separately authenticates the original parent. Database and instance epochs have distinct meaning.
+    pub fn matches_capture_scope(&self, source: &impl ActivityFocusSource) -> bool {
+        source.partition_is_consistent() && self.matches_target_partition(source)
+    }
+
+    /// The partition validator compares the original owner without re-entering source validation.
+    pub fn matches_target_partition(&self, source: &impl ActivityFocusSource) -> bool {
+        if !self.is_valid() {
+            return false;
+        }
+        let (target, partition) = source.target_partition();
+        match target {
+            CollectionTarget::Database(_) => self.target == *target && self.partition == *partition,
+            CollectionTarget::ConfiguredConnection(_) => false,
+            CollectionTarget::Shared(resource) => {
+                self.is_valid_for(&CollectionSubject::Shared { resource: resource.clone() })
+                    && partition.is_valid_for(target)
+                    && partition.is_qualified()
+                    && matches!(
+                        partition,
+                        SourcePartition::InstanceLocal { member: Some(member), .. } if member == resource
+                    )
+            }
+        }
+    }
+
+    /// The caller resolves the exact receipt through the outbox/recovery owner before invoking this comparison.
+    pub fn matches_parent(
+        &self,
+        source: &impl ActivityFocusSource,
+        original: &RequestPoint<N, L>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        let (target, partition) = source.target_partition();
+        self.is_valid()
+            && *reference == self.parent
+            && *original == self.original
+            && self.target.same_resource(target)
+            && self.partition == *partition
+            && source.original_activity().is_some_and(|parent| {
+                let snapshot = parent.snapshot;
+                self.source == parent.source
+                    && self.parent.source_scope_id == parent.scope_id
+                    && snapshot.is_valid()
+                    && snapshot.epoch.as_deref() == Some(self.epoch.as_str())
+                    && snapshot.database_writable == self.database_writable
+                    && snapshot.at == self.original_observed_at
+            })
+    }
+
+    pub fn is_blocking_focus(&self) -> bool {
+        self.is_valid() && self.original.waiting_on_lock == Some(true)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.parent.is_valid()
+            && self.parent.stream == TelemetryStream::ActivityObservations
+            && matches!(&self.parent.native_key, NativeRecordIdentity::Activity(key) if *key == self.original.key)
+            && self.partition.is_valid_for(&self.target)
+            && self.partition.is_qualified()
+            && match &self.partition {
+                SourcePartition::Target => true,
+                SourcePartition::InstanceLocal { epoch, .. } => epoch.as_deref() == Some(self.epoch.as_str()),
+            }
+            && self.target.database().is_some()
+            && valid_key(&self.source)
+            && valid_key(&self.epoch)
+            && self.original_observed_at.len() <= 64
+            && canonical_time(&self.original_observed_at).is_ok()
+            && self.original.is_valid()
+            && N::profile_for_engine(&self.target.engine())
+                .is_some_and(|profile| self.original.has_session_generation_authority_for_profile(profile))
+            && self.original.key.request.is_some()
+            && matches!(self.original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+            && self
+                .target
+                .database()
+                .is_some_and(|database| self.original.database_context_is_consistent(&database.database))
+            && self.statement_identity.is_valid()
+            && self.original.statement_identity.as_ref() == Some(&self.statement_identity)
+    }
+
+    pub fn key(&self) -> Result<String>
+    where
+        Self: Serialize,
+    {
+        focus_key(self, self.is_valid())
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct ActivityWaitFocus<Row> {
+    pub participant: ActivityRequestFocus<Row>,
+    pub resource: ObservedWaitResource,
+}
+
+impl<Row> ActivityWaitFocus<Row> {
+    pub fn participant(&self) -> &ActivityRequestFocus<Row> {
+        &self.participant
+    }
+    pub fn participant_mut(&mut self) -> &mut ActivityRequestFocus<Row> {
+        &mut self.participant
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock> ActivityWaitFocus<RequestPoint<N, L>> {
+    pub fn is_valid(&self) -> bool {
+        self.participant.is_valid()
+            && self.participant.original.scope == ActivityScopeBasis::RequestDatabase
+            && self.resource.is_valid()
+            && matches!(self.resource.kind, WaitResourceKind::MemoryPage | WaitResourceKind::PageIo)
+            && self
+                .participant
+                .original
+                .wait
+                .as_ref()
+                .is_some_and(|wait| wait.native_type.is_some() && wait.identified_resources.contains(&self.resource))
+    }
+    pub fn is_valid_for(&self, subject: &CollectionSubject) -> bool {
+        self.is_valid() && self.participant.is_valid_for(subject)
+    }
+    pub fn matches_capture_scope(&self, source: &impl ActivityFocusSource) -> bool {
+        self.is_valid() && self.participant.matches_capture_scope(source)
+    }
+    pub fn matches_parent(
+        &self,
+        source: &impl ActivityFocusSource,
+        original: &RequestPoint<N, L>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        self.is_valid() && self.participant.matches_parent(source, original, reference)
+    }
+    pub fn key(&self) -> Result<String>
+    where
+        Self: Serialize,
+    {
+        focus_key(self, self.is_valid())
+    }
+}
+
+impl<Row: StatementPayload> StatementPayload for ActivityRequestFocus<Row> {
+    fn recorded_statement(&self) -> &DefinitionPayload {
+        self.original.recorded_statement()
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock> RecoveryFocus for ActivityRequestFocus<RequestPoint<N, L>> {
+    fn original_recovery_request(&self, context: &NativeReadContext) -> Option<RecoveryRequest<'_>> {
+        (self.is_valid() && self.request_origin().matches_scope(context)).then_some(RecoveryRequest {
+            parent: &self.parent,
+            key: &self.original.key,
+            statement: &self.statement_identity,
+            observed_at: &self.original_observed_at,
+            database_writable: self.database_writable,
+        })
+    }
+}
+
+fn focus_key(focus: &impl Serialize, valid: bool) -> Result<String> {
+    if !valid {
+        return Err(culprit_model::locate_error!(invalid_page()));
+    }
+    digest_value(focus)
+}

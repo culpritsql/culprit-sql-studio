@@ -3,10 +3,11 @@ use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity, dialect::GrammarProfile, plan::DefinitionPayload,
 };
 
-use culprit_protocol::activity::{ActivityLock, ActivityPoint, ActivitySessionContext, NativeSessionDetails};
-
-/// The captured and live participants share one structural and owner check.
-pub type RequestPoint<N, L> = ActivityPoint<Option<Box<ActivitySessionContext<N>>>, L>;
+use culprit_model::ObservationBounds;
+use culprit_protocol::activity::{
+    ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestPoint, RequestSession,
+};
+use culprit_protocol::{ActivityWaitClass, NativeReadContext};
 
 pub trait RequestObservation {
     fn is_valid(&self) -> bool;
@@ -48,4 +49,51 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoi
     fn has_established_session(&self) -> bool {
         self.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE)
     }
+}
+
+/// Native work must qualify the original request before issuing a bounded follow-up.
+pub trait MssqlRequestFocus {
+    fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool;
+    fn is_compilation_admission_focus(&self) -> bool;
+    fn is_execution_grant_focus(&self) -> bool;
+    fn output_memory_wait(&self) -> Option<&str>;
+}
+
+impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFocus<RequestPoint<N, L>> {
+    fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool {
+        self.is_valid()
+            && self.original.scope == ActivityScopeBasis::RequestDatabase
+            && context.has_qualified_local_owner()
+            && context.target.database().is_some()
+            && context.database_writable.is_some()
+            && context.target == self.target
+            && context.partition == self.partition
+            && context.database_writable == self.database_writable
+            && ObservationBounds::new(&context.observed_from, &context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.original_observed_at))
+    }
+
+    fn is_compilation_admission_focus(&self) -> bool {
+        local_wait(self).is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission))
+    }
+
+    fn is_execution_grant_focus(&self) -> bool {
+        local_wait(self).is_some_and(|wait| wait.class == Some(ActivityWaitClass::ExecutionGrant))
+    }
+
+    fn output_memory_wait(&self) -> Option<&str> {
+        local_wait(self)?.native_type.as_deref().filter(|wait| !wait.is_empty())
+    }
+}
+
+fn local_wait<N: RequestSession, L: ActivityLock>(
+    focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+) -> Option<&culprit_protocol::activity::ActivityWait<L>> {
+    if !focus.is_valid()
+        || focus.original.scope != ActivityScopeBasis::RequestDatabase
+        || focus.partition.native_epoch().is_none()
+    {
+        return None;
+    }
+    focus.original.wait.as_ref()
 }

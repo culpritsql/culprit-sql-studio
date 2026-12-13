@@ -88,7 +88,7 @@ impl PageTaskHolderFocus {
     }
 
     pub fn matches_activity_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
-        self.is_valid() && self.participant.matches_page_activity(frame)
+        self.is_valid() && frame.matches_page_activity(&self.participant)
     }
 
     pub fn accepts_observation(&self, context: &NativeReadContext, row: &PageTaskHolderObservation) -> bool {

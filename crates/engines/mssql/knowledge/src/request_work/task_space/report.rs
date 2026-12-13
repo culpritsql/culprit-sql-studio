@@ -30,7 +30,7 @@ pub trait TaskSpaceRequest: RequestObservation {
 }
 
 impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock> TaskSpaceRequest
-    for crate::request_work::participant::RequestPoint<N, L>
+    for culprit_protocol::activity::RequestPoint<N, L>
 {
     fn client(&self) -> Option<&ActivityClient> {
         self.client.as_ref()

@@ -3,6 +3,7 @@ use super::{
     DatabaseIdentity, NativeActivityIdentity, NativeIdentity, SourcePartition, StateSourceCoverage, TelemetryRecord,
     focus, snapshot, source,
 };
+use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{mssql_request_work_fits_source, mssql_request_work_observation};
 use culprit_model::workload::StatementOrigin;
 use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
