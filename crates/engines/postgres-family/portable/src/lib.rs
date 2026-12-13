@@ -194,12 +194,16 @@ pub static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWo
         kind: culprit_model::NotInWorkKind::Subplan,
         repeated_nodes: not_in_subplans,
         title: catalog_key!("insight.not_in.title.postgres"),
-        detail: catalog_key!("insight.not_in.detail.postgres"),
+        detail: |_| culprit_model::message!("insight.not_in.detail.postgres"),
     }),
     correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {
         cost_per_use: false,
-        detail: catalog_key!("insight.correlated_subquery.detail.postgres"),
-        detail_with_table: catalog_key!("insight.correlated_subquery.detail.postgres_reading"),
+        detail: |table| match table {
+            Some(table) => {
+                culprit_model::message!("insight.correlated_subquery.detail.postgres_reading", table = table)
+            }
+            None => culprit_model::message!("insight.correlated_subquery.detail.postgres"),
+        },
     }),
     buffered_loop: None,
     exclude_loop_inner: None,

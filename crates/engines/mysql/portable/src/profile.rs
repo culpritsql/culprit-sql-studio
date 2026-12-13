@@ -1140,17 +1140,19 @@ static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
         kind: culprit_model::NotInWorkKind::DependentPredicate,
         repeated_nodes: not_in_subquery,
         title: catalog_key!("insight.not_in.title.mysql"),
-        detail: catalog_key!("insight.not_in.detail.mysql"),
+        detail: |_| culprit_model::message!("insight.not_in.detail.mysql"),
     }),
     correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {
         cost_per_use: true,
-        detail: catalog_key!("insight.correlated_subquery.detail.mysql"),
-        detail_with_table: catalog_key!("insight.correlated_subquery.detail.mysql_reading"),
+        detail: |table| match table {
+            Some(table) => culprit_model::message!("insight.correlated_subquery.detail.mysql_reading", table = table),
+            None => culprit_model::message!("insight.correlated_subquery.detail.mysql"),
+        },
     }),
     buffered_loop: Some(culprit_model::PlanBufferedLoop {
-        misjudged_detail: catalog_key!("insight.nested_loops.detail.misjudged_mysql"),
-        estimate_fix: catalog_key!("insight.nested_loops.fix.estimate_mysql"),
-        verify: catalog_key!("insight.nested_loops.verify.mysql"),
+        misjudged_detail: || culprit_model::message!("insight.nested_loops.detail.misjudged_mysql"),
+        estimate_fix: |outer| culprit_model::message!("insight.nested_loops.fix.estimate_mysql", outer = outer),
+        verify: |inner| culprit_model::message!("insight.nested_loops.verify.mysql", inner = inner),
     }),
     exclude_loop_inner: Some(|node| node.facts().join_buffer.is_some() || node.facts().join_buffer_join_type.is_some()),
 };
