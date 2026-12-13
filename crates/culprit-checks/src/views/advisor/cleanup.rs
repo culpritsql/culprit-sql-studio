@@ -25,8 +25,10 @@ pub fn index_cleanups<'a>(
         let row = &catalog.rows[position];
         let other = &catalog.rows[keeper];
         let exact = row.same_keys(other);
-        let both_unused =
-            catalog.usage.proves_unused(other, catalog.taken_at) && row.reads.is_none_or(|reads| reads == 0.0);
+        // An unread keeper makes a reversible first step important. It cannot establish
+        // the read history of a younger index or one without measured counters.
+        let keeper_unused = catalog.usage.proves_unused(other, catalog.taken_at);
+        let both_unused = keeper_unused && catalog.usage.proves_unused(row, catalog.taken_at);
         let (kind, reason) = covered_reason(exact, both_unused, since, other.name);
         let caveats = if kind == CleanupKind::Prefix {
             vec![t!("view.advisor.cleanup.prefix_caveat", index = row.name)]
@@ -38,7 +40,7 @@ pub fn index_cleanups<'a>(
             kind,
             Some(other),
             reason,
-            if both_unused { reversible(row) } else { drop_sql(row) },
+            if keeper_unused { reversible(row) } else { drop_sql(row) },
             caveats,
             link(position, IndexFinding::Duplicate),
         ));
