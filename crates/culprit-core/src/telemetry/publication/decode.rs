@@ -1,8 +1,8 @@
 //! Reconstruction rules for authenticated analytical projections.
 
 use crate::telemetry::*;
+use culprit_model::time::canonical_time;
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
-use culprit_model::{resources::ResourceMetricSample, time::canonical_time};
 use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
 use serde_json::{Map, Value, json};
 
@@ -10,7 +10,7 @@ use culprit_evidence::analytical::{
     payloads::PayloadInventory,
     schema::{
         queries::{Runtime, Waits},
-        samples::WaitCounter,
+        samples::{Resource, WaitCounter},
     },
 };
 mod queries;
@@ -183,38 +183,22 @@ fn fact_record(
 }
 
 fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Result<TelemetryRecord> {
-    let at = canonical_time(text(values, "SampleAt")?).map_err(|_| locate_error!(invalid()))?;
-    let replica_id = match values.get("ReplicaId") {
-        Some(Value::Null) => None,
-        Some(Value::String(id)) => Some(id.clone()),
-        _ => return Err(locate_error!(invalid())),
+    let fields = Resource::read(values);
+    let at = canonical_time(fields.sample_at.text()?).map_err(|_| locate_error!(invalid()))?;
+    let projected = ResourceMeasurement {
+        at,
+        replica_id: fields.replica_id.optional_text()?.map(str::to_owned),
+        replica_role: fields.replica_role.decode()?,
+        metrics: fields.verified_metrics(source.target.measurement_scope())?,
+        data_io_accounting: fields.data_io_accounting.decode()?,
     };
-    let replica_role =
-        serde_json::from_value(values.get("ReplicaRole").ok_or_else(|| locate_error!(invalid()))?.clone())
-            .map_err(|_| locate_error!(invalid()))?;
-    let metric_values = values.get("Metrics").ok_or_else(|| locate_error!(invalid()))?;
-    let metrics: Vec<ResourceMetricSample> =
-        serde_json::from_value(metric_values.clone()).map_err(|_| locate_error!(invalid()))?;
-    let data_io_accounting =
-        serde_json::from_value(values.get("DataIoAccounting").ok_or_else(|| locate_error!(invalid()))?.clone())
-            .map_err(|_| locate_error!(invalid()))?;
-    let projected = ResourceMeasurement { data_io_accounting, at, replica_id, replica_role, metrics };
-    let native = values.get("NativeSample").ok_or_else(|| locate_error!(invalid()))?;
-    if native.is_null() {
+    let Some(row) = fields.native_sample.decode::<Option<ResourceSampleRecord>>()? else {
         return Ok(TelemetryRecord::from(projected));
-    }
-    let row: ResourceSampleRecord = serde_json::from_value(native.clone()).map_err(|_| locate_error!(invalid()))?;
+    };
     if !matches!(row, ResourceSampleRecord::ManagedInstance(_)) || !row.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    let expected = row.analytical_measurement();
-    let scope = source.target.measurement_scope();
-    let subject_claims_match = metric_values.as_array().is_some_and(|metrics| {
-        metrics.iter().zip(&expected.metrics).all(|(value, metric)| {
-            value.get("describes_subject").and_then(Value::as_bool) == Some(metric.describes_subject(scope))
-        })
-    });
-    if expected.as_ref() != &projected || !subject_claims_match {
+    if row.analytical_measurement().as_ref() != &projected {
         return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
     }
     Ok(TelemetryRecord::ResourceSample(row))
