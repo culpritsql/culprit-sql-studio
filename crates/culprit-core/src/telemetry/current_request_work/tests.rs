@@ -267,6 +267,25 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
 }
 
 #[test]
+fn current_work_cannot_substitute_a_valid_result_or_clock_from_another_capture() {
+    let source = source(&snapshot());
+    let (_, header, result) = source.observation.current_request_work_result().unwrap();
+    assert!(result.is_valid_source(&source, header));
+
+    let mut other = result.clone();
+    other.database_writable = Some(false);
+    assert!(other.is_valid_header(header));
+    assert!(other.is_valid_for(&other.read_context(&source, header)));
+    assert!(!other.is_valid_source(&source, header));
+
+    let mut later = header.clone();
+    later.observed_until = "2020-01-01T12:00:02.000000000Z".into();
+    assert!(result.is_valid_header(&later));
+    assert!(result.is_valid_for(&result.read_context(&source, &later)));
+    assert!(!result.is_valid_source(&source, &later));
+}
+
+#[test]
 fn a_valid_native_point_requires_its_owner_database_and_acquisition_clock() {
     let read = snapshot();
     let point = mysql_row(&read);
