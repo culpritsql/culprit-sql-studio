@@ -7,7 +7,11 @@ use culprit_protocol::{
 
 pub use culprit_mssql_portable::capture::MssqlDataset;
 pub trait DatasetRules: Sized {
-    fn admits_incident_original(self) -> bool;
+    fn incident_family(self) -> Option<IncidentFamily>;
+    fn admits_incident_original(self) -> bool {
+        self.incident_family().is_some()
+    }
+    fn database_analysis(self) -> Option<DatabaseAnalysis>;
     fn streams(self) -> &'static [TelemetryStream];
     fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()>;
     fn permits_plain_capture(self) -> bool;
@@ -18,8 +22,17 @@ pub trait DatasetRules: Sized {
 }
 
 impl DatasetRules for MssqlDataset {
-    fn admits_incident_original(self) -> bool {
-        IncidentFamily::for_dataset(DatasetFields::Native(self), &crate::ID).is_some()
+    fn incident_family(self) -> Option<IncidentFamily> {
+        IncidentFamily::for_dataset(DatasetFields::Native(self), &crate::ID)
+    }
+
+    fn database_analysis(self) -> Option<DatabaseAnalysis> {
+        match self {
+            Self::PlanCacheSummary => Some(DatabaseAnalysis::PlanCache),
+            Self::WaitCounters => Some(DatabaseAnalysis::Waits),
+            Self::BackupHistory => Some(DatabaseAnalysis::LastFullBackup),
+            _ => None,
+        }
     }
 
     fn streams(self) -> &'static [TelemetryStream] {
@@ -101,6 +114,14 @@ impl DatasetRules for MssqlDataset {
     }
 }
 
+/// Native inputs that can independently populate a retained database assessment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DatabaseAnalysis {
+    PlanCache,
+    Waits,
+    LastFullBackup,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncidentFamily {
     WorkerQueues,
@@ -153,6 +174,16 @@ impl IncidentFamily {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_assessment_uses_only_database_analysis_inputs() {
+        assert_eq!(MssqlDataset::PlanCacheSummary.database_analysis(), Some(DatabaseAnalysis::PlanCache));
+        assert_eq!(MssqlDataset::WaitCounters.database_analysis(), Some(DatabaseAnalysis::Waits));
+        assert_eq!(MssqlDataset::BackupHistory.database_analysis(), Some(DatabaseAnalysis::LastFullBackup));
+        assert_eq!(MssqlDataset::TaskSpace.database_analysis(), None);
+        assert_eq!(MssqlDataset::MemoryFailures.database_analysis(), None);
+        assert_eq!(MssqlDataset::CachedDefinitions.database_analysis(), None);
+    }
 
     #[test]
     fn original_incident_datasets_have_one_declared_owner_and_family() {
