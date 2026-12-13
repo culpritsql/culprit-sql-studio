@@ -17,9 +17,9 @@ mod formats;
 use std::collections::HashMap;
 
 use culprit_core::dialect::GrammarProfile;
-use culprit_core::fingerprint::{fingerprint_for_grammar, id};
 use culprit_core::telemetry::StatementOrigin;
 use culprit_core::{QueryStat, Workload};
+use culprit_model::sql::fingerprint::{fingerprint_for_grammar, id};
 
 pub use formats::formats;
 

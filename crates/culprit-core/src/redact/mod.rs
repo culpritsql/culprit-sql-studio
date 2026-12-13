@@ -11,8 +11,8 @@ use crate::model::SnapshotDraft as Snapshot;
 use culprit_model::redact::redact_identity;
 pub(crate) use culprit_model::redact::redact_scoped_message;
 pub(in crate::redact) use culprit_model::redact::{
-    redact_baseline_with, redact_identity_with, redact_measurement_with, redact_native_identity,
-    redact_native_qualifiers, redact_reference, redact_resource_identity, redact_scope,
+    redact_baseline_with, redact_identity_with, redact_measurement_with, redact_native_identity, redact_reference,
+    redact_resource_identity, redact_scope,
 };
 use culprit_model::{RedactionStamps, SensitiveKind, StampLookup};
 pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_read_context, redact_target};
@@ -20,39 +20,27 @@ pub(in crate::redact) use culprit_protocol::redact::{redact_partition, redact_re
 mod catalog;
 mod connection_outcomes;
 mod labels;
-pub(crate) mod mssql;
-pub(crate) mod mysql;
 mod page_server_reads;
 mod plan;
-pub(crate) mod postgres;
 mod pressure;
 mod replication;
 mod resource_counters;
 mod resources;
 mod sources;
-mod sql;
 mod statement_work;
 pub(crate) mod visit;
 mod wait_counters;
+mod withdrawal;
 
-pub use plan::is_showplan_xml_document;
-pub(crate) use plan::redact_native_for_profile;
-pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
+use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
+pub use plan::redact_plan_in;
 pub use pressure::redact_pressure_signal;
 pub(crate) use sources::SourceLabels;
 pub use sources::public_source_name;
-pub use sql::{MAX_REDACT_TOKENS, ProseSource, RedactLimit, redact_prose_for_grammar};
-pub use sql::{
-    redact_expression_checked, redact_expression_for_grammar, redact_prose_checked, redact_prose_in_mode_for_grammar,
-    redact_sql_checked, redact_sql_for_grammar, redact_sql_in_mode_for_grammar, redact_strings_for_grammar,
-};
 pub use visit::visit_snapshot_sensitive;
 pub use wait_counters::redact_wait_stat;
 
-pub(crate) enum FactShareDisposition {
-    Keep,
-    DropAndRecordUnavailable { order: u8, source: &'static str, message: crate::i18n::Message },
-}
+use culprit_protocol::redact::FactShareDisposition;
 
 #[cfg(test)]
 pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {
@@ -60,12 +48,14 @@ pub(crate) fn stamp_snapshot_for_test(snapshot: &mut Snapshot) {
 }
 
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
-pub(in crate::redact) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
+pub(crate) fn redact_activity_context_for_sharing(
+    observation: &mut crate::telemetry::ActivityObservation,
+    lookup: &StampLookup<'_>,
+) {
+    culprit_model::redact::redact_database_name(&mut observation.database, lookup);
     observation.client = None;
-    if let Some(crate::telemetry::SessionNativeContext::Mssql(native)) =
-        observation.session_context.as_deref_mut().and_then(|context| context.native.as_deref_mut())
-    {
-        native.idle_connection = None;
+    if let Some(session) = observation.session_context.as_deref_mut() {
+        session.redact_for_sharing(|native| native.redact_for_sharing(lookup));
     }
 }
 
@@ -77,47 +67,6 @@ pub(crate) fn redact_counter_reference(
         redact_reference(reference, lookup);
     }
     FactShareDisposition::Keep
-}
-
-/// Only fixed, argument-free evidence rejection messages may survive sharing unchanged.
-fn public_evidence_issue(source: &str, message: Option<&crate::i18n::Message>) -> bool {
-    if source == culprit_mssql::suspect_pages::SOURCE
-        && message == Some(&culprit_mssql::suspect_pages::sharing_withheld())
-    {
-        return true;
-    }
-    let Some(crate::i18n::Message::Catalog { key, arguments }) = message else { return false };
-    arguments.is_empty()
-        && matches!(
-            (source, key.as_str()),
-            (crate::source_id::SESSIONS, "view.connection_outcomes.invalid")
-                | (crate::source_id::RESOURCES, "collection.invalid_source")
-                | (crate::telemetry::CONFIGURED_LOG_RATES_SOURCE, "view.configured_log_rates.invalid")
-                | (crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE, "view.hyperscale_log_components.invalid")
-                | (
-                    crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-                    "view.hyperscale_log_components.sharing_withheld"
-                )
-                | (crate::source_id::PERFORMANCE_COUNTERS, "view.counter_ratios.invalid")
-                | (crate::source_id::PERFORMANCE_COUNTERS, "view.performance_counters.invalid")
-                | (crate::source_id::TEMPDB_METADATA_MEMORY, "view.tempdb_metadata_memory.invalid")
-                | (crate::source_id::TEMPDB_METADATA_MEMORY, "view.tempdb_metadata_memory.sharing_withheld")
-                | (crate::source_id::MEMORY_CLERKS, "collected.memory_clerks.invalid")
-                | (crate::source_id::MEMORY_CLERKS, "collected.memory_clerks.sharing_withheld")
-                | (crate::telemetry::DATABASE_PROPERTIES_SOURCE, "view.database_properties.invalid")
-                | (crate::telemetry::INSTANCE_RESOURCES_SOURCE, "view.instance_resources.invalid")
-                | (crate::source_id::FILE_CAPACITY, "view.storage.invalid")
-                | (crate::source_id::FILE_CAPACITY, "view.storage.sharing_withheld")
-                | (crate::telemetry::DATABASE_PROPERTIES_SOURCE, "view.database_properties.sharing_withheld")
-                | (crate::source_id::SUSPECT_PAGES, "view.suspect_pages.invalid")
-                | (crate::source_id::WAITS, "view.wait_counters.invalid")
-                | (crate::telemetry::RetentionCoverage::SOURCE, "view.cleanup.invalid")
-                | (crate::telemetry::TIMESCALE_JOBS_SOURCE, "view.jobs.invalid")
-                | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.jobs.invalid")
-                | (crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, "view.mssql_agent_jobs.sharing_withheld")
-                | (crate::telemetry::CACHED_RUNTIME_READ_SOURCE, "view.completed_spills.invalid")
-                | (crate::source_id::QUERY_STORE, "view.page_server_reads.invalid")
-        )
 }
 
 fn admit_shared_evidence<T>(
@@ -279,7 +228,13 @@ fn redact_snapshot_with<E>(
     let mut observations = std::mem::take(&mut s.observations);
     observations.retain_mut(|obs| match &mut obs.body {
         crate::ObservationBody::Engine(fact) => {
-            match fact.redact_for_sharing(grammar, &mut obs.source, &mut source_labels, &lookup) {
+            match fact.redact_for_sharing(
+                grammar,
+                &snapshot.server.database,
+                &mut obs.source,
+                &mut source_labels,
+                &lookup,
+            ) {
                 FactShareDisposition::Keep => true,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                     withheld_after_scrub.push((order, source, message));
@@ -343,7 +298,7 @@ fn redact_snapshot_with<E>(
             redact_partition(&mut focus.partition, &lookup);
             focus.epoch = lookup.mask(SensitiveKind::Epoch, &focus.epoch);
             focus.original.redact_for_grammar(grammar);
-            redact_activity_context_for_sharing(&mut focus.original);
+            redact_activity_context_for_sharing(&mut focus.original, &lookup);
             redact_native_identity(&mut focus.statement_identity, &lookup);
             focus.original.statement_identity = Some(focus.statement_identity.clone());
         }
@@ -567,16 +522,29 @@ fn redact_snapshot_with<E>(
             }
         }
     }
-    if let Some(p) = &mut s.pressure {
-        if let Some(grants) = &mut p.native.request_memory {
-            redact_read_context(&mut grants.context, &lookup);
-            for grant in &mut grants.observations {
-                if let Some(request) = &mut grant.request {
+    if let Some(mut grants) = s.pressure.as_mut().and_then(|pressure| pressure.native.request_memory.take()) {
+        let result = source_labels.project_database_read(
+            &mut grants,
+            &snapshot.server.database,
+            |read, database| read.is_valid_for_database(database),
+            |read, labels| {
+                read.redact_for_sharing(labels, &lookup, |request| {
                     request.redact_for_grammar(grammar);
-                    redact_activity_context_for_sharing(request);
-                }
-            }
+                    redact_activity_context_for_sharing(request, &lookup);
+                });
+            },
+        );
+        let redacted = admit_shared_evidence(
+            &mut s,
+            crate::source_id::CURRENT_REQUEST_MEMORY,
+            crate::message!("view.request_memory.invalid_capture"),
+            result.map(|()| grants),
+        );
+        if let Some(pressure) = &mut s.pressure {
+            pressure.native.request_memory = redacted;
         }
+    }
+    if let Some(p) = &mut s.pressure {
         for read in &mut p.native.grants {
             redact_target(&mut read.description.target, &lookup);
             redact_partition(&mut read.description.partition, &lookup);

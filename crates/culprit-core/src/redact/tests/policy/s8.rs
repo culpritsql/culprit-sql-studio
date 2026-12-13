@@ -1,8 +1,8 @@
 //! Rule S8 failing-first corpus: lock-step multi-mode scan, unterminated spans, and typed resource limits.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::{RedactLimit, redact_sql_checked, redact_sql_for_grammar};
 use culprit_model::sql::{MAX_REDACT_INPUT_BYTES, MAX_REDACT_PAREN_DEPTH, MAX_REDACT_TOKENS};
+use culprit_model::sql::{RedactLimit, redact_sql_checked, redact_sql_for_grammar};
 
 #[test]
 fn s8_mode_disagreement_unterminated_spans_and_limits() {
@@ -95,7 +95,7 @@ fn s8_mode_disagreement_unterminated_spans_and_limits() {
     for engine in all_engines() {
         super::assert_prose_clean(
             &engine,
-            crate::redact::ProseSource::Product,
+            culprit_model::sql::ProseSource::Product,
             "Observed $ä$ secret_val $ä$ on table",
             &["secret_val"],
         );

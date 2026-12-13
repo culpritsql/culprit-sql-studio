@@ -7,7 +7,7 @@ use crate::{
 use clap::Args;
 use culprit_core::{
     Error, PublishedResourceWindow, Result, Severity, WarehouseFleetFilter, WarehouseFleetRequest,
-    WarehouseWindowQuery, WarehouseWindowView, format, redact, t,
+    WarehouseWindowQuery, WarehouseWindowView, format, t,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{WarehouseFleetReader, WarehouseIncidentReader, Workspace, evidence::EvidenceConfig};
@@ -228,7 +228,7 @@ fn render_pr_markdown(
         lines.push(String::new());
     }
     if let Some(sql) = proposed_sql {
-        let redacted = redact::redact_sql_for_grammar(sql, engine.grammar());
+        let redacted = culprit_model::sql::redact_sql_for_grammar(sql, engine.grammar());
         lines.push("### Proposed Migration SQL".into());
         lines.push(format!("```sql\n{redacted}\n```"));
         lines.push(String::new());

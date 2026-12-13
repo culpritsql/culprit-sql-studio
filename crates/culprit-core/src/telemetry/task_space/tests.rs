@@ -219,6 +219,9 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut row = checked();
     let request = row.request.as_mut().unwrap();
+    scan.server.database = "private-task-database-canary".into();
+    scan.identity.as_mut().unwrap().database.clone_from(&scan.server.database);
+    request.database = Some(scan.server.database.clone());
     let sql = "SELECT value FROM dbo.orders WHERE secret=N'task-private-canary'";
     request.statement = DefinitionPayload::Available {
         text: sql.into(),
@@ -232,15 +235,20 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
         host: None,
     });
     let mut evidence = snapshot();
+    evidence.source = "private-task-source-canary".into();
+    row.source.clone_from(&evidence.source);
     evidence.observations = vec![row.clone()];
+    assert!(evidence.is_valid_for_database(&scan.server.database));
     crate::facts::mssql::set_task_space(&mut scan, Some(evidence));
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &scan)).unwrap();
     let task = &crate::facts::mssql::task_space(&shared).unwrap().observations[0];
     assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
     assert!(task.request.as_ref().unwrap().client.is_none());
+    assert!(task.request.as_ref().unwrap().database.is_some());
     assert_eq!(task.task, row.task);
     assert_eq!(task.user_allocated_pages, row.user_allocated_pages);
     assert!(task.is_valid());
+    assert_eq!(task.source, crate::facts::mssql::task_space(&shared).unwrap().source);
     assert_eq!(crate::facts::mssql::task_space(&scan).unwrap().observations[0], row);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),

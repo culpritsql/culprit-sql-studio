@@ -1159,6 +1159,20 @@ identities. Redaction version 2 uses the admitted engine's grammar to scan state
 column name can survive in an identifier position. The engine's qualification rules decide how much of a name is safe
 to keep. A database occupying a schema slot is still private. Unsupported or incomplete input must fail closed.
 
+`culprit_workspace::redaction_ingress` alone holds the workspace key. It discards provider and imported stamps,
+then issues one HMAC token per distinct label and kind after admitting scan history. The saved connection route
+selects the key, so a connection rename preserves continuity and a different route cannot join those labels.
+Retained baselines carry only their own entries. Replaying a shared value keeps its projected labels without
+retaining the original labels or the key. A scan or a saved connection digest fails if the key is unavailable.
+An explicit file digest uses a separate scope. Offline file reads and saved selections without verified authority
+can display detached evidence but cannot claim a saved connection's identities.
+
+Use `StorageIdentities` with the admitted snapshot to compare original file measurements. A portable
+`FileReference` can establish a key by itself only after its path, database, replica and reset epoch have all
+been projected. A path token alone cannot identify that population. Engine knowledge owns native sharing rules
+and declares which coverage reasons may survive. The admitted portable plan profile owns XML and parameter
+type handling for desktop and browser callers alike.
+
 Capture typed facts before masking. For example, `IndexFilterFacts` keeps an opaque equivalence fingerprint and the
 query ids whose original text established coverage. Different predicates can display the same placeholders without
 being equivalent. Parameterized or unsupported predicates stay unproven. Plan hints and recorded messages also carry

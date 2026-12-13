@@ -1,7 +1,7 @@
 //! Rule P3 failing-first corpus: strict apostrophe rules vs word-prefixed quoted literals.
 
 use super::{all_engines, assert_prose_clean, grammar_of};
-use crate::redact::{ProseSource, redact_prose_for_grammar};
+use culprit_model::sql::{ProseSource, redact_prose_for_grammar};
 
 #[test]
 fn p3_apostrophes_never_flip_parity_and_prefixed_literals_mask_with_prefix() {

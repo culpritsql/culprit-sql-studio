@@ -389,3 +389,38 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
     valid_mssql.key.session.generation = MSSQL_GEN.into();
     assert!(!valid_mssql.has_session_generation_authority_for_engine(&unknown_id));
 }
+
+#[test]
+fn session_database_stamps_preserve_backend_identity_and_distinguish_thread_from_statement_schema() {
+    use culprit_model::{SensitiveKind, StampLookup};
+
+    for session in [SessionNativeContext::Postgres(postgres()), SessionNativeContext::Mysql(mysql())] {
+        let (key, mut context) = fixture_context(session, false);
+        assert!(context.is_valid_for(&key, false));
+        let stamps = crate::redact::visit::test_stamps::stamps_for(|visit| {
+            context.native.as_deref().unwrap().visit_sensitive(visit);
+        });
+        let lookup = stamps.lookup();
+        let token = |name| lookup.token(SensitiveKind::DatabaseName, name).unwrap().as_str();
+        context.redact_for_sharing(|native| native.redact_for_sharing(&lookup));
+        assert!(context.is_valid_for(&key, false));
+        match context.native.as_deref().unwrap() {
+            SessionNativeContext::Postgres(postgres) => {
+                assert_eq!(postgres.database_name.as_deref(), Some(token("db")));
+                assert_eq!(postgres.database_oid.as_deref(), Some("42"));
+                assert!(postgres.is_client_backend());
+            }
+            SessionNativeContext::Mysql(mysql) => {
+                assert_eq!(mysql.default_database.as_deref(), Some(token("session-default")));
+                assert_eq!(mysql.request_schema.as_deref(), Some(token("statement-default")));
+                assert_ne!(mysql.default_database, mysql.request_schema);
+                assert!(mysql.is_client_thread(Some("Query")));
+            }
+            SessionNativeContext::Mssql(_) => unreachable!(),
+        }
+        let mut reopened: ActivitySessionContext =
+            serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
+        reopened.redact_for_sharing(|native| native.redact_for_sharing(&StampLookup::shared()));
+        assert_eq!(reopened, context);
+    }
+}

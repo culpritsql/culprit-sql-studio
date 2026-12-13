@@ -221,9 +221,7 @@ fn explained_request_memory(
 ) -> Option<crate::MemoryParticipantsReport> {
     let captured = snapshot.pressure.as_ref()?.native.request_memory.as_ref()?;
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
-    let result = if captured.is_valid()
-        && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
-    {
+    let result = if captured.is_valid_for_database(&snapshot.server.database) {
         let rows: Vec<_> = captured.observations.iter().collect();
         crate::analysis::request_memory::explain_in(
             crate::analysis::request_memory::RequestMemoryEvidence { context: &captured.context, observations: &rows },

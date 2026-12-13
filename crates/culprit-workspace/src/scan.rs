@@ -383,9 +383,9 @@ impl CollectedScan {
     fn prepare(self, ingress: &crate::redaction_ingress::RedactionIngress) -> Result<PreparedScan> {
         let Self { dir, checks, roster, engine, mut snapshot, recorded, previous, collection } = self;
         culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine)?;
-        // The settled original and its receipts keep the bytes authenticated by the reader.
+        // An admitted provider supplies observations. Only Workspace may supply identity stamps.
+        crate::redaction_ingress::detach_snapshot(&mut snapshot);
         let collected = snapshot.clone();
-        crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, ingress);
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
         let recorded_evidence = recorded.clone();
@@ -420,12 +420,8 @@ impl CollectedScan {
         });
         // How big each table was a day or more ago tells how fast it grows.
         snapshot.sizes_before = history::growth_baseline(&dir, &snapshot, &roster);
-        // Refresh stamps after history baselines and age references are attached so every baseline carries
-        // tokens from the same saved connection key.
-        crate::redaction_ingress::stamp_snapshot_with(&mut snapshot, ingress);
-        for reference in &mut age_inputs {
-            crate::redaction_ingress::stamp_baseline_with(reference, ingress);
-        }
+        // History contributions are complete. One scoped issuance covers the entire analysis input.
+        crate::redaction_ingress::stamp_input(&mut snapshot, &mut age_inputs, ingress);
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
         let mut report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
         crate::redaction_ingress::stamp_finding_ids(&mut report, ingress);

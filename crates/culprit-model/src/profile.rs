@@ -115,6 +115,31 @@ pub struct ConnectionProfile {
     pub read_safety: &'static ReadSafetyProfile,
 }
 
+/// The native XML vocabulary is supplied only by its engine. Candidate detection
+/// includes malformed fragments so they cannot fall through to the text redactor.
+pub struct XmlPlanRedaction {
+    pub contains_markup: fn(&str) -> bool,
+    pub redact: fn(&str, &GrammarProfile) -> String,
+    pub is_document: fn(&str) -> bool,
+}
+
+impl XmlPlanRedaction {
+    /// An inert marker for a refused XML plan. This is never an available definition.
+    pub const WITHHELD: &'static str = "<!-- Culprit could not safely redact this XML plan. -->";
+
+    /// A native fragment can be displayable without being evidence of a complete plan.
+    pub fn definition(&self, raw: &str, grammar: &GrammarProfile) -> crate::plan::DefinitionPayload {
+        use crate::plan::{DefinitionPayload, PayloadUnavailable};
+
+        let redacted = (self.redact)(raw, grammar);
+        if (self.is_document)(&redacted) {
+            DefinitionPayload::from_redacted_text(redacted)
+        } else {
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed }
+        }
+    }
+}
+
 pub struct PlanProfile {
     /// Whether this qualified operator target belongs to the engine's system catalog.
     pub system_relation: fn(Option<&str>, Option<&str>, &str) -> bool,
@@ -156,8 +181,9 @@ pub struct PlanProfile {
     pub redact_database_qualifiers: bool,
     pub preserve_subplan_references: bool,
     pub redact_function_to_two_parts: bool,
-    pub redact_parameter_type_schema: bool,
-    pub redact_xml_plan: bool,
+    /// Native parameter syntax with owner-specific qualifier and size rules.
+    pub redact_parameter_type: Option<fn(&str) -> Option<String>>,
+    pub xml_plan_redaction: Option<&'static XmlPlanRedaction>,
     pub plan_operators: &'static [&'static str],
     pub plan_text_labels: &'static [&'static str],
     pub plan_text_measures: &'static [(&'static str, u8)],
@@ -1491,11 +1517,11 @@ impl Profile {
     }
 
     pub fn redact_parameter_type_schema(&self) -> bool {
-        self.plan.redact_parameter_type_schema
+        self.plan.redact_parameter_type.is_some()
     }
 
     pub fn redact_xml_plan(&self) -> bool {
-        self.plan.redact_xml_plan
+        self.plan.xml_plan_redaction.is_some()
     }
 
     pub fn character_types_share_fk_text_family(&self) -> bool {

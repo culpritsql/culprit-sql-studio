@@ -224,10 +224,7 @@ impl Input {
     pub(crate) fn bind_redaction_tokens(&mut self, ingress: Option<&crate::redaction_ingress::RedactionIngress>) {
         self.detach_redaction_tokens();
         let Some(ingress) = ingress else { return };
-        crate::redaction_ingress::stamp_snapshot_with(&mut self.snapshot, ingress);
-        for reference in &mut self.retained.baselines {
-            crate::redaction_ingress::stamp_baseline_with(reference, ingress);
-        }
+        crate::redaction_ingress::stamp_input(&mut self.snapshot, &mut self.retained.baselines, ingress);
     }
 
     /// Detached files cannot establish that their tokens were minted in this workspace.

@@ -1,7 +1,7 @@
 //! Rule S4 failing-first corpus: declared parameter markers only; `@` is not word continuation.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s4_gates_parameter_markers_per_grammar_and_blocks_numeric_or_attached_sigils() {

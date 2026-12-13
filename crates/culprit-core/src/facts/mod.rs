@@ -18,8 +18,9 @@ use clickhouse::CaptureEnvelope;
 pub(crate) use clickhouse::ClickHouseInvestigationSelection;
 pub use clickhouse::ClickhouseFact;
 use culprit_protocol::CollectionStop;
+use culprit_protocol::redact::FactShareDisposition;
 pub use mssql::MssqlFact;
-use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
+use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact, sharing::SharedSnapshot};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
@@ -231,9 +232,13 @@ impl EngineFact {
     }
 
     pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
+        let grammar = profile.grammar();
         match self {
-            Self::Mssql(fact) => fact.redact_sample(profile),
-            Self::Postgres(fact) => fact.redact_sample(profile.grammar()),
+            Self::Mssql(fact) => fact.redact_sample(grammar, |point| point.redact_for_grammar(grammar)),
+            Self::Postgres(fact) => fact.redact_sample(
+                |actor| actor.redact_for_grammar(grammar),
+                |request| request.original.redact_for_grammar(grammar),
+            ),
             Self::Mysql(fact) => fact.redact_sample(),
             Self::Yugabyte(_) => {}
             Self::Clickhouse(fact) => fact.redact_sample(),
@@ -868,36 +873,36 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn withdraw_for_sharing(
-        &mut self,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
+    pub(crate) fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> FactShareDisposition {
         match self {
-            Self::Mssql(fact) => fact.withdraw_for_sharing(),
+            Self::Mssql(fact) => {
+                fact.withdraw_for_sharing(crate::telemetry::RecordedChangeCaptureHistories::withdraw_for_sharing)
+            }
             Self::Postgres(fact) => fact.withdraw_for_sharing(),
             Self::Mysql(fact) => fact.withdraw_for_sharing(),
-            Self::Yugabyte(_) => crate::redact::FactShareDisposition::Keep,
+            Self::Yugabyte(_) => FactShareDisposition::Keep,
             Self::Clickhouse(fact) => fact.withdraw_for_sharing(lookup),
-            Self::Sqlite(_) => crate::redact::FactShareDisposition::Keep,
+            Self::Sqlite(_) => FactShareDisposition::Keep,
         }
     }
 
     pub(crate) fn redact_for_sharing(
         &mut self,
         grammar: &crate::dialect::GrammarProfile,
+        database: &str,
         obs_source: &mut crate::SourceId,
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
+    ) -> FactShareDisposition {
         match self {
-            Self::Mssql(fact) => fact.redact_for_sharing(grammar, obs_source, sources, lookup),
+            Self::Mssql(fact) => fact.redact_for_sharing(grammar, database, obs_source, sources, lookup),
             Self::Postgres(fact) => fact.redact_for_sharing(obs_source, lookup),
             Self::Mysql(fact) => fact.redact_for_sharing(lookup),
             Self::Yugabyte(fact) => {
                 fact.redact_presentation(&|message| crate::redact::redact_scoped_message(message, lookup), lookup);
-                crate::redact::FactShareDisposition::Keep
+                FactShareDisposition::Keep
             }
-            Self::Clickhouse(_) => crate::redact::FactShareDisposition::Keep,
+            Self::Clickhouse(_) => FactShareDisposition::Keep,
             Self::Sqlite(fact) => crate::redact::redact_counter_reference(&mut fact.file_health_mut().before, lookup),
         }
     }
@@ -997,11 +1002,9 @@ impl EngineFact {
 
     pub(crate) fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut crate::telemetry::NativeIdentity)) {
         match self {
-            Self::Mssql(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Postgres(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Yugabyte(fact) => fact.redact_maintenance_statement(redact_fn),
-            Self::Clickhouse(_) => {}
-            Self::Mysql(_) | Self::Sqlite(_) => (),
+            Self::Mssql(_) | Self::Clickhouse(_) | Self::Mysql(_) | Self::Sqlite(_) => {}
         }
     }
 

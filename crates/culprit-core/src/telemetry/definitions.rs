@@ -49,23 +49,11 @@ pub use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_V
 
 /// Redact original native plan text using a policy from the same checked view.
 pub fn plan_in(raw: &str, policy: crate::PlanPolicy) -> DefinitionPayload {
-    let text = crate::redact::redact_native_in(raw, policy);
-    redacted_plan(raw, text, policy.native_plan_extension())
+    culprit_plans::redact::redact_native_definition(raw, policy.plan_profile(), policy.grammar())
 }
 
 pub(crate) fn plan_for_profile(raw: &str, profile: &crate::Profile) -> DefinitionPayload {
-    let text = crate::redact::redact_native_for_profile(raw, profile);
-    redacted_plan(raw, text, profile.native_plan_extension())
-}
-
-fn redacted_plan(raw: &str, text: String, extension: Option<&str>) -> DefinitionPayload {
-    // An inert XML redaction error is not an available plan.
-    if (extension == Some("sqlplan") || raw.trim_start_matches('\u{feff}').trim_start().starts_with('<'))
-        && !crate::redact::is_showplan_xml_document(&text)
-    {
-        return DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed };
-    }
-    DefinitionPayload::from_redacted_text(text)
+    culprit_plans::redact::redact_native_definition(raw, profile.plan, profile.grammar())
 }
 
 pub use culprit_model::workload::StatementOrigin;

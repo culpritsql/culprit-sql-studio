@@ -64,15 +64,6 @@ pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, sou
             .is_ok_and(|state| state != crate::SourceState::Collected || point.observation_is_complete())
 }
 
-pub(crate) fn redact_transaction_metadata(
-    point: &mut PostgresTransactionMetadata,
-    grammar: &crate::dialect::GrammarProfile,
-) {
-    for row in &mut point.caches {
-        row.actor.redact_for_grammar(grammar);
-    }
-}
-
 #[cfg(test)]
 pub(in crate::telemetry) mod tests;
 

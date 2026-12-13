@@ -60,9 +60,6 @@ pub(super) trait MysqlRecords: Sized {
         row: &Observation,
     ) -> Result<Option<bool>>;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
-    fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition;
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -258,24 +255,6 @@ impl MysqlRecords for MysqlFact {
             Self::MysqlGroupReplication(point) => group_point_fits_source(point, source),
             Self::MariadbGalera(point) => galera_point_fits_source(point, source),
             _ => true,
-        }
-    }
-
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
-        crate::redact::mysql::withdraw_for_sharing(self)
-    }
-
-    fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::redact::FactShareDisposition {
-        crate::redact::mysql::redact_for_sharing(self, lookup)
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        match self {
-            Self::ErrorLog(evidence) => culprit_mysql_knowledge::redact::visit_error_log(evidence, visit),
-            Self::SessionMemorySnapshot(evidence) => {
-                culprit_mysql_knowledge::redact::visit_session_memory(evidence, visit)
-            }
-            _ => {}
         }
     }
 

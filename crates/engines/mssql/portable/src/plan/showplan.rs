@@ -443,6 +443,14 @@ fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
     }
 }
 
+pub static REDACTION: culprit_model::XmlPlanRedaction = culprit_model::XmlPlanRedaction {
+    contains_markup: |raw| {
+        ["<ShowPlanXML", "/>", "</", "<!--", "<![CDATA[", "<?xml"].into_iter().any(|marker| raw.contains(marker))
+    },
+    redact: redact_showplan,
+    is_document: is_showplan_xml_document,
+};
+
 /// True iff `xml` is a well-formed, DTD-free, PI-free XML 1.0 document bounded by `MAX_XML_DEPTH` and
 /// attribute limits whose single root element has local name `"ShowPlanXML"` and uses only the Showplan namespace.
 pub fn is_showplan_xml_document(xml: &str) -> bool {
@@ -511,7 +519,7 @@ pub fn redact_showplan(xml: &str, grammar: &GrammarProfile) -> String {
 }
 
 pub fn redaction_failed() -> String {
-    "<!-- Culprit could not safely redact this XML plan. -->".into()
+    culprit_model::XmlPlanRedaction::WITHHELD.into()
 }
 
 /// Parse an optional XML 1.0 declaration strictly at byte 0 (after an optional UTF-8 BOM).

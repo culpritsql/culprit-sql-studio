@@ -1,10 +1,8 @@
 //! Reuse the existing SQL/prose sanitizer once at canonical export. Derived SQL is retained for direct reading;
 //! it is not a native full-definition payload or executable current-catalog authority.
 use super::{DefinitionPayload, DerivedChange, DerivedFinding, DerivedIncident};
-use crate::{
-    dialect::GrammarProfile,
-    redact::{ProseSource, redact_finding_for_profile, redact_prose_for_grammar},
-};
+use crate::{dialect::GrammarProfile, redact::redact_finding_for_profile};
+use culprit_model::sql::{ProseSource, redact_prose_for_grammar};
 
 fn sql(payload: &mut DefinitionPayload, grammar: &GrammarProfile) {
     payload.redact_for_grammar(grammar);

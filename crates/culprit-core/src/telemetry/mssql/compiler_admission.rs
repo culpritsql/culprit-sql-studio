@@ -47,6 +47,15 @@ pub struct CompilerAdmissionSnapshot {
 }
 
 impl CompilerAdmissionSnapshot {
+    pub(crate) fn fits_database(&self, database: &str) -> bool {
+        self.observations.iter().all(|row| match &row.body {
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::CompilerWaiter(waiter),
+            )) => waiter.request.database_context_is_consistent(database),
+            _ => true,
+        })
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut keys = BTreeSet::new();
         valid_key(&self.source)

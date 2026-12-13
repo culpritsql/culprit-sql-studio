@@ -1,7 +1,7 @@
 //! Rule S5 failing-first corpus: template vs cut statement classes, closed DDL modifiers, EXPLAIN forms, MSSQL header.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s5_template_statements_parameter_header_and_explain_forms() {

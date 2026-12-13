@@ -1,7 +1,7 @@
 //! Rule N1 failing-first corpus: dotted names of 3+ parts keep the last two behind one `…`; empty parts keep only last.
 
 use super::{assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn n1_three_plus_part_names_keep_last_two_and_empty_parts_keep_only_last() {

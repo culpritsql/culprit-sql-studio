@@ -5,6 +5,7 @@
 //! A failing case is shrunk to a minimal input and saved under proptest-regressions/ to be replayed first.
 
 use culprit_core::engine_ids;
+use culprit_model::sql::{fingerprint::fingerprint_for_grammar, redact_sql_for_grammar};
 use std::path::Path;
 
 use culprit_core::EngineId;
@@ -283,10 +284,10 @@ proptest! {
         engine in prop::sample::select(ENGINES.to_vec()),
     ) {
         let sql = format!("{before} WHERE name = '{secret}' AND id = {number}{after}");
-        let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, crate::fixture_admission::fixture_engine(&engine).grammar());
+        let redacted = redact_sql_for_grammar(&sql, crate::fixture_admission::fixture_engine(&engine).grammar());
         prop_assert!(!redacted.contains(&secret), "{engine:?}: {redacted}");
         prop_assert!(!redacted.contains(&number.to_string()), "{engine:?}: {redacted}");
-        prop_assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, crate::fixture_admission::fixture_engine(&engine).grammar()), redacted.clone(), "redacting twice changes nothing");
+        prop_assert_eq!(redact_sql_for_grammar(&redacted, crate::fixture_admission::fixture_engine(&engine).grammar()), redacted.clone(), "redacting twice changes nothing");
     }
 
     /// Statements that differ only in their literal values, signs included, are one statement to the workload. (MySQL's
@@ -300,8 +301,8 @@ proptest! {
         y in any::<i64>(),
         engine in prop::sample::select(vec![engine_ids::MSSQL, engine_ids::POSTGRES, engine_ids::YUGABYTE, engine_ids::SQLITE]),
     ) {
-        let one = culprit_core::fingerprint::fingerprint_for_grammar(&format!("{before} WHERE s = '{a}' AND n = {x}"), crate::fixture_admission::fixture_engine(&engine).grammar());
-        let two = culprit_core::fingerprint::fingerprint_for_grammar(&format!("{before} WHERE s = '{b}' AND n = {y}"), crate::fixture_admission::fixture_engine(&engine).grammar());
+        let one = fingerprint_for_grammar(&format!("{before} WHERE s = '{a}' AND n = {x}"), crate::fixture_admission::fixture_engine(&engine).grammar());
+        let two = fingerprint_for_grammar(&format!("{before} WHERE s = '{b}' AND n = {y}"), crate::fixture_admission::fixture_engine(&engine).grammar());
         prop_assert_eq!(one.key, two.key);
     }
 
@@ -322,8 +323,8 @@ proptest! {
     fn arbitrary_sql_is_checked_not_a_crash(text in "\\PC{0,300}", engine in prop::sample::select(ENGINES.to_vec())) {
         let _ = culprit_core::sql::check_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine));
         let _ = culprit_core::sql::reads_only_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine));
-        let _ = culprit_core::redact::redact_sql_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine).grammar());
-        let _ = culprit_core::fingerprint::fingerprint_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine).grammar());
+        let _ = redact_sql_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine).grammar());
+        let _ = fingerprint_for_grammar(&text, crate::fixture_admission::fixture_engine(&engine).grammar());
     }
 
     /// A password in a pasted connection string never comes back in what the form shows.
@@ -873,9 +874,9 @@ mod leak {
             for &clip in CLIP_LENGTHS {
                 for offset in 1..VALUE.len() {
                     let sql = straddling(clip, offset);
-                    let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
+                    let redacted = redact_sql_for_grammar(&sql, grammar);
                     assert_eq!(violation(&redacted), None, "{} clip {clip} offset {offset}", engine.as_str());
-                    assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, grammar), redacted);
+                    assert_eq!(redact_sql_for_grammar(&redacted, grammar), redacted);
                     let clipped = culprit_core::format::text_excerpt(&redacted, clip);
                     assert_eq!(violation(&clipped), None);
                     let preview = statement::bounded_template(&redacted, SqlDisclosure::redacted(owner), clip);
@@ -986,10 +987,10 @@ mod leak {
             for expression in marked_expressions(grammar) {
                 let sql = format!("SELECT {COLUMN} FROM {TABLE} WHERE {COLUMN} = {expression}");
                 assert!(violation(&sql).is_some());
-                let safe = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
+                let safe = redact_sql_for_grammar(&sql, grammar);
                 assert_eq!(violation(&safe), None, "{} {expression}", engine.as_str());
                 assert!(valid_name_tokens(&safe, grammar));
-                assert_eq!(culprit_core::redact::redact_sql_for_grammar(&safe, grammar), safe);
+                assert_eq!(redact_sql_for_grammar(&safe, grammar), safe);
             }
         }
     }
@@ -1043,10 +1044,10 @@ mod leak {
                     "SELECT {COLUMN} FROM {SCHEMA}.{token} WHERE {COLUMN} = '{}{VALUE}'",
                     "b".repeat(offset)
                 );
-                let redacted = culprit_core::redact::redact_sql_for_grammar(&sql, grammar);
+                let redacted = redact_sql_for_grammar(&sql, grammar);
                 prop_assert_eq!(violation(&redacted), None, "{}", redacted);
                 prop_assert!(valid_name_tokens(&redacted, grammar), "{redacted}");
-                prop_assert_eq!(culprit_core::redact::redact_sql_for_grammar(&redacted, grammar), redacted);
+                prop_assert_eq!(redact_sql_for_grammar(&redacted, grammar), redacted);
                 let story = story_json(&sql, &engine);
                 prop_assert_eq!(violation(&story), None, "{}", story);
             }

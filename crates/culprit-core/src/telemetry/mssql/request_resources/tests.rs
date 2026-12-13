@@ -210,12 +210,47 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
 }
 
 #[test]
+fn detached_request_sharing_cannot_borrow_a_database_from_a_collapsed_label() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut value = grant();
+    value.source = "private-grant-source-canary".into();
+    let read = RequestMemorySnapshot {
+        context: context(&value.observed_at),
+        source: value.source.clone(),
+        observed_at: value.observed_at.clone(),
+        observations: vec![value],
+    };
+    assert!(read.is_valid());
+    assert!(!read.is_valid_for_database(&snapshot.server.database));
+    snapshot.pressure.get_or_insert_default().native.request_memory = Some(read);
+    let share = |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+    let shared = share(&snapshot);
+    assert!(shared.pressure.as_ref().unwrap().native.request_memory.is_none());
+    assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
+    let gap = shared.sources.iter().find(|source| source.source == crate::source_id::CURRENT_REQUEST_MEMORY).unwrap();
+    assert_eq!(gap.state, crate::SourceState::Unavailable);
+    assert_eq!(gap.reason_text(), Some(crate::t!("view.request_memory.invalid_capture").as_str()));
+    assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(share(&shared)).unwrap());
+
+    let request = &mut snapshot.pressure.as_mut().unwrap().native.request_memory.as_mut().unwrap().observations[0];
+    request.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
+    let read = snapshot.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap();
+    assert!(!read.is_valid(), "the request is now foreign to its original read context");
+    assert!(share(&snapshot).pressure.as_ref().unwrap().native.request_memory.is_none());
+}
+
+#[test]
 fn sharing_request_memory_removes_client_identity_and_literals_without_changing_the_collected_evidence() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut value = grant();
     value.resource_observation = Some(resource_observation());
+    value.source = "private-grant-source-canary".into();
+    snapshot.server.database = "sample".into();
+    snapshot.identity.as_mut().unwrap().database.clone_from(&snapshot.server.database);
     let raw = "SELECT * FROM t WHERE name=N'private-query-canary'";
     let request = value.request.as_mut().unwrap();
     request.statement = DefinitionPayload::Available {
@@ -239,7 +274,11 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
-    let shared_grant = &shared.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap().observations[0];
+    let grants = shared.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap();
+    assert!(grants.is_valid_for_database(&shared.server.database));
+    let shared_grant = &grants.observations[0];
+    assert_eq!(shared_grant.source, grants.source);
+    assert_ne!(shared_grant.source, value.source);
     assert!(shared_grant.request.as_ref().unwrap().client.is_none());
     assert_eq!(shared_grant.identity, value.identity);
     assert_eq!(shared_grant.scope, value.scope);

@@ -69,6 +69,17 @@ pub fn redact_identity_with(identity: &mut DatabaseIdentity, lookup: &StampLooku
     identity.incarnation = identity.incarnation.as_deref().map(|value| lookup.mask(SensitiveKind::Incarnation, value));
 }
 
+/// Session and request database names share the same domain as the database identity.
+pub fn visit_database_name(name: Option<&str>, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    if let Some(name) = name {
+        visit(SensitiveKind::DatabaseName, name);
+    }
+}
+
+pub fn redact_database_name(name: &mut Option<String>, lookup: &StampLookup<'_>) {
+    pseudonymize_option(name, SensitiveKind::DatabaseName, lookup);
+}
+
 pub fn visit_identity(identity: &DatabaseIdentity, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     visit(SensitiveKind::DatabaseName, &identity.database);
     match &identity.location {

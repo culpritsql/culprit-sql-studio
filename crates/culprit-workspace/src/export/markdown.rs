@@ -52,7 +52,7 @@ fn detail(
                     let plan = q.plan.as_ref().map(|plan| detail_plan(snapshot, &f, r, plan)).transpose()?.flatten();
                     Ok(culprit_core::DigestQuery {
                         stats: stats_line(w, q),
-                        sql: culprit_core::redact::redact_sql_for_grammar(q.text.trim(), grammar),
+                        sql: culprit_model::sql::redact_sql_for_grammar(q.text.trim(), grammar),
                         plan,
                         note: r.note.clone(),
                     })

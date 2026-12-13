@@ -1,13 +1,168 @@
 //! PostgreSQL and TimescaleDB keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
 
 use culprit_model::redact::{redact_resource_identity, visit_if_path, visit_resource_identity};
-use culprit_model::{Result, SensitiveKind, StampLookup};
-
-use crate::native_failures::log::PostgresLogFailuresSnapshot;
-use crate::timescale::jobs::evidence::{
-    TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobRun, TimescaleJobState,
-    TimescaleReportedJobState,
+use culprit_model::{
+    NativeIdentity, Result, SensitiveKind, SourceId, StampLookup, error_detail::CollectionStop, message,
 };
+use culprit_protocol::redact::{FactShareDisposition, redact_read_context, visit_read_context};
+
+use crate::facts::PostgresFact;
+use crate::native_failures::log::PostgresLogFailuresSnapshot;
+use crate::settings::cohort::PostgresSettingRow;
+use crate::timescale::jobs::evidence::{
+    SchedulerRow, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobPoint,
+    TimescaleJobProcedure, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot, TimescaleReportedJobState,
+};
+
+pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+    match source {
+        TIMESCALE_JOBS_SOURCE => &[culprit_model::catalog_key!("view.jobs.invalid")],
+        _ => &[],
+    }
+}
+
+impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
+    PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
+{
+    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition
+    where
+        Setting: PostgresSettingRow,
+    {
+        match self {
+            Self::SettingsRead(read) => {
+                read.withdraw_for_sharing();
+                FactShareDisposition::Keep
+            }
+            // An original actor or receipt cannot be replaced. The separately
+            // validated retention population remains available for projection.
+            Self::Retention(_) | Self::RetentionCoverage(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 6,
+                source: crate::paged_capture::POSTGRES_CLEANUP_SOURCE,
+                message: message!("core.redact.collection_omitted"),
+            },
+            Self::PostgresTransactionMetadata(_) => FactShareDisposition::DropAndRecordUnavailable {
+                order: 7,
+                source: crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
+                message: message!("core.redact.collection_omitted"),
+            },
+            _ => FactShareDisposition::Keep,
+        }
+    }
+
+    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str))
+    where
+        Row: SchedulerRow,
+    {
+        match self {
+            Self::TimescaleJobs { snapshot, .. } => snapshot.visit_sensitive(visit),
+            Self::LogFailures(evidence) => visit_log_failures(evidence, visit),
+            _ => {}
+        }
+    }
+
+    pub fn redact_for_sharing(&mut self, source: &mut SourceId, lookup: &StampLookup<'_>) -> FactShareDisposition
+    where
+        Row: SharedSchedulerRow,
+    {
+        match self {
+            Self::TimescaleJobs { snapshot, read_complete } => {
+                if snapshot.redact_for_sharing(*read_complete, lookup).is_err() {
+                    return FactShareDisposition::DropAndRecordUnavailable {
+                        order: 3,
+                        source: TIMESCALE_JOBS_SOURCE,
+                        message: message!("view.jobs.invalid"),
+                    };
+                }
+                *source = TIMESCALE_JOBS_SOURCE.into();
+            }
+            Self::LogFailures(evidence) => redact_log_failures(evidence, lookup),
+            _ => {}
+        }
+        FactShareDisposition::Keep
+    }
+
+    pub fn redact_sample(&mut self, mut actor: impl FnMut(&mut Actor), original: impl FnOnce(&mut Original)) {
+        match self {
+            Self::PostgresLog(observation) => observation.redact(),
+            Self::PostgresTransactionMetadata(point) => {
+                for row in &mut point.caches {
+                    actor(&mut row.actor);
+                }
+            }
+            Self::ReadableSecondaryRecovery(point) => original(&mut point.focus),
+            Self::CurrentRequestWork(observation) => observation.redact(),
+            _ => {}
+        }
+    }
+
+    pub fn redact_maintenance_statement(&mut self, redact: impl FnOnce(&mut NativeIdentity)) {
+        if let Self::MaintenanceProgress(point) = self
+            && let Some(statement) = &mut point.statement
+        {
+            redact(statement);
+        }
+    }
+
+    pub fn maintenance_statement(&self) -> Option<&NativeIdentity> {
+        match self {
+            Self::MaintenanceProgress(point) => point.statement.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn as_scheduler_point(&self) -> Option<TimescaleJobPoint<'_>> {
+        match self {
+            Self::TimescaleJobState(point) => Some(TimescaleJobPoint::State(point)),
+            Self::TimescaleJobRun(point) => Some(TimescaleJobPoint::Run(point)),
+            Self::TimescaleContinuousAggregate(point) => Some(TimescaleJobPoint::Aggregate(point)),
+            _ => None,
+        }
+    }
+
+    /// The wrapper must replace the key with the key of this exact projected point.
+    pub fn redact_scheduler_point(&mut self, lookup: &StampLookup<'_>) -> Result<String> {
+        match self {
+            Self::TimescaleJobState(point) => redact_timescale_job_state(point, lookup),
+            Self::TimescaleJobRun(point) => redact_timescale_job_run(point, lookup),
+            Self::TimescaleContinuousAggregate(point) => redact_timescale_continuous_aggregate(point, lookup),
+            _ => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+}
+
+/// A host wrapper binds the native point and its key to a single observation.
+pub trait SharedSchedulerRow: SchedulerRow {
+    fn redact_scheduler_row(&mut self, lookup: &StampLookup<'_>) -> Result<()>;
+}
+
+impl<Row: SchedulerRow> TimescaleJobsSnapshot<Row> {
+    pub fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+        visit_read_context(&self.context, visit);
+        for row in &self.observations {
+            match row.scheduler_point() {
+                Some((_, _, TimescaleJobPoint::State(point))) => visit_timescale_job_state(point, visit),
+                Some((_, _, TimescaleJobPoint::Run(point))) => visit_timescale_job_run(point, visit),
+                Some((_, _, TimescaleJobPoint::Aggregate(point))) => visit_timescale_continuous_aggregate(point, visit),
+                None => {}
+            }
+        }
+    }
+
+    /// A rewritten key must never repair an invalid input or leave a stale key behind.
+    pub fn redact_for_sharing(&mut self, read_complete: bool, lookup: &StampLookup<'_>) -> Result<()>
+    where
+        Row: SharedSchedulerRow,
+    {
+        if !self.is_valid_read(read_complete) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        redact_read_context(&mut self.context, lookup);
+        for row in &mut self.observations {
+            row.redact_scheduler_row(lookup)?;
+        }
+        self.is_valid_read(read_complete).then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
+    }
+}
 
 pub fn visit_timescale_job_state(point: &TimescaleJobState, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     visit(SensitiveKind::LoginName, &point.owner);

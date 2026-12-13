@@ -1435,6 +1435,63 @@ class ArchitectureCeilingTests(unittest.TestCase):
         return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
                     if owner == scope and name == rule)
 
+    def test_only_workspace_ingress_mints_keyed_labels_and_receipts(self):
+        self.write("crates/culprit-workspace/src/redaction_ingress.rs", r'''
+            use sha2::Sha256;
+            const DOMAIN: &[u8] = b"culprit:redaction:token\0";
+            let token = format!("redacted-{}", mac);
+            let mut labels = RedactionStamps::from_entries(entries);
+            labels.extend_derived(derived);
+        ''')
+        self.write("crates/culprit-model/src/redaction_token.rs", r'''
+            const TOKEN_PREFIX: &str = "redacted-";
+            fn parse() { RedactionToken::try_from(wire); }
+        ''')
+        self.write("crates/culprit-core/src/retained.rs", r'''
+            use culprit_model::{SensitiveKind, redaction_token::{RedactionStamps as Receipts}};
+            let mut labels = Receipts::from_entries(entries);
+            labels.extend_derived(derived);
+            let domain = br"culprit:redaction:token";
+            let prefix = concat!("re", "dac", "ted-{}");
+            let account = "workspace-red\x61ction:{}";
+            let _key: RedactionIngress = key;
+            let value = ingress.stamp_kind(SensitiveKind::FilePath, name);
+        ''')
+        sites = self.measured("workspace", "redaction outside ingress")
+        self.assertEqual(len(sites), 7, sites)
+        self.assertTrue(all("retained.rs" in site for site in sites))
+
+    def test_production_redaction_consumes_stamps_without_hashing(self):
+        self.write("crates/culprit-core/src/redact/native.rs", r'''
+            use sha2::{Sha256 as Hasher, Digest};
+            use culprit_model::plan::digest as key;
+            #[cfg(test)]
+            mod tests {
+                let labels = RedactionStamps::from_entries(entries);
+                let fake = format!("redacted-{}", digest(name));
+            }
+        ''')
+        self.write("crates/culprit-plans/src/redact.rs", r'''
+            // let old = digest(label);
+            let legacy = "Sha256::digest(ignored)";
+            let seen = stamps.mask(SensitiveKind::FilePath, label);
+            let key = culprit_model::plan::digest(label.as_bytes());
+        ''')
+        self.write("crates/culprit-model/src/fingerprint.rs", "let sql_key = digest(sql);")
+        self.write("crates/culprit-protocol/src/receipt.rs", '''
+            let original = culprit_model::plan::digest(&payload);
+            let key = Sha256::digest(path.as_bytes());
+        ''')
+        self.write("crates/engines/acme/knowledge/Cargo.toml", '[package]\nname = "owner"\n')
+        self.write("crates/engines/acme/knowledge/src/lib.rs", "use sha2 as fingerprint;")
+        self.write("crates/culprit-workspace/src/presentation/mask.rs", '''
+            let offered = ingress.stamp_kind(kind, raw);
+            let parsed = RedactionToken::try_from(raw);
+        ''')
+        sites = self.measured("workspace", "redaction outside ingress")
+        self.assertEqual(len(sites), 6, sites)
+        self.assertTrue(all("without hashing labels" in site for site in sites))
+
     def test_core_namespace_counts_nested_groups_and_test_sources(self):
         self.write("crates/culprit-core/src/retained.rs", r'''
             // pub use unrelated::*;

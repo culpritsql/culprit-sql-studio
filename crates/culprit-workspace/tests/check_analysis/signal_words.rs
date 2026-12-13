@@ -2008,6 +2008,7 @@ fn slow(name: &str, uptime_hours: Option<f64>, files: Vec<culprit_core::FileIo>)
     let p = s.pressure.get_or_insert_with(Default::default);
     p.uptime_hours = uptime_hours;
     p.files = files;
+    super::storage_fixture::bind(&mut s);
     s
 }
 

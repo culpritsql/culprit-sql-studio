@@ -102,15 +102,6 @@ pub(super) trait PostgresRecords {
         &'a self,
         source: &CollectionDescription,
     ) -> Option<(FocusedRequestMembership, &'a ActivityObservation)>;
-    fn redact_for_sharing(
-        &mut self,
-        obs_source: &mut crate::SourceId,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition;
-    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity));
-    fn maintenance_statement(&self) -> Option<&NativeIdentity>;
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
-    fn redact_sample(&mut self, grammar: &crate::dialect::GrammarProfile);
     fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry>;
     fn scope_database_writable(&self) -> Option<bool>;
     fn scope_partition_is_consistent(
@@ -126,7 +117,6 @@ pub(super) trait PostgresRecords {
     fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
 }
 
 impl PostgresRecords for PostgresFact {
@@ -448,51 +438,6 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn redact_for_sharing(
-        &mut self,
-        obs_source: &mut crate::SourceId,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
-        crate::redact::postgres::redact_for_sharing(self, obs_source, lookup)
-    }
-
-    fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut NativeIdentity)) {
-        if let PostgresFact::MaintenanceProgress(point) = self
-            && let Some(statement) = &mut point.statement
-        {
-            redact_fn(statement);
-        }
-    }
-
-    fn maintenance_statement(&self) -> Option<&NativeIdentity> {
-        match self {
-            PostgresFact::MaintenanceProgress(point) => point.statement.as_ref(),
-            _ => None,
-        }
-    }
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        match self {
-            PostgresFact::TimescaleJobs { snapshot, .. } => {
-                crate::redact::postgres::jobs::visit_timescale_jobs(snapshot, visit);
-            }
-            PostgresFact::LogFailures(evidence) => {
-                culprit_postgres_knowledge::redact::visit_log_failures(evidence, visit);
-            }
-            _ => {}
-        }
-    }
-
-    fn redact_sample(&mut self, grammar: &crate::dialect::GrammarProfile) {
-        match self {
-            PostgresFact::PostgresLog(obs) => obs.redact(),
-            PostgresFact::PostgresTransactionMetadata(obs) => redact_transaction_metadata(obs, grammar),
-            PostgresFact::ReadableSecondaryRecovery(point) => redact_postgres_recovery(point, grammar),
-            PostgresFact::CurrentRequestWork(obs) => obs.redact(),
-            _ => {}
-        }
-    }
-
     fn request_work_entry(&self) -> culprit_model::Result<crate::CurrentRequestWorkEntry> {
         use crate::analysis::current_request_work::build_entry;
         use culprit_model::{Error, locate_error, t};
@@ -580,10 +525,6 @@ impl PostgresRecords for PostgresFact {
             PostgresFact::TimescaleJobsScope { metadata } => timescale_metadata_matches_snapshot(metadata, snapshot),
             _ => false,
         }
-    }
-
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
-        crate::redact::postgres::withdraw_for_sharing(self)
     }
 }
 

@@ -1,8 +1,8 @@
 //! Rule S9 failing-first corpus: expression entry point (no statement lead required).
 
 use super::{all_engines, assert_expr_clean, grammar_of};
-use crate::redact::{RedactLimit, redact_expression_checked, redact_expression_for_grammar};
 use culprit_model::sql::{MAX_REDACT_INPUT_BYTES, MAX_REDACT_PAREN_DEPTH, MAX_REDACT_TOKENS};
+use culprit_model::sql::{RedactLimit, redact_expression_checked, redact_expression_for_grammar};
 
 #[test]
 fn s9_expressions_mask_values_allow_parenthesized_subqueries_and_withhold_cut_clauses_or_semicolons() {

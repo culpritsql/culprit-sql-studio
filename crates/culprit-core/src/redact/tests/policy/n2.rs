@@ -1,7 +1,7 @@
 //! Rule N2 & N3 failing-first corpus: two-part leading qualifiers on database-leading vs schema-leading engines.
 
 use super::{assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn n2_database_leading_two_part_qualifiers_require_corroboration_elsewhere_in_statement() {

@@ -15,6 +15,18 @@ use culprit_model::{
 use crate::connection_outcomes::ConnectionOutcomeRead;
 use crate::{CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition, StatementCounterSample};
 
+/// Native policy decides whether the original receipt can be shared. The
+/// composing snapshot records omissions in the same order as acquisition.
+pub enum FactShareDisposition {
+    Keep,
+    DropAndRecordUnavailable { order: u8, source: &'static str, message: culprit_model::i18n::Message },
+}
+
+/// Replace an entire recorded read when masking it would invalidate its receipt.
+pub trait WithholdRecordedRead {
+    fn withhold_for_sharing(&mut self, reason: culprit_model::i18n::Message);
+}
+
 pub fn redact_target(target: &mut CollectionTarget, lookup: &StampLookup<'_>) {
     match target {
         CollectionTarget::Database(identity) => redact_identity_with(identity, lookup),

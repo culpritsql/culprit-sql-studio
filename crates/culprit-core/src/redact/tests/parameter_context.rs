@@ -2,6 +2,7 @@ use crate::SnapshotDraft;
 use crate::plan_facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterValueState as State,
 };
+use culprit_plans::redact::redact_native_in;
 
 fn with_parameter(name: &str, data_type: &str) -> crate::Plan {
     let snapshot: SnapshotDraft =
@@ -29,7 +30,7 @@ fn parameter_context_requires_one_declared_parameter_before_retaining_a_comparis
     let policy = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).plan_policy();
     for name in ["private_untrusted_name", "@@global", "@3bad", "@customer"] {
         let mut context = with_parameter(name, "int").facts().parameter_context.clone().unwrap();
-        crate::redact::redact_parameter_context_in(&mut context, policy);
+        culprit_plans::redact::redact_parameter_context(&mut context, policy);
         let parameter = &context.parameters[0];
         if name == "@customer" {
             assert_eq!(parameter.name.as_deref(), Some(name));
@@ -57,7 +58,13 @@ fn typed_parameter_types_remove_every_supported_database_qualifier_without_losin
     let roster = culprit_portable_roster::builtin_roster();
     for (data_type, expected) in TYPES {
         let original = with_parameter("@customer", data_type);
-        let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &original));
+        let view = crate::test_support::plan(&roster, &original);
+        let portable = culprit_plans::redact::portable(culprit_plans::insights::PlanInput::for_policy(
+            view.wire().portable(),
+            view.policy(),
+        ));
+        let shared = crate::redact::redact_plan_in(view);
+        assert_eq!(portable.facts.parameter_context, shared.facts().parameter_context, "{data_type}");
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert!(context.is_valid());
         assert_eq!(context.parameters[0].data_type.as_deref(), Some(*expected), "{data_type}");
@@ -82,11 +89,13 @@ fn native_xml_and_typed_parameter_context_share_one_qualified_type_privacy_polic
         let xml = format!(
             r#"<ColumnReference Column="@customer" ParameterDataType='{data_type}' ParameterCompiledValue="(4)" ParameterRuntimeValue="(5)"/>"#
         );
-        let shared = crate::redact::redact_native_in(&xml, mssql_plan_policy);
+        let shared = redact_native_in(&xml, mssql_plan_policy);
         assert!(!shared.contains("private_database_canary"), "{shared}");
-        let retained = super::super::plan::test_xml_attribute(&shared, "ColumnReference", "ParameterDataType").unwrap();
+        let retained =
+            culprit_mssql_portable::plan::showplan::test_xml_attribute(&shared, "ColumnReference", "ParameterDataType")
+                .unwrap();
         assert_eq!(retained, *expected);
-        assert_eq!(crate::redact::redact_native_in(&shared, mssql_plan_policy), shared);
+        assert_eq!(redact_native_in(&shared, mssql_plan_policy), shared);
     }
 }
 
@@ -111,12 +120,16 @@ fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
         assert!(context.is_valid());
         assert_eq!(context.parameters[0].data_type, None);
         let xml = format!(r#"<ColumnReference ParameterDataType='{data_type}'/>"#);
-        let shared_xml = crate::redact::redact_native_in(&xml, mssql_plan_policy);
+        let shared_xml = redact_native_in(&xml, mssql_plan_policy);
         assert!(!shared_xml.contains("private_database_canary"));
-        let retained =
-            super::super::plan::test_xml_attribute(&shared_xml, "ColumnReference", "ParameterDataType").unwrap();
+        let retained = culprit_mssql_portable::plan::showplan::test_xml_attribute(
+            &shared_xml,
+            "ColumnReference",
+            "ParameterDataType",
+        )
+        .unwrap();
         assert_eq!(retained, "…");
-        assert_eq!(crate::redact::redact_native_in(&shared_xml, mssql_plan_policy), shared_xml);
+        assert_eq!(redact_native_in(&shared_xml, mssql_plan_policy), shared_xml);
     }
 }
 
@@ -128,7 +141,7 @@ fn sanitize_rejected_parameter(plan: &mut crate::Plan, roster: &crate::Roster) {
     // A malformed name cannot enter an admitted plan. The redaction leaf must still withhold it.
     let policy = crate::test_support::engine(roster, &crate::engine_ids::MSSQL).plan_policy();
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
-    crate::redact::redact_parameter_context_in(context, policy);
+    culprit_plans::redact::redact_parameter_context(context, policy);
 }
 
 #[test]

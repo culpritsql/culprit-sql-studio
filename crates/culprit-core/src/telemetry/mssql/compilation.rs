@@ -244,6 +244,98 @@ mod tests {
     }
 
     #[test]
+    fn compiled_read_source_joins_are_scoped_once_and_survive_publication() {
+        use crate::facts::mssql::{
+            compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
+        };
+
+        const PRIVATE: &str = "private_compilation_source_71d";
+        let roster = culprit_portable_roster::builtin_roster();
+        for keyed in [false, true] {
+            let mut original: crate::SnapshotDraft = serde_json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/mssql-demo.json"
+            )))
+            .unwrap();
+            let mut read = captured();
+            read.source = PRIVATE.to_owned();
+            let key = read.observations[0].key.clone();
+            read.observations[0].source = PRIVATE.into();
+            read.observations[0].coverage = Some(crate::SourceOutcome {
+                source: PRIVATE.into(),
+                state: crate::SourceState::Partial,
+                reason: Some(crate::LocalizedText::raw(PRIVATE)),
+            });
+            assert!(read.is_valid());
+            let admission = crate::telemetry::CompilerAdmissionSnapshot {
+                source: PRIVATE.to_owned(),
+                context: None,
+                observations: Vec::new(),
+            };
+            assert!(admission.is_valid());
+            set_query_compilation(&mut original, Some(read));
+            set_compiler_admission(&mut original, Some(admission));
+            if keyed {
+                crate::redact::stamp_snapshot_for_test(&mut original);
+            }
+
+            let share =
+                |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+            let public = share(&original);
+            assert!(!serde_json::to_string(&public).unwrap().contains(PRIVATE));
+            let read = query_compilation(&public).unwrap();
+            assert!(read.is_valid());
+            let row = &read.observations[0];
+            assert_eq!(row.key, key);
+            assert_eq!(row.source.as_str(), read.source);
+            assert_eq!(row.coverage.as_ref().unwrap().source, row.source);
+            assert_eq!(compiler_admission(&public).unwrap().source, read.source);
+            assert_eq!(culprit_model::RedactionToken::try_from(read.source.clone()).is_ok(), keyed);
+            let projected = share(&public);
+            assert_eq!(query_compilation(&projected), Some(read));
+            assert_eq!(compiler_admission(&projected), compiler_admission(&public));
+            assert_eq!(query_compilation(&original).unwrap().source, PRIVATE);
+        }
+    }
+
+    #[test]
+    fn publication_withdraws_foreign_compilation_samples_before_projecting_any_source_names() {
+        use crate::facts::mssql::{
+            compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
+        };
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut original: crate::SnapshotDraft =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let mut read = captured();
+        read.source = "private-compilation-foreign-source".into();
+        assert!(!read.is_valid());
+        let admission = crate::telemetry::CompilerAdmissionSnapshot {
+            source: read.observations[0].source.as_str().into(),
+            context: None,
+            observations: read.observations.clone(),
+        };
+        assert!(!admission.is_valid());
+        set_query_compilation(&mut original, Some(read));
+        set_compiler_admission(&mut original, Some(admission));
+        let share = |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
+        let shared = share(&original);
+        assert!(query_compilation(&shared).is_none());
+        assert!(compiler_admission(&shared).is_none());
+        assert!(!serde_json::to_string(&shared).unwrap().contains("private-compilation-foreign-source"));
+        for (source, reason) in [
+            (crate::source_id::QUERY_COMPILATION, crate::t!("view.compilation.invalid")),
+            (crate::source_id::COMPILATION_GATEWAYS, crate::t!("view.compiler_admission.invalid")),
+        ] {
+            let gap = shared.sources.iter().find(|outcome| outcome.source == source).unwrap();
+            assert_eq!(gap.state, crate::SourceState::Unavailable);
+            assert_eq!(gap.reason_text(), Some(reason.as_str()));
+            assert_eq!(shared.notes.iter().filter(|note| note.collector == source).count(), 1);
+        }
+        assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(share(&shared)).unwrap());
+    }
+
+    #[test]
     fn retained_compilation_lifetime_stays_independent_of_the_snapshot_read_bounds() {
         let value = captured();
         assert!(value.is_valid(), "retained compilation clocks precede the acquisition interval");

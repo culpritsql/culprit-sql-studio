@@ -18,18 +18,7 @@ pub(super) fn visit(p: &Pressure, visit: &mut dyn FnMut(SensitiveKind, &str)) {
         }
     }
     for file in &p.files {
-        visit(SensitiveKind::FilePath, &file.name);
-        if let Some(database) = &file.database {
-            visit(SensitiveKind::DatabaseName, database);
-        }
-        if let Some(replica) = &file.context.replica_id {
-            visit(SensitiveKind::Replica, replica);
-        }
-        if let Some(at) = &file.stats_reset
-            && !culprit_model::redact::is_valid_timestamp(at)
-        {
-            visit(SensitiveKind::Epoch, at);
-        }
+        file.visit_sensitive(visit);
     }
     for replica in &p.replicas {
         visit(SensitiveKind::Replica, &replica.name);

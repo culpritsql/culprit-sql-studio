@@ -1,6 +1,7 @@
 //! SQL Server native facts (`MssqlFact`).
 
 mod logical_capture;
+pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
 mod agent_incident;
 mod backup_history;
@@ -194,7 +195,6 @@ pub(crate) trait MssqlHostFact {
     fn is_valid_sample(&self) -> bool;
     fn matches_sample_key(&self, key: &str) -> bool;
     fn matches_sample_source(&self, source: &str) -> bool;
-    fn redact_sample(&mut self, profile: &crate::Profile);
     fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn jobs_from_source(
         &self,
@@ -209,16 +209,6 @@ pub(crate) trait MssqlHostFact {
     fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
     fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
     fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)>;
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition;
-    fn redact_for_sharing(
-        &mut self,
-        grammar: &crate::dialect::GrammarProfile,
-        obs_source: &mut crate::SourceId,
-        sources: &mut crate::redact::SourceLabels<'_, '_>,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition;
-    fn is_withheld_replication_fact(&self) -> bool;
-    fn redact_replication_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::Result<()>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -233,9 +223,6 @@ pub(crate) trait MssqlHostFact {
         _context: &NativeReadContext,
         _result: &FocusedRequestResult,
     ) -> bool;
-    fn redact_maintenance_statement(&mut self, _redact_fn: &dyn Fn(&mut NativeIdentity));
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
-    fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str));
 }
 
 impl MssqlHostFact for MssqlFact {
@@ -289,14 +276,6 @@ impl MssqlHostFact for MssqlFact {
         match self {
             Self::ReadableSecondaryRecovery(_) => source == crate::source_id::READABLE_SECONDARY_RECOVERY,
             _ => self.matches_native_sample_source(source),
-        }
-    }
-
-    fn redact_sample(&mut self, profile: &crate::Profile) {
-        let grammar = profile.grammar();
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.redact_for_grammar(grammar),
-            _ => self.redact_native_sample(grammar),
         }
     }
 
@@ -557,28 +536,6 @@ impl MssqlHostFact for MssqlFact {
         }
     }
 
-    fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
-        crate::redact::mssql::snapshot::withdraw_for_sharing(self)
-    }
-
-    fn redact_for_sharing(
-        &mut self,
-        grammar: &crate::dialect::GrammarProfile,
-        obs_source: &mut crate::SourceId,
-        sources: &mut crate::redact::SourceLabels<'_, '_>,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::redact::FactShareDisposition {
-        crate::redact::mssql::snapshot::redact_for_sharing(self, grammar, obs_source, sources, lookup)
-    }
-
-    fn is_withheld_replication_fact(&self) -> bool {
-        crate::redact::mssql::replication::is_withheld_fact(self)
-    }
-
-    fn redact_replication_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> crate::Result<()> {
-        crate::redact::mssql::replication::redact_fact(self, lookup)
-    }
-
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
         match self {
             Self::CurrentRequestWork(point) => mssql_request_work_fits_source(point, source),
@@ -614,68 +571,6 @@ impl MssqlHostFact for MssqlFact {
         _result: &FocusedRequestResult,
     ) -> bool {
         false
-    }
-
-    fn redact_maintenance_statement(&mut self, _redact_fn: &dyn Fn(&mut NativeIdentity)) {}
-
-    fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        use crate::redact::visit::{visit_native_qualifiers, visit_partition, visit_read_context, visit_target};
-        use culprit_model::SensitiveKind;
-        use culprit_mssql::redact as mssql_redact;
-        match self {
-            Self::MemoryFailures(evidence) => mssql_redact::visit_memory_failures(evidence, visit),
-            Self::CachedRuntime(read) => {
-                visit_target(&read.description.target, visit);
-                visit_partition(&read.description.partition, visit);
-                visit(SensitiveKind::SourceName, &read.description.source);
-                if let Some(header) = read.description.observation.snapshot() {
-                    for source in &header.sources {
-                        visit(SensitiveKind::SourceName, &source.source);
-                    }
-                }
-                for row in &read.observations {
-                    crate::redact::visit::visit_observation(row, visit);
-                    if let crate::ObservationBody::Engine(EngineFact::Mssql(Self::MssqlCachedRuntime(runtime))) =
-                        &row.body
-                        && let crate::ResetMarker::Generation(generation) = &runtime.reset
-                    {
-                        visit(SensitiveKind::ResetGeneration, generation);
-                    }
-                }
-            }
-            Self::ExtendedEvents(evidence) => mssql_redact::visit_extended_events(evidence, visit),
-            Self::CompilerAdmission(evidence) => {
-                if let Some(context) = &evidence.context {
-                    visit_read_context(context, visit);
-                }
-            }
-            Self::QueryCompilation(read) => {
-                if let Some(context) = &read.context {
-                    visit_read_context(context, visit);
-                }
-            }
-            Self::PageWaits(evidence) => {
-                for observation in &evidence.observations {
-                    if let Some(target) = &observation.target {
-                        mssql_redact::visit_page_target(target, visit);
-                    }
-                    if let Some(PageIndexOperations::Observed { object: Some(object), .. }) =
-                        &observation.index_operations
-                    {
-                        visit_native_qualifiers(object, visit);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        match self {
-            Self::AvailabilityGroup(sample) => culprit_mssql::redact::visit_availability_replica(sample, visit),
-            Self::GeoLink(sample) => culprit_mssql::redact::visit_geo_link(sample, visit),
-            _ => {}
-        }
     }
 }
 

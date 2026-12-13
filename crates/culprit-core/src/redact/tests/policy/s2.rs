@@ -1,7 +1,7 @@
 //! Rule S1 & S2 failing-first corpus: always-masked values, multi-mode double quotes, and amended NULL rule.
 
 use super::{all_engines, assert_sql_clean, grammar_of};
-use crate::redact::redact_sql_for_grammar;
+use culprit_model::sql::redact_sql_for_grammar;
 
 #[test]
 fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {

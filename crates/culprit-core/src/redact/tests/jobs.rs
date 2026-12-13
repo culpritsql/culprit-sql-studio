@@ -1,13 +1,13 @@
 //! Sharing validates the original typed roster before any masking or replacement key can make it look admissible.
 use crate::SnapshotDraft;
-fn redact_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
-        crate::redact::postgres::jobs::visit_timescale_jobs(&read, record);
-    });
-    crate::redact::postgres::jobs::redact_timescale(read, false, &stamps.lookup())
+fn redact_jobs(mut read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
+    let stamps = crate::redact::visit::test_stamps::stamps_for(|record| read.visit_sensitive(record));
+    read.redact_for_sharing(false, &stamps.lookup())?;
+    Ok(read)
 }
-fn redact_shared_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
-    crate::redact::postgres::jobs::redact_timescale(read, false, &culprit_model::StampLookup::shared())
+fn redact_shared_jobs(mut read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
+    read.redact_for_sharing(false, &culprit_model::StampLookup::shared())?;
+    Ok(read)
 }
 use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, SourceOutcome, SourceState, telemetry::*};
 

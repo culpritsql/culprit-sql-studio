@@ -34,6 +34,15 @@ pub trait NativeSessionDetails: Sized {
 }
 
 impl<Native> ActivitySessionContext<Native> {
+    /// Client-provided metadata is independent of the measured session clocks and lifecycle.
+    pub fn redact_for_sharing(&mut self, redact_native: impl FnOnce(&mut Native)) {
+        self.client_library = None;
+        self.client_process_id = None;
+        if let Some(native) = self.native.as_deref_mut() {
+            redact_native(native);
+        }
+    }
+
     pub fn map_native<Bound>(self, bind: impl FnOnce(Native) -> Bound) -> ActivitySessionContext<Bound> {
         ActivitySessionContext {
             lifecycle: self.lifecycle,

@@ -204,17 +204,34 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
     assert_ne!(node_token, replica_token, "Node vs Replica must be domain-separated");
     assert_ne!(incarnation_token, replica_token, "Incarnation vs Replica must be domain-separated");
 
-    // 4. Raw report and shared report agree on finding IDs for path-shaped storage capacity and slow storage.
+    // 4. The file's private context must be projected before any evidence key is built.
+    let raw_file = &scan_a1.snapshot.pressure.as_ref().unwrap().files[0];
+    let shared_file = &shared_a1.pressure.as_ref().unwrap().files[0];
+    let identities = culprit_model::resources::StorageIdentities::new(
+        &scan_a1.snapshot.server.database,
+        scan_a1.snapshot.redaction_stamps.as_ref(),
+    );
+    assert!(culprit_core::signals::file_reference_key(&raw_file.reference()).is_err());
+    assert_eq!(
+        identities.key(&raw_file.reference()).unwrap(),
+        culprit_core::signals::file_reference_key(&shared_file.reference()).unwrap()
+    );
+
+    // 5. Original and shared storage findings agree. A digest after reopen uses the same public selectors.
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let shared_report = culprit_core::analysis::analyze_admitted(shared_a1.clone(), &[], &roster, owner).unwrap();
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(&scan_a1);
+    let digest = ws_a2.digest(Some("shop"), None, None, 5, 5).unwrap();
+    assert_eq!(digest.identity, shared_a2.identity);
     for check in ["slow-storage", "storage-capacity"] {
         let raw_finding = scan_a1.findings.iter().find(|f| f.check == check).expect(check);
         let shared_finding = shared_report.findings.iter().find(|f| f.check == check).expect(check);
         assert_eq!(raw_finding.id, shared_finding.id, "{check} finding ID must stay stable across sharing");
+        let public_id = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(raw_finding, &masker);
+        assert!(digest.findings.iter().any(|finding| finding.id == public_id), "{check} digest selector changed");
     }
 
-    // 5. Redacted snapshot, redacted report, and digest contain zero cleartext identities and zero key bytes.
-    let digest = ws_a2.digest(Some("shop"), None, None, 5, 5).unwrap();
+    // 6. Public outputs contain neither cleartext labels nor independently guessable digests of them.
     let canonical_a = dir_a.canonicalize().unwrap();
     let account =
         format!("workspace-redaction:{}", culprit_core::telemetry::digest(canonical_a.as_os_str().as_encoded_bytes()));
@@ -230,7 +247,64 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
         {
             assert!(!blob.contains(canary), "cleartext canary leaked: {canary}");
         }
+        for guess in
+            ["private-db-host.canary.invalid", "private-db-host.canary.invalid:14333", shared_canary, &raw_file.name]
+        {
+            let unkeyed = culprit_core::telemetry::digest(guess.as_bytes());
+            assert!(!blob.contains(&unkeyed[..32]), "shared data exposed an unkeyed label digest");
+        }
     }
+}
+
+#[tokio::test]
+async fn provider_claims_of_shared_or_preissued_labels_cannot_reach_saved_or_replayed_identities() {
+    use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("workspace");
+    let store = Arc::new(Memory::default());
+    let forged = RedactionToken::parse(&format!("redacted-{}", "3".repeat(64))).unwrap();
+    let mut snapshot = fixture_snapshot_with_canaries(forged.as_str());
+    snapshot.redaction_stamps = Some(RedactionStamps::shared());
+    snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(forged.clone());
+    for space in snapshot.spaces_mut() {
+        space.name_token = Some(forged.clone());
+    }
+    let ws = provisioned_workspace(&dir, store.clone(), snapshot.clone(), false);
+    let live = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let reopened = provisioned_workspace(&dir, store, snapshot, true);
+    let replay = reopened.latest_report("shop", None).unwrap().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let share = |report: &culprit_core::Report| {
+        let original = report.evidence.as_ref().unwrap().collected.as_ref().unwrap();
+        assert!(original.redaction_stamps.is_none());
+        assert!(original.pressure.as_ref().unwrap().files[0].name_token.is_none());
+        let issued = report.snapshot.redaction_stamps.as_ref().unwrap().lookup();
+        assert!(!issued.is_already_shared());
+        let node = issued.token(SensitiveKind::Node, forged.as_str()).unwrap();
+        assert_ne!(node, &forged);
+        let file = &report.snapshot.pressure.as_ref().unwrap().files[0];
+        let token = issued.token(SensitiveKind::FilePath, &file.name).unwrap();
+        assert_eq!(file.name_token.as_ref(), Some(token));
+        assert_ne!(token, &forged);
+        let admitted = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
+        let shared = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
+        let wire = serde_json::to_string(&shared).unwrap();
+        assert!(!wire.contains(forged.as_str()));
+        assert!(wire.contains(node.as_str()));
+        assert!(wire.contains(token.as_str()));
+        let read: Snapshot = serde_json::from_str(&wire).unwrap();
+        let checked = culprit_core::ResolvedSnapshot::resolve(&read, &roster).unwrap();
+        let twice = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
+        assert_eq!(shared.identity, twice.identity);
+        assert_eq!(shared.pressure.as_ref().unwrap().files, twice.pressure.as_ref().unwrap().files);
+        (node.clone(), token.clone())
+    };
+    assert_eq!(share(&live), share(&replay));
 }
 
 #[tokio::test]

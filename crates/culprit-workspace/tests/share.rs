@@ -256,14 +256,14 @@ fn mysql_tree_keeps_declared_index_descriptions_only_after_masking_the_predicate
     let source = plan("mysql-analyze.txt");
     let policy = crate::fixture_admission::admit_plan(&source).policy();
     let raw = source.raw.as_deref().unwrap();
-    let masked = culprit_core::redact::redact_native_in(raw, policy);
+    let masked = culprit_plans::redact::redact_native_in(raw, policy);
     assert!(masked.contains("using ix_orders_status_created"));
     assert!(masked.contains("(reverse)  (cost=26622 rows=217916)"));
     assert!(!masked.contains("shipped"));
-    assert_eq!(culprit_core::redact::redact_native_in(&masked, policy), masked);
+    assert_eq!(culprit_plans::redact::redact_native_in(&masked, policy), masked);
     for suffix in ["(reverse) (secret)", "(reverse secret)", "(secret)", "(reverse) secret"] {
         let malformed = raw.replace("(reverse)", suffix);
-        let refused = culprit_core::redact::redact_native_in(&malformed, policy);
+        let refused = culprit_plans::redact::redact_native_in(&malformed, policy);
         assert!(!refused.contains("secret"), "{suffix}");
         assert!(!refused.contains("ix_orders_status_created"), "{suffix}");
         assert!(refused.contains("Single-row index lookup"));
@@ -412,7 +412,7 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
             assert!(markdown.starts_with(&format!("## {}\n", text(&public.title))), "{file}: {}", finding.id);
             assert!(html.contains(&format!("<h1>{}</h1>", escape(&public.title))), "{file}: {}", finding.id);
             for query in public.queries.iter().filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id)).take(3) {
-                let template = culprit_core::redact::redact_sql_for_grammar(query.text.trim(), owner.grammar());
+                let template = culprit_model::sql::redact_sql_for_grammar(query.text.trim(), owner.grammar());
                 assert!(markdown.contains(&format!("sql\n{}\n", template.trim_end())), "{file}: {}", finding.id);
                 assert!(html.contains(&format!("<pre>{}</pre>", escape(&template))), "{file}: {}", finding.id);
             }

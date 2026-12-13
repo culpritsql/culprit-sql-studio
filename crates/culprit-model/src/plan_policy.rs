@@ -117,11 +117,11 @@ impl PlanPolicy {
     }
 
     pub fn redact_parameter_type_schema(self) -> bool {
-        self.plan.redact_parameter_type_schema
+        self.plan.redact_parameter_type.is_some()
     }
 
     pub fn redact_xml_plan(self) -> bool {
-        self.plan.redact_xml_plan
+        self.plan.xml_plan_redaction.is_some()
     }
 
     pub fn plan_ident_keep_parts(self) -> usize {
