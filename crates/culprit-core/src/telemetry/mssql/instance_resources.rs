@@ -21,9 +21,9 @@ pub(crate) fn instance_resource_point_fits_source(
     }) && source.snapshot_read_context().is_ok_and(|context| point.matches_context(&context))
 }
 
-pub fn instance_resource_read(
+pub fn instance_resource_read<'a>(
     source: &CollectionDescription,
-    observations: &[crate::Observation],
+    observations: impl IntoIterator<Item = &'a crate::Observation>,
     read_complete: bool,
 ) -> Result<InstanceResourceRead> {
     let header = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
@@ -36,7 +36,7 @@ pub fn instance_resource_read(
         .find(|coverage| coverage.source == INSTANCE_RESOURCES_SOURCE)
         .ok_or_else(|| culprit_model::locate_error!(invalid()))?
         .clone();
-    let mut points = observations.iter().filter(|row| row.source == INSTANCE_RESOURCES_SOURCE);
+    let mut points = observations.into_iter().filter(|row| row.source == INSTANCE_RESOURCES_SOURCE);
     let observation = points
         .next()
         .map(|row| {
