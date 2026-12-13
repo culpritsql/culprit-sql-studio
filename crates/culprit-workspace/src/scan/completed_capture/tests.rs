@@ -7,6 +7,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     snapshot_options::SnapshotOptions,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ fn input<'a>(
             culprit_core::LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::InstanceResources,
             ),
-            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_core::telemetry::MssqlDataset::ProcessCpu),
+            culprit_core::telemetry::SnapshotDataset::Mssql(culprit_mssql_portable::capture::MssqlDataset::ProcessCpu),
         ),
         budget: CompletedCaptureBudget::default(),
     }

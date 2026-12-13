@@ -3,7 +3,6 @@
 use super::*;
 use crate::capture_fixtures::worker_starvation::{worker_starvation_basis, worker_starvation_result};
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{
     ActivityScopeBasis,
     coverage::StateSourceCoverage,
@@ -12,6 +11,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     t,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

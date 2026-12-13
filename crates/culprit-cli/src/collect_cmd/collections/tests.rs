@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::telemetry::{MssqlDataset, SnapshotDataset};
+use culprit_core::telemetry::SnapshotDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 #[test]
 fn collection_discovery_and_selection_follow_the_registered_recipe() {
     let registration = culprit_workspace::registry::registration(culprit_portable_roster::engine_ids::MSSQL).unwrap();

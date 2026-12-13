@@ -5,7 +5,6 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, memory::request_memory_investigation_fixture,
     observe_diagnostic_activity,
 };
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
     ActivityCompilationAdmissionFocusResult, CollectionRequest, CompilationAdmissionMembership,
     CompilerWaiterObservation, DiagnosticFocusPlan, DiagnosticSignal, FocusSourceState,
@@ -17,6 +16,7 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};
 
@@ -66,7 +66,7 @@ pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
     };
     fixture.recipe.id = "fixture.compiler-admission-focus".into();
     fixture.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-        culprit_core::telemetry::MssqlFocusedRecipeKind::CompilationAdmission,
+        culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
     ));
     let RecipeAdmission::Measured(receipt) = &mut fixture.recipe.admission else { panic!("synthetic approval") };
     receipt.recipe_id = fixture.recipe.id.clone();

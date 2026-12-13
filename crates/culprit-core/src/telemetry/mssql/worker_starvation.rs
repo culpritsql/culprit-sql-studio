@@ -4,8 +4,8 @@ use crate::telemetry::{
     ActivityEvidence, ActivityObservation, DiagnosticOriginalCondition, SnapshotCaptureHeader, SourceObservation,
     SourceReadQuestion, TelemetryRecord,
 };
-use crate::telemetry::{MssqlDataset, MssqlQuestion};
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_protocol::{ActivityWaitClass, ActivityWaitOwner};
 
 pub use culprit_mssql::request_work::workers::{

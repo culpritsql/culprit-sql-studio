@@ -1,6 +1,5 @@
 //! Bind performance-counter observations to the owner's pure counter interpreter.
 
-use crate::telemetry::MssqlDataset;
 use crate::{PerformanceCounterReport, SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
@@ -12,6 +11,7 @@ use culprit_mssql::resources::performance::{
         render_samples,
     },
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{NativeReadContext, ObservationReadContext};
 
 mod recorded;

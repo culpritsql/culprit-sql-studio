@@ -1,7 +1,5 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
@@ -14,6 +12,8 @@ use culprit_model::error::Result;
 use culprit_model::i18n::ReportText;
 use culprit_model::waits::WaitMechanism;
 use culprit_mssql::request_work::memory::focus::GrantPoint;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 use serde::{Deserialize, Serialize};

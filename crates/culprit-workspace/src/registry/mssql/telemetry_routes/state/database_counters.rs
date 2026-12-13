@@ -1,6 +1,7 @@
 use super::super::*;
 use super::fixtures::*;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn request() -> CollectionRequest {

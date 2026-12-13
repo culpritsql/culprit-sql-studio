@@ -6,6 +6,7 @@ use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::operations::full_text_populations::{FullTextPopulationFrame, FullTextPopulationOrigin};
 use culprit_mssql::row::invalid_data;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn full_text_target(request: &CollectionRequest) -> Result<&MssqlFullTextPopulationTarget> {
     let super::MssqlFact::FullTextPopulationsSelection(target) =

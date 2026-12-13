@@ -5,11 +5,11 @@ use super::telemetry::{
     activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery, required_major,
     transaction_metadata,
 };
-use culprit_core::telemetry::PostgresDataset;
 use culprit_core::{read_adapter::postgres_page_dataset, telemetry::*};
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_portable_roster::engine_ids;
+use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_provider::{
     PostgresProvider,
     capture::{

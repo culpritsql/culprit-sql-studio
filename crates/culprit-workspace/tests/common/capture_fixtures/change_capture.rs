@@ -1,7 +1,10 @@
 //! One synthetic native context for the two independent database log-capture corpora.
-use super::{CollectionDescription, MssqlChangeCaptureFamily, SourceObservation, TelemetryRecord};
+
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use culprit_model::DatabaseIdentity;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::operations::change_capture::ChangeCaptureSource;
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 pub(super) fn context(writable: bool) -> NativeReadContext {
     NativeReadContext {

@@ -4,10 +4,10 @@ use super::{
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::redact::SourceLabels;
-use crate::telemetry::MssqlDataset;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{ObservationReadContext, SourcePartition, wait_semantics::WaitCounterObservation};
 use std::collections::BTreeMap;
 

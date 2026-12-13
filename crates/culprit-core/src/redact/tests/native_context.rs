@@ -1,7 +1,6 @@
 use super::{Finding, redact_finding_in};
 use crate::SnapshotDraft;
 use crate::redact::redact_activity_context_for_sharing;
-use crate::telemetry::MssqlDataset;
 use crate::{PlanVariant, source_id, telemetry::*};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -12,6 +11,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{identity::DatabaseIdentity, time::ResetMarker};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 

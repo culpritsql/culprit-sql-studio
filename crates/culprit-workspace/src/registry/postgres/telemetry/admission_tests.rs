@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{TelemetryProvider, telemetry::MssqlDataset};
+use culprit_core::TelemetryProvider;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 

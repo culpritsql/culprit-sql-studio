@@ -1,5 +1,7 @@
 //! Offline captures exercised by Workspace unit tests, integration tests and sample exporters.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::contract::Contract;

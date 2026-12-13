@@ -3,12 +3,13 @@ use super::{
     SourceObservation, SourcePartition,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
-use crate::telemetry::MssqlFocusedRecipeKind;
 use crate::telemetry::{
     DiagnosticFocus, FocusedRecipeKind, SnapshotSelectionFocus, cpu_profile_header_is_valid,
     cpu_profile_observation_fits, numa_node_candidate, numa_node_header_is_valid, unscoped_operational_row_fits,
 };
-pub use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql::dataset::DatasetRules;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 
 impl SnapshotDataset {
     pub fn is_cached_runtime(self) -> bool {

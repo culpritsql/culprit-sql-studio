@@ -1,7 +1,7 @@
 //! Authenticated original rows enter the same CDC interpretation as the local Outbox action.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedCdcAnalysis;
-use crate::telemetry::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn cdc(capture: &EvidenceCapture) -> Result<CollectedCdcAnalysis> {
     let mut rows = Vec::new();

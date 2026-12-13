@@ -21,7 +21,6 @@ use crate::collector::{
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
     derived_diagnosis::DerivedAttributionStatus,
@@ -29,6 +28,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     t,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{
     self, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
 };

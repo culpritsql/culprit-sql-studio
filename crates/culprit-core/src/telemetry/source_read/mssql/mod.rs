@@ -1,7 +1,7 @@
 use super::TelemetryRecord;
 use crate::telemetry::MssqlCleanupTransaction;
 use culprit_model::NativeQueryIdentity;
-pub use culprit_mssql::source_read::{MssqlQuestion, SharedResourceReadScope};
+pub use culprit_mssql::source_read::SharedResourceReadScope;
 
 mod execution_profile;
 mod output_grant;

@@ -1,6 +1,6 @@
 use super::*;
 use crate::capture_fixtures::instance_resources::InstanceResourceCase;
-use culprit_core::telemetry::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 

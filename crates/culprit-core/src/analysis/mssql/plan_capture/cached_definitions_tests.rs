@@ -7,7 +7,7 @@ use crate::{
     facts::{EngineFact, MssqlFact},
     telemetry::{
         CachedStatementContext, CachedStatementIdentity, CollectionDescription, MssqlCachedDefinition,
-        MssqlCachedPayload, MssqlDataset, MssqlModuleParameters, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
+        MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition, ObjectDefinitionFact,
         SnapshotCaptureHeader, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, plan_in,
         retained_plan_proofs_match,
     },
@@ -21,6 +21,7 @@ use culprit_model::{
     time::SourceContinuity,
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_plans::insights::PlanInsight;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
 use culprit_protocol::{NativeReadContext, SourcePartition, SourceReadHeader};

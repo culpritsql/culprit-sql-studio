@@ -7,7 +7,6 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, WaitResourceKind, actor, analyze_diagnostic_focus,
     digest, focus_frame, frame, observe,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
@@ -19,6 +18,7 @@ use crate::telemetry::{
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
@@ -318,7 +318,9 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
         DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageWaitWriters { focus: Box::new(focus) });
     assert_eq!(
         question.selector(),
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageWaitWriters))
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters
+        ))
     );
     assert_eq!(question.references().count(), MAX_PAGE_WAIT_WRITER_CANDIDATES + 1);
 }

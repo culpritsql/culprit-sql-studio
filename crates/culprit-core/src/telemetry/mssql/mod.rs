@@ -49,12 +49,8 @@ pub use cache_entry_memory::{
     MAX_CACHE_KEY_ATTRIBUTES, MAX_CACHE_KEY_VALUE_BYTES, MssqlCacheEntryMemory,
 };
 pub use cached_definitions::{
-    MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
-    MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MAX_MSSQL_CURRENT_TYPES,
-    MAX_MSSQL_PARAMETER_CONTEXT_BYTES, MssqlCachedDefinition, MssqlCachedPayload, MssqlCurrentTableType,
-    MssqlCurrentTypeColumn, MssqlCurrentTypeIndex, MssqlCurrentTypeModule, MssqlCurrentTypeParameter,
-    MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus, MssqlModuleParameters,
-    MssqlParameterContextProof, MssqlRetainedPlanDefinition, bind_retained_parameter_context,
+    MAX_MSSQL_PARAMETER_CONTEXT_BYTES, MssqlCachedDefinition, MssqlCachedPayload, MssqlCurrentTypeSchemaExt,
+    MssqlModuleParameters, MssqlParameterContextProof, MssqlRetainedPlanDefinition, bind_retained_parameter_context,
     parameter_context_matches_source, source_supports_parameter_context,
 };
 pub use cached_runtime_read::{
@@ -68,8 +64,8 @@ pub use cdc::{
     MssqlCdcStatus, cdc_header_is_valid,
 };
 pub use change_capture::{
-    MssqlChangeCaptureFamily, RecordedChangeCaptureHistories, cdc_from_capture, cdc_from_original,
-    change_feed_from_capture, change_feed_from_original, valid_change_capture_header,
+    RecordedChangeCaptureHistories, cdc_from_capture, cdc_from_original, change_feed_from_capture,
+    change_feed_from_original, valid_change_capture_header,
 };
 pub use change_feed::change_feed_point_fits_source;
 pub use change_feed::{

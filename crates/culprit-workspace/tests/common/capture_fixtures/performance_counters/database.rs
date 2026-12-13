@@ -5,7 +5,6 @@ use super::{
     TelemetryRecord,
 };
 pub use crate::fixture_admission::cases::DatabasePerformanceCounterCase;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -15,6 +14,7 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
 
 pub fn database_performance_counter_evidence(

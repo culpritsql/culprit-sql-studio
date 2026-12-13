@@ -5,11 +5,11 @@ use super::{
     StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::fixture;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 pub fn resource_io_evidence(accounting: DataIoAccounting) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (manifest, row) = fixture();

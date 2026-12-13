@@ -17,9 +17,8 @@ use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MssqlDataset;
+use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::telemetry::*;
-use culprit_core::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::ComponentVersion;
 use culprit_model::MeasurementScope;
@@ -33,6 +32,9 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, OutboxLimits,
     SourcePartition, SourceShutdown, SourceWorkState,

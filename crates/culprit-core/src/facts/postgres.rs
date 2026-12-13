@@ -1,5 +1,9 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
+
+use culprit_postgres_portable::capture::PostgresDataset;
+
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -702,8 +706,8 @@ impl SourceObservation {
     }
 }
 
-impl From<crate::telemetry::PostgresQuestion> for EngineFact {
-    fn from(question: crate::telemetry::PostgresQuestion) -> Self {
+impl From<culprit_postgres_portable::capture::PostgresQuestion> for EngineFact {
+    fn from(question: culprit_postgres_portable::capture::PostgresQuestion) -> Self {
         PostgresFact::SourceQuestion(question).into()
     }
 }

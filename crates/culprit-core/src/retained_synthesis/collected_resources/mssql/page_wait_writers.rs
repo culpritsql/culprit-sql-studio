@@ -4,8 +4,8 @@ use super::super::{
 };
 use crate::collected_resource_analysis::CollectedPageWaitWriterAnalysis;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn page_wait_writers(
     capture: &EvidenceCapture,

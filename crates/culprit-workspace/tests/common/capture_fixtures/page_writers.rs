@@ -21,7 +21,7 @@ use culprit_model::{
 };
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
-use culprit_core::telemetry::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 820_001;
 const PAGE_SEQUENCE: u64 = 820_002;

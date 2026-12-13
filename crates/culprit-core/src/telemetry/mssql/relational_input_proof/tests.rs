@@ -3,13 +3,11 @@ use super::{
     MssqlCachedDefinition, MssqlRelationalInputBinding, MssqlRelationalInputProof, MssqlRetainedPlanDefinition,
     SnapshotDataset, cached_plan_proofs_match, cached_relational_inputs_match, retained_relational_inputs_match,
 };
-use crate::telemetry::MssqlCurrentTypeSchemaStatus;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CachedStatementContext, CachedStatementIdentity, ObjectDefinitionFact, ObjectDefinitionRecord,
     PagedSnapshotDescription, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
-use crate::telemetry::{MssqlCachedPayload, MssqlCurrentTypeSchema, MssqlModuleParameters};
+use crate::telemetry::{MssqlCachedPayload, MssqlModuleParameters};
 use culprit_model::SharedResourceKind;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
@@ -18,6 +16,9 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::plan::MssqlCurrentTypeSchema;
+use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn source(dataset: SnapshotDataset) -> CollectionDescription {

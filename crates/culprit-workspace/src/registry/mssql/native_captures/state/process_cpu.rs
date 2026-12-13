@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::coverage::SourceState;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown};
 #[tokio::test]
 #[ignore = "requires the positively nonce-owned SQL Server provider fixture and private receipt directory"]

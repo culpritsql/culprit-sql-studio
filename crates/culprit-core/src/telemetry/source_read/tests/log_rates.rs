@@ -6,9 +6,9 @@ use super::{
     digest, original, recipe, result_capture,
 };
 use crate::telemetry::DiagnosticFocusPlan;
-use crate::telemetry::MssqlDataset;
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{DiagnosticActivityRow, observe_diagnostic_activity};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::collector_fleet::ActivityPolicy;
 

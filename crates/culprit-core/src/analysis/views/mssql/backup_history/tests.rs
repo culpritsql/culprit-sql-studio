@@ -3,10 +3,10 @@ use super::{
     MssqlBackupHistoryObservation, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord,
     MssqlBackupType, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription, explain,
 };
-use crate::telemetry::MssqlDataset;
 use culprit_model::{DatabaseIdentity, ErrorCode, SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, time::SourceContinuity};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     let native = NativeIdentity::new("10000000-0000-0000-0000-000000000001")

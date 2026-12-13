@@ -1,5 +1,7 @@
 //! Composed SQL Server current-execution-profile tests routed through `MssqlBinding`.
 
+use culprit_mssql_portable::capture::MssqlQuestion;
+
 use super::{current_request_work as current, *};
 use culprit_core::{
     Observation, ObservationBody,

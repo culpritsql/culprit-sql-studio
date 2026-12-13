@@ -1,5 +1,7 @@
 //! Real shared-state capture uses the owned loopback fixture through the installed binding.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 
 use super::super::MssqlBinding;

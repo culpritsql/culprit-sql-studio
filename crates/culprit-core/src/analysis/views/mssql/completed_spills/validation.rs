@@ -3,9 +3,9 @@ use super::{
     ObjectDefinitionFact, Result, SnapshotDataset, SourceObservation, SourceState, cached_statement_read_id,
     cached_statement_read_key, invalid,
 };
-use crate::telemetry::MssqlDataset;
 use culprit_model::locate_error;
 use culprit_model::valid_digest;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 
 pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDataset) -> Result<NativeReadContext> {

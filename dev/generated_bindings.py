@@ -34,6 +34,7 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
         StorageEntry StorageReport
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
         MemoryClerkEntry MemoryClerkField MemoryClerkReport TempdbMetadataMemoryEntry TempdbMetadataMemoryReport
@@ -66,7 +67,10 @@ NATIVE_PLAN = {
         QueryTermination TerminationHistory TerminationReason
     """.split()),
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
-    "postgres": frozenset({"PostgresFailureKind.ts"}),
+    "postgres": frozenset(name + ".ts" for name in """
+        PostgresDataset PostgresQuestion
+        PostgresFailureKind
+    """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
@@ -257,7 +261,7 @@ def binding_owners():
             MaintenanceCommand MaintenanceProgressSnapshot
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
-            HypertableChunk HypertableStorage PostgresDataset PostgresFact PostgresQuestion
+            HypertableChunk HypertableStorage PostgresFact
             PostgresErrorInterval PostgresErrorReading
             PostgresReadableSecondaryRecoveryPoint PostgresRecoveryEndpoint PostgresRecoveryProcess
             PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
@@ -347,7 +351,7 @@ def binding_owners():
             MssqlBackupType MssqlMsdbBackup
             ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreRowgroup MssqlColumnstoreTarget
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
-            MssqlDataset MssqlQuestion MssqlFocusedRecipeKind SharedResourceReadScope
+            SharedResourceReadScope
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead

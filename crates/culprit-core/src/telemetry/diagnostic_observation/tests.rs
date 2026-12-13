@@ -4,7 +4,6 @@ use super::{
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof,
     DiagnosticSignal, TelemetryRecord, WaitResourceKind, observe_diagnostic_activity,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     ActivityWait, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus,
     DiagnosticPopulation, DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation,
@@ -18,6 +17,7 @@ use culprit_model::{
     StateSourceCoverage,
 };
 use culprit_model::{EngineId, MeasurementScope, identity::DatabaseIdentity, wait_resources::ObservedWaitResource};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, activity::ActivityCounters};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryRange};

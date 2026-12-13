@@ -278,6 +278,6 @@ impl RecipeExecutionAdmission {
 
 impl RecipeSelector {
     pub(super) fn permits_shared_execution(&self) -> bool {
-        matches!(self, Self::Focused(FocusedRecipeKind::Mssql(kind)) if kind.permits_shared_execution())
+        matches!(self, Self::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::permits_shared_execution(*kind))
     }
 }

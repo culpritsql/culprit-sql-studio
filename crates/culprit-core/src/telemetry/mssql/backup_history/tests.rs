@@ -4,13 +4,13 @@ use super::{
     MssqlBackupType, MssqlMsdbBackup, Result, SnapshotDataset, SourceContinuity, SourceObservation,
     StateSnapshotDescription, StateSourceCoverage, backup_history_context,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use crate::telemetry::{MAX_MSSQL_BACKUP_HISTORY_ROWS, MSSQL_BACKUP_HISTORY_SOURCE};
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity};
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::backup_history::backup_history_roster_is_unique;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
 pub(crate) fn point() -> MssqlBackupHistoryObservation {

@@ -2,7 +2,6 @@ use super::{
     MssqlPageTaskHolder, NativeReadContext, PageTaskHolderFocus, PageTaskHolderObservation, PageTaskHolderRelation,
     PageWaitRelation, PageWaitRequestState, PageWriterTargetState, fixture,
 };
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{CollectionDescription, CollectionSelection, SnapshotDataset};
 use crate::telemetry::{
     CollectionRequest, DiagnosticFocus, ExportedRecord, FocusedRecipeKind, RecipeSelector, SourceObservation,
@@ -11,6 +10,7 @@ use crate::telemetry::{
 use culprit_model::error::Result;
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CollectionBudget, NativeRecordIdentity, SourcePartition};
 
@@ -76,7 +76,9 @@ fn exact_holder_source_selection_and_export_preserve_original_receipts_and_all_s
     let question = DiagnosticFocus::from_selection(&request.selection).unwrap();
     assert_eq!(
         question.selector(),
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(crate::telemetry::MssqlFocusedRecipeKind::PageTaskHolders))
+        RecipeSelector::Focused(FocusedRecipeKind::Mssql(
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageTaskHolders
+        ))
     );
     assert_eq!(question.references().collect::<Vec<_>>(), [&focus.participant.parent, &focus.page]);
     assert!(question.page_wait().is_none(), "a parallel task is not a fabricated coordinator wait");

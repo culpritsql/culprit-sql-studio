@@ -3,11 +3,11 @@ use super::{
     SourceContinuity, SourceObservation, StateSnapshotDescription, StateSourceCoverage, columnstore_point_fits_source,
 };
 use crate::telemetry::MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, RecipeSelector, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 
@@ -188,7 +188,7 @@ fn explicit_target_is_required_and_does_not_enable_an_unselected_collection() {
     assert!(request.validate().is_ok());
     assert!(
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            crate::telemetry::MssqlFocusedRecipeKind::ColumnstoreRowgroups
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::ColumnstoreRowgroups
         ))
         .matches(&request)
     );

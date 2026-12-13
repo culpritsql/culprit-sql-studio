@@ -3,9 +3,9 @@ use super::super::{
     CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, SourceOutcome, invalid,
 };
 use crate::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
-use crate::telemetry::MssqlDataset;
 use culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence;
 use culprit_model::locate_error;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 
 pub fn cache_entry_memory(

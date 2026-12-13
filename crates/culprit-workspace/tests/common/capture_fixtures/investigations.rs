@@ -133,7 +133,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
     let receipt = RecipeCostReceipt {
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
         )),
         recipe_id: "fixture.page-wait-focus".into(),
         recipe_version: 1,
@@ -179,7 +179,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
         version: receipt.recipe_version,
         purpose: RecipePurpose::Investigation,
         selector: RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait,
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait,
         )),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),

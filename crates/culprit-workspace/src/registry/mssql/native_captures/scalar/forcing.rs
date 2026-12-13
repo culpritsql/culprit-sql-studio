@@ -2,12 +2,12 @@
 
 use super::*;
 use culprit_core::QueryStoreScope;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     identity::SharedResourceKind,
     time::{ObservationBounds, SourceContinuity},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_protocol::{CollectionStatus, SourcePartition, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;

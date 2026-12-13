@@ -4,7 +4,6 @@ use crate::collector::analytical::test_support::QualificationFixtureCase;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::outbox::{NativeQualificationSource, Outbox};
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{LiveState, Provider, RecipeQualificationState};
 use culprit_model::{
     AuthKind, ServerInfo,
@@ -16,6 +15,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{

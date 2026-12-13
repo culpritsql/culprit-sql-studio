@@ -9,10 +9,10 @@ use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, NativeReadContext, NativeSourceReadScope,
     OutboxLimits, SourcePartition, SourceShutdown, collector_fleet::DiagnosticAttemptReceipt,

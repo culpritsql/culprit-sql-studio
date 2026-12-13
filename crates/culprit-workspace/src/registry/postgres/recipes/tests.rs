@@ -1,11 +1,11 @@
 use super::*;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::inspection;
 use culprit_protocol::connection::ConnectionSpec;
@@ -149,7 +149,7 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
     assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
     assert!(declarations().iter().all(|recipe| recipe.selector
         != RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-            culprit_core::telemetry::MssqlFocusedRecipeKind::PageWait
+            culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWait
         ))));
 }
 

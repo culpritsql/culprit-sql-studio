@@ -1,5 +1,7 @@
 //! Bind the original transaction and cache participants to their authenticated local source question.
 
+use culprit_postgres_portable::capture::{PostgresDataset, PostgresQuestion};
+
 use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};

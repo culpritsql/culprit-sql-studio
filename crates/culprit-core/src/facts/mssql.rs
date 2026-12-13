@@ -1,5 +1,8 @@
 //! SQL Server native facts (`MssqlFact`).
 
+use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
+
 use culprit_model::{
     ActivityKey,
     error_detail::CollectionStop,
@@ -589,8 +592,8 @@ impl MssqlHostFact for MssqlFact {
     }
 }
 
-impl From<crate::telemetry::MssqlQuestion> for EngineFact {
-    fn from(question: crate::telemetry::MssqlQuestion) -> Self {
+impl From<culprit_mssql_portable::capture::MssqlQuestion> for EngineFact {
+    fn from(question: culprit_mssql_portable::capture::MssqlQuestion) -> Self {
         MssqlFact::SourceQuestion(question).into()
     }
 }

@@ -1,5 +1,7 @@
 //! Validated built-in safety for existing native metadata readers, not measured CPU or cost receipts.
 
+use culprit_postgres_portable::capture::PostgresDataset;
+
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;

@@ -1,8 +1,10 @@
 //! Built-in native projections for archive replay. This adapter cannot open a reader.
+
 use crate::{
     IncidentReadReport, WarehouseWindowReport, WindowSchemaCatalog,
     telemetry::{CollectionDescription, SnapshotDataset, TelemetryCollection, TelemetryRecord},
 };
+use culprit_mssql::warehouse_replay::WarehouseDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::WindowNativeClock;
 use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, WarehouseProjection};

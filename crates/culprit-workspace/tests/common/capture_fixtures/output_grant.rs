@@ -7,14 +7,14 @@ use super::{
 use crate::capture_fixtures::{
     investigations::memory::request_memory_investigation_fixture, observations::request_memory_evidence,
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

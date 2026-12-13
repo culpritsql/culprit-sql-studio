@@ -3,7 +3,7 @@ use crate::reports::fixtures::{ReportFixture, set_section};
 use culprit_core::telemetry::{
     CACHED_RUNTIME_READ_SOURCE, CachedCounterDistribution, CachedRuntimeMetric, CachedRuntimeRead,
     CachedRuntimeReadOrigin, CachedStatementContext, CachedStatementIdentity, CachedStatementRuntime,
-    CollectionDescription, ExportedRecord, MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+    CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord, cached_statement_read_id,
 };
 use culprit_model::{
@@ -15,6 +15,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 
 const SOURCE: &str = "private-completed-spill-source-canary";

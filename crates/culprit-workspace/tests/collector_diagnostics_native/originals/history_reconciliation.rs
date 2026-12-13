@@ -1,10 +1,10 @@
 use super::*;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::original_revision;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,

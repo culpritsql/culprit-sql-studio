@@ -1,5 +1,7 @@
 //! An owned index rebuild withdraws the native mapping while the original quiet capture stays replayable.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{coverage::SourceState, error::Result, error_detail::CollectionStop, time::ObservationBounds};

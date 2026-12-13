@@ -1,10 +1,10 @@
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, identity::NativeIdentity, plan::DefinitionPayload,
     time::SourceContinuity,
 };
 use culprit_model::{ErrorDetail, Result};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus,

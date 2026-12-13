@@ -2,7 +2,6 @@ use super::*;
 use crate::collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
 use crate::{NewConnection, ProviderRegistration};
 use culprit_auth::{AuthenticationInput, DatabaseAuthentication, DatabaseCredential};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{LiveState, Provider};
 use culprit_model::Secret;
 use culprit_model::{
@@ -17,6 +16,7 @@ use culprit_model::{
     plan::digest,
     valid_digest,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::{ConnectionSpec, SshConfig};

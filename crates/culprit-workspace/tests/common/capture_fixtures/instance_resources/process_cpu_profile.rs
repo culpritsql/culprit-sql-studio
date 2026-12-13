@@ -3,7 +3,6 @@ use super::{
     CollectionDescription, InstanceResourceCase, SourceObservation, TelemetryRecord, instance_resource_evidence,
 };
 pub use crate::fixture_admission::cases::ProcessCpuIntervalCase;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, MSSQL_CPU_HISTORY_KIND,
     MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT,
@@ -18,6 +17,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

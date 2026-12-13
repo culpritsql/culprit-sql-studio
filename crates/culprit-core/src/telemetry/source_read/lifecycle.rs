@@ -1,8 +1,8 @@
 //! Each question retains its own answer while the episode keeps one original identity.
 use super::{
-    CollectionDescription, ExportedRecord, MssqlQuestion, Result, SnapshotCaptureHeader, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
-    SourceReadStageState, invalid, postgres::PostgresQuestionReceipts,
+    CollectionDescription, ExportedRecord, Result, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, invalid,
+    postgres::PostgresQuestionReceipts,
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticReport,
@@ -245,7 +245,7 @@ impl DiagnosticSignal {
             Self::ClientResultOutput { .. } => (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)),
             _ => return None,
         };
-        MssqlQuestion::from_observed_wait(class, mechanism).map(SourceReadQuestion::Mssql)
+        culprit_mssql::source_read::from_observed_wait(class, mechanism).map(SourceReadQuestion::Mssql)
     }
 
     /// Native follow-ups for these original signals interpret the episode's primary report.

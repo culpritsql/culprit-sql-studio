@@ -1,5 +1,7 @@
 //! Capture the exact native page writer requests and reject ended or foreign targets.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use crate::capture_fixtures::page_writer::focused_role_matches;
 use culprit_core::telemetry::*;

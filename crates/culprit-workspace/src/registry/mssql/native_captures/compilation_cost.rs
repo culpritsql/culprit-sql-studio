@@ -1,5 +1,7 @@
 //! Exercise the real collector writer and native qualification decisions on controlled scripted read work.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::scripted;
 use culprit_core::{
     RecipeQualificationAssessment,

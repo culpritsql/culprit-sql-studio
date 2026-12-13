@@ -1,5 +1,7 @@
 //! Attach the admitted worker question to a settled native task and request population.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::{MssqlFact, bind_activity_point};
 use crate::{
     Observation,

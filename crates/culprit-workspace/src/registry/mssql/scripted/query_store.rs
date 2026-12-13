@@ -1,5 +1,7 @@
 //! Exercise Query Store tuning, history, and settings captures end to end through `MssqlBinding`.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::CaptureIdentity;

@@ -9,7 +9,6 @@ use super::{
 };
 use crate::capture_fixtures::page_writers::{PageWriterCase, PageWriterFixture, page_writer_fixture};
 use crate::capture_fixtures::page_writers::{reference, retained};
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{
     NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -18,6 +17,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     time::{ObservationBounds, SourceContinuity},
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 830_001;
 const PAGE_SEQUENCE: u64 = 830_002;

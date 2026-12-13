@@ -7,7 +7,7 @@ use crate::capture_fixtures::transaction_metadata::continuation::TransactionMeta
 use crate::capture_fixtures::transaction_metadata::continuation::transaction_metadata_continuation_result;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_original_at;
-use culprit_core::telemetry::PostgresQuestion;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
     CollectionStatus, DiagnosticLifecycle, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
 };

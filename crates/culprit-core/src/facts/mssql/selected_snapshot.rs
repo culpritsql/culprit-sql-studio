@@ -4,6 +4,7 @@ use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::plan::{JsonSizeError, json_size};
 use culprit_mssql::row::invalid_data;
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionBudget;
 
 pub(super) fn selected_target(request: &CollectionRequest, dataset: MssqlDataset) -> Result<&MssqlFact> {

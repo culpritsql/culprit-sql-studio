@@ -1,5 +1,7 @@
 //! Bounded source observations. Export completeness describes reads, never atomicity or proven source continuity.
 
+use culprit_mssql::dataset::DatasetRules;
+
 pub use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_protocol::NativeRecordIdentity;
 pub type CollectionManifest = culprit_protocol::CollectionManifest<
@@ -123,8 +125,6 @@ pub use mssql::{
     MAX_INSTANCE_RESOURCE_SCHEDULERS, MAX_INSTANCE_RESOURCE_WAITING_TASKS, MAX_MEMORY_FAILURE_JSON_UTF16,
     MAX_MEMORY_FAILURE_OBSERVATIONS, MAX_MSSQL_BACKUP_HISTORY_ROWS, MAX_MSSQL_CDC_ERROR_ROWS, MAX_MSSQL_CDC_SCAN_ROWS,
     MAX_MSSQL_CHANGE_FEED_ERROR_ROWS, MAX_MSSQL_CHANGE_FEED_SCAN_ROWS, MAX_MSSQL_CONFIGURATION_PARTITIONS,
-    MAX_MSSQL_CURRENT_TYPE_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEX_COLUMNS, MAX_MSSQL_CURRENT_TYPE_INDEXES,
-    MAX_MSSQL_CURRENT_TYPE_PARAMETERS, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES, MAX_MSSQL_CURRENT_TYPES,
     MAX_MSSQL_INDEX_COLUMNS, MAX_MSSQL_PARAMETER_CONTEXT_BYTES, MAX_MSSQL_POOL_MEMBERS, MAX_MSSQL_POOL_SCOPE_BYTES,
     MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES, MAX_MSSQL_TEMPDB_METADATA_CONSUMERS,
     MAX_PAGE_TASK_HOLDER_ROWS, MAX_PAGE_WAIT_OBSERVATIONS, MAX_PAGE_WAIT_WRITE_ACCESSES,
@@ -143,13 +143,11 @@ pub use mssql::{
     MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns, MssqlBackupRecord, MssqlBackupSoftware,
     MssqlBackupType, MssqlCacheEntryMemory, MssqlCachedDefinition, MssqlCachedPayload, MssqlCatalogObject,
     MssqlCdcData, MssqlCdcError, MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
-    MssqlChangeCaptureFamily, MssqlChangeFeedAvailability, MssqlChangeFeedData, MssqlChangeFeedError,
-    MssqlChangeFeedObservation, MssqlChangeFeedScanSession, MssqlCheckConstraint, MssqlCleanupHorizon,
-    MssqlCleanupTransaction, MssqlColumnDefinition, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration,
-    MssqlColumnstoreRowgroup, MssqlColumnstoreTarget, MssqlCompilationStage, MssqlCompilationTimings,
-    MssqlCurrentExecutionProfilePoint, MssqlCurrentTableType, MssqlCurrentTypeColumn, MssqlCurrentTypeIndex,
-    MssqlCurrentTypeModule, MssqlCurrentTypeParameter, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt,
-    MssqlCurrentTypeSchemaStatus, MssqlDatabaseFile, MssqlDatabaseFileProfile, MssqlDatabaseReplicaRole,
+    MssqlChangeFeedAvailability, MssqlChangeFeedData, MssqlChangeFeedError, MssqlChangeFeedObservation,
+    MssqlChangeFeedScanSession, MssqlCheckConstraint, MssqlCleanupHorizon, MssqlCleanupTransaction,
+    MssqlColumnDefinition, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlColumnstoreRowgroup,
+    MssqlColumnstoreTarget, MssqlCompilationStage, MssqlCompilationTimings, MssqlCurrentExecutionProfilePoint,
+    MssqlCurrentTypeSchemaExt, MssqlDatabaseFile, MssqlDatabaseFileProfile, MssqlDatabaseReplicaRole,
     MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable, MssqlDmlTrigger, MssqlExecutionOperator,
     MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
     MssqlExecutionProfilesUnavailable, MssqlExecutionRelationalInputs, MssqlForeignKey, MssqlForeignKeyAction,
@@ -298,8 +296,8 @@ use source_read::same_time;
 pub use source_read::{
     CurrentExecutionPrerequisite, CurrentExecutionProfileAnswer, MAX_SOURCE_READ_STAGES,
     MAX_TRANSACTION_METADATA_OBSERVATIONS, MYSQL_METADATA_LOCK_CONTEXT_SOURCE, MetadataLockContextAnswer, MssqlAnswer,
-    MssqlPrerequisite, MssqlQuestion, MysqlAnswer, MysqlPrerequisite, MysqlQuestion, OutputGrantRetentionAnswer,
-    OutputGrantRetentionReport, OutputGrantRetentionStatus, PostgresAnswer, PostgresPrerequisite, PostgresQuestion,
+    MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, MysqlQuestion, OutputGrantRetentionAnswer,
+    OutputGrantRetentionReport, OutputGrantRetentionStatus, PostgresAnswer, PostgresPrerequisite,
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection, ReadableSecondaryRecoveryAnswer,
     RelationalInputAnswer, RelationalInputGap, RelationalInputSelection, SharedResourceReadScope, SourceReadAnswer,
     SourceReadContextReuse, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
@@ -397,8 +395,8 @@ pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection}
 pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
     ActivityWaitFocusResult, CompilationAdmissionMembership, DiagnosticFocus, DiagnosticFocusPlan, FocusSourceState,
-    MssqlDiagnosticFocus, MssqlFocusedRecipeKind, PageWaitFocusPlan, RecordedExecutionFocus, RecordedExecutionLookup,
-    RequestMemoryMembership, plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers,
+    MssqlDiagnosticFocus, PageWaitFocusPlan, RecordedExecutionFocus, RecordedExecutionLookup, RequestMemoryMembership,
+    plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers,
 };
 pub(crate) use focused_request::focused_request_coverage_fits_context;
 pub use focused_request::{
@@ -443,10 +441,8 @@ pub(crate) use maintenance_progress::{
 };
 pub use monitoring::SourceProfileAdmission;
 pub use native_failures::{
-    MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE, MssqlExtendedEventKind,
-    MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot, MysqlErrorLogObservation, MysqlErrorLogSnapshot,
-    PostgresFailureKind, PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource,
-    PostgresLogFailureObservation, PostgresLogFailuresSnapshot, PostgresLogFormat, is_incident_event,
+    MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE, MysqlErrorLogObservation, MysqlErrorLogSnapshot,
+    PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource, is_incident_event,
     owns_database_events, permits_unidentified_member,
 };
 pub use native_identity::StatementReferencesExt;
@@ -503,8 +499,8 @@ pub use settings::{
     pool_settings_match_snapshot, validate_mssql_pool_settings_read,
 };
 pub use state::{
-    MssqlDataset, MysqlDataset, OperationalSpace, PagedSnapshotDescription, PostgresDataset, SnapshotDataset,
-    SpaceAllocation, SpaceAllocationKind, StateSnapshotDescription,
+    MysqlDataset, OperationalSpace, PagedSnapshotDescription, SnapshotDataset, SpaceAllocation, SpaceAllocationKind,
+    StateSnapshotDescription,
 };
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};

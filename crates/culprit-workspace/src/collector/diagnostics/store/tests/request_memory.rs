@@ -3,8 +3,8 @@
 use super::*;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
-use culprit_core::telemetry::MssqlDataset;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits,
     SourceWorkState, collector_fleet::ActivityPolicy,

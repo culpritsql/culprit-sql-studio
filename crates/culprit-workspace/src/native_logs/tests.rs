@@ -1,12 +1,13 @@
 use super::*;
 use culprit_core::facts::{EngineFact, PostgresFact};
-use culprit_core::telemetry::{PostgresFailureKind, PostgresLogFailuresSnapshot};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::{
     coverage::SourceState,
     plan::{NativeLogLimits, NativeLogProblem, digest},
     t,
 };
+use culprit_postgres_knowledge::native_failures::log::PostgresLogFailuresSnapshot;
+use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 use serde_json::{Value, json};
 use std::io::Write;
 

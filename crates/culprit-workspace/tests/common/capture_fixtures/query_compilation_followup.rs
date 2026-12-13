@@ -17,8 +17,6 @@ use crate::capture_fixtures::{
     investigations::investigation_fixture,
     query_compilation_evidence,
 };
-use culprit_core::telemetry::MssqlDataset;
-use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -26,6 +24,8 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, SourceWorkState,
     collector_fleet::DiagnosticAttemptReceipt,

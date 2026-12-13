@@ -50,8 +50,13 @@ impl PrimaryObservation<'_> {
     }
 }
 
-impl MssqlDataset {
-    pub fn warehouse_operational_read(self) -> Option<OperationalWindowRead> {
+pub trait WarehouseDataset: Sized {
+    fn warehouse_operational_read(self) -> Option<OperationalWindowRead>;
+    fn warehouse_spill_definitions(self) -> bool;
+}
+
+impl WarehouseDataset for MssqlDataset {
+    fn warehouse_operational_read(self) -> Option<OperationalWindowRead> {
         match self {
             Self::CurrentRequestMemory => Some(OperationalWindowRead::RequestGrants),
             Self::CachedRuntime => Some(OperationalWindowRead::CompletedSpills),
@@ -59,7 +64,7 @@ impl MssqlDataset {
         }
     }
 
-    pub fn warehouse_spill_definitions(self) -> bool {
+    fn warehouse_spill_definitions(self) -> bool {
         matches!(self, Self::CachedDefinitions)
     }
 }

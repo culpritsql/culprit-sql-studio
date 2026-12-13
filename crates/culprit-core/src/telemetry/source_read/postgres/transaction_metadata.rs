@@ -3,13 +3,13 @@ use super::{
     CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, PostgresAnswer, Result,
     SourceReadFocus, SourceReadQuestion,
 };
-use crate::telemetry::PostgresQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     DiagnosticFocus, DiagnosticInvestigationIntent, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer,
     SourceReadExecutionScope, SourceReadStageState, TelemetryRecord, transaction_metadata_fits_source,
 };
 pub use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataAnswer;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::SourceReadHeader;
 

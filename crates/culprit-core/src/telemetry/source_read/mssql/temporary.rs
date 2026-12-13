@@ -3,14 +3,15 @@ use super::{MssqlAnswer, TelemetryRecord};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, ExportedRecord,
-    MssqlQuestion, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadQuestion, SourceReadStageState,
+    SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, SourceReadStageState,
 };
 use culprit_model::error::Result;
 use culprit_mssql::source_read::temporary::MAX_TEMPORARY_ANSWER_TASKS;
 pub use culprit_mssql::source_read::temporary::{
     TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::SourceReadHeader;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 

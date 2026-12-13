@@ -3,12 +3,13 @@ use super::{
     MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget, NativeReadContext, SnapshotDataset,
     SourceContinuity, SourceObservation, StateSnapshotDescription, full_text_populations_from_original,
 };
-use crate::telemetry::{MssqlDataset, TelemetryRecord};
+use crate::telemetry::TelemetryRecord;
 use culprit_model::t;
 use culprit_model::{
     DatabaseIdentity, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState,
     StateSourceCoverage,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::SourcePartition;
 

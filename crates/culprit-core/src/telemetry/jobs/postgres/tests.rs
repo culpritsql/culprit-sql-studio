@@ -8,7 +8,7 @@ use super::{
 };
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, DiagnosticSignal, ExportedRecord,
-    PostgresFailureKind, TelemetryRecord,
+    TelemetryRecord,
 };
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
@@ -16,6 +16,7 @@ use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode};
+use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 mod continuous_aggregates;
 

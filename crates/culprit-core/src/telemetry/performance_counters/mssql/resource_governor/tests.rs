@@ -1,5 +1,4 @@
 use super::resource_governor_fits_source;
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionDescription, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
     MssqlResourceGovernorCounterSet, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
@@ -14,6 +13,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn original() -> (CollectionDescription, NativeCounterSet) {

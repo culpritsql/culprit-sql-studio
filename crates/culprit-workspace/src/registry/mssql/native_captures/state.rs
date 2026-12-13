@@ -1,5 +1,7 @@
 //! Archive assertions for installed SQL Server state readers.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use super::OwnedCaptures;
 use culprit_core::telemetry::*;
 use culprit_model::{MeasurementScope, coverage::SourceState};

@@ -4,7 +4,6 @@ use super::{
     PostgresPrerequisite, Result, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
     TransactionMetadataAnswer,
 };
-use crate::telemetry::PostgresQuestion;
 use crate::telemetry::source_read::{ObservationOrdinal, invalid};
 use crate::telemetry::{
     ActivityRequestFocus, POSTGRES_TRANSACTION_METADATA_SOURCE, SourceReadAnswer, SourceReadExecutionScope,
@@ -12,6 +11,7 @@ use crate::telemetry::{
 };
 use culprit_model::identity::BlockingRequestState;
 use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds};
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{DiagnosticLifecycle, LocalResourceReadScope};
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity, TelemetryStream};
 use serde::{Deserialize, Serialize};

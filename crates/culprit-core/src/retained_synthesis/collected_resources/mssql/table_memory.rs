@@ -1,7 +1,7 @@
 //! Reuse the original OperationalSamples read and pure interpreter; never query current catalog metadata.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedTableMemoryAnalysis;
-use crate::telemetry::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlDataset;
 pub fn table_memory(capture: &EvidenceCapture) -> Result<CollectedTableMemoryAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::TableMemory))?;
     let rows = input.rows()?;

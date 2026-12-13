@@ -1,5 +1,7 @@
 //! Bind boxed database points without losing the source's native identity or its unavailable read.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,

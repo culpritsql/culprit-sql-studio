@@ -23,7 +23,7 @@ impl ScanAttachment {
 }
 
 fn capture_scan_evidence(captured: LocalCapturedAnalysis, owner: ResolvedEngine) -> Result<Evidence> {
-    use culprit_core::telemetry::MssqlChangeCaptureFamily;
+    use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
     match captured {
         LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) => {

@@ -23,7 +23,7 @@ pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLim
     };
     match parsed {
         Ok(batch) => safe_rows(batch),
-        Err(problem) => DecodedLog::stopped(problem, DecodedObservations::Postgres(vec![])),
+        Err(problem) => DecodedLog::stopped(problem, ImportedLogRows::Postgres(vec![])),
     }
 }
 #[cfg(feature = "postgres")]
@@ -39,7 +39,7 @@ fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
     }
     issues.sort_by_key(|issue| issue.position);
     DecodedLog {
-        observations: DecodedObservations::Postgres(observations),
+        observations: ImportedLogRows::Postgres(observations),
         issues,
         stopped: batch.stopped,
         records_examined: batch.records_examined,
@@ -63,24 +63,4 @@ pub(super) fn project(
         input.redact_for_sharing();
     }
     Ok(())
-}
-
-#[cfg(feature = "postgres")]
-pub(super) fn into_fact(
-    observations: Vec<culprit_core::telemetry::PostgresLogFailureObservation>,
-    source: String,
-    observed_from: String,
-    observed_until: String,
-) -> culprit_core::facts::EngineFact {
-    use culprit_core::{
-        facts::{EngineFact, PostgresFact},
-        telemetry::PostgresLogFailuresSnapshot,
-    };
-    EngineFact::Postgres(PostgresFact::LogFailures(Box::new(PostgresLogFailuresSnapshot {
-        source,
-        observed_from,
-        observed_until,
-        resource: None,
-        observations,
-    })))
 }

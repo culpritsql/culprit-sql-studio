@@ -1,9 +1,9 @@
 use super::{CollectionDescription, MAX_WAIT_COUNTER_OBSERVATIONS, SnapshotDataset, WaitCounterSnapshot};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_model::{error::ErrorCode, identity::DatabaseIdentity};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{ObservationReadContext, SourcePartition};
 use std::time::{Duration, SystemTime};

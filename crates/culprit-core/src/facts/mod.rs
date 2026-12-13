@@ -333,7 +333,9 @@ impl EngineFact {
         resource: Option<culprit_model::identity::SharedResourceIdentity>,
         observations: &[crate::Observation],
     ) -> culprit_model::error::Result<Self> {
-        use crate::telemetry::{MssqlExtendedEventsSnapshot, MysqlErrorLogSnapshot, PostgresLogFailuresSnapshot};
+        use crate::telemetry::MysqlErrorLogSnapshot;
+        use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+        use culprit_postgres_knowledge::native_failures::log::PostgresLogFailuresSnapshot;
 
         match engine {
             ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => {

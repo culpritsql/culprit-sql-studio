@@ -9,8 +9,6 @@ use super::{
     observe_diagnostic_activity,
 };
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
-use culprit_core::telemetry::PostgresDataset;
-use culprit_core::telemetry::PostgresQuestion;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -20,6 +18,8 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{MeasurementScope, SourceState};
+use culprit_postgres_portable::capture::PostgresDataset;
+use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, NativeReadContext, SourcePartition, activity::ActivityCounters,

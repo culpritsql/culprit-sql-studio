@@ -1,9 +1,9 @@
 //! Original Activity bodies qualify recorded request context independently from later task rechecks.
 
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DiagnosticCaptureRef;
 
 #[derive(Clone, Copy)]

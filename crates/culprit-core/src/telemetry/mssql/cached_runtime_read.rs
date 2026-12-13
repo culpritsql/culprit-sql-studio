@@ -1,11 +1,11 @@
 //! Original per-entry cache observations stay separate from query-hash workload aggregates.
 use super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::MssqlDataset;
 use crate::telemetry::valid_key;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::error::Error;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, valid_digest};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionStop, DiagnosticEvidenceRef, canonical_time};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

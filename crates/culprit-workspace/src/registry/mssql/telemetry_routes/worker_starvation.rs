@@ -1,5 +1,7 @@
 //! Composed SQL Server worker-starvation source-question tests driven through the installed SQL Server binding.
 
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+
 use super::*;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,

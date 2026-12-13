@@ -1,7 +1,7 @@
 //! One bounded local intake over the provider's acquisition-independent parser. No workspace, credentials or source
 //! database are touched, and a native database name never establishes resource ownership or feed publication.
 use chrono::{SecondsFormat, Utc};
-use culprit_core::{NativeLogAnalysis, NativeLogArtifact, NativeLogFormat};
+use culprit_core::{NativeLogAnalysis, NativeLogArtifact, NativeLogFormat, native_log_analysis::ImportedLogRows};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::limits::{OperationGuard, OperationHandle};
 use culprit_model::{
@@ -164,10 +164,8 @@ fn analyze(
         },
         reason: reason.map(culprit_model::LocalizedText::new),
     };
-    let evidence = decoded.observations.into_fact(source_name.into(), started, utc_now());
-    if !evidence.is_valid_native_failures_read() {
-        return Err(invalid_capture());
-    }
+    let evidence =
+        decoded.observations.into_evidence(source_name.into(), started, utc_now()).ok_or_else(invalid_capture)?;
     let report = culprit_core::analysis::native_failures::explain(&evidence, Some(&source))?;
     Ok(NativeLogAnalysis {
         input: artifact,
@@ -182,37 +180,8 @@ fn analyze(
     })
 }
 
-enum DecodedObservations {
-    Mssql(Vec<culprit_core::telemetry::MssqlExtendedEventObservation>),
-    #[cfg(feature = "postgres")]
-    Postgres(Vec<culprit_core::telemetry::PostgresLogFailureObservation>),
-}
-
-impl DecodedObservations {
-    fn is_empty(&self) -> bool {
-        match self {
-            Self::Mssql(rows) => rows.is_empty(),
-            #[cfg(feature = "postgres")]
-            Self::Postgres(rows) => rows.is_empty(),
-        }
-    }
-
-    fn into_fact(
-        self,
-        source: String,
-        observed_from: String,
-        observed_until: String,
-    ) -> culprit_core::facts::EngineFact {
-        match self {
-            Self::Mssql(rows) => mssql::into_fact(rows, source, observed_from, observed_until),
-            #[cfg(feature = "postgres")]
-            Self::Postgres(rows) => postgres::into_fact(rows, source, observed_from, observed_until),
-        }
-    }
-}
-
 struct DecodedLog {
-    observations: DecodedObservations,
+    observations: ImportedLogRows,
     issues: Vec<NativeLogIssue>,
     stopped: Option<NativeLogProblem>,
     records_examined: u32,
@@ -220,7 +189,7 @@ struct DecodedLog {
     native_events: Option<culprit_core::ImportedNativeEvents>,
 }
 impl DecodedLog {
-    fn stopped(problem: NativeLogProblem, observations: DecodedObservations) -> Self {
+    fn stopped(problem: NativeLogProblem, observations: ImportedLogRows) -> Self {
         Self {
             observations,
             issues: vec![],

@@ -1,10 +1,10 @@
 //! Shared immutable native-definition content bindings; row receipts remain the authority.
 use super::super::{CollectionDescription, Result, SnapshotDataset};
-use crate::telemetry::MssqlQuestion;
 use crate::telemetry::{
     PagedCaptureHeader, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadQuestion,
     TelemetryCollection,
 };
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, domain: &str) -> Result<String> {

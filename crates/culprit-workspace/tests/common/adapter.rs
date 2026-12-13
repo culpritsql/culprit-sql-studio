@@ -1,5 +1,7 @@
 //! Warehouse adapter conformance inputs and assertions.
 
+use culprit_mssql_portable::capture::MssqlDataset;
+
 use crate::capture_fixtures::{
     Recovery, activity::activity_evidence_cases, activity_sample, assert_operational_capture,
 };

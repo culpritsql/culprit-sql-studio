@@ -2,12 +2,12 @@
 #[cfg(feature = "postgres")]
 use super::TelemetryRecord;
 use super::{DecodedPage, SourceSpec, invalid};
-pub use culprit_core::telemetry::PostgresLogFormat as Format;
 use culprit_core::telemetry::SnapshotDataset;
 use culprit_model::error::Result;
 #[cfg(feature = "postgres")]
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::plan::NativeLogLimits;
+pub use culprit_postgres_portable::capture::PostgresLogFormat as Format;
 
 pub(super) static SOURCE: SourceSpec = SourceSpec {
     engine: culprit_portable_roster::engine_ids::POSTGRES,
