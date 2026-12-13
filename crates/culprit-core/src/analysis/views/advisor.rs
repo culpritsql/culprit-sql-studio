@@ -336,7 +336,7 @@ fn collect_advisor_notes(
                     crate::analysis::evidence::index_catalog_for_table_in(s, &key.schema, &key.table, scope.engine)
                         .is_none()
                 },
-                |key| s.table(&key.schema, &key.table),
+                |key| s.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
             );
             (small, threshold, f.title.as_str())
         });

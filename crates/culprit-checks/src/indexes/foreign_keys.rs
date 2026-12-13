@@ -61,7 +61,7 @@ impl<'a, M: Measurements> Diagnosis for ForeignKeyCheck<'a, M> {
         let unindexed = self.catalog.review.unindexed_keys(
             enforced.iter().copied(),
             |key| host.catalog_for_key(key),
-            |key| base.table(&key.schema, &key.table),
+            |key| base.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
         );
         let mut cases: Vec<UnindexedFk> = unindexed
             .iter()
@@ -1077,7 +1077,7 @@ impl CatalogReview<'_> {
         &self,
         keys: impl Iterator<Item = &'a ForeignKey>,
         catalog_for_key: impl Fn(&ForeignKey) -> bool,
-        table: impl Fn(&ForeignKey) -> Option<&'a TableStat>,
+        table: impl Fn(&ForeignKey) -> Option<(bool, Option<f64>)>,
     ) -> Vec<MissingLookup<'a>> {
         let candidates: Vec<_> = keys
             .filter_map(|key| {
@@ -1085,11 +1085,11 @@ impl CatalogReview<'_> {
                 if !catalog_for_key(key) {
                     return None;
                 }
-                if let Some(table) = table(key) {
-                    if table.partition_of.is_some() {
+                if let Some((partition, rows)) = table(key) {
+                    if partition {
                         return None;
                     }
-                    missing.rows = table.rows;
+                    missing.rows = rows;
                 }
                 Some(missing)
             })
@@ -1115,7 +1115,7 @@ impl CatalogReview<'_> {
         &self,
         keys: impl Iterator<Item = &'a ForeignKey>,
         catalog_for_key: impl Fn(&ForeignKey) -> bool,
-        table: impl Fn(&ForeignKey) -> Option<&'a TableStat>,
+        table: impl Fn(&ForeignKey) -> Option<(bool, Option<f64>)>,
     ) -> usize {
         self.unindexed_keys(keys, catalog_for_key, table).iter().filter_map(MissingLookup::small_table).count()
     }
