@@ -36,7 +36,7 @@ pub(super) async fn collect_from<R: QueryRead + SettledSession>(
             if matches!(state.state, SourceState::Collected | SourceState::Empty) {
                 coverage.recorded(&sources::SCHEDULED_EVENTS, state.state, None);
             } else {
-                coverage.recorded_message(
+                coverage.recorded(
                     &sources::SCHEDULED_EVENTS,
                     state.state,
                     culprit_model::message!("provider.mysql.scheduled_events.coverage"),

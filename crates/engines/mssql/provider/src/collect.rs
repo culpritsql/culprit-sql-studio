@@ -135,11 +135,7 @@ pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
             }
         }
         QueryStoreProbe::Present(qs) if !qs.readable() => {
-            outcome.recorded_message(
-                &sources::QUERY_STORE,
-                culprit_model::SourceState::Unavailable,
-                qs.unavailable_message(),
-            );
+            outcome.recorded(&sources::QUERY_STORE, culprit_model::SourceState::Unavailable, qs.unavailable_message());
             outcome.missing_capability(MissingCapability::sql(
                 Capability::IntervalHistory,
                 qs.limited_history_message(),
@@ -167,11 +163,7 @@ pub(crate) fn plan_cache_unreadable(outcome: &mut Outcome, probe: &Probe) {
         Capability::PlanCache,
         culprit_model::message!("provider.mssql.capability.plan_cache_unreadable"),
     );
-    outcome.recorded_message(
-        &sources::PLAN_CACHE,
-        culprit_model::SourceState::Unavailable,
-        missing.reason.clone().into(),
-    );
+    outcome.recorded(&sources::PLAN_CACHE, culprit_model::SourceState::Unavailable, missing.reason.clone().into());
     outcome.missing_capability(missing);
 }
 
@@ -413,7 +405,7 @@ fn restrict_catalog_scope(outcome: &mut Outcome, reason: culprit_model::i18n::Me
             result.source == source.name
                 && matches!(result.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Empty)
         }) {
-            outcome.recorded_message(source, culprit_model::SourceState::Partial, reason.clone());
+            outcome.recorded(source, culprit_model::SourceState::Partial, reason.clone());
             restricted = true;
         }
     }
@@ -572,7 +564,7 @@ pub(super) async fn acquire(
                 misc_part.pressure.get_or_insert_with(Default::default).configured_log_rates = Some(read);
             }
             Some(Err(error)) => outcome.source_failed(&sources::CONFIGURED_LOG_RATES, &error),
-            None => outcome.recorded_message(
+            None => outcome.recorded(
                 &sources::CONFIGURED_LOG_RATES,
                 culprit_model::SourceState::Unavailable,
                 culprit_model::message!("view.configured_log_rates.unavailable"),

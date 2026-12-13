@@ -151,7 +151,7 @@ pub async fn read(
     profile: &culprit_model::Profile,
 ) -> Option<Workload> {
     if !probe.statements {
-        coverage.recorded_message(
+        coverage.recorded(
             &sources::WORKLOAD,
             culprit_model::SourceState::Unavailable,
             culprit_model::message!("provider.yugabyte.coverage.statements_unavailable"),
@@ -187,7 +187,7 @@ pub async fn read(
         }
     }
     if rows.iter().any(|row| row.text("id").is_none()) {
-        coverage.recorded_message(
+        coverage.recorded(
             &sources::WORKLOAD,
             culprit_model::SourceState::Unavailable,
             culprit_model::message!("provider.yugabyte.coverage.visibility_changed"),
@@ -376,7 +376,7 @@ async fn metric_settings(
     profile: &culprit_model::Profile,
 ) -> Instruments {
     if !probe.cluster {
-        coverage.recorded_message(
+        coverage.recorded(
             &sources::COSTS,
             if probe.metrics && probe.rpc_metrics {
                 culprit_model::SourceState::Collected
