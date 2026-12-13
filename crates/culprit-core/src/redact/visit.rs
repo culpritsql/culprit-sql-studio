@@ -41,7 +41,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         visit(SensitiveKind::SourceName, &note.collector);
     }
     if let Some(pressure) = &snapshot.pressure {
-        super::pressure::visit(&pressure.base, visit);
+        pressure.base.visit_sensitive(visit);
         if let Some(retention) = &pressure.native.retention {
             retention.visit_sensitive(visit);
         }
