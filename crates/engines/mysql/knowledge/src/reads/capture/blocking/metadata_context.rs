@@ -1,9 +1,9 @@
 //! Optional deeper orchestration reuses the held reader, one-hop decoder and paired native participant owner.
 use super::*;
-use crate::native::locks::metadata_context as tickets;
-use culprit_mysql_knowledge::metadata_locks::{
+use crate::metadata_locks::{
     LockActor, LockEndpoint, MysqlMetadataLockAvailability, MysqlMetadataLockPoint, TicketSnapshot, qualify_point,
 };
+use crate::reads::native::locks::metadata_context as tickets;
 use culprit_protocol::activity::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES};
 
 pub(super) async fn observe<R: QueryRead>(
@@ -30,7 +30,7 @@ pub(super) async fn observe<R: QueryRead>(
         });
     }
     // One guard row and one native lookahead are inside the unchanged caller/native response-row ceiling.
-    let limit = culprit_mysql_knowledge::reads::capture::blocking::ticket_limit(budget);
+    let limit = crate::reads::capture::blocking::ticket_limit(budget);
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
@@ -153,5 +153,3 @@ pub(super) fn limited(frame: &participants::Frame) -> bool {
             .filter_map(|lock| lock.native.as_deref())
             .any(|point| point.availability == MysqlMetadataLockAvailability::Limited)
 }
-#[cfg(any(test, feature = "native-test-support"))]
-pub(super) mod tests;

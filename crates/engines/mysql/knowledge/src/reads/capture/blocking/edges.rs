@@ -1,6 +1,6 @@
 //! Pair exact native edges with both selected native session points; current SQL is not acquiring SQL.
 use super::*;
-use crate::native::locks::selected::{self, Edge, Family};
+use crate::reads::native::locks::selected::{self, Edge, Family};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::activity::ActivityWaitOwner;
 use culprit_protocol::activity::{ActivityWait, LockWait, bounded_context_for};
@@ -98,7 +98,7 @@ pub(super) fn correlate(
         if !owners.contains(&owner) {
             owners.push(owner);
         }
-        let crate::LiveLockWait { session, mode, resource, object, index } = edge.pair.lock_wait();
+        let crate::lock_capture::LiveLockWait { session, mode, resource, object, index } = edge.pair.lock_wait();
         let resource = LockWait { session, mode, resource, object, index, native: None };
         if !resources.contains(&resource) {
             resources.push(resource);
