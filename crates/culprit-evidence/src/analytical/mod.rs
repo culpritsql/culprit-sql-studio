@@ -3,6 +3,7 @@ pub mod catalog;
 pub mod envelope;
 pub mod evidence;
 pub mod indexes;
+pub mod payloads;
 pub mod prepared;
 pub mod projection;
 pub mod publication;

@@ -8,6 +8,11 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub fn cell(value: &(impl Serialize + ?Sized)) -> Result<Value> {
+    serde_json::to_value(value)
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.cell"))
+}
+
 /// A complete projection supplies a cell for every declared column. A nullable value
 /// is explicit, so a missing producer cannot silently publish a null measurement.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

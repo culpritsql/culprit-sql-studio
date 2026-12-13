@@ -36,6 +36,17 @@ pub struct ActivityIndex<'a, Row> {
     disqualified_sessions: BTreeSet<NativeActivityIdentity>,
 }
 
+impl crate::ActivityReferenceCoverage {
+    pub fn for_rows<Row: ActivityFrameEntry>(snapshot: &super::ActivitySnapshotDescription, rows: &[Row]) -> Self {
+        Self {
+            observations: rows.len() as u32,
+            complete: snapshot.is_valid()
+                && rows.len() == snapshot.observations as usize
+                && ActivityIndex::validate(rows).is_ok(),
+        }
+    }
+}
+
 impl<'a, Row: ActivityFrameParticipant> ActivityIndex<'a, Row> {
     pub fn new(rows: impl IntoIterator<Item = &'a Row>) -> Result<Self> {
         Self::with_authority(rows, |row| row.has_session_generation_authority())
@@ -43,24 +54,50 @@ impl<'a, Row: ActivityFrameParticipant> ActivityIndex<'a, Row> {
 }
 
 impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
+    fn validated_key(row: &'a Row, generations: &mut BTreeMap<&'a str, &'a str>) -> Result<&'a ActivityKey> {
+        if !row.entry_is_valid() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let key = row.activity_key();
+        if generations
+            .insert(&key.session.id, &key.session.generation)
+            .is_some_and(|before| before != key.session.generation)
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(key)
+    }
+
     /// Validate structural row validity, key uniqueness, and a single generation per session ID
     /// without computing or granting session-generation authority.
     pub fn validate(rows: impl IntoIterator<Item = &'a Row>) -> Result<()> {
         let mut by_key = BTreeSet::new();
         let mut generations = BTreeMap::new();
         for row in rows {
-            let key = row.activity_key();
-            if !row.entry_is_valid() || !by_key.insert(key.clone()) {
+            let key = Self::validated_key(row, &mut generations)?;
+            if !by_key.insert(key) {
                 return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-            }
-            if generations
-                .insert(key.session.id.clone(), key.session.generation.clone())
-                .is_some_and(|before| before != key.session.generation)
-            {
-                return Err(CollectionStop::SourceChanged.error());
             }
         }
         Ok(())
+    }
+
+    /// Repeated workers and different generations can occur in an assortment of borrowed
+    /// points. Their refusals confer no frame membership or positive authority.
+    pub fn observed_generation_refusals(
+        rows: impl IntoIterator<Item = &'a Row>,
+        mut has_authority: impl FnMut(&'a Row) -> bool,
+    ) -> Result<BTreeSet<NativeActivityIdentity>> {
+        let mut refused = BTreeSet::new();
+        for row in rows {
+            if !row.entry_is_valid() {
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+            }
+            if !has_authority(row) {
+                refused.insert(row.activity_key().session.clone());
+            }
+        }
+        Ok(refused)
     }
 
     pub fn with_authority(
@@ -72,15 +109,9 @@ impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
         let mut generations = BTreeMap::new();
         let mut disqualified_sessions = BTreeSet::new();
         for row in rows {
-            let key = row.activity_key();
-            if !row.entry_is_valid() || by_key.insert(key.clone(), row).is_some() {
+            let key = Self::validated_key(row, &mut generations)?;
+            if by_key.insert(key.clone(), row).is_some() {
                 return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-            }
-            if generations
-                .insert(key.session.id.clone(), key.session.generation.clone())
-                .is_some_and(|before| before != key.session.generation)
-            {
-                return Err(CollectionStop::SourceChanged.error());
             }
             by_session.entry(key.session.clone()).or_default().push(row);
             if !has_authority(row) {
@@ -156,6 +187,44 @@ mod tests {
         assert_eq!(CollectionStop::from_error(&changed), CollectionStop::SourceChanged);
         original.established = true;
         assert!(ActivityIndex::new([&original]).unwrap().has_session_generation_authority(&original.key.session));
+    }
+
+    #[test]
+    fn activity_selection_requires_native_authority_and_a_measured_wait_in_scope() {
+        use crate::activity::{ActivityBlockingStatus, ActivityCondition, selection::ActivityTiming};
+        use crate::collector_fleet::ActivityPolicy;
+        use culprit_model::ActivityScopeBasis;
+
+        let mut row = Row {
+            key: ActivityKey {
+                session: NativeActivityIdentity { id: "17".into(), generation: "start".into() },
+                request: Some(NativeActivityIdentity { id: "1".into(), generation: "query".into() }),
+                transaction: None,
+            },
+            established: false,
+        };
+        let timing = |wait_elapsed_ms| ActivityTiming {
+            scope: ActivityScopeBasis::InstanceMember,
+            blocking_status: ActivityBlockingStatus::Unknown,
+            idle: false,
+            open_transactions: None,
+            elapsed_ms: Some("60000"),
+            waiting_on_lock: Some(true),
+            wait_elapsed_ms,
+        };
+        let policy = ActivityPolicy { running_after_ms: 60_000, blocked_after_ms: 30_000 };
+        let refused =
+            ActivityIndex::new([&row]).unwrap().select_activity(&policy, true, |_| timing(Some("30000"))).unwrap();
+        assert!(refused.conditions.is_empty());
+        assert!(refused.uncertain.contains(&row.key));
+        row.established = true;
+        let index = ActivityIndex::new([&row]).unwrap();
+        let outside = index.select_activity(&policy, false, |_| timing(Some("30000"))).unwrap();
+        assert!(outside.keys.is_empty());
+        let unknown_wait = index.select_activity(&policy, true, |_| timing(None)).unwrap();
+        assert_eq!(unknown_wait.conditions[&row.key], [ActivityCondition::LongRunning]);
+        let measured = index.select_activity(&policy, true, |_| timing(Some("30000"))).unwrap();
+        assert_eq!(measured.conditions[&row.key], [ActivityCondition::LongRunning, ActivityCondition::Blocked]);
     }
 
     #[test]

@@ -6,16 +6,13 @@ mod samples;
 
 use super::prepared;
 use crate::telemetry::{CollectionDescription, CollectorConnectionObservation, TelemetryRecord};
-use culprit_evidence::analytical::schema::{ProjectedRow, control, facts::ObjectVersion};
+use culprit_evidence::analytical::schema::{
+    ProjectedRow, cell, control,
+    facts::{Deadlock, ObjectVersion},
+};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{CollectionStatus, CollectionTarget};
-use serde::Serialize;
 use serde_json::{Value, json};
-
-pub(super) fn cell(value: &(impl Serialize + ?Sized)) -> Result<Value> {
-    serde_json::to_value(value)
-        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.projection.cell"))
-}
 
 /// Project just the stream columns and payload inventory. Envelope receipts
 /// are authenticated and supplied separately by the batch reader.
@@ -47,11 +44,11 @@ pub(crate) fn project_into(
             activity::project(row, facts, output)
         }
         TelemetryRecord::Operational(row) => prepared::operational(&mut native, row, output),
-        TelemetryRecord::Deadlock(row) => prepared::deadlock(row, output),
-        TelemetryRecord::Tuning(row) => prepared::fact(&native.document, &row.source, &row.fact.key(), output),
-        TelemetryRecord::Replication(row) => prepared::fact(&native.document, &row.source, &row.fact.key(), output),
+        TelemetryRecord::Deadlock(row) => Deadlock::from_event(row)?.append_to(output),
+        TelemetryRecord::Tuning(row) => native.fact(&row.source, &row.fact.key(), output),
+        TelemetryRecord::Replication(row) => native.fact(&row.source, &row.fact.key(), output),
         TelemetryRecord::ObjectDefinition(row) => {
-            prepared::fact(&native.document, &row.source, &row.key, output)?;
+            native.fact(&row.source, &row.key, output)?;
             ObjectVersion { definition_version: cell(&row.version)? }.append_to(output)
         }
         TelemetryRecord::DerivedIncident(_)
@@ -62,7 +59,7 @@ pub(crate) fn project_into(
             Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.projection.checkpoint"))
         }
     }?;
-    native.finish(output)
+    native.payloads.append_to(output)
 }
 
 fn connection(

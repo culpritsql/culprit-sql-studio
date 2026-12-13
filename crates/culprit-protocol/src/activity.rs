@@ -24,6 +24,7 @@ pub use context::{
 };
 mod index;
 pub use index::{ActivityFrameEntry, ActivityFrameParticipant, ActivityIndex};
+pub mod selection;
 mod session;
 mod session_progress;
 pub use session::{ActivitySessionContext, NativeSessionDetails};

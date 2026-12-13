@@ -1,6 +1,8 @@
 //! Versioned provider extensions preserve native facts; large details have explicit recovery references.
 use super::*;
 
+mod publication;
+
 columns! {
     Operational {
         native_source => "NativeSource": required String,

@@ -7,7 +7,7 @@ use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, TelemetryStream};
 use serde_json::{Map, Value, json};
 
-mod payloads;
+use culprit_evidence::analytical::payloads::PayloadInventory;
 mod queries;
 
 pub fn decode_record(
@@ -15,12 +15,12 @@ pub fn decode_record(
     stream: TelemetryStream,
     values: &Map<String, Value>,
 ) -> Result<Decoded<TelemetryRecord>> {
-    let payloads = payloads::references(values)?;
+    let payloads = PayloadInventory::from_row(values)?;
     let native = match stream {
         TelemetryStream::ResourceSamples => Decoded::Record(Box::new(resources(source, values)?)),
         TelemetryStream::WaitCounterSamples => Decoded::Record(Box::new(wait_counter(values)?)),
         TelemetryStream::SettingObservations => Decoded::Record(Box::new(setting(values)?)),
-        TelemetryStream::ActivityObservations => activity(values, &payloads)?,
+        TelemetryStream::ActivityObservations => activity(&payloads)?,
         TelemetryStream::OperationalSamples
         | TelemetryStream::ObjectDefinitions
         | TelemetryStream::ReplicationSamples
@@ -85,14 +85,14 @@ pub fn decode_record(
         Decoded::Record(record) => *record,
         Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
     };
-    payloads::validate_inventory(&payloads, &record)?;
+    payloads.validate(record.definition_payloads())?;
     Ok(Decoded::Record(Box::new(record)))
 }
 
 fn fact_details(
     stream: TelemetryStream,
     values: &Map<String, Value>,
-    references: &payloads::References<'_>,
+    references: &PayloadInventory<'_>,
 ) -> Result<Decoded<Value>> {
     if text(values, "DetailState")? != "inline" {
         return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery));
@@ -104,7 +104,7 @@ fn fact_details(
         (_, true) => "/record/data/fact/data/fact/data",
         (_, false) => "/record/data/fact/data",
     };
-    payloads::details(values, references, prefix)
+    references.details(prefix)
 }
 
 fn fact_record(
@@ -237,20 +237,12 @@ fn wait_counter(values: &Map<String, Value>) -> Result<TelemetryRecord> {
     }))
 }
 
-fn activity(values: &Map<String, Value>, references: &payloads::References<'_>) -> Result<Decoded<TelemetryRecord>> {
-    let mut facts =
-        values.get("ActivityFacts").and_then(Value::as_object).cloned().ok_or_else(|| locate_error!(invalid()))?;
-    let statement = match payloads::definition(references, "/record/data/statement")? {
-        Decoded::Record(statement) => statement,
+fn activity(references: &PayloadInventory<'_>) -> Result<Decoded<TelemetryRecord>> {
+    let facts = match references.activity_facts()? {
+        Decoded::Record(facts) => *facts,
         Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
     };
-    let original = references.get("/record/data/statement").ok_or_else(|| locate_error!(invalid()))?;
-    if facts.get("statement") != Some(*original) {
-        return Err(locate_error!(invalid()));
-    }
-    facts.insert("statement".into(), serde_json::to_value(statement).map_err(|_| locate_error!(invalid()))?);
-    let row: ActivityObservation =
-        serde_json::from_value(Value::Object(facts)).map_err(|_| locate_error!(invalid()))?;
+    let row: ActivityObservation = serde_json::from_value(facts).map_err(|_| locate_error!(invalid()))?;
     Ok(Decoded::Record(Box::new(TelemetryRecord::from(row))))
 }
 
