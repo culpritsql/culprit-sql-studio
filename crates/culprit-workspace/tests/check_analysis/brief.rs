@@ -1172,6 +1172,40 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
 }
 
 #[test]
+fn wait_investigations_name_parents_only_for_an_identified_local_insert() {
+    let mut pg = report("postgres-demo.json");
+    let mut waited = with_fix(finding(&pg, "chatty-query:"), "Observe the slow runs.", None);
+    waited.verify.clear();
+    waited.facts.refine_role = Some(culprit_model::finding::FindingRole::UnstableQuery);
+    waited.queries = vec![QueryRef { id: "insert".into(), plan_node: None, note: None }];
+    let mut insert = pg.snapshot.workload.as_ref().unwrap().queries[0].clone();
+    insert.id = "insert".into();
+    insert.plan = None;
+    let mut alternate = pg.snapshot.tables.iter().find(|table| table.name == "order_items").unwrap().clone();
+    alternate.schema = "archive".into();
+    pg.snapshot.tables.push(alternate);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&pg.snapshot.server.engine)).unwrap();
+    for (target, local) in [
+        ("other.public.order_items", false),
+        ("order_items", false),
+        ("archive.order_items", false),
+        ("public.order_items", true),
+        (r#""public.order_items""#, false),
+    ] {
+        insert.text = format!("INSERT INTO {target} (order_id) VALUES ($1)");
+        pg.snapshot.workload.as_mut().unwrap().queries.push(insert.clone());
+        for _ in 0..2 {
+            let admitted = culprit_core::ResolvedReport::resolve(&pg, &roster).unwrap();
+            let section = codebase(&culprit_core::analysis::agent_brief_in(&admitted, &waited).unwrap());
+            assert_eq!(section.contains("`public.products`"), local, "{target}\n{section}");
+            assert_eq!(section.contains("`public.orders`"), local, "{target}\n{section}");
+            pg.snapshot.tables.reverse();
+        }
+        pg.snapshot.workload.as_mut().unwrap().queries.pop().unwrap();
+    }
+}
+
+#[test]
 fn slow_runs_that_waited_change_no_statement() {
     // An insert whose slow runs may have waited (another transaction inserting the same key, or holding the row its
     // foreign key checks): the work is in the transactions around it, and its slowest run and spread are kept since the

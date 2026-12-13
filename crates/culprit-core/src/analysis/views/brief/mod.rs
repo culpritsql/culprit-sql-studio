@@ -24,6 +24,7 @@ pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit
         taken_at: s.taken_at.as_str(),
         workload: s.workload.as_ref(),
         foreign_keys: &s.foreign_keys,
+        table_target: &|schema, table| crate::analysis::support::table_target(s, schema, table),
         profile,
         owner: Some(owner),
         owner_rules,
