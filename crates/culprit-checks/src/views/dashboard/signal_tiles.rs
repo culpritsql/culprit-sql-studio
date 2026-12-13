@@ -397,11 +397,12 @@ pub struct FailuresTileInput<'a, P, C, V, W> {
     pub queries: &'a DashboardQueries<'a, P, C, V, W>,
     pub server: &'a ServerInfo,
     pub profile: &'a Profile,
-    pub unfinished: fn(&C) -> Option<f64>,
     pub findings: &'a DashboardFindings<'a>,
 }
 
-pub fn failures<P, C, V, W>(input: FailuresTileInput<'_, P, C, V, W>) -> Tile {
+pub fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
+    input: FailuresTileInput<'_, P, C, V, W>,
+) -> Tile {
     let family = family_in(input.server, input.profile);
     let Some(w) = input.queries.workload else {
         return no_workload(TileKey::Failures, t!("view.dashboard.no_workload.failures"));
@@ -411,7 +412,7 @@ pub fn failures<P, C, V, W>(input: FailuresTileInput<'_, P, C, V, W>) -> Tile {
         .rows
         .iter()
         .filter_map(|row| {
-            let count = (input.unfinished)(row.query.costs.as_ref()?)?;
+            let count = row.query.costs.as_ref()?.as_ref().unfinished()?;
             Some((row.query, count))
         })
         .peekable();

@@ -48,9 +48,12 @@ fn failing_runs_name_the_timeout() {
     q.text = "SELECT id FROM dbo.orders WHERE customer_id = @P1".into();
     q.executions = 1_000.0;
     q.costs = Some(QueryCosts {
-        aborted: Some(60.0),
-        failed: Some(0.0),
-        aborted_mean_ms: Some(30_050.0),
+        base: culprit_model::workload::QueryCosts {
+            aborted: Some(60.0),
+            failed: Some(0.0),
+            aborted_mean_ms: Some(30_050.0),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let f = crate::analysis::checks::test_kit_run(&FailingQueryCheck, &s);
@@ -59,7 +62,10 @@ fn failing_runs_name_the_timeout() {
     assert_eq!(f[0].severity, Severity::Medium);
     assert!(f[0].fix.as_ref().unwrap().summary.contains("command timeout"));
     // A handful of failures is noise.
-    first_query(&mut s).costs = Some(QueryCosts { failed: Some(3.0), ..Default::default() });
+    first_query(&mut s).costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { failed: Some(3.0), ..Default::default() },
+        ..Default::default()
+    });
     assert!(crate::analysis::checks::test_kit_run(&FailingQueryCheck, &s).is_empty());
 }
 
@@ -70,8 +76,14 @@ fn mysql_errors_carry_the_code_not_the_message() {
     q.text = "UPDATE `orders` SET `status` = ? WHERE `id` = ?".into();
     q.executions = 200.0;
     q.query_hash = Some("abc123".into());
-    q.costs =
-        Some(QueryCosts { failed: Some(30.0), top_error: Some("1205 lock wait timeout".into()), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            failed: Some(30.0),
+            top_error: Some("1205 lock wait timeout".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let f = crate::analysis::checks::test_kit_run(&FailingQueryCheck, &s);
     assert_eq!(f[0].title, "An update of orders fails 15% of the time (1205 lock wait timeout)");
     assert_eq!(f[0].severity, Severity::High);
@@ -88,7 +100,14 @@ fn planning_share_preserves_measured_work_without_inventing_plan_reuse() {
     q.executions = 10_000.0;
     q.total_time_ms = 20_000.0;
     q.mean_time_ms = 2.0;
-    q.costs = Some(QueryCosts { plan_ms: Some(30_000.0), plans: Some(10_000.0), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            plan_ms: Some(30_000.0),
+            plans: Some(10_000.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let f = crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].title, "Planning takes 60% of the time of a read from orders");
@@ -103,8 +122,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     query.executions = 100.0;
     query.total_time_ms = 2000.0;
     query.costs = Some(QueryCosts {
-        plan_ms: Some(6000.0),
-        plans: Some(100.0),
+        base: culprit_model::workload::QueryCosts { plan_ms: Some(6000.0), plans: Some(100.0), ..Default::default() },
         compile_history: Some(culprit_mssql::query_store::compilation::CompileHistory {
             count: 100.0,
             total_ms: 6000.0,
@@ -138,7 +156,14 @@ fn jit_longer_than_the_query() {
     q.executions = 100.0;
     q.total_time_ms = 4_000.0;
     q.mean_time_ms = 40.0;
-    q.costs = Some(QueryCosts { jit_ms: Some(2_500.0), jit_functions: Some(800.0), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            jit_ms: Some(2_500.0),
+            jit_functions: Some(800.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let f = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &s);
     assert_eq!(f[0].title, "JIT compilation takes longer than running a read from orders");
     assert!(s.setting("jit_above_cost").is_none());
@@ -157,7 +182,10 @@ fn unknown_or_zero_jit_time_cannot_recommend_an_engine_setting() {
         query.executions = 100.0;
         query.total_time_ms = 4_000.0;
         query.mean_time_ms = 40.0;
-        query.costs = Some(QueryCosts { jit_ms: time, ..Default::default() });
+        query.costs = Some(QueryCosts {
+            base: culprit_model::workload::QueryCosts { jit_ms: time, ..Default::default() },
+            ..Default::default()
+        });
         let findings = crate::analysis::checks::test_kit_run(&JitOverheadCheck, &snapshot);
         assert_eq!(!findings.is_empty(), expected);
     }
@@ -170,9 +198,12 @@ fn log_volume_per_row_and_share() {
     q.text = "UPDATE orders SET note = $1 WHERE id = $2".into();
     q.rows = Some(20_000.0);
     q.costs = Some(QueryCosts {
-        log_bytes: Some(200.0 * MB),
-        log_share: Some(0.2),
-        log_full_pages: Some(20_000.0),
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(200.0 * MB),
+            log_share: Some(0.2),
+            log_full_pages: Some(20_000.0),
+            ..Default::default()
+        },
         ..Default::default()
     });
     // Whether wal_compression is on decides both what the image count means and the advice: it was assumed off.
@@ -214,7 +245,14 @@ fn a_log_share_needs_a_daily_volume() {
     let q = first_query(&mut s);
     q.text = "UPDATE orders SET note = $1 WHERE id = $2".into();
     q.rows = None;
-    q.costs = Some(QueryCosts { log_bytes: Some(0.4 * GB), log_share: Some(0.6), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(0.4 * GB),
+            log_share: Some(0.6),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     s.workload.as_mut().unwrap().window_hours = Some(0.5);
     assert!(
         crate::analysis::checks::test_kit_run(&LogVolumeCheck, &s).is_empty(),
@@ -269,7 +307,10 @@ fn big_results_with_bytes_from_the_plan_width() {
     q.text = "SELECT id, note FROM orders WHERE created_at > $1".into();
     q.executions = 200.0;
     q.rows = Some(200.0 * 80_000.0);
-    q.costs = Some(QueryCosts { row_bytes: Some(150.0), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { row_bytes: Some(150.0), ..Default::default() },
+        ..Default::default()
+    });
     let f = crate::analysis::checks::test_kit_run(&BigResultCheck, &s);
     assert_eq!(f[0].title, "A read from orders returns 80K rows (≈ 11.4 MB) per run");
 }
@@ -318,7 +359,10 @@ fn registered_result_volume_and_jit_checks_keep_live_and_retained_evidence_in_ag
         executions: 100.0,
         total_time_ms: 4_000.0,
         mean_time_ms: 40.0,
-        costs: Some(QueryCosts { jit_ms: Some(2_500.0), ..Default::default() }),
+        costs: Some(QueryCosts {
+            base: culprit_model::workload::QueryCosts { jit_ms: Some(2_500.0), ..Default::default() },
+            ..Default::default()
+        }),
         ..sample
     };
     let workload = snapshot.workload.as_mut().unwrap();

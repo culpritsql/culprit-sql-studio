@@ -2,9 +2,7 @@
 //! it cannot establish that an unobserved problem is absent. Requirements live beside each check.
 
 use crate::SnapshotDraft as Snapshot;
-use culprit_check_kit::evidence::requirements::{
-    EvidenceQueryCosts, ScanEvidenceSource, TableMeasureFacts, table_is_measured,
-};
+use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
 use culprit_model::{check_evidence::CheckEvidence, coverage::SourceState, engine_access::EngineAccess};
 
 use culprit_check_kit::evidence::requirements::{Observation, TableMeasure};
@@ -53,28 +51,6 @@ pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<String> {
 pub fn index_catalog_for_table_in(s: &Snapshot, schema: &str, table: &str, engine: EngineAccess) -> Option<String> {
     let contribution = NativeEvidence(crate::native_spec(engine.resolved()));
     culprit_check_kit::evidence::requirements::index_catalog_for_table_with(s, schema, table, engine, &contribution)
-}
-
-impl EvidenceQueryCosts for crate::QueryCosts {
-    fn has_failures(&self) -> bool {
-        self.failed.is_some() || self.aborted.is_some()
-    }
-
-    fn has_planning(&self) -> bool {
-        self.plan_ms.is_some()
-    }
-
-    fn has_jit(&self) -> bool {
-        self.jit_ms.is_some()
-    }
-
-    fn has_log_bytes(&self) -> bool {
-        self.log_bytes.is_some()
-    }
-
-    fn has_parallel_workers(&self) -> bool {
-        self.parallel_workers.as_ref().and_then(|w| w.counts()).is_some()
-    }
 }
 
 impl ScanEvidenceSource for Snapshot {

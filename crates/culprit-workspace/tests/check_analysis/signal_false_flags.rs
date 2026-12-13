@@ -549,8 +549,14 @@ fn the_log_of_large_values_belongs_to_large_rows() {
     q.plan = None;
     q.executions = 2_000.0;
     q.rows = Some(2_000.0);
-    q.costs =
-        Some(QueryCosts { log_bytes: Some(2_000.0 * 300.0 * 1024.0), log_share: Some(0.9), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(2_000.0 * 300.0 * 1024.0),
+            log_share: Some(0.9),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let id = q.id.clone();
     let r = {
         let snapshot = s;
@@ -1107,8 +1113,14 @@ fn old_mysql_failures_are_history_and_nowait_is_not_a_failure() {
         let q = heaviest(&mut s);
         q.text = "UPDATE `orders` SET `status` = ? WHERE `id` = ?".into();
         q.executions = 1_000.0;
-        q.costs =
-            Some(QueryCosts { failed: Some(300.0), top_error: top_error.map(str::to_string), ..Default::default() });
+        q.costs = Some(QueryCosts {
+            base: culprit_model::workload::QueryCosts {
+                failed: Some(300.0),
+                top_error: top_error.map(str::to_string),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
         {
             let snapshot = s;
             let roster =
@@ -1312,7 +1324,14 @@ fn jit_finding(setup: impl FnOnce(&mut Snapshot)) -> Finding {
     q.executions = 100.0;
     q.total_time_ms = 4_000.0;
     q.mean_time_ms = 40.0;
-    q.costs = Some(QueryCosts { jit_ms: Some(2_500.0), jit_functions: Some(800.0), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            jit_ms: Some(2_500.0),
+            jit_functions: Some(800.0),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     setup(&mut s);
     of(
         &{
@@ -1488,7 +1507,14 @@ fn wal(bytes: f64, rows: f64, hours: f64) -> Snapshot {
     q.plan = None;
     q.executions = rows;
     q.rows = Some(rows);
-    q.costs = Some(QueryCosts { log_bytes: Some(bytes), log_share: Some(0.99), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(bytes),
+            log_share: Some(0.99),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     s
 }
 
@@ -1625,7 +1651,14 @@ fn a_few_inserts_of_large_values_log_the_values() {
     q.plan = None;
     q.executions = 192.0;
     q.rows = Some(192.0);
-    q.costs = Some(QueryCosts { log_bytes: Some(192.0 * 412.0 * 1024.0), log_share: Some(0.6), ..Default::default() });
+    q.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(192.0 * 412.0 * 1024.0),
+            log_share: Some(0.6),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let id = q.id.clone();
     let r = {
         let snapshot = s.clone();
@@ -1670,8 +1703,14 @@ fn an_update_of_some_large_values_is_the_large_rows_finding_too() {
     writer.text = "UPDATE shop.support_tickets SET body = @P1, status = @P2 WHERE id = @P3".into();
     writer.plan = None;
     (writer.executions, writer.rows, writer.logical_reads) = (1_000.0, Some(1_000.0), Some(3_000.0));
-    writer.costs =
-        Some(QueryCosts { log_bytes: Some(1_000.0 * 90.0 * 1024.0), log_share: Some(0.5), ..Default::default() });
+    writer.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(1_000.0 * 90.0 * 1024.0),
+            log_share: Some(0.5),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

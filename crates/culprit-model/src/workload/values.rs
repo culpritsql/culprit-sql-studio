@@ -88,6 +88,12 @@ pub struct QueryCosts {
     pub row_bytes: Option<f64>,
 }
 
+impl AsRef<QueryCosts> for QueryCosts {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
 impl QueryCosts {
     pub fn is_empty(&self) -> bool {
         *self == QueryCosts::default()
