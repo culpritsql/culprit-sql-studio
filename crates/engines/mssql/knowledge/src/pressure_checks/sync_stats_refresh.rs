@@ -7,7 +7,7 @@ use culprit_model::finding::{Category, Confidence, QueryRef, SubjectKind};
 use culprit_model::workload::QueryStat;
 use culprit_model::{CheckId, EngineOwners, EngineRefusal, Fix, Result, Severity, Unit, format, key, t};
 
-const SYNC_STATS_WAIT: &str = "WAIT_ON_SYNC_STATISTICS_REFRESH";
+use crate::activity::waits::SYNC_STATS_WAIT;
 const MIN_TOTAL_WAIT_MS: f64 = 5_000.0;
 const MIN_HOURLY_WAIT_MS: f64 = 1_000.0;
 const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
@@ -148,6 +148,7 @@ fn metrics(case: &SyncStatsCase<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
 fn decision(case: SyncStatsCase<'_>) -> Decision<SyncStatsCase<'_>> {
     let database = case.database;
     let mut decided = super::decision(case, "server", SubjectKind::Database, database);
+    decided.facts.cause = Some(culprit_model::finding::FindingCause::SynchronousStatisticsRefresh);
     decided.evidence.metrics = metrics(&decided.case);
     decided.evidence.queries = decided
         .case

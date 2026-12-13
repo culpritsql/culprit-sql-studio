@@ -466,6 +466,7 @@ pub enum FindingCause {
     LargeRows,
     HotUpdates,
     PlanCache,
+    SynchronousStatisticsRefresh,
     StatisticsCapture,
     TableRewrite,
     VolatileDefault,

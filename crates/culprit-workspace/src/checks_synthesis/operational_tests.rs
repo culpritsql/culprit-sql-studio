@@ -322,6 +322,25 @@ async fn retained_cleanup_rejects_a_different_gauge_of_the_same_unit() {
 }
 
 #[tokio::test]
+async fn retained_cleanup_cites_the_exact_horizon_and_only_a_version_gauge_used_by_the_diagnosis() {
+    for (case, expected) in [
+        (CleanupCase::LocalLoggedGenerator, vec![0]),
+        (CleanupCase::LocalSnapshotProtector, vec![0, 1]),
+        (CleanupCase::LocalSnapshotZeroVersions, vec![0]),
+        (CleanupCase::LocalSnapshotUnknownVersions, vec![0]),
+    ] {
+        let (source, records) = crate::capture_fixtures::cleanup::cleanup_evidence(case);
+        let capture = seal_operational(source, records).await;
+        let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
+        output.validate().unwrap();
+        let held = output.findings.iter().find(|row| row.finding.check == "held-cleanup").unwrap();
+        let original = capture.verified_original().unwrap();
+        let evidence = expected.into_iter().map(|position| original.reference(position).unwrap()).collect::<Vec<_>>();
+        assert_eq!(held.inputs, evidence, "{case:?}");
+    }
+}
+
+#[tokio::test]
 async fn retained_idle_transaction_uses_postgres_prevention_and_requires_verified_scope() {
     let (idle_source, idle_records) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::IdleOwner);
     let idle_fixture = Fixture::new(idle_source, idle_records).await;
@@ -900,6 +919,51 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
 }
 
 #[tokio::test]
+async fn retained_database_waits_preserve_measured_zero_and_sort_exactly_before_display() {
+    let source = mssql_database_base(
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
+        vec![StateSourceCoverage::collected(source_id::WAITS.into(), 4)],
+        4,
+    );
+    let records = [
+        ("ALPHA_WAIT", "9007199254740992", "7"),
+        ("ZETA_WAIT", "9007199254740993", "0"),
+        ("BETA_WAIT", "9007199254740992", "2"),
+        ("LAZYWRITER_SLEEP", "9907199254740993", "9"),
+    ]
+    .into_iter()
+    .map(|(name, total, tasks)| {
+        TelemetryRecord::WaitCounter(WaitCounterObservation {
+            mechanism: None,
+            source: source_id::WAITS.into(),
+            wait_type: name.into(),
+            scope: MeasurementScope::Database,
+            reset: ResetMarker::Unknown,
+            waiting_tasks_count: tasks.into(),
+            wait_time_ms: total.into(),
+            signal_wait_time_ms: "0".into(),
+            max_wait_time_ms: "0".into(),
+        })
+    })
+    .collect();
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
+    let report = retained_operational_report(&capture).unwrap();
+    let waits = &report.snapshot.waits;
+    assert_eq!(
+        waits.iter().map(|wait| wait.wait_type.as_deref().unwrap()).collect::<Vec<_>>(),
+        ["ZETA_WAIT", "ALPHA_WAIT", "BETA_WAIT"]
+    );
+    assert_eq!(waits[0].tasks, Some(0.0));
+    let native = report.snapshot.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
+    assert_eq!(native.observations.len(), 4);
+    assert_eq!(
+        native.observations.iter().find(|row| row.wait_type == "ZETA_WAIT").unwrap().wait_time_ms,
+        "9007199254740993"
+    );
+}
+
+#[tokio::test]
 async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold() {
     let source = mssql_database_base(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
@@ -940,6 +1004,7 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
         .iter()
         .find(|row| row.finding.check == "sync-stats-refresh")
         .expect("sync-stats-refresh synthesized from database WaitCounters capture");
+    assert_eq!(finding.finding.facts.cause, Some(culprit_model::finding::FindingCause::SynchronousStatisticsRefresh));
     assert_eq!(finding.inputs, vec![capture.verified_original().unwrap().reference(0).unwrap()]);
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
 }
