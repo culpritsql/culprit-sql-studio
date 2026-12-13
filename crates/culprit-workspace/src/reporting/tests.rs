@@ -376,10 +376,10 @@ fn digest_preserves_single_report_redacted_output() {
 fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     use culprit_core::{
         Observation, ObservationBody,
-        engines::lookup_observer::observe_policy,
         facts::{EngineFact, PostgresFact},
         operations::FreezeAge,
     };
+    use culprit_model::lookup_observer::observe_policy;
 
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());

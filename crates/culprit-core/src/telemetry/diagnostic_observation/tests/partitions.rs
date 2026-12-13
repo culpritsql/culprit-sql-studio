@@ -84,7 +84,8 @@ fn output_stage(sequence: u64) -> (DiagnosticEpisode, SourceReadFocus, Collectio
 
 #[test]
 fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe};
+    use crate::engines::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe;
 
     let (valid, focus, source, original) = output_stage(1);
     let full = culprit_portable_roster::builtin_roster();
@@ -149,7 +150,8 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
 
 #[test]
 fn a_stage_with_the_same_engine_still_needs_its_own_episode_and_original() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe};
+    use crate::engines::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe;
 
     let (mut first, _, _, _) = output_stage(1);
     let (second, _, _, _) = output_stage(2);

@@ -333,7 +333,7 @@ mod fixtures {
 
     #[test]
     fn a_deep_plan_subtree_wins_even_with_an_earlier_excluded_claim() {
-        use crate::engines::lookup_observer::observe;
+        use culprit_model::lookup_observer::observe;
 
         let full = culprit_portable_roster::builtin_roster();
         let narrow = sqlite_only();
@@ -372,7 +372,8 @@ mod fixtures {
 
     #[test]
     fn plan_views_refuse_operator_depth_before_a_lookup_or_handle_check() {
-        use crate::engines::{PlanView, lookup_observer::observe_policy};
+        use crate::engines::PlanView;
+        use culprit_model::lookup_observer::observe_policy;
 
         let full = culprit_portable_roster::builtin_roster();
         let narrow = sqlite_only();

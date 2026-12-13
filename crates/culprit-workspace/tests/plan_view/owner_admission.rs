@@ -236,7 +236,7 @@ async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_re
 
 #[test]
 fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
-    use culprit_core::engines::lookup_observer::observe_policy;
+    use culprit_model::lookup_observer::observe_policy;
 
     let dir = tempfile::tempdir().unwrap();
     let plan = postgres_wire_plan(1);

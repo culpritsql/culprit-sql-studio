@@ -7,9 +7,8 @@ pub(crate) use clickhouse::{CLICKHOUSE_OPERATIONAL_READ, COLUMNAR_HEALTH_CHECK};
 mod existing_index;
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod inputs;
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub mod lookup_observer;
+#[cfg(test)]
+mod lookup_observer;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod native;

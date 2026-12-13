@@ -1,7 +1,8 @@
 use crate::{
     Error, Report, ReportEvidence, ResolvedSnapshot, SnapshotDraft as Snapshot,
-    engines::{EngineRefusal, ResolvedReport, ValueAdmissionError, lookup_observer::observe},
+    engines::{EngineRefusal, ResolvedReport, ValueAdmissionError},
 };
+use culprit_model::lookup_observer::observe;
 
 fn sqlite() -> Snapshot {
     serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap()
