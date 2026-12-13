@@ -17,7 +17,7 @@ pub use mssql::{
     analyze_diagnostic_page_task_holders, analyze_diagnostic_page_wait, analyze_diagnostic_page_writers,
 };
 
-pub type DiagnosticFocusUpdate = culprit_protocol::diagnostic_revision::DiagnosticFocusUpdate<
+pub type DiagnosticFocusUpdate = culprit_protocol::diagnostic_revision::DiagnosticCommit<
     crate::telemetry::DiagnosticEpisode,
     crate::telemetry::DiagnosticInvestigationEvent,
 >;

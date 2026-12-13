@@ -1,6 +1,6 @@
 //! One focused capture can revise several eligible episodes. Admission binds the logical
 //! checkpoint owner before any decision can alter the retained history.
-use super::{DiagnosticRevision, FocusResult, FocusedEpisode, RevisionEpisode, RevisionEvent};
+use super::{DiagnosticCommit, DiagnosticRevision, FocusResult, FocusedEpisode, RevisionEpisode, RevisionEvent};
 use crate::{
     CheckpointEpisode, CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
     invalid_page,
@@ -10,11 +10,6 @@ use culprit_model::Result;
 pub trait FocusIntent<Episode> {
     fn accepts_episode(&self, episode: &Episode) -> bool;
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef>;
-}
-
-pub struct DiagnosticFocusUpdate<Episode, Event> {
-    pub revisions: Vec<DiagnosticRevision<Episode, Event>>,
-    pub checkpoint: DiagnosticCheckpoint<Episode>,
 }
 
 pub struct FocusedCheckpoint<'a, Episode, Intent> {
@@ -46,7 +41,7 @@ impl<'a, Episode: CheckpointEpisode + Clone, Intent: FocusIntent<Episode>> Focus
         originals: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
         eligible: impl Fn(&Episode) -> bool,
         analyze: impl Fn(&Episode) -> Result<FocusResult<Report>>,
-    ) -> Result<DiagnosticFocusUpdate<Episode, Event>>
+    ) -> Result<DiagnosticCommit<Episode, Event>>
     where
         'a: 'r,
         Episode: RevisionEpisode<Event> + FocusedEpisode,
@@ -88,6 +83,6 @@ impl<'a, Episode: CheckpointEpisode + Clone, Intent: FocusIntent<Episode>> Focus
         if !checkpoint.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Ok(DiagnosticFocusUpdate { revisions, checkpoint })
+        Ok(DiagnosticCommit { revisions, checkpoint })
     }
 }

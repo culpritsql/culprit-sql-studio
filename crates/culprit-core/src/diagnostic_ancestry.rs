@@ -44,6 +44,10 @@ impl RevisionEpisode<DiagnosticInvestigationEvent> for DiagnosticEpisode {
         }
     }
 
+    fn signal_key(&self) -> Result<String> {
+        self.signal.key()
+    }
+
     fn accepts_read_transition(&self, next: &Self) -> bool {
         self.accepts_source_read_transition(next)
     }
