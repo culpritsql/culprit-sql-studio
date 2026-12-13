@@ -38,3 +38,32 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{Profile, Roster, profile::CapabilityProfile};
+    use culprit_postgres_portable::PROFILE as RELATIONAL;
+    use culprit_sqlite_portable::PROFILE as FILE;
+
+    #[test]
+    fn constraint_checks_follow_validation_support_independently_of_query_families() {
+        static VALIDATION_ONLY: Profile = Profile {
+            capabilities: &CapabilityProfile {
+                check_support: FILE.capabilities.check_support,
+                ..*RELATIONAL.capabilities
+            },
+            ..RELATIONAL
+        };
+        static OTHER_CHECKS_ONLY: Profile = Profile {
+            capabilities: &CapabilityProfile {
+                check_support: RELATIONAL.capabilities.check_support,
+                ..*FILE.capabilities
+            },
+            ..FILE
+        };
+        let roster = Roster::new([&VALIDATION_ONLY, &OTHER_CHECKS_ONLY], &[]).unwrap();
+        let info = untrusted_constraint_info(crate::CheckEngines::Admitted(&roster));
+        assert_eq!(info.engines, vec![VALIDATION_ONLY.id.clone()]);
+    }
+}
