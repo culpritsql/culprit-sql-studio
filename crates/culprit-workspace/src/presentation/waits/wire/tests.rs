@@ -119,6 +119,61 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
 }
 
 #[test]
+fn saved_waits_rank_the_original_application_queries_before_disclosure() {
+    let mut saved: Report = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/mssql-demo.report.json"
+    )))
+    .unwrap();
+    let cpu = |ms| culprit_core::WaitStat {
+        mechanism: None,
+        category: "CPU".into(),
+        wait_type: Some("CPU".into()),
+        wait_ms: Some(ms),
+        tasks: None,
+    };
+    saved.snapshot.waits = vec![cpu(1_000.0)];
+    let queries = &mut saved.snapshot.workload.as_mut().unwrap().queries;
+    for query in &mut *queries {
+        query.waits.clear();
+    }
+    // The highest wait belongs to a monitor whose command is a literal. Classifying
+    // the masked command would insert it ahead of both application statements.
+    for (query, (sql, ms)) in queries.iter_mut().zip([
+        ("SELECT * FROM shop.orders WHERE note = 'private-waits-a'", 100.0),
+        ("EXEC sp_executesql N'SELECT * FROM sys.dm_exec_requests'", 700.0),
+        ("SELECT * FROM shop.orders WHERE note = 'private-waits-b'", 200.0),
+    ]) {
+        query.text = sql.into();
+        query.waits.push(cpu(ms));
+    }
+    let expected = vec![(queries[2].id.clone(), 200.0), (queries[0].id.clone(), 100.0)];
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = crate::resolve_report(&saved, &roster).unwrap();
+    let owner = admitted.snapshot().engine();
+    let ranking =
+        |waits: &WaitsReport| waits.categories[0].queries.iter().map(|q| (q.id.clone(), q.wait_ms)).collect::<Vec<_>>();
+    assert_eq!(ranking(&admitted.snapshot().waits().unwrap()), expected);
+    for policy in [granted_policy_for(owner), SqlDisclosure::redacted(owner)] {
+        let rows = with_retained(&admitted, policy, |view| Ok(view.rows(200).unwrap())).unwrap();
+        assert_eq!(ranking(&rows), expected);
+        let compact = report_in(&admitted, policy).unwrap();
+        let actual = compact["categories"][0]["queries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| (q["id"].as_str().unwrap().to_owned(), q["recorded_ms"].as_f64().unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+        for body in [json!(rows), compact] {
+            let serialized = body.to_string();
+            assert_eq!(serialized.contains("private-waits-b"), policy.allows_original());
+            assert!(!serialized.contains("sys.dm_exec_requests"));
+        }
+    }
+}
+
+#[test]
 fn admitted_waits_keep_the_saved_connection_and_source() {
     let saved: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
