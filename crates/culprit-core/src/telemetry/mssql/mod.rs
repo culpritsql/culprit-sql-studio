@@ -101,10 +101,7 @@ pub use table_memory::table_memory_point_fits_source;
 pub use table_memory::{
     table_memory_context, table_memory_from_capture, table_memory_from_original, table_memory_header_is_valid,
 };
-pub use worker_starvation::{
-    MAX_PRESENTED_WORKER_ACTORS, MssqlWorkerRequest, MssqlWorkerStarvationPoint, WorkerBlockingContribution,
-    WorkerStarvationEvidence, worker_point_fits_source, worker_starvation_evidence,
-};
+pub use worker_starvation::{MssqlWorkerRequest, MssqlWorkerStarvationPoint, worker_point_fits_source};
 
 pub(in crate::telemetry) fn page_wait_tasks_selection(
     activity: DiagnosticCaptureRef,

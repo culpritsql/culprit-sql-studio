@@ -8,7 +8,10 @@ use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
     time::ObservationBounds,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, NativeReadContext, SourcePartition,
+    activity::{ActivityFrameEntry, ActivityIndex},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -60,19 +63,14 @@ impl WorkerRequestObservation for crate::activity::MssqlActivityPoint {
             &[]
         }
     }
-
-    fn population_is_consistent(rows: &[NativeWorkerRequest]) -> bool {
-        culprit_protocol::activity::ActivityIndex::new(rows.iter().map(|row| &row.observation)).is_ok()
-    }
 }
 
-pub trait WorkerRequestObservation: RequestObservation + Sized {
+pub trait WorkerRequestObservation: RequestObservation + ActivityFrameEntry + Sized {
     type BlockingOwner: WorkerBlockingOwner;
 
     fn has_session_generation_authority(&self) -> bool;
     fn is_worker_queue_wait(&self) -> bool;
     fn lock_owners(&self) -> &[Self::BlockingOwner];
-    fn population_is_consistent(rows: &[MssqlWorkerRequest<Self>]) -> bool;
 }
 
 pub trait WorkerBlockingOwner: Clone {
@@ -351,7 +349,7 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
                     && request.observation.key().request.is_some()
                     && requests.insert(request.observation.key())
             })
-            && Request::population_is_consistent(&self.requests)
+            && ActivityIndex::validate(self.requests.iter().map(|row| &row.observation)).is_ok()
             && self
                 .tasks
                 .iter()
@@ -489,6 +487,21 @@ mod tests {
             tasks_limited: false,
             waits_limited: false,
         }
+    }
+
+    #[test]
+    fn invalid_native_worker_population_is_refused_before_projecting_request_authority() {
+        let mut point = base_point();
+        point.tasks.truncate(1);
+        assert!(point.is_valid());
+        let projected = std::cell::Cell::new(false);
+        let authority = |_: &MssqlActivityPoint| {
+            projected.set(true);
+            true
+        };
+        point.tasks.push(point.tasks[0].clone());
+        assert!(WorkerStarvationEvidence::with_session_authority(&point, authority).is_err());
+        assert!(!projected.get());
     }
 
     #[test]

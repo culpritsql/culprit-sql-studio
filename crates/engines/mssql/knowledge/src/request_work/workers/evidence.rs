@@ -51,18 +51,21 @@ pub struct WorkerStarvationEvidence<Owner> {
     pub unverified_worker_bindings: u32,
 }
 impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
-    pub fn from_point<Request, Authority>(
+    /// Rebuild the same authority index for both native and captured requests, after validating the whole point.
+    pub fn from_point<Request: WorkerRequestObservation<BlockingOwner = Owner>>(
         point: &MssqlWorkerStarvationPoint<Request>,
-        session_authority: impl FnOnce() -> Result<Authority>,
-    ) -> Result<Self>
-    where
-        Request: WorkerRequestObservation<BlockingOwner = Owner>,
-        Authority: Fn(&NativeActivityIdentity) -> bool,
-    {
+    ) -> Result<Self> {
+        Self::with_session_authority(point, WorkerRequestObservation::has_session_generation_authority)
+    }
+
+    pub(super) fn with_session_authority<Request: WorkerRequestObservation<BlockingOwner = Owner>>(
+        point: &MssqlWorkerStarvationPoint<Request>,
+        has_authority: impl Fn(&Request) -> bool,
+    ) -> Result<Self> {
         if !point.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let has_session_generation_authority = session_authority()?;
+        let sessions = ActivityIndex::with_authority(point.requests.iter().map(|row| &row.observation), has_authority)?;
         let impacted = point
             .tasks
             .iter()
@@ -81,7 +84,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
         let mut blocking = Vec::new();
         for request in point.requests.iter().filter(|row| row.is_qualified()) {
             let request = &request.observation;
-            if !has_session_generation_authority(&request.key().session) {
+            if !sessions.has_session_generation_authority(&request.key().session) {
                 continue;
             }
             if request.is_worker_queue_wait() {
@@ -135,7 +138,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
                 if let Some(scheduler) = scheduler {
                     for owner in request.lock_owners() {
                         let Some(session) = owner.session() else { continue };
-                        if session == request.key().session || !has_session_generation_authority(&session) {
+                        if session == request.key().session || !sessions.has_session_generation_authority(&session) {
                             continue;
                         }
                         // Parallel tasks may wait on different owners than the request coordinator. Only

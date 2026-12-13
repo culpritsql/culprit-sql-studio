@@ -93,12 +93,11 @@ pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
     CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionReferences,
     CompilerAdmissionSnapshot, CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead,
-    MAX_CLEANUP_OBSERVATIONS, MAX_PRESENTED_WORKER_ACTORS, MAX_WAIT_COUNTER_OBSERVATIONS,
-    MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPoolOperationalRead,
-    MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageTaskHolderObservation,
-    PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
-    PageWaitWriterRequest, RecordedChangeCaptureHistories, RequestMemorySnapshot, StatementGrantSnapshot,
-    WaitCounterSnapshot, WorkerBlockingContribution, WorkerStarvationEvidence, backup_history_context,
+    MAX_CLEANUP_OBSERVATIONS, MAX_WAIT_COUNTER_OBSERVATIONS, MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder,
+    MssqlPageTaskHolderPoint, MssqlPoolOperationalRead, MssqlWorkerRequest, MssqlWorkerStarvationPoint,
+    PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate,
+    PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, RecordedChangeCaptureHistories,
+    RequestMemorySnapshot, StatementGrantSnapshot, WaitCounterSnapshot, backup_history_context,
     backup_history_header_is_valid, bind_cached_relational_inputs, bind_retained_parameter_context,
     bind_retained_relational_inputs, cached_plan_proofs_match, cached_relational_inputs_match,
     cached_statement_read_id, cached_statement_read_key, cdc_from_capture, cdc_from_original, cdc_header_is_valid,
@@ -111,7 +110,7 @@ pub use mssql::{
     retained_relational_inputs_match, retained_suspect_pages, source_supports_parameter_context,
     source_supports_relational_inputs, suspect_page_context, suspect_page_observation, suspect_page_sample,
     suspect_pages_header_is_valid, table_memory_context, table_memory_from_capture, table_memory_from_original,
-    table_memory_header_is_valid, valid_change_capture_header, worker_point_fits_source, worker_starvation_evidence,
+    table_memory_header_is_valid, valid_change_capture_header, worker_point_fits_source,
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,

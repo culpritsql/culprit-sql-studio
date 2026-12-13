@@ -1,6 +1,5 @@
 use super::MssqlAnswer;
 use culprit_model::i18n::Message;
-use culprit_mssql::request_work::workers::report as workers;
 
 impl MssqlAnswer {
     pub(crate) fn append_history(&self, reasons: &mut Vec<Message>) {
@@ -9,10 +8,7 @@ impl MssqlAnswer {
             MssqlAnswer::QueryCompilation(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::RelationalInputs(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::OutputGrantRetention(_) => reasons.push(culprit_mssql::incident_history::output_retention()),
-            MssqlAnswer::WorkerStarvation(value) => {
-                reasons.push(workers::summary(&value.evidence));
-                reasons.extend(workers::limitations(&value.evidence, crate::telemetry::MAX_PRESENTED_WORKER_ACTORS));
-            }
+            MssqlAnswer::WorkerStarvation(value) => reasons.extend(value.incident_history_words()),
             MssqlAnswer::CurrentExecutionProfile(value) => reasons.extend(value.incident_history_words()),
         }
     }
