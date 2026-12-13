@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_mssql::resources::numa_nodes::MssqlNumaNodePoint;
 use culprit_mssql::resources::numa_nodes::NumaNodeRead;
@@ -16,7 +17,7 @@ async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_
     let mut originals = Box::new(OwnedCaptures::new(fixture.provider()).unwrap());
     let cancellation = CollectionCancellation::default();
     let captured = Box::pin(originals.capture_on_subject(
-        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))),
         CollectionSubject::Shared { resource: member },
         &cancellation,
     ))

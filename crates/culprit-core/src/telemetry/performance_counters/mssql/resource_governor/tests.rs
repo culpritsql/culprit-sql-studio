@@ -1,4 +1,5 @@
 use super::resource_governor_fits_source;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
@@ -153,7 +154,7 @@ fn wrong_instance_epoch_clock_dataset_or_database_route_refuses_original_source_
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut dataset.observation else {
         panic!()
     };
-    header.dataset = SnapshotDataset::Mssql(MssqlDataset::MemoryFailures);
+    header.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures));
     let mut database = source.clone();
     database.target = culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,

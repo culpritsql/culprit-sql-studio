@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
@@ -288,10 +289,16 @@ fn unsupported_native_selections_are_explicit_and_never_construct_a_fallback() {
             from: "2020-01-01T00:00:00Z".into(),
             until: "2020-01-01T01:00:00Z".into(),
         },
-        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
-        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
-        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)),
-        CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PageWaitTargets,
+        ))),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::MemoryFailures,
+        ))),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PlanCacheSummary,
+        ))),
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))),
     ] {
         let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() };
         request.validate().unwrap();
@@ -379,7 +386,9 @@ fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cos
     ] {
         let request = CollectionRequest {
             subject: CollectionSubject::Shared { resource: wrong },
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+                MysqlDataset::Galera,
+            ))),
             budget: recipe.budget.clone(),
         };
         assert!(provider().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());

@@ -1,5 +1,6 @@
 //! Check the sealed native change-feed snapshots and the distinct coverage of each population.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::operations::change_feed::MssqlChangeFeedData;
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -51,7 +52,12 @@ async fn owned_change_feed_native_source_keeps_available_populations_independent
 async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &CollectionCancellation) -> Result<()> {
     let mut captures = OwnedCaptures::new(fixture.provider())?;
     let capture = captures
-        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)), cancellation)
+        .capture(
+            CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::ChangeFeed,
+            ))),
+            cancellation,
+        )
         .await?;
     let source = capture.source()?;
     let header = source.observation.snapshot().ok_or_else(invalid_data)?;

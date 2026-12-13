@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, CollectionTarget, Deserialize, DiagnosticSourceKind, ProviderIncidentSource, Serialize,
     SharedResourceKind, SnapshotDataset, SourcePartition, TS,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceObservation;
 use culprit_clickhouse_knowledge::health::original::{owns_operational_source, qualifies_diagnostic_target};
 use culprit_model::t;
@@ -144,7 +145,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
             || culprit_postgres_knowledge::native_failures::owns_failure_history(&engine))
     {
         DiagnosticSourceKind::NativeFailures
-    } else if let Some(kind) = snapshot.dataset.incident_family(&engine) {
+    } else if let Some(kind) = incident_family(snapshot.dataset, &engine) {
         kind
     } else {
         return Err(Issue::UnsupportedSource);
@@ -216,21 +217,19 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
     source.partition_is_consistent().then_some(kind).ok_or(Issue::InvalidSource)
 }
 
-impl SnapshotDataset {
-    fn incident_family(self, engine: &culprit_model::EngineId) -> Option<DiagnosticSourceKind> {
-        use culprit_mssql::dataset::{IncidentDataset, IncidentFamily};
+fn incident_family(snapshot: SnapshotDataset, engine: &culprit_model::EngineId) -> Option<DiagnosticSourceKind> {
+    use culprit_mssql::dataset::{IncidentDataset, IncidentFamily};
 
-        let dataset = match self {
-            Self::Operational => IncidentDataset::Operational,
-            Self::Cleanup => IncidentDataset::Cleanup,
-            Self::Mssql(native) => IncidentDataset::Native(native),
-            _ => return None,
-        };
-        Some(match dataset.incident_family(engine)? {
-            IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
-            IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
-            IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
-            IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
-        })
-    }
+    let dataset = match snapshot {
+        SnapshotDataset::Operational => IncidentDataset::Operational,
+        SnapshotDataset::Cleanup => IncidentDataset::Cleanup,
+        SnapshotDataset::Native(NativeDataset::Mssql(native)) => IncidentDataset::Native(native),
+        _ => return None,
+    };
+    Some(match dataset.incident_family(engine)? {
+        IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
+        IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
+        IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
+        IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
+    })
 }

@@ -1,5 +1,6 @@
 //! Compare the raw nonce-owned allocation with the same live task read through the installed registry.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -20,7 +21,7 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
     let recipe = super::super::recipes::declarations().into_iter().find(|recipe| recipe.id == "mssql.task-space").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))),
         budget: recipe.budget.intersection(&CollectionBudget::default()),
     };
     assert_eq!(request.budget.max_queries, native_queries + 1);

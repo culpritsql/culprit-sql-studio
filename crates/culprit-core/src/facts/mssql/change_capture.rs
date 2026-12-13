@@ -1,5 +1,6 @@
 //! Attach the selected SQL log capture family to the confirmed original database epoch.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 
 use crate::{
@@ -20,7 +21,9 @@ pub fn bind_change_capture<W: Send + 'static>(
     work: fn(W) -> ReadWorkMetrics,
 ) -> Result<FrozenSource<BoundFrozenReader<ChangeCaptureFrame, W>>> {
     request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(family.dataset())) {
+    if request.selection
+        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(family.dataset())))
+    {
         return Err(invalid_data());
     }
     FrozenSource::new(BoundFrozenReader::new(reader, bind_frame, work), request)
@@ -45,7 +48,7 @@ fn bind_frame(frame: ChangeCaptureFrame, _: &CollectionRequest) -> Result<Frozen
         source: frame.family.source().into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(frame.family.dataset()),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(frame.family.dataset())),
             observed_from: frame.context.observed_from,
             observed_until: frame.context.observed_until,
             records: records.len().try_into().map_err(|_| invalid_data())?,

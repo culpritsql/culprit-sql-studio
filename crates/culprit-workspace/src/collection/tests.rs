@@ -3,6 +3,7 @@ use crate::capture_fixtures::activity::activity_evidence_cases;
 use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -167,7 +168,7 @@ fn request(focus: ActivityWaitFocus) -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(focus),
         ),
         budget: CollectionBudget::default(),

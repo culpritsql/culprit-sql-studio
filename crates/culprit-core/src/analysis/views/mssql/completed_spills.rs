@@ -1,4 +1,5 @@
 //! Bind completed-spill runtime and definition receipts to the owner's pure interpreter.
+use crate::telemetry::NativeDataset;
 use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{Result, locate_error};
@@ -30,7 +31,8 @@ pub fn explain(
     runtime: CompletedSpillEvidence<'_>,
     definitions: Option<CompletedSpillEvidence<'_>>,
 ) -> Result<CompletedSpillReport> {
-    let context = validation::capture(&runtime, SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))?;
+    let context =
+        validation::capture(&runtime, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)))?;
     let definition_context = definitions
         .as_ref()
         .map(|input| {
@@ -43,7 +45,8 @@ pub fn explain(
                     .filter(|snapshot| {
                         matches!(
                             snapshot.dataset,
-                            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans
+                            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
+                                | SnapshotDataset::RetainedPlans
                         )
                     })
                     .ok_or_else(|| locate_error!(invalid()))?

@@ -1,5 +1,6 @@
 //! Shared execution is separately qualified; its result still belongs to the original database incident.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -72,7 +73,7 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
     assert!(matches!(
         intent.selection().unwrap(),
         CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             focus: Some(SnapshotSelectionFocus::Wait(_)),
             partition: Some(_),
             ..

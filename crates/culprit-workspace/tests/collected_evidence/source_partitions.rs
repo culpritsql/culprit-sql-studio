@@ -3,6 +3,7 @@ use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::source_partitions::replica_activity_evidence_cases;
 use crate::capture_fixtures::source_partitions::replica_workload_evidence_cases;
 use crate::capture_fixtures::source_partitions::replicated_history_evidence_cases;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -37,7 +38,8 @@ async fn readable_member_workload_replays_exact_local_populations_through_existi
             assert!(analysis.report.entries.is_empty(), "a held read-only transaction is not maintenance");
             assert_eq!(source.observation.activity().unwrap().database_writable, Some(index < 4));
             analysis.context
-        } else if source.observation.snapshot().unwrap().dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
+        } else if source.observation.snapshot().unwrap().dataset
+            == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))
         {
             let analysis = collected_resources::completed_spills(&capture, None).unwrap();
             assert_eq!(analysis.report.entries.len(), records.len());

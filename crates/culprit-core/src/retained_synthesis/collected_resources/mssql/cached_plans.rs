@@ -5,6 +5,7 @@ use super::super::{
 };
 use crate::engines::PlanView;
 use crate::retained_synthesis::retained_access::RetainedAccess;
+use crate::telemetry::NativeDataset;
 use crate::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
     CollectedCachedPlanAnalysis,
@@ -30,7 +31,7 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
     };
     if !matches!(
         native.dataset,
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)) | SnapshotDataset::RetainedPlans
     ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
@@ -100,7 +101,7 @@ fn validate_definition(
     match (&definition.fact, dataset) {
         (
             ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedDefinition(_))),
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         )
         | (
             ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlRetainedPlan(_))),
@@ -108,7 +109,8 @@ fn validate_definition(
         ) => require_mssql(source)?,
         (
             ObjectDefinitionFact::RetainedPlan(native),
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans,
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
+            | SnapshotDataset::RetainedPlans,
         ) if native.definition.id != native.definition.identity.definition_id(source)? => {
             return Err(locate_error!(invalid()));
         }
@@ -136,7 +138,7 @@ fn explain_definition(
             ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedDefinition(native),
             )),
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         ) => {
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
@@ -174,7 +176,8 @@ fn explain_definition(
         }
         (
             ObjectDefinitionFact::RetainedPlan(native),
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans,
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
+            | SnapshotDataset::RetainedPlans,
         ) => {
             entry.identity = Some(CachedPlanIdentity::Native(native.definition.identity.clone()));
             if payload_available(&native.definition.plan, CachedPlanPayload::RetainedPlan, &mut entry) {

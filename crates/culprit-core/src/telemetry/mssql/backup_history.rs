@@ -1,6 +1,7 @@
 //! Retained database-native backup metadata is not collector recovery, an event feed or a restore guarantee.
 
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_mssql::backup_history::BackupHistoryCoverage;
@@ -20,7 +21,7 @@ pub(crate) fn backup_history_point_fits_source(
 
 pub fn backup_history_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::BackupHistory)
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory))
         && matches!(snapshot.sources.as_slice(), [source]
             if culprit_mssql::backup_history::valid_coverage(source, snapshot.records))
 }

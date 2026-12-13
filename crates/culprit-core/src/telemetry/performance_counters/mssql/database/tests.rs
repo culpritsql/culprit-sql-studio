@@ -1,6 +1,7 @@
 use super::{
     CollectionDescription, NativeCounterSet, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionRequest, CollectionSelection, ExportedRecord, TelemetryRecord};
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
@@ -51,7 +52,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)),
                 observed_from: "2020-01-01T12:00:00.000000000Z".into(),
                 observed_until: "2020-01-01T12:00:01.000000000Z".into(),
                 records: 1,
@@ -271,14 +272,14 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
     assert!(database_performance_name_is_admissible("数据库"));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::DatabasePerformanceCounters,
-        )),
+        ))),
         budget: CollectionBudget::default(),
     };
     assert!(source.matches_request(&request).is_ok());
     assert_eq!(
-        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters).streams(),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)).streams(),
         &[TelemetryStream::OperationalSamples]
     );
     let mut wrong = request;

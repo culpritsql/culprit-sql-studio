@@ -1,6 +1,7 @@
 //! Publish the observations and independent source coverage of a native query-plan snapshot.
 
 use super::{bind_cache_summary, bind_tuning_row};
+use crate::telemetry::NativeDataset;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
@@ -16,7 +17,7 @@ fn bind_frame(frame: QueryPlanFrame, request: &CollectionRequest) -> Result<Froz
             (QueryPlanPoint::CacheSummary, summary.as_ref().map(bind_cache_summary).unwrap_or_default())
         }
     };
-    let dataset = SnapshotDataset::Mssql(point.dataset());
+    let dataset = SnapshotDataset::Native(NativeDataset::Mssql(point.dataset()));
     if request.selection != CollectionSelection::plain_snapshot(dataset) {
         return Err(culprit_mssql::row::invalid_data());
     }
@@ -47,7 +48,9 @@ pub fn bind_query_plan_capture<W: Send + 'static>(
 ) -> Result<FrozenSource<BoundFrozenReader<QueryPlanFrame, W>>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(point.dataset())) {
+    if request.selection
+        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
+    {
         return Err(culprit_mssql::row::invalid_data());
     }
     FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame, work), request, super::STATE_RECORD_ENVELOPE)

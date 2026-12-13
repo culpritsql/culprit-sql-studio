@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, MssqlWorkerRequest, MssqlWorkerStarvationPoint, QueueKind, SnapshotDataset,
     worker_point_fits_source,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ExportedRecord, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadQuestion,
     StateSnapshotDescription, TelemetryRecord,
@@ -242,7 +243,7 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation)),
                 observed_from: point.context.observed_from.clone(),
                 observed_until: point.context.observed_until.clone(),
                 records: 1,
@@ -272,7 +273,7 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
     );
     let mut wrong = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut wrong.observation else { panic!() };
-    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
+    snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation));
     assert!(
         ExportedRecord::new_in(
             &wrong,

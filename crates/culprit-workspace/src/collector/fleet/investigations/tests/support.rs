@@ -1,5 +1,6 @@
 //! Sealed synthetic evidence for planner and runtime admission tests; it is never a production cost qualification.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
@@ -271,7 +272,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     self.activity.clone()
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Wait(focus)),
                     target: None,
@@ -288,7 +289,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     }
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     source: None,
                     focus: None,
                     target: Some(target),
@@ -309,7 +310,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     })
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
                     source: None,
                     focus: None,
                     target: Some(target),
@@ -330,7 +331,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     super::page_task_holders::focused_frame(focus)
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)),
                     source: None,
                     focus: None,
                     target: Some(target),
@@ -410,7 +411,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     }
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Request(focus)),
                     target: None,
@@ -423,7 +424,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     super::compiler_admission::focused_frame(focus, self.compiler_gateways.as_deref())
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Request(focus)),
                     target: None,
@@ -461,7 +462,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     self.shared.clone().expect("the shared route must have an independently observed frame")
                 }
                 CollectionSelection::Snapshot {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     source: None,
                     focus: Some(SnapshotSelectionFocus::Wait(focus)),
                     target: None,
@@ -873,7 +874,7 @@ fn focused_frame(
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     observed_from: from,
                     observed_until: until,
                     records: records.len() as u32,
@@ -950,7 +951,9 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
                         ..
                     })),
                 ..
-            } => CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            } => CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::PageWaitTargets,
+            ))),
             SourceObservation::Snapshot {
                 snapshot,
                 header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),

@@ -1,5 +1,6 @@
 //! Exercise Query Store tuning, history, and settings captures end to end through `MssqlBinding`.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -231,7 +232,9 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
     ];
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::Tuning,
+        ))),
         budget: CollectionBudget::default(),
     };
     let (mut source, _) = source(replies, &request, Some(1));

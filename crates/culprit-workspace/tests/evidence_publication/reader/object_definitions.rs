@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::evidence::RecoveryRecords;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryStream;
@@ -81,7 +82,7 @@ fn generic_object_definitions_refuse_the_old_foreign_dataset() {
         assert_eq!(records.len(), 3);
         let mut foreign = source.clone();
         let SourceObservation::Snapshot { snapshot, .. } = &mut foreign.observation else { unreachable!() };
-        snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions);
+        snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions));
         for roster in [&roster, &full] {
             let owner = roster.require(&id).unwrap();
             for record in &records {

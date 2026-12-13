@@ -6,6 +6,7 @@ use super::{
     digest, original, recipe, result_capture,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{DiagnosticActivityRow, observe_diagnostic_activity};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -161,7 +162,7 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
         panic!()
     };
     *scope = (value.focus.question).snapshot_scope(culprit_portable_roster::engine_ids::MSSQL);
-    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents);
+    snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents));
     let mut capture = result_capture(&value);
     capture.source_scope_id = source.captured_range().unwrap().scope_id;
     let (mut qualified, component) = recipe(&original());

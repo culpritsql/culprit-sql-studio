@@ -4,6 +4,7 @@ use super::super::{
 };
 use crate::PageWaitActivityEvidence;
 use crate::collected_resource_analysis::CollectedPageWaitAnalysis;
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -20,7 +21,8 @@ fn page_waits_impl(
     activity: Option<&EvidenceCapture>,
     roster: &culprit_model::Roster,
 ) -> Result<CollectedPageWaitAnalysis> {
-    let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))?;
+    let input =
+        CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)))?;
     if let SourceObservation::Snapshot {
         header: None,
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),

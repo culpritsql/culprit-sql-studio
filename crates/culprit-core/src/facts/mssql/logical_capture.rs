@@ -1,6 +1,7 @@
 //! Bind a logical database stream to its originally admitted dataset or source question.
 
 use super::{EngineFact, MssqlFact, bind_query_compilation};
+use crate::telemetry::NativeDataset;
 use crate::{
     Observation,
     read_adapter::{BoundPagedReader, PageBinding, SnapshotRecord, SnapshotSource},
@@ -28,7 +29,9 @@ impl<W> LogicalBinding<W> {
     ) -> Result<(Self, Option<LogicalFocus>)> {
         request.validate()?;
         request.subject.require_database()?;
-        if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(read.dataset())) {
+        if request.selection
+            == CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(read.dataset())))
+        {
             return Ok((Self { read, focus_key: None, work }, None));
         }
         let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
@@ -66,7 +69,7 @@ where
             return Err(CollectionStop::SourceChanged.error());
         }
         let snapshot = PagedSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(self.read.dataset()),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(self.read.dataset())),
             observed_from: header.observed_from.clone(),
             sources: vec![self.read.source().into()],
         };

@@ -6,6 +6,7 @@ use super::{
     SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticMemoryRow, DiagnosticReport,
     ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, RequestMemoryMembership, analyze_diagnostic_memory,
@@ -119,7 +120,7 @@ fn captured(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::focused_request_memory(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 observed_from: value.observed_at.clone(),
                 observed_until: value.observed_at.clone(),
                 records: count,

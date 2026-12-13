@@ -1,4 +1,5 @@
 //! Bind the SQL Server driver's settled results at native provider registration.
+use culprit_core::telemetry::NativeDataset;
 #[cfg(all(test, debug_assertions))]
 mod activity_live_routes;
 #[cfg(all(test, debug_assertions))]
@@ -695,14 +696,14 @@ impl MssqlBinding {
         profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
         match profile.selector() {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Mssql(
+                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                     culprit_mssql_portable::capture::MssqlDataset::QueryCompilation,
-                ),
+                )),
             )) => self.logical_source(culprit_mssql_provider::LogicalRead::QueryCompilation, request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Mssql(
+                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                     culprit_mssql_portable::capture::MssqlDataset::HyperscaleLogComponents,
-                ),
+                )),
             )) => self.logical_source(
                 culprit_mssql_provider::LogicalRead::HyperscaleLogComponents,
                 request,
@@ -726,9 +727,9 @@ impl MssqlBinding {
                 culprit_core::telemetry::SnapshotDataset::ReadableSecondaryRecovery,
             )) => self.readable_secondary_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Mssql(
+                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                     culprit_mssql_portable::capture::MssqlDataset::CurrentExecutionProfile,
-                ),
+                )),
             )) => self.execution_profile_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
                 self.current_work_source(request, Some(profile))
@@ -749,14 +750,14 @@ impl MssqlBinding {
                 culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
             ))
             | RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Mssql(
+                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                     culprit_mssql_portable::capture::MssqlDataset::CurrentRequestMemory,
-                ),
+                )),
             )) => self.request_memory_source(request, Some(profile)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                culprit_core::telemetry::SnapshotDataset::Mssql(
+                culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                     culprit_mssql_portable::capture::MssqlDataset::TaskSpace,
-                ),
+                )),
             )) => self.task_space_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_mssql_portable::capture::MssqlFocusedRecipeKind::PageWaitWriters,
@@ -780,10 +781,10 @@ impl MssqlBinding {
                 match profile.selector() {
                     RecipeSelector::Collection(TelemetryCollection::Snapshot(
                         culprit_core::telemetry::SnapshotDataset::Operational
-                        | culprit_core::telemetry::SnapshotDataset::Mssql(
+                        | culprit_core::telemetry::SnapshotDataset::Native(NativeDataset::Mssql(
                             culprit_mssql_portable::capture::MssqlDataset::MemoryFailures
                             | culprit_mssql_portable::capture::MssqlDataset::WaitCounters,
-                        ),
+                        )),
                     )) => recipes::profile_source(self, request, profile),
                     _ => Err(culprit_protocol::CollectionStop::InvalidPage.error()),
                 }

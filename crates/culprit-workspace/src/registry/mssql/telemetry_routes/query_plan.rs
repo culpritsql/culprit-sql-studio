@@ -1,5 +1,6 @@
 //! Composed SQL Server Tuning and Plan Cache Summary tests driven through the installed SQL Server binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -21,7 +22,9 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, Sou
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::Tuning,
+        ))),
         budget: CollectionBudget::default(),
     }
 }
@@ -314,7 +317,9 @@ async fn cancellation_missing_authority_wrong_selection_final_changes_and_query_
     assert_eq!(missing_gen.close().await, SourceShutdown::Quiescent);
 
     let mut wrong = request();
-    wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary));
+    wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::PlanCacheSummary,
+    )));
     let (mut source, _) = source(vec![Ok(vec![edition(3)])], &wrong, Some(1));
     assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 1);

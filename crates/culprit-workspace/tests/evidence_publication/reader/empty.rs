@@ -1,6 +1,7 @@
 use super::*;
 use async_trait::async_trait;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::{
     analytical::{
         ProjectionCatalog, RowProjection,
@@ -85,7 +86,7 @@ async fn empty_capture(
     families: &[EvidenceFamily],
 ) -> EvidenceCapture {
     let (mut source, _) = match dataset {
-        SnapshotDataset::Mssql(MssqlDataset::MemoryFailures) => {
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)) => {
             crate::capture_fixtures::observations::memory_failure_evidence()
         }
         SnapshotDataset::Cleanup => crate::capture_fixtures::cleanup::cleanup_evidence(
@@ -136,9 +137,11 @@ async fn empty_capture(
 
 #[tokio::test]
 async fn published_zero_row_snapshots_preserve_empty_unavailable_and_partial_native_coverage() {
-    for dataset in
-        [SnapshotDataset::Mssql(MssqlDataset::MemoryFailures), SnapshotDataset::Cleanup, SnapshotDataset::Operational]
-    {
+    for dataset in [
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)),
+        SnapshotDataset::Cleanup,
+        SnapshotDataset::Operational,
+    ] {
         for coverage in [
             StateSourceCoverage::collected("native-buffer".into(), 0),
             StateSourceCoverage::unavailable("native-buffer".into(), culprit_model::ErrorCode::PermissionDenied, None),
@@ -155,7 +158,7 @@ async fn published_zero_row_snapshots_preserve_empty_unavailable_and_partial_nat
 #[tokio::test]
 async fn a_published_empty_snapshot_does_not_establish_capture_of_another_family() {
     let result = empty_capture(
-        SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)),
         StateSourceCoverage::collected("native-buffer".into(), 0),
         true,
         &[EvidenceFamily::OperationalSamples, EvidenceFamily::ResourceSamples],
@@ -171,7 +174,7 @@ async fn a_published_empty_snapshot_does_not_establish_capture_of_another_family
 #[tokio::test]
 async fn an_unpublished_empty_snapshot_remains_unpublished_evidence() {
     let result = empty_capture(
-        SnapshotDataset::Mssql(MssqlDataset::MemoryFailures),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)),
         StateSourceCoverage::collected("native-buffer".into(), 0),
         false,
         &[EvidenceFamily::OperationalSamples],

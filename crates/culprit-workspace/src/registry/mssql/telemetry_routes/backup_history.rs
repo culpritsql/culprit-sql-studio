@@ -1,5 +1,6 @@
 //! Composed SQL Server backup-history tests driven through the installed SQL Server binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -19,7 +20,9 @@ const FILE: &str = "50000000-0000-0000-0000-000000000005";
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::BackupHistory,
+        ))),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }

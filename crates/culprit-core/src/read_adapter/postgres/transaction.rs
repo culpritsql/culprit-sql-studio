@@ -1,5 +1,6 @@
 //! Bind the original transaction and cache participants to their authenticated local source question.
 
+use crate::telemetry::NativeDataset;
 use culprit_postgres_knowledge::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE;
 
 use culprit_postgres_portable::capture::{PostgresDataset, PostgresQuestion};
@@ -43,7 +44,7 @@ pub fn bind_postgres_transaction(read: TransactionRead, request: &CollectionRequ
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
+                dataset: SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: count,

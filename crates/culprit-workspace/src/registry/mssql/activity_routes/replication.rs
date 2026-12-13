@@ -1,5 +1,6 @@
 //! Composed replication binding, export receipts and scope checks through the installed SQL Server binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::registry::mssql::MssqlBinding;
@@ -438,7 +439,7 @@ async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or
     else {
         panic!()
     };
-    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::WaitCounters);
+    snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters));
     assert!(
         ExportedRecord::new_in(
             &wrong_dataset,

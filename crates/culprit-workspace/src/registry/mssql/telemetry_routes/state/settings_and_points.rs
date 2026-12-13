@@ -1,5 +1,6 @@
 use super::super::*;
 use super::fixtures::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::SourceState,
     error::{Error, ErrorCode},
@@ -238,7 +239,9 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
 
     let waits_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))),
         budget: wait_budget(&CollectionBudget::default()),
     };
     let waits_admission = builtin_baseline_admission(&waits_req, || true);
@@ -351,7 +354,9 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     // Azure MissingIndexes: all 4 (metadata, final_metadata, links) visibility combinations.
     let mi_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::MissingIndexes,
+        ))),
         budget: CollectionBudget::default(),
     };
     for (metadata, final_metadata, links) in
@@ -445,7 +450,9 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     ];
     let cache_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PlanCacheSummary,
+        ))),
         budget: CollectionBudget { page_rows: 2, ..Default::default() },
     };
     let (mut cache_src, _) = source(cache_replies, &cache_req, Some(1));
@@ -478,7 +485,9 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
     ];
     let tuning_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::Tuning,
+        ))),
         budget: CollectionBudget::default(),
     };
     let (mut tuning_src, _) = source(tuning_replies, &tuning_req, Some(1));
@@ -514,7 +523,9 @@ async fn azure_operational_missing_indexes_cache_summary_and_tuning_compose_expo
 async fn buffered_snapshot_lifecycle_never_reopens_closed_or_failed_work_or_repeats_verification() {
     let wait_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))),
         budget: CollectionBudget::default(),
     };
     let empty_waits = || -> Replies {

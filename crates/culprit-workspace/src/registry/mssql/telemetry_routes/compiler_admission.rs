@@ -1,5 +1,6 @@
 //! Composed SQL Server focused compiler-admission tests driven through the installed SQL Server binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -67,7 +68,7 @@ async fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
             Box::new(focus),
         ),
         budget: CollectionBudget::default(),
@@ -101,7 +102,9 @@ async fn a_final_owner_change_cannot_complete_and_a_generic_snapshot_cannot_repl
     let (mut source, _) = source(replies(waiter_row(), true, true), &req, None);
     let description = source.describe().await.unwrap();
     let mut generic = req;
-    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission));
+    generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::CompilerAdmission,
+    )));
     assert!(description.matches_request(&generic).is_err());
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);

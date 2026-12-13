@@ -1,4 +1,5 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -78,7 +79,7 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
             source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents)),
                 observed_from: "2026-11-18T12:00:00.000000001Z".into(),
                 observed_until: "2026-11-18T12:00:00.000000009Z".into(),
                 records: records.len() as u32,

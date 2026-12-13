@@ -1,5 +1,6 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use crate::telemetry::NativeDataset;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
 };
@@ -203,7 +204,7 @@ impl PostgresRecords for PostgresFact {
                 point.verified_window().is_some_and(|window| source.matches_recovery(&window))
             }
             (
-                SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
+                SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata)),
                 PostgresFact::PostgresTransactionMetadata(point),
             ) => transaction_metadata_fits_source(point, source),
             _ => false,

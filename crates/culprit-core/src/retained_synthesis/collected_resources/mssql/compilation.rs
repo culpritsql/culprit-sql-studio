@@ -1,5 +1,6 @@
 //! Exact database compilation history remains independent of runtime intervals and current compiler admission.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql::query_store::compilation::baseline::CompilationBaseline;
 
 use crate::collected_resource_analysis::CollectedCompilationAnalysis;
@@ -34,7 +35,8 @@ fn compilation_impl(
     {
         return Err(DeliveryProblem::InvalidContract.error());
     }
-    let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))?;
+    let input =
+        CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)))?;
     if input.database()?.engine != culprit_portable_roster::engine_ids::MSSQL {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
@@ -78,7 +80,8 @@ fn compilation_impl(
 }
 
 fn select_baseline(baseline: &EvidenceCapture) -> Result<CompilationBaseline> {
-    let before = CapturedState::new(baseline, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))?;
+    let before =
+        CapturedState::new(baseline, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)))?;
     if before.database()?.engine != culprit_portable_roster::engine_ids::MSSQL {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

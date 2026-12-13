@@ -1,5 +1,6 @@
 //! Built-in native projections for archive replay. This adapter cannot open a reader.
 
+use crate::telemetry::NativeDataset;
 use crate::{
     IncidentReadReport, WarehouseWindowReport, WindowSchemaCatalog,
     telemetry::{CollectionDescription, SnapshotDataset, TelemetryCollection, TelemetryRecord},
@@ -49,8 +50,8 @@ impl WarehouseProjection for BuiltinWarehouseProjection {
 
     fn operational_read(&self, dataset: Self::Dataset) -> Option<OperationalWindowRead> {
         match dataset {
-            SnapshotDataset::Mssql(dataset) => dataset.warehouse_operational_read(),
-            SnapshotDataset::Mysql(dataset) => dataset.warehouse_operational_read(),
+            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => dataset.warehouse_operational_read(),
+            SnapshotDataset::Native(NativeDataset::Mysql(dataset)) => dataset.warehouse_operational_read(),
             _ => None,
         }
     }
@@ -58,7 +59,7 @@ impl WarehouseProjection for BuiltinWarehouseProjection {
     fn spill_definitions(&self, dataset: Self::Dataset) -> bool {
         match dataset {
             SnapshotDataset::RetainedPlans => true,
-            SnapshotDataset::Mssql(dataset) => dataset.warehouse_spill_definitions(),
+            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => dataset.warehouse_spill_definitions(),
             _ => false,
         }
     }

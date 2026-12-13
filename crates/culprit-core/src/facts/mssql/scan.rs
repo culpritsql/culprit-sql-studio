@@ -1,5 +1,6 @@
 //! Attach the SQL Server scan's families in stable observation order at native composition.
 use super::{MssqlFact, bind_operational_scan};
+use crate::telemetry::NativeDataset;
 use crate::{
     Observation, ObservationBody, ResourceSample, SnapshotNative,
     operations::IndexUsageScope,
@@ -74,7 +75,7 @@ pub fn bind_statement_grants(
             source: read.coverage.source.clone(),
             continuity: culprit_model::SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: read.coverage.records,

@@ -1,4 +1,5 @@
 use super::{MssqlBinding, bind_source_metrics, builtin_guard};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::{
     facts::mssql::LogicalBinding,
     read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
@@ -31,8 +32,8 @@ impl MssqlBinding {
     ) -> Result<Box<dyn TelemetrySource>> {
         let read = LogicalRead::QueryCompilation;
         if request.collection()
-            != culprit_core::telemetry::TelemetryCollection::Snapshot(culprit_core::telemetry::SnapshotDataset::Mssql(
-                read.dataset(),
+            != culprit_core::telemetry::TelemetryCollection::Snapshot(culprit_core::telemetry::SnapshotDataset::Native(
+                NativeDataset::Mssql(read.dataset()),
             ))
         {
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());

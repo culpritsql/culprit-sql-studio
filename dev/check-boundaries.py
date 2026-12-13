@@ -1197,11 +1197,11 @@ NATIVE_REGISTRATION = re.compile(r'\bRegistration::(snapshot|baseline|investigat
 
 
 def catalog_definition_arms(model):
-    converter = re.search(r"\bimpl From<(?:\w+::)*CatalogDefinitionKind> for SnapshotDataset\s*\{", model)
+    converter = re.search(r"\bimpl<(\w+)> From<(?:\w+::)*CatalogDefinitionKind> for DatasetFields<\1>\s*\{", model)
     if not converter:
         return ""
     end = after_balanced(model, converter.end(), BRACES, "{")
-    return rust_function_body(model[converter.end():end - 1], "from")
+    return rust_function_body(model[converter.end():end - 1], "from").replace("Self::", "SnapshotDataset::")
 
 
 def native_dataset_bindings(host, provider, model=""):
@@ -1827,7 +1827,7 @@ def registered_capture_datasets(root, engine, provider_files, rust):
     if typed_route:
         binding_calls.append(host)
         sources.extend(installed_read_catalog(root, engine, rust, provider))
-    model = root / "crates/culprit-core/src/telemetry/state.rs"
+    model = root / "crates/culprit-protocol/src/dataset.rs"
     model_syntax = mask_tokens(rust.read(model).code, literals=True) if model.is_file() else ""
     variants = native_dataset_bindings(host, "\n".join(binding_calls), model_syntax)
     instances = installed_instance_datasets(engine, host, provider) if typed_route else {}
@@ -1883,13 +1883,20 @@ def verify_runtime_dataset_inventory(registry, portable):
 
 def verify_dataset_owners(root, rust=None):
     rust = rust or RustSources(root)
-    model = root / "crates/culprit-core/src/telemetry/state.rs"
-    if not model.is_file():
+    model = root / "crates/culprit-protocol/src/dataset.rs"
+    if not model.is_file() and not rust.strict:
         return
-    variants = _extract_pub_enum_variants(model.read_text(), "SnapshotDataset") or set()
-    if rust.strict and not variants:
-        raise RuntimeError(f"cannot identify production SnapshotDataset in {model}")
-    portable = {variant for variant in variants if engine_tag(variant) not in ENGINE_DIRS}
+    variants = _extract_pub_enum_variants(model.read_text(), "DatasetFields") or set()
+    if rust.strict:
+        binding = root / "crates/culprit-core/src/telemetry/state.rs"
+        if "Native" not in variants or len(variants) < 2:
+            raise RuntimeError(f"cannot identify the shared and native dataset variants in {model}")
+        if not re.search(
+            r"\bpub type SnapshotDataset\s*=\s*culprit_protocol::DatasetFields<NativeDataset>\s*;",
+            rust.read(binding).code,
+        ):
+            raise RuntimeError(f"SnapshotDataset must use the shared Protocol dataset inventory in {binding}")
+    portable = variants - {"Native"}
     if rust.strict:
         registry = root / "crates/culprit-workspace/src/registry.rs"
         verify_runtime_dataset_inventory(registry.read_text(), portable)

@@ -3,6 +3,7 @@ use super::{
     SourcePartition, SourceReadAnswer, SourceReadFocus, SourceReadQuestion, SourceReadStageState, TelemetryRecord,
     TransactionMetadataAnswer, cache, digest, slru,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityObservation, ActivityWait, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow,
     DiagnosticCheckpoint, DiagnosticSignal, ExportedRecord, PostgresTransactionMetadata, SnapshotDataset,
@@ -126,7 +127,7 @@ pub(super) fn point(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
+                dataset: SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata)),
                 records: 1,
                 observed_from: from.into(),
                 observed_until: until.into(),

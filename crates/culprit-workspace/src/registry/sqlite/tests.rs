@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::{
     ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation, ProviderSetupAccounting,
 };
@@ -31,7 +32,9 @@ fn unsupported_task_space_is_refused_before_opening_the_native_file() {
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::TaskSpace,
+        ))),
         budget: CollectionBudget::default(),
     };
     assert_eq!(

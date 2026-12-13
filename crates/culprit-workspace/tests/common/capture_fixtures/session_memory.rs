@@ -1,5 +1,6 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use crate::capture_fixtures::fixture;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -77,7 +78,7 @@ pub fn session_memory_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     .map(|(rows, state)| {
         let mut source = manifest.source.clone();
         source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+            dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::SessionMemory)),
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: rows.len() as u32,

@@ -1,5 +1,6 @@
 //! Controlled originals used only by the Workspace integration binary.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAllocationKind, StoragePopulation};
 #[cfg(feature = "evidence")]
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -167,7 +168,7 @@ pub(crate) fn waits(destination: &str, schema: &str, sequence: u64, empty: bool,
     let (mut manifest, _) = fixture();
     manifest.source.source = "wait-counters".into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         records: u32::from(!empty),

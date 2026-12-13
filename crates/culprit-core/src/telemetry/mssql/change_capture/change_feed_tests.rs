@@ -1,4 +1,5 @@
 use super::{CollectionDescription, Result, change_feed_from_original, test_context};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::t;
 use culprit_model::{
@@ -44,7 +45,7 @@ fn original() -> (CollectionDescription, Vec<crate::Observation>) {
         source: "mssql-change-feed".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::ChangeFeed),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ChangeFeed)),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 3,
@@ -132,7 +133,7 @@ fn changed_family_vendor_owner_point_or_duplicate_position_refuses_the_whole_ori
                 else {
                     unreachable!()
                 };
-                h.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc);
+                h.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc));
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { unreachable!() };

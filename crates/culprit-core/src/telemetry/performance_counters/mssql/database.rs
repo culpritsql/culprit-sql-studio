@@ -1,4 +1,5 @@
 //! Bind the closed original snapshot to SQL Server's selected database counter population.
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::Result;
 use culprit_model::native_counters::NativeCounterSet;
@@ -7,7 +8,8 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 fn database_counter_snapshot(snapshot: &StateSnapshotDescription) -> bool {
-    snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) && snapshot.is_valid()
+    snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
+        && snapshot.is_valid()
 }
 
 pub fn database_performance_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {

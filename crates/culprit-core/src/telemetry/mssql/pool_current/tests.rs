@@ -1,4 +1,5 @@
 use super::{CollectionDescription, SharedResourceKind, SnapshotDataset};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::WaitCounterBinding;
 use crate::telemetry::{CollectionRequest, SourceObservation, StateSnapshotDescription};
 use crate::telemetry::{CollectionSelection, WaitCounterSnapshot};
@@ -40,7 +41,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
                 observed_from: "2026-11-21T00:00:01Z".into(),
                 observed_until: "2026-11-21T00:00:02Z".into(),
                 records: 1,
@@ -77,7 +78,9 @@ fn original_membership_brackets_current_data_without_claiming_process_incarnatio
         source
             .matches_request(&CollectionRequest {
                 subject: CollectionSubject::Shared { resource: point("2026-11-21T00:00:00Z").pool },
-                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                    MssqlDataset::WaitCounters
+                ))),
                 budget: Default::default(),
             })
             .is_ok()

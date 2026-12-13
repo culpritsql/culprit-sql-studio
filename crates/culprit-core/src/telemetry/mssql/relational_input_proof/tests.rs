@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, MssqlCachedDefinition, MssqlRetainedPlanDefinition, SnapshotDataset,
     cached_plan_proofs_match, cached_relational_inputs_match, retained_relational_inputs_match,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ObjectDefinitionFact, ObjectDefinitionRecord, PagedSnapshotDescription, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
@@ -113,7 +114,7 @@ fn binding(id: u32) -> MssqlRelationalInputBinding {
 #[test]
 fn current_catalog_clock_is_checked_independently_without_changing_original_kind_proof() {
     let roster = culprit_portable_roster::builtin_roster();
-    let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let source = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let mut definition = cached(&culprit_portable_roster::builtin_roster());
     let proof = crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![binding(1)]).unwrap();
     definition.relational_input_proof = Some(proof.clone());
@@ -148,7 +149,7 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
 
 #[test]
 fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_upper_bound() {
-    let original = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let original = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let mut definition = cached(&culprit_portable_roster::builtin_roster());
     definition.current_type_schema = Some(MssqlCurrentTypeSchema::unavailable(
         "2026-11-14T12:00:02Z".into(),
@@ -156,7 +157,7 @@ fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_
     ));
     let mut paged = original.clone();
     paged.observation = SourceObservation::paged(PagedSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         observed_from: "2026-11-14T12:00:00Z".into(),
         sources: vec!["native-cache".into()],
     });
@@ -171,12 +172,12 @@ fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_
 
 #[test]
 fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_owner_changes() {
-    let original = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let original = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let definition = cached(&culprit_portable_roster::builtin_roster());
     let proof = crate::telemetry::bind_cached_relational_inputs(&original, &definition, vec![binding(1)]).unwrap();
     let mut paged = original.clone();
     paged.observation = SourceObservation::paged(PagedSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         observed_from: "2026-11-14T11:59:00Z".into(),
         sources: vec!["native-cache".into()],
     });
@@ -224,7 +225,7 @@ fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_ow
 fn every_native_and_redacted_payload_header_and_original_module_is_bound_without_copying_private_text() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
-    let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let source = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let mut original = cached(&culprit_portable_roster::builtin_roster());
     original.relational_input_proof =
         Some(crate::telemetry::bind_cached_relational_inputs(&source, &original, vec![binding(1)]).unwrap());
@@ -285,7 +286,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
 
 #[test]
 fn bindings_are_positive_unique_bounded_and_not_reinterpreted_as_complete_input_measurements() {
-    let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let source = source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let definition = cached(&culprit_portable_roster::builtin_roster());
     assert!(crate::telemetry::bind_cached_relational_inputs(&source, &definition, vec![]).is_err());
     assert!(
@@ -326,7 +327,7 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
     assert!(!proof.matches_cached_contents(&cached));
     retained.relational_input_proof = Some(proof.clone());
     assert!(retained.is_valid());
-    let wrong_dataset = self::source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+    let wrong_dataset = self::source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
     let refused =
         crate::analysis::mssql_plan_capture::parse_retained_definition(&retained, &wrong_dataset).unwrap_err();
     assert_eq!(refused.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));

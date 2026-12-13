@@ -3,6 +3,7 @@ use super::super::{
 };
 use crate::collected_resource_analysis::CollectedInstanceResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
+use crate::telemetry::NativeDataset;
 use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
 use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
@@ -10,7 +11,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
-    if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
+    if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) {
         let original = crate::retained_synthesis::collected_resources::references::operational_read(capture, dataset)?;
         let report = culprit_core::analysis::instance_resources::explain_captured(&original)?;
         return Ok(CollectedInstanceResourceAnalysis {
@@ -18,7 +19,10 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
             report: Box::new(report),
         });
     }
-    if !matches!(dataset, SnapshotDataset::Operational | SnapshotDataset::Mssql(MssqlDataset::NumaNodes)) {
+    if !matches!(
+        dataset,
+        SnapshotDataset::Operational | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))
+    ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let inputs = CapturedState::sources(capture, dataset)?;
@@ -34,7 +38,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
             report: Box::new(report),
         });
     }
-    if dataset == SnapshotDataset::Mssql(MssqlDataset::NumaNodes) {
+    if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) {
         for input in &inputs {
             input.shared(&[SharedResourceKind::Instance])?;
         }
@@ -80,11 +84,11 @@ pub fn process_cpu_interval(
 ) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
     let first = crate::retained_synthesis::collected_resources::references::operational_read(
         first,
-        SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
     )?;
     let second = crate::retained_synthesis::collected_resources::references::operational_read(
         second,
-        SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
     )?;
     culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &second)
 }

@@ -1,5 +1,6 @@
 use super::{YugabyteBinding, YugabyteProvider};
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::{ProviderReads, telemetry::*};
 use culprit_model::error::ErrorCode;
 use culprit_model::{
@@ -40,9 +41,10 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
     };
     let source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
-    for dataset in
-        [SnapshotDataset::Mssql(MssqlDataset::MissingIndexes), SnapshotDataset::Mssql(MssqlDataset::TaskSpace)]
-    {
+    for dataset in [
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
+    ] {
         let unsupported = CollectionRequest {
             subject: culprit_protocol::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),

@@ -319,7 +319,10 @@ pub use settings::{
     RecordedPoolSettingsRead, SettingDefaultSource, SettingNature, SettingObservation, mssql_pool_settings_membership,
     pool_settings_match_snapshot, validate_mssql_pool_settings_read,
 };
-pub use state::{PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
+pub use state::{
+    NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription, is_cached_runtime,
+    is_mssql_database_catalog,
+};
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
@@ -385,8 +388,12 @@ impl CollectionRequest {
             CollectionSelection::Snapshot { dataset, source, focus, target, partition } => {
                 match (dataset, source, focus, target, partition) {
                     (dataset, None, None, None, None) => match dataset {
-                        SnapshotDataset::Mssql(dataset) => dataset.validate_plain_subject(&self.subject)?,
-                        SnapshotDataset::Mysql(dataset) => dataset.validate_plain_subject(&self.subject)?,
+                        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
+                            dataset.validate_plain_subject(&self.subject)?
+                        }
+                        SnapshotDataset::Native(NativeDataset::Mysql(dataset)) => {
+                            dataset.validate_plain_subject(&self.subject)?
+                        }
                         SnapshotDataset::Jobs => {
                             if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
                             {
@@ -431,8 +438,8 @@ impl CollectionRequest {
                             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
-                    (dataset @ SnapshotDataset::Mssql(_), None, Some(focus), None, partition) => {
-                        dataset.validate_focused_request(self, focus, partition.as_ref())?;
+                    (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), None, Some(focus), None, partition) => {
+                        state::mssql::validate_focused_request(*dataset, self, focus, partition.as_ref())?;
                     }
                     (dataset, None, None, Some(target), None) => {
                         if !target.is_valid_snapshot_selection(&self.subject, *dataset) {

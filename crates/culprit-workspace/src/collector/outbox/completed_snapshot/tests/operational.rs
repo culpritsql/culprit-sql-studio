@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::outbox::CompletedCaptureLookup;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
     plan::digest,
@@ -114,7 +115,7 @@ async fn connection_and_dataset_authority_are_checked_inside_the_same_original_r
                 connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
             CompletedCaptureBudget::default(),
             operation.handle(),
             (),
@@ -274,7 +275,10 @@ async fn snapshot_lookup_accepts_only_explicit_unique_same_layout_datasets_and_a
                 connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
-            &[SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)],
+            &[
+                SnapshotDataset::Operational,
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)),
+            ],
             CompletedCaptureBudget::default(),
             guard.handle(),
             (),

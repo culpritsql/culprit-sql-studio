@@ -1,4 +1,5 @@
 use super::{CollectionDescription, CollectionTarget, NativeReadContext, SourceObservation};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityFrameEvidence, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::coverage::SourceState;
 use culprit_model::identity::DatabaseIdentity;
@@ -137,7 +138,7 @@ fn snapshot_source(context: &NativeReadContext) -> CollectionDescription {
         source: "owned-native-statement-cache".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
             records: 1,
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),

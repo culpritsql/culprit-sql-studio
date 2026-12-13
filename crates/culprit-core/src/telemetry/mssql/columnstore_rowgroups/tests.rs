@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, NativeReadContext, SnapshotDataset, SourceContinuity, SourceObservation,
     StateSnapshotDescription, StateSourceCoverage, columnstore_point_fits_source,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, ExportedRecord, FocusedRecipeKind, RecipeSelector, TelemetryRecord,
 };
@@ -73,7 +74,7 @@ fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)),
                 observed_from: point.context.observed_from.clone(),
                 observed_until: point.context.observed_until.clone(),
                 records: 1,
@@ -197,7 +198,9 @@ fn explicit_target_is_required_and_does_not_enable_an_unselected_collection() {
     );
     assert!(!RecipeSelector::Collection(request.collection()).matches(&request));
     let mut broad = request.clone();
-    broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups));
+    broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::ColumnstoreRowgroups,
+    )));
     assert!(broad.validate().is_err());
     let mut invalid = target();
     invalid.partition_number = Some(0);

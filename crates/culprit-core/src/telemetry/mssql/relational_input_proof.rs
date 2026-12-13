@@ -1,6 +1,7 @@
 //! Match native content bindings against the authenticated host collection.
 use super::cached_definitions::binding::{definition_dataset, definition_scope};
 use super::{CollectionDescription, Result, SnapshotDataset, parameter_context_matches_source};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{ObjectDefinitionFact, PagedCaptureHeader, SnapshotCaptureHeader, SourceObservation};
 use culprit_model::ObservationBounds;
 use culprit_mssql::plan_cache::definitions::MSSQL_RELATIONAL_INPUT_SCOPE_DOMAIN as SCOPE_DOMAIN;
@@ -19,7 +20,9 @@ pub fn bind_cached_relational_inputs(
     definition: &MssqlCachedDefinition,
     bindings: Vec<MssqlRelationalInputBinding>,
 ) -> Result<MssqlRelationalInputProof> {
-    if definition_dataset(source) != Some(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)) {
+    if definition_dataset(source)
+        != Some(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
+    {
         return Err(culprit_model::locate_error!(invalid()));
     }
     MssqlRelationalInputProof::for_cached_scope(scope(source)?, definition, bindings)
@@ -41,7 +44,7 @@ pub fn cached_relational_inputs_match(
     source: &CollectionDescription,
     definition: &MssqlCachedDefinition,
 ) -> bool {
-    definition_dataset(source) == Some(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions))
+    definition_dataset(source) == Some(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
         && scope(source).is_ok_and(|scope| scope == proof.source_scope)
         && proof.matches_cached_contents(definition)
 }
@@ -75,7 +78,7 @@ pub fn cached_plan_proofs_match(value: &MssqlCachedDefinition, source: &Collecti
         && current_schema_matches_source(
             source,
             value.current_type_schema.as_ref(),
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         )
 }
 

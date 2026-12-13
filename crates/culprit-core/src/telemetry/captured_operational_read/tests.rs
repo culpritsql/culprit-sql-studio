@@ -1,4 +1,5 @@
 //! Controlled native facts test structural retention; the fixture issues no archive authentication.
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 mod hyperscale_log_components;
 use super::{
@@ -356,9 +357,9 @@ fn generic_operational_capture_is_not_a_clerk_read_when_scope_dataset_or_family_
 #[test]
 fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_granting_clerk_semantics() {
     for dataset in [
-        SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
         SnapshotDataset::StatementCounters,
-        SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
     ] {
         let original = read();
         let mut description = original.description;

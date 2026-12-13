@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::SharedResourceKind;
 use culprit_model::{error::ErrorCode, error_detail::CollectionStop};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -8,7 +9,9 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, Sou
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory,
+        ))),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 64, ..Default::default() },
     }
 }

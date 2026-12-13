@@ -6,6 +6,7 @@ use crate::collector::{
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
 use crate::fixture_admission::recorded::{qualification, replica_activity_original};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
@@ -64,7 +65,7 @@ impl QualificationFixture {
         else {
             panic!()
         };
-        header.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
+        header.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation));
         Self {
             recipe: RecipeDescriptor {
                 id: "fixture.native-compilation".into(),
@@ -105,7 +106,9 @@ impl QualificationFixture {
             subject: CollectionSubject::Database,
             selection: match &self.recipe.selector {
                 RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::plain_activity(),
-                _ => CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+                _ => CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                    MssqlDataset::QueryCompilation,
+                ))),
             },
             budget: CollectionBudget { max_queries: 8, ..Default::default() },
         }

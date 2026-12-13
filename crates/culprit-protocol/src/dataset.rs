@@ -1,0 +1,172 @@
+//! One inventory for declared reads, recorded snapshots and scheduled captures.
+use crate::{CollectionStop, RetainedPointFamily, SnapshotStreams, TelemetryStream};
+use culprit_model::Result;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Reads name their native dataset under a fixed key. A recorded capture uses
+/// the installed native roster as its namespace instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[ts(export_to = "protocol/")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct DeclaredDataset<D> {
+    pub native: D,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[ts(rename = "Dataset", export_to = "protocol/")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum DatasetFields<D> {
+    StatementCounters,
+    StatementDefinitions,
+    Sequences,
+    Cleanup,
+    Operational,
+    Replication,
+    Settings,
+    CurrentRequestWork,
+    ReadableSecondaryRecovery,
+    NativeFailures,
+    Jobs,
+    Tables,
+    ForeignKeys,
+    Columns,
+    Statistics,
+    Indexes,
+    CheckConstraints,
+    MaintenanceProgress,
+    Objects,
+    Triggers,
+    Partitions,
+    RetainedPlans,
+    /// The binding chooses the externally tagged native namespace.
+    #[serde(untagged)]
+    Native(D),
+}
+
+impl<D> DatasetFields<DeclaredDataset<D>> {
+    pub const fn declared(native: D) -> Self {
+        Self::Native(DeclaredDataset { native })
+    }
+}
+
+/// The owner supplies only the rules for the datasets it adds.
+pub trait NativeDatasetRules: Copy {
+    fn streams(self) -> &'static [TelemetryStream];
+    fn permits_plain_capture(self) -> bool;
+    fn retained_point_family(self) -> Option<RetainedPointFamily>;
+}
+
+impl<D: Serialize> DatasetFields<D> {
+    /// Stable external name derived from the same typed identity used in saved captures.
+    pub fn qualified_name(self) -> Result<String> {
+        match serde_json::to_value(self)
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
+        {
+            serde_json::Value::String(name) => Ok(name),
+            serde_json::Value::Object(owner) if owner.len() == 1 => {
+                let (engine, name) = owner
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+                Ok(format!(
+                    "{engine}.{}",
+                    name.as_str().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
+                ))
+            }
+            _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+        }
+    }
+}
+
+impl<D: NativeDatasetRules> SnapshotStreams for DatasetFields<D> {
+    fn snapshot_streams(&self) -> &'static [TelemetryStream] {
+        self.streams()
+    }
+}
+
+impl<D: NativeDatasetRules> DatasetFields<D> {
+    pub fn stream(self) -> TelemetryStream {
+        self.streams()[0]
+    }
+    pub fn streams(self) -> &'static [TelemetryStream] {
+        match self {
+            Self::StatementCounters
+            | Self::Sequences
+            | Self::Cleanup
+            | Self::Operational
+            | Self::CurrentRequestWork
+            | Self::ReadableSecondaryRecovery
+            | Self::NativeFailures
+            | Self::Jobs
+            | Self::Tables
+            | Self::Statistics
+            | Self::Indexes
+            | Self::MaintenanceProgress => &[TelemetryStream::OperationalSamples],
+            Self::Replication => &[TelemetryStream::ReplicationSamples],
+            Self::Settings => &[TelemetryStream::SettingObservations],
+            Self::StatementDefinitions
+            | Self::ForeignKeys
+            | Self::Columns
+            | Self::CheckConstraints
+            | Self::Objects
+            | Self::Triggers
+            | Self::Partitions
+            | Self::RetainedPlans => &[TelemetryStream::ObjectDefinitions],
+            Self::Native(native) => native.streams(),
+        }
+    }
+    pub fn permits_plain_capture(self) -> bool {
+        match self {
+            Self::Jobs | Self::MaintenanceProgress | Self::CurrentRequestWork => false,
+            Self::Native(native) => native.permits_plain_capture(),
+            _ => true,
+        }
+    }
+
+    pub fn retained_point_family(self) -> Option<RetainedPointFamily> {
+        use RetainedPointFamily::*;
+        match self {
+            Self::Operational | Self::Cleanup | Self::Replication | Self::MaintenanceProgress => Some(Commit),
+            Self::StatementCounters | Self::StatementDefinitions => Some(Statement),
+            Self::Native(native) => native.retained_point_family(),
+            _ => None,
+        }
+    }
+}
+
+impl<D> From<crate::CatalogDefinitionKind> for DatasetFields<D> {
+    fn from(kind: crate::CatalogDefinitionKind) -> Self {
+        use crate::CatalogDefinitionKind;
+        match kind {
+            CatalogDefinitionKind::Columns => Self::Columns,
+            CatalogDefinitionKind::ForeignKeys => Self::ForeignKeys,
+            CatalogDefinitionKind::Checks
+            | CatalogDefinitionKind::UnvalidatedChecks
+            | CatalogDefinitionKind::UnvalidatedConstraints => Self::CheckConstraints,
+            CatalogDefinitionKind::Objects => Self::Objects,
+            CatalogDefinitionKind::Triggers => Self::Triggers,
+            CatalogDefinitionKind::Partitions => Self::Partitions,
+            CatalogDefinitionKind::Statistics => Self::Statistics,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DatasetFields, DeclaredDataset};
+
+    #[test]
+    fn a_native_name_cannot_impersonate_a_shared_dataset() {
+        type Dataset = DatasetFields<DeclaredDataset<String>>;
+        let shared = Dataset::Jobs;
+        let native = Dataset::declared("jobs".into());
+        for (value, json) in [(shared, r#""jobs""#), (native, r#"{"native":"jobs"}"#)] {
+            assert_eq!(serde_json::to_string(&value).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Dataset>(json).unwrap(), value);
+        }
+        assert!(serde_json::from_str::<Dataset>(r#"{"native":"jobs","unused":true}"#).is_err());
+    }
+}

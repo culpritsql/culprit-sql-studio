@@ -5382,9 +5382,9 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_a_shared_dataset_needs_two_providers_that_declare_or_acquire_it(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            model = root / "crates/culprit-core/src/telemetry/state.rs"
+            model = root / "crates/culprit-protocol/src/dataset.rs"
             model.parent.mkdir(parents=True)
-            model.write_text("pub enum SnapshotDataset { Example, Mssql(MssqlDataset) }")
+            model.write_text("pub enum DatasetFields<D> { Example, Native(D) }")
             paths = [root / "crates/engines" / engine / "provider/src/read.rs" for engine in ("mssql", "mysql")]
             for path in paths:
                 path.parent.mkdir(parents=True)
@@ -5417,9 +5417,10 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_runtime_dataset_proof_covers_every_shared_variant_exactly_once(self):
         registry = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/registry.rs").read_text()
-        model = (BOUNDARIES.ROOT / "crates/culprit-core/src/telemetry/state.rs").read_text()
-        variants = BOUNDARIES._extract_pub_enum_variants(model, "SnapshotDataset")
-        shared = {name for name in variants if BOUNDARIES.engine_tag(name) not in BOUNDARIES.ENGINE_DIRS}
+        model = (BOUNDARIES.ROOT / "crates/culprit-protocol/src/dataset.rs").read_text()
+        variants = BOUNDARIES._extract_pub_enum_variants(model, "DatasetFields")
+        self.assertIn("Native", variants)
+        shared = variants - {"Native"}
         BOUNDARIES.verify_runtime_dataset_inventory(registry, shared)
         for mutation in ("", "SnapshotDataset::Other,", "SnapshotDataset::Tables, SnapshotDataset::Tables,"):
             with self.subTest(replacement=mutation), self.assertRaisesRegex(RuntimeError, "dataset inventory"):
@@ -5432,13 +5433,13 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_native_paged_dataset_needs_the_registered_original_and_its_host_binding(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            model = root / "crates/culprit-core/src/telemetry/state.rs"
+            model = root / "crates/culprit-protocol/src/dataset.rs"
             other = root / "crates/engines/mssql/provider/src/read.rs"
             routes = root / "crates/engines/yugabyte/provider/src/telemetry/recipes.rs"
             binding = root / "crates/culprit-core/src/read_adapter/yugabyte.rs"
             for path in (model, other, routes, binding):
                 path.parent.mkdir(parents=True)
-            model.write_text("pub enum SnapshotDataset { RetainedPlans }")
+            model.write_text("pub enum DatasetFields<D> { RetainedPlans, Native(D) }")
             other.write_text("StateSnapshotDescription { dataset: SnapshotDataset::RetainedPlans }")
             binding.write_text(
                 "fn dataset_for(page: PageRead) -> SnapshotDataset {"
@@ -5473,7 +5474,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
-            write("crates/culprit-core/src/telemetry/state.rs", "pub enum SnapshotDataset { RetainedPlans }")
+            write("crates/culprit-protocol/src/dataset.rs", "pub enum DatasetFields<D> { RetainedPlans, Native(D) }")
             write("crates/culprit-core/src/read_adapter/yugabyte.rs",
                   "fn dataset_for(page: PageRead) -> SnapshotDataset { match page {"
                   " PageRead::Plans => SnapshotDataset::RetainedPlans, } }")
@@ -5505,7 +5506,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
-            write("crates/culprit-core/src/telemetry/state.rs", "pub enum SnapshotDataset { Jobs, CheckConstraints }")
+            write("crates/culprit-protocol/src/dataset.rs", "pub enum DatasetFields<D> { Jobs, CheckConstraints, Native(D) }")
             write("crates/culprit-core/src/read_adapter/mysql.rs",
                   "pub fn prepare_mysql_capture() { match kind { Jobs => snapshot(SnapshotDataset::Jobs), "
                   "Snapshot(kind) => snapshot(dataset_for(kind)), }} "
@@ -5602,7 +5603,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             (recipes, "driver.read_pages(", "driver.unused("),
             ("crates/culprit-core/src/read_adapter/postgres.rs",
              "PageRead::Catalog(kind) => kind.into()", "PageRead::Catalog(kind) => unavailable()"),
-            ("crates/culprit-core/src/telemetry/state.rs",
+            ("crates/culprit-protocol/src/dataset.rs",
              "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
         ))
 

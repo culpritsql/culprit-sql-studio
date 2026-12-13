@@ -1,3 +1,4 @@
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, ExecutionGrantObservation, SnapshotDataset, request_grant_fits_source};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
@@ -46,7 +47,7 @@ fn source(context: NativeReadContext) -> CollectionDescription {
         source: crate::source_id::CURRENT_REQUEST_MEMORY.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 1,

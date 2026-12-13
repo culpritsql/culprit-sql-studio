@@ -1,4 +1,5 @@
 use super::{CollectionDescription, MssqlChangeCaptureFamily, SourceContinuity};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
@@ -31,7 +32,7 @@ fn source(point: &MssqlChangeFeedObservation) -> CollectionDescription {
         source: "mssql-change-feed".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::ChangeFeed),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ChangeFeed)),
             observed_from: point.context.observed_from.clone(),
             observed_until: point.context.observed_until.clone(),
             records: 1,
@@ -102,7 +103,7 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
                 let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut s.observation else {
                     unreachable!()
                 };
-                h.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc);
+                h.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc));
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut s.target else { unreachable!() };

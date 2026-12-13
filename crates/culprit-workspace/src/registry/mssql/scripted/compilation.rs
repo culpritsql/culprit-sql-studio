@@ -1,5 +1,6 @@
 //! Exercise the native Query Store reader and the host's source-read binding against the original request.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -120,7 +121,7 @@ fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 records: 1,
                 observed_from: FIRST.into(),
                 observed_until: FIRST.into(),
@@ -269,7 +270,9 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         budget: CollectionBudget::default(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::QueryCompilation,
+        ))),
     };
     let (mut source, trace) = bind(Script::default(), &request);
     let initial = source.describe().await.unwrap();
@@ -329,7 +332,9 @@ async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnati
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         budget: CollectionBudget::default(),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::QueryCompilation,
+        ))),
     };
     let script = scripted::StreamScript {
         replies: vec![

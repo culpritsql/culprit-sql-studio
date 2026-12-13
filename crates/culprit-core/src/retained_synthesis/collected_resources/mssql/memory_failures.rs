@@ -3,6 +3,7 @@ use super::super::{
     MemoryFailureSnapshot, Result, SnapshotDataset, StateSnapshotDescription, TelemetryRecord, invalid,
 };
 use crate::evidence::NativeProjection;
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_model::{
     coverage::read_outcome,
@@ -14,7 +15,7 @@ fn memory_failures_target(
     source: &CollectionDescription,
 ) -> Result<(&StateSnapshotDescription, &SharedResourceIdentity)> {
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    if native.dataset != SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)
+    if native.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures))
         || native.dataset.stream() != TelemetryStream::OperationalSamples
     {
         return Err(DeliveryProblem::UnsupportedSchema.error());

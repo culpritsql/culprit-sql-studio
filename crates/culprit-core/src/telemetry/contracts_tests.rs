@@ -4,6 +4,7 @@ use super::{
     ResourceMeasurement, RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
+use crate::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity,
     catalog::{CatalogExpression, NativeCatalogDefinition},
@@ -622,7 +623,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
 
     let wrong = [
         (source(pg, SnapshotDataset::CheckConstraints), native_row),
-        (source(pg, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)), portable_row),
+        (source(pg, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))), portable_row),
     ];
     let refusals = wrong.map(|(source, row)| {
         ExportedRecord::new_in(&source, &capture, row, pg)

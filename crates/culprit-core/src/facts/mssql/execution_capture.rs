@@ -1,5 +1,6 @@
 //! Reattach the exact admitted activity and source-read receipt to the native execution profile.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlFact, current_work_origin};
@@ -77,7 +78,7 @@ fn bind_execution_read(point: Box<NativeExecutionPoint>, request: &CollectionReq
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentExecutionProfile)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,

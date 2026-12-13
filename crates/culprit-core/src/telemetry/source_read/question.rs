@@ -1,6 +1,7 @@
 //! A source question is an admitted read, not evidence that the read took place.
 //! Native catalogs own the selector, execution authority and prompt for each question.
 use super::{CollectionDescription, Deserialize, NativeReadContext, Result, Serialize, SourceReadPrerequisite, TS};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
 use culprit_model::i18n::Message;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -66,7 +67,7 @@ impl SourceReadQuestion {
                         Authority::LocalOrShared => ReadAuthority::LocalOrShared,
                     },
                     dataset: Some(match declared.dataset {
-                        QuestionDataset::Native(dataset) => SnapshotDataset::Mssql(dataset),
+                        QuestionDataset::Native(dataset) => SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
                         QuestionDataset::RetainedPlans => SnapshotDataset::RetainedPlans,
                     }),
                     source: declared.source,
@@ -77,8 +78,8 @@ impl SourceReadQuestion {
             Self::Postgres(question) => QuestionDefinition {
                 order: 3,
                 authority: ReadAuthority::Local,
-                dataset: Some(SnapshotDataset::Postgres(culprit_postgres_knowledge::source_question::dataset(
-                    question,
+                dataset: Some(SnapshotDataset::Native(NativeDataset::Postgres(
+                    culprit_postgres_knowledge::source_question::dataset(question),
                 ))),
                 source: None,
                 needs_live_episode: true,

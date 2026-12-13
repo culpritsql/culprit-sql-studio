@@ -1,3 +1,4 @@
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, ReplicationFact,
     ReplicationObservation, ReplicationSnapshot, SnapshotDataset, SourceObservation, StateSnapshotDescription,
@@ -224,7 +225,7 @@ fn topology_original_requires_qualified_native_header_not_a_generic_row_derived_
                 else {
                     panic!()
                 };
-                snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::WaitCounters);
+                snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters));
             }
             "complete" => {
                 let SourceObservation::Snapshot {

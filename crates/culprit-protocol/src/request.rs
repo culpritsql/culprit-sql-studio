@@ -45,39 +45,10 @@ impl RequestBinding {
     }
 }
 
-pub type Dataset<E> = DatasetFields<<E as EngineTypes>::Dataset>;
+use crate::dataset::{DatasetFields, DeclaredDataset};
+pub type Dataset<E> = DatasetFields<DeclaredDataset<<E as EngineTypes>::Dataset>>;
 pub type Selection<E> = SelectionFields<<E as EngineTypes>::Target, <E as EngineTypes>::Dataset>;
 pub type CollectionRequest<E> = CollectionRequestFields<Selection<E>>;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(rename = "Dataset", export_to = "protocol/")]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub enum DatasetFields<D> {
-    StatementCounters,
-    StatementDefinitions,
-    Sequences,
-    Cleanup,
-    Operational,
-    Replication,
-    Settings,
-    CurrentRequestWork,
-    ReadableSecondaryRecovery,
-    NativeFailures,
-    Jobs,
-    Tables,
-    ForeignKeys,
-    Columns,
-    Statistics,
-    Indexes,
-    CheckConstraints,
-    MaintenanceProgress,
-    Objects,
-    Triggers,
-    Partitions,
-    RetainedPlans,
-    Native(D),
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -85,7 +56,7 @@ pub enum DatasetFields<D> {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, validate = Self::check_structure)]
 pub enum SelectionFields<T, D> {
     Snapshot {
-        dataset: DatasetFields<D>,
+        dataset: DatasetFields<DeclaredDataset<D>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         target: Option<T>,

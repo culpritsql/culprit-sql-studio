@@ -1,5 +1,6 @@
 //! Scope native optimizer advice to the same database and retain association and visibility gaps.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{EngineFact, MssqlFact};
@@ -30,7 +31,7 @@ fn bind_frame(frame: MissingIndexFrame) -> Result<FrozenObservation> {
         })
         .collect::<Result<Vec<_>>>()?;
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::MissingIndexes),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)),
         records: u32::try_from(records.len()).map_err(|_| culprit_mssql::row::invalid_data())?,
         observed_from: frame.window.observed_from.into_string(),
         observed_until: frame.window.observed_until.into_string(),
@@ -58,7 +59,11 @@ pub fn bind_missing_index_capture<W: Send + 'static>(
 ) -> Result<FrozenSource<BoundFrozenReader<MissingIndexFrame, W>>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MissingIndexes)) {
+    if request.selection
+        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::MissingIndexes,
+        )))
+    {
         return Err(culprit_mssql::row::invalid_data());
     }
     FrozenSource::with_envelope(

@@ -1,5 +1,6 @@
 //! Current pool-native visibility and anchor membership. Neither a pool incarnation nor historical membership.
 use super::{CollectionDescription, Result, SnapshotDataset};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 #[cfg(test)]
 use culprit_model::identity::SharedResourceKind;
@@ -30,7 +31,7 @@ fn pool_dataset(authority: &MssqlPoolCurrentAuthority) -> SnapshotDataset {
     if authority.native.is_some() {
         SnapshotDataset::Operational
     } else {
-        SnapshotDataset::Mssql(MssqlDataset::WaitCounters)
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))
     }
 }
 

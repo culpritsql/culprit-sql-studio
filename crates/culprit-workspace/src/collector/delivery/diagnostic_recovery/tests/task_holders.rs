@@ -1,5 +1,6 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::mssql_request_statement_identity;
 
 use super::*;
@@ -113,7 +114,9 @@ impl ManualArchive {
             root.path(),
             &contract,
             template.page.capture.clone(),
-            request(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets))),
+            request(CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::PageWaitTargets,
+            )))),
             None,
             fixture.page_source.clone(),
             fixture.page_rows.clone(),

@@ -1,4 +1,5 @@
 use super::{bind_cached_row, decode_cached_module, decode_retained_module, insights_for, test_source};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::{
     analysis::mssql_plan_capture::{parse_cached_definition, parse_retained_definition},
     telemetry::*,
@@ -203,7 +204,8 @@ async fn unsupported_namespace_scope_keeps_payloads_and_does_not_mint_a_retained
                 bind_cached_row(native::module_row(sql, &xml), &[patch]).await.is_err(),
                 "{scenario} cannot open a qualified cache stream"
             );
-            let mut source = test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
+            let mut source =
+                test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)));
             let SourcePartition::InstanceLocal { member, epoch } = &mut source.partition else { panic!() };
             if scenario == "missing-member" {
                 *member = None;

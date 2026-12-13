@@ -3,6 +3,7 @@ use super::{
     SnapshotDataset, SourceObservation, StateSnapshotDescription, cached_statement_read_id, cached_statement_read_key,
     digest, valid_digest,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::suspect_page_observation;
 use culprit_model::error::ErrorCode;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
@@ -63,7 +64,7 @@ fn read() -> CachedRuntimeRead {
         source: "logical-cache-reader".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 1,

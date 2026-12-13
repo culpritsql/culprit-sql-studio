@@ -1,6 +1,7 @@
 //! Authenticate the historical runtime receipt and the selected compilation capture before
 //! binding their retained native query candidates.
 use super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     CollectionDescription, DiagnosticOriginalCondition, ExportedRecord, SnapshotDataset, SourceReadFocus,
@@ -57,7 +58,7 @@ impl SourceReadFocus {
         if !matches!(
             self.prerequisite,
             SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { .. })
-        ) || result.snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)
+        ) || result.snapshot.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))
             || rows.len() > result.snapshot.records as usize
             || source.query_store_namespace() != Some(namespace)
             || ObservationBounds::new(&basis_context.observed_until, &result.context.observed_from).is_none()

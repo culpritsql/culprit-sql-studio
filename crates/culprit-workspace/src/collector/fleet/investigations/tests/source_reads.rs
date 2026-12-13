@@ -1,5 +1,6 @@
 //! Real Outbox/Fleet/CAS ownership over controlled native facts; no fixture qualifies production cost.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{
@@ -40,7 +41,7 @@ pub(super) fn frame(focus: &SourceReadFocus, execution: &NativeSourceReadScope) 
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::source_read(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
                     records: records.len() as u32,
                     observed_from: "2020-01-01T12:00:02Z".into(),
                     observed_until: "2020-01-01T12:00:03Z".into(),

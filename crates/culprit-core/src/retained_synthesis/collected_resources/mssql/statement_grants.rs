@@ -2,11 +2,13 @@
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, StatementGrantSnapshot, invalid};
 use crate::collected_resource_analysis::CollectedStatementGrantAnalysis;
 use crate::retained_synthesis::remap_integrity;
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementGrantAnalysis> {
-    let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::StatementGrants))?;
+    let input =
+        CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)))?;
     input.database()?;
     input.bounds()?;
     let observations = input

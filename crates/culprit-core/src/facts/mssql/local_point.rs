@@ -1,5 +1,6 @@
 //! Bind boxed database points without losing the source's native identity or its unavailable read.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::{
@@ -18,7 +19,9 @@ pub fn bind_local_point<W: Send + 'static>(
 ) -> Result<FrozenSource<BoundFrozenReader<LocalPointFrame, W>>> {
     request.validate()?;
     request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(point.dataset())) {
+    if request.selection
+        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
+    {
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: point.budget(&request.budget), ..request.clone() };
@@ -45,11 +48,11 @@ fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<Fro
         return Err(culprit_mssql::row::invalid_data());
     };
     let (source, scope) = match dataset {
-        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => (
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)) => (
             LocalPoint::DatabasePerformanceCounters.capture_source(),
             super::MssqlFact::DatabasePerformanceCountersScope { native_database, database_writable },
         ),
-        SnapshotDataset::Mssql(MssqlDataset::SuspectPages) => (
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages)) => (
             LocalPoint::SuspectPages.capture_source(),
             super::MssqlFact::SuspectPagesScope { native_database, database_writable },
         ),

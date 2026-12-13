@@ -1,5 +1,6 @@
 //! Archive assertions for installed SQL Server state readers.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::performance::validate_database_performance_identity;
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -100,7 +101,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
         async {
             let captured = originals
                 .capture(
-                    CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)),
+                    CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))),
                     &cancellation,
                     )
                 .await?;

@@ -1,5 +1,6 @@
 //! Read every installed catalog dataset and reopen its sealed original under the same owner.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::OwnedCaptures;
@@ -36,14 +37,14 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
         SnapshotDataset::Tables,
         SnapshotDataset::Columns,
         SnapshotDataset::Indexes,
-        SnapshotDataset::Mssql(MssqlDataset::IndexOperations),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::IndexOperations)),
         SnapshotDataset::Statistics,
         SnapshotDataset::ForeignKeys,
         SnapshotDataset::CheckConstraints,
         SnapshotDataset::Objects,
         SnapshotDataset::Triggers,
         SnapshotDataset::Partitions,
-        SnapshotDataset::Mssql(MssqlDataset::MissingIndexes),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)),
     ];
     let mut observations = Vec::new();
     for dataset in datasets {
@@ -65,7 +66,7 @@ async fn prove(cancellation: &CollectionCancellation) -> Result<()> {
         assert!(!metrics.has_unconfirmed_work(), "{dataset:?}");
         assert_eq!(metrics.active_tasks, 0);
         assert_eq!(metrics.untracked_tasks, 0);
-        if dataset != SnapshotDataset::Mssql(MssqlDataset::MissingIndexes) {
+        if dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)) {
             assert!(!captured.records.is_empty(), "seeded native {dataset:?} was unexpectedly empty");
         }
         captures.verify_retained(&captured).await?;

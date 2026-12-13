@@ -1,4 +1,5 @@
 use super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord, RuntimeMeasurement,
     SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
@@ -199,7 +200,7 @@ fn originals() -> Originals {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
                 records: 0,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
@@ -26,7 +27,7 @@ async fn focused_request() -> (ActivityRequestFocus, CollectionRequest) {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             Box::new(focus.clone()),
         ),
         budget: culprit_mssql_provider::capture_budgets::request_memory(&CollectionBudget::default()),
@@ -101,7 +102,9 @@ async fn a_bare_snapshot_or_another_native_question_cannot_substitute_for_the_fo
     let mut source = focused_source(&request, false);
     let mut description = source.describe().await.unwrap();
     let mut manual = request.clone();
-    manual.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
+    manual.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::CurrentRequestMemory,
+    )));
     assert!(description.matches_request(&manual).is_err());
     let SourceObservation::Snapshot { snapshot, .. } = description.observation else {
         panic!("expected snapshot observation")

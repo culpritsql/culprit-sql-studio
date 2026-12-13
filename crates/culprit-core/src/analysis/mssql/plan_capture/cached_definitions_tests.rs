@@ -1,3 +1,4 @@
+use crate::telemetry::NativeDataset;
 use crate::{
     analysis::{
         mssql_plan_capture::{parse as parse_plan, parse_cached_definition, parse_retained_definition},
@@ -151,9 +152,11 @@ fn cached(xml: &str) -> MssqlCachedDefinition {
 #[test]
 fn native_statement_selection_does_not_substitute_the_heaviest_plan() {
     let xml = document(&format!("{}{}", statement(HASH, 1, false), statement("0xFEDCBA9876543210", 99, false)));
-    let selected =
-        parse_cached_definition(&cached(&xml), &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)))
-            .unwrap();
+    let selected = parse_cached_definition(
+        &cached(&xml),
+        &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))),
+    )
+    .unwrap();
     assert_eq!(selected.total_cost, 1.0);
     assert_eq!(selected.facts().query_hash.as_deref(), Some(HASH));
     assert_eq!(parse_plan(&xml).unwrap().total_cost, 99.0, "pasted-plan behavior is independent");
@@ -169,7 +172,7 @@ fn missing_and_duplicate_native_hash_matches_cannot_become_another_statement() {
         assert!(
             parse_cached_definition(
                 &cached(&xml),
-                &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions))
+                &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
             )
             .is_err()
         );
@@ -182,8 +185,11 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
     let mut definition = cached(&document(&statement(HASH, 1, false)));
     definition.context.query_hash = None;
     assert!(
-        parse_cached_definition(&definition, &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)))
-            .is_ok()
+        parse_cached_definition(
+            &definition,
+            &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
+        )
+        .is_ok()
     );
     definition.estimated_plan = plan_payload(&document(&format!(
         "{}{}",
@@ -191,8 +197,11 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
         statement("0xFEDCBA9876543210", 99, false)
     )));
     assert!(
-        parse_cached_definition(&definition, &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)))
-            .is_err()
+        parse_cached_definition(
+            &definition,
+            &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
+        )
+        .is_err()
     );
     for zero in ["plan", "sql"] {
         let mut definition = cached(&document(&statement(HASH, 1, false)));
@@ -203,8 +212,11 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
             definition.module_parameters = None;
         }
         assert!(
-            parse_cached_definition(&definition, &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)))
-                .is_err()
+            parse_cached_definition(
+                &definition,
+                &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
+            )
+            .is_err()
         );
     }
 }
@@ -212,9 +224,11 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
 #[test]
 fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_problem() {
     let definition = cached(&document(&statement(HASH, 1, false)));
-    let plan =
-        parse_cached_definition(&definition, &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)))
-            .unwrap();
+    let plan = parse_cached_definition(
+        &definition,
+        &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))),
+    )
+    .unwrap();
     assert_eq!(plan.root.facts().relational_input.unwrap().qualified_kind(), RelationalInputKind::TableValuedParameter);
     assert_eq!(plan.kind, PlanKind::Estimated);
     assert_eq!(plan.root.est_rows, 100.0);
@@ -223,8 +237,11 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     let mut foreign = definition;
     foreign.module_parameters.as_mut().unwrap().sql_handle = "0x0506".into();
     assert!(
-        parse_cached_definition(&foreign, &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)))
-            .is_err()
+        parse_cached_definition(
+            &foreign,
+            &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
+        )
+        .is_err()
     );
 }
 
@@ -262,8 +279,11 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
     let mut definition = cached(&document(&statement(HASH, 1, false)));
     definition.estimated_plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     assert!(
-        parse_cached_definition(&definition, &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)))
-            .is_err()
+        parse_cached_definition(
+            &definition,
+            &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
+        )
+        .is_err()
     );
     let malformed = "<ShowPlanXML><broken>";
     definition.estimated_plan = plan_payload(malformed);
@@ -272,8 +292,11 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed }
     );
     assert!(
-        parse_cached_definition(&definition, &test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)))
-            .is_err()
+        parse_cached_definition(
+            &definition,
+            &test_source(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))
+        )
+        .is_err()
     );
     let retained = MssqlRetainedPlanDefinition {
         current_type_schema: None,
@@ -338,7 +361,9 @@ fn selected_retained_parser_refuses_changed_focus_or_unknown_native_context_and_
                 *epoch = None;
             }
             "role" => execution.database_writable = None,
-            "dataset" => snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            "dataset" => {
+                snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
+            }
             _ => unreachable!(),
         }
         assert!(parse_retained_definition(definition, &source).is_err(), "{defect}");

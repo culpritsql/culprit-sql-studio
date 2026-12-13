@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
@@ -72,9 +73,9 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         SnapshotDataset::Cleanup,
         SnapshotDataset::Sequences,
         SnapshotDataset::Replication,
-        SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-        SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
-        SnapshotDataset::Mssql(MssqlDataset::TaskSpace),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
+        SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
         SnapshotDataset::NativeFailures,
     ] {
         let request = CollectionRequest {

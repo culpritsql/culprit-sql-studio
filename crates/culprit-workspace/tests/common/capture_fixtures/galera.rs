@@ -4,6 +4,7 @@ use super::{
     TelemetryRecord, galera_context,
 };
 pub use crate::fixture_admission::cases::GaleraCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
@@ -121,7 +122,7 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(MysqlDataset::Galera),
+                dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera)),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: records.len() as u32,

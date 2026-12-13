@@ -202,7 +202,7 @@ fn malformed_frames_are_refused_before_visiting_native_rows_or_admission() {
 fn selections_use_native_tags_and_omit_the_absent_target() {
     let request: CollectionRequest<Second> = CollectionRequestFields {
         subject: CollectionSubject::Database,
-        selection: SelectionFields::Snapshot { dataset: DatasetFields::Native(4), target: None },
+        selection: SelectionFields::Snapshot { dataset: DatasetFields::declared(4), target: None },
         budget: CollectionBudget::default(),
     };
     let value = serde_json::to_value(&request).unwrap();
@@ -413,6 +413,7 @@ fn export_protocol_declarations() {
     crate::wait_semantics::WaitCaptureState::export(&config).unwrap();
     crate::wait_semantics::WaitDisposition::export(&config).unwrap();
     DatasetFields::<()>::export(&config).unwrap();
+    DeclaredDataset::<()>::export(&config).unwrap();
     SelectionFields::<(), ()>::export(&config).unwrap();
     CollectionRequestFields::<()>::export(&config).unwrap();
     CollectionReadFields::<(), ()>::export(&config).unwrap();

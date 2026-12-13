@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::change_feed::ChangeFeedCase;
 use crate::capture_fixtures::change_feed::change_feed_evidence;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::CaptureIdentity;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
@@ -60,7 +61,7 @@ async fn change_feed_cannot_borrow_cdc_dataset_coherent_foreign_engine_or_change
                 else {
                     unreachable!()
                 };
-                h.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc);
+                h.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc));
             }
             "vendor" => {
                 let CollectionTarget::Database(db) = &mut source.target else { unreachable!() };

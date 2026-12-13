@@ -1,4 +1,5 @@
 //! Native component reports are separate limits, rates and unapplied-log distances, never throughput or cause.
+use crate::telemetry::NativeDataset;
 #[cfg(test)]
 export_bindings!(HyperscaleLogComponentRead,);
 
@@ -14,7 +15,9 @@ use ts_rs::TS;
 
 pub(crate) fn component_fits_source(point: &HyperscaleLogComponent, source: &CollectionDescription) -> bool {
     source.observation.collection()
-        == TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
+        == TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::HyperscaleLogComponents,
+        )))
         && source.target.database().is_some_and(|database| point.fits_database(database))
 }
 
@@ -55,7 +58,9 @@ pub(crate) fn component_read<'a>(
     let header = description
         .observation
         .snapshot()
-        .filter(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
+        .filter(|header| {
+            header.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
+        })
         .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let [coverage] = header.sources.as_slice() else { return Err(culprit_model::locate_error!(invalid())) };
     let points = observations

@@ -1,5 +1,6 @@
 //! Bind the independently observed CPU/NUMA populations and the original instance epoch.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::{
@@ -18,7 +19,9 @@ pub fn bind_processor_capture<W: Send + 'static>(
     work: fn(W) -> ReadWorkMetrics,
 ) -> Result<FrozenSource<BoundFrozenReader<ProcessorFrame, W>>> {
     request.validate()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(point.dataset())) {
+    if request.selection
+        != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
+    {
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: point.budget(&request.budget), ..request.clone() };
@@ -30,8 +33,12 @@ pub fn bind_processor_capture<W: Send + 'static>(
 }
 fn bind_frame(frame: ProcessorFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
     let point = match request.collection() {
-        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)) => ProcessorRead::ProcessCpu,
-        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)) => ProcessorRead::NumaNodes,
+        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))) => {
+            ProcessorRead::ProcessCpu
+        }
+        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))) => {
+            ProcessorRead::NumaNodes
+        }
         _ => return Err(culprit_mssql::row::invalid_data()),
     };
     let mut records = Vec::new();
@@ -48,7 +55,7 @@ fn bind_frame(frame: ProcessorFrame, request: &CollectionRequest) -> Result<Froz
         }
     }
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(point.dataset()),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())),
         observed_from: frame.context.observed_from,
         observed_until: frame.context.observed_until,
         records: records.len().try_into().map_err(|_| culprit_mssql::row::invalid_data())?,

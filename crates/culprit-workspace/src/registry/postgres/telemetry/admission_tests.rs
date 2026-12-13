@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
@@ -17,7 +18,9 @@ fn task_space_is_explicitly_unsupported_without_connecting_or_starting_a_runtime
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::TaskSpace,
+        ))),
         budget: CollectionBudget::default(),
     };
     assert_eq!(

@@ -1,5 +1,6 @@
 //! Bind the owner-defined operator and thread point to its authenticated host activity capture.
 use super::{CollectionDescription, NativeReadContext, SnapshotDataset};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
     focused_request_original_scope_matches,
@@ -53,7 +54,7 @@ pub fn execution_profile_fits_source(
             == Some(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
         && header.execution.as_ref() == &point.context
         && source.target == point.context.target
-        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile)
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentExecutionProfile))
         && snapshot.records == 1
         && source.source == crate::source_id::CURRENT_EXECUTION_PROFILE
 }

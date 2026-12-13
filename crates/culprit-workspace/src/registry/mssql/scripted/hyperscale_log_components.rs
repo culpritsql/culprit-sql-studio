@@ -1,5 +1,6 @@
 //! Exercise the native Hyperscale log-components reader and its host binding on standalone and source-read scopes.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -71,7 +72,9 @@ fn standalone_source(final_layout: NativeRow) -> (Source, Arc<ReadTrace>) {
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::HyperscaleLogComponents,
+        ))),
         budget: bounded_budget(&CollectionBudget::upper_limits()),
     };
     bind(&request, script)

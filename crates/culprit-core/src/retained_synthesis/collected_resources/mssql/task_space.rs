@@ -2,10 +2,11 @@
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, admit_selected};
 use crate::collected_resource_analysis::CollectedTaskSpaceAnalysis;
 use crate::retained_synthesis::operational_reports::task_allocations;
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn task_space_in(capture: &EvidenceCapture, roster: &culprit_model::Roster) -> Result<CollectedTaskSpaceAnalysis> {
-    let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::TaskSpace))?;
+    let input = CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)))?;
     let database = input.database()?;
     let bounds = input.bounds()?;
     let source = input.outcome()?;

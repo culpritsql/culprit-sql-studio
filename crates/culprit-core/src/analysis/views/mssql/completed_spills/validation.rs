@@ -3,6 +3,7 @@ use super::{
     ObjectDefinitionFact, Result, SnapshotDataset, SourceObservation, SourceState, cached_statement_read_id,
     cached_statement_read_key, invalid,
 };
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_model::valid_digest;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -22,7 +23,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
     {
         return Err(locate_error!(invalid()));
     }
-    if dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
+    if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))
         && !CachedRuntimeRead::accepts_rows(
             input.source,
             input.rows.iter().filter_map(CompletedSpillRecord::operational),
@@ -70,10 +71,11 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
             }
         }
         match dataset {
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) if row.runtime().is_none() => {
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) if row.runtime().is_none() => {
                 return Err(locate_error!(invalid()));
             }
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans => {
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
+            | SnapshotDataset::RetainedPlans => {
                 let definition = row.definition().ok_or_else(|| locate_error!(invalid()))?;
                 if !matches!(
                     (&definition.fact, dataset),
@@ -81,7 +83,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
                         ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::MssqlCachedDefinition(_)
                         )),
-                        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
+                        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
                     ) | (
                         ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::MssqlRetainedPlan(_)

@@ -1,5 +1,6 @@
 //! Compare disabled, enabled and genuinely failed CDC originals through Workspace.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::{
     operations::cdc::{MssqlCdcData, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus},
     resources::session_read::NativeReadSettlement,
@@ -108,9 +109,10 @@ async fn capture(
         if cancel.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
-        let captured = Box::pin(
-            captures.capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc)), cancel),
-        )
+        let captured = Box::pin(captures.capture(
+            CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc))),
+            cancel,
+        ))
         .await?;
         stages.push(json!({"stage":stage,"manifest":captured.manifest,"records":captured.records}));
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);

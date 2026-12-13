@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, PerformanceCounterEvidence, PerformanceCounterReport, Result, Snapshot, SnapshotDataset,
     SourceObservation, SourceOutcome, StateSnapshotDescription, explain_in, explain_snapshot_in,
 };
+use crate::telemetry::NativeDataset;
 use culprit_model::MeasurementScope;
 use culprit_model::{coverage::SourceState, t, time::ResetMarker};
 use culprit_model::{
@@ -484,7 +485,7 @@ fn database_evidence() -> (CollectionDescription, crate::Observation) {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)),
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: 1,

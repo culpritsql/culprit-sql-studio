@@ -1,5 +1,6 @@
 //! Capture the exact native page writer requests and reject ended or foreign targets.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRequestState,
     writers::{PageWriteOperation, PageWriterRelation, PageWriterTargetState},
@@ -90,7 +91,7 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
         let page_capture = captures
             .capture(
                 CollectionSelection::focused_wait_snapshot(
-                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     waiter.clone(),
                 ),
                 &cancellation,

@@ -1,5 +1,6 @@
 //! Composed SQL Server page-target, holder and writer binding tests over `MssqlBinding`.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::registry::mssql::MssqlBinding;
@@ -57,7 +58,9 @@ pub(super) async fn capture_page_waits(
 ) -> (CollectionDescription, Vec<PageWaitObservation>) {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PageWaitTargets,
+        ))),
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();

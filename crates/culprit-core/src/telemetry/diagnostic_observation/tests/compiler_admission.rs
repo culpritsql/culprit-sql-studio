@@ -4,6 +4,7 @@ use super::{
     ExportedRecord, FocusSourceState, NativeIdentity, SnapshotDataset, SourceContinuity, SourceObservation,
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, actor, digest, observe, request_memory,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, CompilationAdmissionMembership,
     CompilerWaiterObservation, DiagnosticCompilerRow, DiagnosticReport, analyze_diagnostic_compilation_admission,
@@ -60,7 +61,7 @@ fn captured(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 observed_from: at.into(),
                 observed_until: at.into(),
                 records: rows.len() as u32,

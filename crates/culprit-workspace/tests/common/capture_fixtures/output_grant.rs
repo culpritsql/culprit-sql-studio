@@ -7,6 +7,7 @@ use super::{
 use crate::capture_fixtures::{
     investigations::memory::request_memory_investigation_fixture, observations::request_memory_evidence,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -185,7 +186,7 @@ pub fn output_grant_result(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: rows.len() as u32,

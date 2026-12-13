@@ -1,5 +1,6 @@
 //! Warehouse adapter conformance inputs and assertions.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
 use culprit_mssql::request_work::page_waits::PageTargetScope;
@@ -19,7 +20,10 @@ pub(crate) fn assert_page_wait_capture(
     records: &[TelemetryRecord],
 ) {
     assert_operational_capture(capture, source, records);
-    assert_eq!(source.observation.snapshot().unwrap().dataset, SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets));
+    assert_eq!(
+        source.observation.snapshot().unwrap().dataset,
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
+    );
     for record in records {
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:
@@ -63,7 +67,7 @@ pub(crate) fn assert_runtime_distribution_capture(
     assert!(source.target.database().is_some());
     assert_eq!(
         source.observation.snapshot().unwrap().dataset,
-        SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)
+        SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions))
     );
 }
 

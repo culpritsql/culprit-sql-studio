@@ -1,5 +1,6 @@
 //! Bind a connected native cache read to its admitted dataset or exact retained-plan question.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{bind_cached_definition, bind_retained_definition};
@@ -17,9 +18,9 @@ use culprit_read::NativePagedCapture;
 use std::convert::Infallible;
 pub const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
     match read {
-        CacheRead::StatementGrants => SnapshotDataset::Mssql(MssqlDataset::StatementGrants),
-        CacheRead::Runtime => SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
-        CacheRead::Definitions => SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        CacheRead::StatementGrants => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)),
+        CacheRead::Runtime => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
+        CacheRead::Definitions => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         CacheRead::RetainedPlans => SnapshotDataset::RetainedPlans,
     }
 }

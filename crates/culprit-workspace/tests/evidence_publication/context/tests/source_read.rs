@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::StateSourceCoverage, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -21,7 +22,7 @@ fn source_read_public_context_keeps_only_snapshot_and_opaque_question_execution_
     )
     .unwrap();
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
         records: 0,
         observed_from: execution.observed_from.clone(),
         observed_until: execution.observed_until.clone(),

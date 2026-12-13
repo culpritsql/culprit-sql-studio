@@ -9,6 +9,7 @@ use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -130,7 +131,7 @@ impl Fixture {
             &mut outbox,
             Frame { source: gateway, rows, source_calls: source_calls.clone() },
             CollectionSelection::focused_request_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 Box::new(participant),
             ),
         )
@@ -200,11 +201,12 @@ impl Fixture {
             Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), OutboxLimits::default())
                 .unwrap();
         outbox.recover().await.unwrap();
-        let (mut source, mut rows) = if dataset == SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
-            query_compilation_evidence()
-        } else {
-            crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases().pop().unwrap()
-        };
+        let (mut source, mut rows) =
+            if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)) {
+                query_compilation_evidence()
+            } else {
+                crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases().pop().unwrap()
+            };
         let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
         else {
             panic!()
@@ -272,7 +274,7 @@ async fn capture_frame(
 #[tokio::test]
 async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_without_execution_scope_transfer() {
     let fixture = Fixture::source_read().await;
-    let read = fixture.read(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)).await;
+    let read = fixture.read(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))).await;
     let source = read.source().clone();
     let rows = read.records().to_vec();
     let reference = read.reference(0).unwrap();
@@ -319,8 +321,10 @@ async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_with
 #[tokio::test]
 async fn complete_local_body_keeps_native_partial_and_unavailable_outcomes_without_healthy_empty_reinterpretation() {
     for expected in [SourceState::Partial, SourceState::Unavailable] {
-        let fixture = Fixture::ordinary(expected, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)).await;
-        let read = fixture.read(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)).await;
+        let fixture =
+            Fixture::ordinary(expected, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)))
+                .await;
+        let read = fixture.read(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))).await;
         let calls = fixture.source_calls.load(Ordering::SeqCst);
         let analysis = completed_compilation(
             read,
@@ -337,8 +341,12 @@ async fn complete_local_body_keeps_native_partial_and_unavailable_outcomes_witho
 
 #[tokio::test]
 async fn another_valid_completed_dataset_cannot_be_reinterpreted_as_compiler_history() {
-    let fixture = Fixture::ordinary(SourceState::Collected, SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)).await;
-    let read = fixture.read(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)).await;
+    let fixture = Fixture::ordinary(
+        SourceState::Collected,
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
+    )
+    .await;
+    let read = fixture.read(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))).await;
     let calls = fixture.source_calls.load(Ordering::SeqCst);
     let error = completed_compilation(
         read,

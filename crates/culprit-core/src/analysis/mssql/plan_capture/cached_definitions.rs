@@ -1,5 +1,6 @@
 //! Authenticate cached/retained capture sources before invoking SQL Server's pure Showplan decoder.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 
 use culprit_model::error_detail::DeliveryProblem;
@@ -15,7 +16,7 @@ pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &Coll
     if !cached_plan_proofs_match(definition, source) {
         return Err(DeliveryProblem::Integrity.error());
     }
-    require_source(source, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions))?;
+    require_source(source, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)))?;
     crate::facts::mssql::bind_plan(culprit_mssql::plan_capture::parse_cached_definition_plan(definition)?)
 }
 

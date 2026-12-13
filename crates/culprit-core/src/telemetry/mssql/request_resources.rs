@@ -1,5 +1,6 @@
 //! SQL Server native request-memory rows tied to the host capture and its authenticated context.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityObservation, SourceReadExecutionScope};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionStop;
@@ -9,11 +10,9 @@ pub type RequestMemorySnapshot = culprit_mssql::request_work::memory::RequestMem
 
 /// Use the original acquisition context. A logical history snapshot retains its own source policy.
 pub fn request_memory_acquisition_context(source: &CollectionDescription) -> Result<NativeReadContext> {
-    if source
-        .observation
-        .snapshot()
-        .is_none_or(|header| header.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))
-    {
+    if source.observation.snapshot().is_none_or(|header| {
+        header.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))
+    }) {
         return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
     }
     if source.observation.source_read_header().is_some() {

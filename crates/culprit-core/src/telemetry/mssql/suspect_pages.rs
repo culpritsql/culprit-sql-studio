@@ -1,5 +1,6 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CapturedOperationalRead, StateSnapshotDescription};
 use crate::{Observation, ObservationBody, observation::DeclaredSample};
 use culprit_mssql::suspect_pages::{READ, SuspectPageSample, SuspectPagesRead, SuspectPagesScope};
@@ -41,7 +42,7 @@ pub(crate) fn retained_suspect_pages_from_captured(read: &CapturedOperationalRea
 /// The current selected native ID and process are acquisition provenance, not the history row's incarnation.
 pub fn suspect_pages_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages))
         && culprit_mssql::suspect_pages::valid_coverage(snapshot.records, &snapshot.sources)
 }
 
@@ -51,7 +52,7 @@ pub(crate) fn selected_description(
     if source.source != READ.selected.source {
         return Err(invalid());
     }
-    source.declared_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages), |scope| {
+    source.declared_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages)), |scope| {
         let Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
             native_database,
             database_writable,

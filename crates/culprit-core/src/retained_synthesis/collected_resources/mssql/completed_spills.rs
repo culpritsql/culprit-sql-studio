@@ -4,6 +4,7 @@ use super::super::{
     ObjectDefinitionRecord, Result, SnapshotDataset, SourceOutcome, TelemetryRecord, cached_statement_read_id, invalid,
 };
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
+use crate::telemetry::NativeDataset;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
 use culprit_model::locate_error;
@@ -17,8 +18,10 @@ pub fn completed_spills(
     if definitions.is_some_and(|definitions| definitions.range_id() == capture.range_id()) {
         return Err(DeliveryProblem::InvalidContract.error());
     }
-    let runtime =
-        CapturedSpills::new::<crate::Observation>(capture, SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))?;
+    let runtime = CapturedSpills::new::<crate::Observation>(
+        capture,
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
+    )?;
     let definitions = definitions
         .map(|capture| {
             CapturedSpills::new::<ObjectDefinitionRecord>(
@@ -30,7 +33,8 @@ pub fn completed_spills(
                     .filter(|snapshot| {
                         matches!(
                             snapshot.dataset,
-                            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans
+                            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
+                                | SnapshotDataset::RetainedPlans
                         )
                     })
                     .ok_or_else(|| locate_error!(invalid()))?
@@ -73,7 +77,7 @@ impl<'a> CapturedSpills<'a> {
             input.bounds()?;
             sources.push(input.outcome()?);
         }
-        let runtime = if dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) {
+        let runtime = if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) {
             let observations = capture
                 .records()
                 .iter()

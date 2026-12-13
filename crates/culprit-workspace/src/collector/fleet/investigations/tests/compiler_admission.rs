@@ -1,5 +1,6 @@
 //! Real durable admission and offline consumption over synthetic compiler evidence; never production qualification.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{
@@ -64,7 +65,7 @@ pub(super) fn focused_frame(
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                     observed_from: at.clone(),
                     observed_until: at.clone(),
                     records: records.len() as u32,

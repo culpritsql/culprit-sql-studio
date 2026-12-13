@@ -4,6 +4,7 @@ use super::{
     PageWaitObservation, Result, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     page_wait_blocking_participation,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::activity_frame::tests::{borrowed, references, request, source};
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{
@@ -119,7 +120,7 @@ impl Fixture {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     observed_from: self.page.observed_from.clone(),
                     observed_until: self.page.observed_until.clone(),
                     records: 1,

@@ -7,6 +7,7 @@
 //! 6. Shared tempdb PFS/GAM/SGAM vs application index leaf keeping the waiter in its application database.
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, PageWaitResolution,
     writers::{MssqlPageWriteAccess, MssqlPageWritePlanProof, PageWriteOperation, PageWriterRelation},
@@ -347,7 +348,7 @@ async fn synthesize_focused_page(
         resource: page.resource.clone(),
     };
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
         observed_from: "2020-01-01T12:00:00.200000000Z".into(),
         observed_until: "2020-01-01T12:00:00.900000000Z".into(),
         records: 1,

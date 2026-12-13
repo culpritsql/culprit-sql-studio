@@ -1,5 +1,6 @@
 //! Composed SQL Server worker-starvation source-question tests driven through the installed SQL Server binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -306,9 +307,9 @@ async fn one_setup_is_inside_fourteen_and_a_tighter_caller_cannot_spend_it_on_fi
     let base = database_worker_request(3, true).await;
     assert!(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector().matches(&base));
     assert!(
-        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::WorkerStarvation
-        )))
+        ))))
         .matches(&base)
     );
     for (total, verified) in [(14, true), (13, false)] {
@@ -377,7 +378,9 @@ async fn construction_with_setup_only_refuses_without_native_open_and_broad_snap
     assert_eq!(trace.close_count(), 0);
 
     req.budget = CollectionBudget::default();
-    req.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation));
+    req.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::WorkerStarvation,
+    )));
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&req)).is_err());
     assert!(trace.calls().is_empty());
