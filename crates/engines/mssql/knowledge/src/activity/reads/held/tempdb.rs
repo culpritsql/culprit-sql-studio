@@ -71,7 +71,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         self.options.identity = super::IdentityDetail::for_native_edition(initial.activity.edition);
-        if initial.activity.edition == crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE
+        if initial.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
             && !matches!(profile, TaskSpaceProfile::Question)
         {
             crate::row::require_primary(initial.activity.writable)?;
@@ -227,7 +227,7 @@ fn admit_profile(context: &super::database_context::Context, profile: TaskSpaceP
         }
     };
     let unqualified_boxed_role = matches!(profile, TaskSpaceProfile::Collection)
-        && activity.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE
+        && activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
         && activity.writable != Some(true);
     if !supported || unqualified_boxed_role {
         return Err(culprit_model::Error::new(
