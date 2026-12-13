@@ -203,6 +203,30 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
 }
 
 #[test]
+fn a_writer_candidate_can_share_the_waiter_position_only_as_the_exact_original_request() {
+    let (focus, _, _) = fixture();
+    let waiter = focus.waiter.participant();
+    let mut same_slot = focus.clone();
+    same_slot.candidates[0].parent.row_ordinal = waiter.parent.row_ordinal;
+    assert!(same_slot.candidates[0].parent.is_valid());
+    assert!(!same_slot.is_valid());
+
+    let mut same_record = focus.clone();
+    same_record.candidates[0].parent.record_id = waiter.parent.record_id.clone();
+    assert!(!same_record.is_valid());
+
+    let mut selected = focus.clone();
+    selected.candidates[0] = PageWaitWriterRequest {
+        parent: waiter.parent.clone(),
+        key: waiter.original.key.clone(),
+        statement_identity: waiter.statement_identity.clone(),
+    };
+    assert!(selected.is_valid());
+    selected.candidates[0].statement_identity = NativeIdentity::new("other-statement");
+    assert!(!selected.is_valid());
+}
+
+#[test]
 fn original_writer_coordinates_must_match_the_selected_wait_and_header() {
     let (original, _, row) = fixture();
     for native in ["5:1:43", "5:2:42", "6:1:42", "5:1:42 (unrecognized diagnostic text)"] {
