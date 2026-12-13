@@ -2145,11 +2145,18 @@ keys = [
 [owners."feature.provider-contract"]
 fragment = "crates/culprit-core/locales/provider-contract"
 keys = [
+  "provider.interrupt_session.unsupported",
   "provider.optional_source.unreported",
+  "provider.preview.hint",
+  "provider.preview.unsupported",
+  "provider.query_progress.unsupported",
+  "provider.recorded_changes.unsupported",
   "provider.request_memory.details",
   "provider.request_memory.unsupported",
   "provider.shared_resources.details",
   "provider.shared_resources.unsupported",
+  "provider.virtual_index.hint",
+  "provider.virtual_index.unsupported",
 ]
 
 [owners."feature.queries"]

@@ -15,6 +15,7 @@
       "outbox.cli.overhead_pending": "3eec4c315458666caae4fb09401f7143b33054d58e3a5a746598da95505f6de8"
     }
   },
+  "cli.about": "Find what is slowing your database down.",
   "cli.age.ago": "{duration} ago",
   "cli.age.just_now": "just now",
   "cli.agent.claude_code": "Claude Code picks up .mcp.json on its next start.",
@@ -126,6 +127,7 @@
   "cli.events.minor": "{n, plural, one {+ {count} statistics update (--json lists it)} other {+ {count} statistics updates (--json lists them)}}",
   "cli.events.nothing": "Nothing: no marks, schema, index or settings changes, restarts or throttling in this period.",
   "cli.events.title": "What changed around {connection} · {from} → {to}",
+  "cli.examples": "Examples:\n  culprit conn add shop-staging --url 'Server=tcp:shop-staging.database.windows.net;Database=shop;Authentication=Active Directory Default' --env staging\n  culprit scan shop-staging\n  culprit show shop-staging 'missing-index:dbo.Orders(CustomerId)'\n  culprit top shop-staging --by cpu -n 10 --format json\n  culprit explain shop-staging --sql 'SELECT * FROM dbo.Orders WHERE CustomerId = 1'\n  claude mcp add culprit -- culprit mcp     # serve Culprit to coding agents",
   "cli.explain.no_query": "No query '{id}' in the latest report",
   "cli.explain.pass_sql": "Pass --sql, --file or --query-id",
   "cli.findings.coverage": "Check coverage: {assessed, plural, one {# assessed without a finding} other {# assessed without a finding}}; {limited, plural, one {# limited by missing or incomplete evidence} other {# limited by missing or incomplete evidence}}.",
@@ -177,6 +179,7 @@
   "cli.live.observation_unreadable": "The saved Live observation could not be read.",
   "cli.live.signal_sent": "Signal sent for session {session}. Refresh Live to check its state.",
   "cli.live.wrong_observation": "This observation belongs to another saved connection. Capture Live for {connection}.",
+  "cli.long_about": "Find what is slowing your database down.\n\nCulprit reads statistics views only (safe on production), ranks what it finds by share of database time, and gives each finding a stable id, a fix and a way to verify it. Output is JSON when stdout is not a terminal.",
   "cli.mark.add_one": "Add one: {command}",
   "cli.mark.compare": "Compare what ran since: {command}",
   "cli.mark.marked": "Marked {connection} at {at}: {text}",

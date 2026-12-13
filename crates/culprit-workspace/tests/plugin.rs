@@ -1470,3 +1470,44 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
 }
 
 mod editor_catalog_pins;
+
+#[tokio::test]
+async fn provider_defaults_preserve_canonical_refusals_and_hints() {
+    fn check<T>(result: Result<T>, message: &str, hint: Option<&str>) {
+        use culprit_model::i18n::Message;
+
+        let Err(error) = result else { panic!("an unsupported operation succeeded") };
+        assert_eq!(error.code, ErrorCode::Unsupported);
+        assert_eq!(error.message, message);
+        assert_eq!(error.hint.as_deref(), hint);
+        assert!(matches!(error.message_source(), Message::Catalog { .. }));
+        if hint.is_some() {
+            assert!(matches!(error.hint_source(), Some(Message::Catalog { .. })));
+        }
+    }
+
+    let provider = DbPostureReplay;
+    let engine = culprit_model::engine_access::EngineAccess::admitted(provider.engine());
+    let target = crate::session_actions::support::target(engine_ids::POSTGRES, "42");
+    check(
+        provider.explain_hypothetical("SELECT 1", &[]).await,
+        "PostgreSQL does not support virtual index planning (--with-index)",
+        Some("Virtual index planning is supported on PostgreSQL when the `hypopg` extension is installed."),
+    );
+    check(
+        provider.preview("SELECT 1", 1).await,
+        "Quick table previews aren't available with this provider",
+        Some("Open the query in the SQL editor for this connection"),
+    );
+    check(provider.query_progress("42", false).await, "PostgreSQL can't report a running statement's progress", None);
+    check(
+        provider.interrupt_session(&target, culprit_model::SessionAction::Cancel).await,
+        "PostgreSQL sessions can't be ended from Culprit",
+        None,
+    );
+    check(
+        provider.recorded_changes_in("2026-01-01T00:00:00Z", engine).await,
+        "PostgreSQL doesn't date schema changes",
+        None,
+    );
+}
