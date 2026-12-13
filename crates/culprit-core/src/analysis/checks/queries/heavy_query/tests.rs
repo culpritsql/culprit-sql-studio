@@ -53,7 +53,8 @@ fn with_context<T>(
     let supplied = culprit_check_kit::Contributions::default();
     let scan = Scan::open(base, access.resolved(), &supplied).unwrap();
     let source = ResolvedSnapshot::resolve(&draft, &roster).unwrap();
-    let diagnosis = bind(source, base);
+    let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
+    let diagnosis = bind(source, catalog);
     let cx = diagnosis.context(base.fields(), access.profile(), snapshot.workload_absence_problem().is_none());
     let q = &base.fields().workload.as_ref().unwrap().queries[position];
     test(&cx, &diagnosis, &scan, q, cx.read(position, q))
@@ -85,9 +86,37 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
     let pair = snapshot.checked_pair().unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let access = test_access(snapshot);
-    let diagnosis = bind(ResolvedSnapshot::resolve(snapshot, &roster).unwrap(), pair.base());
+    let supplied = culprit_check_kit::Contributions::default();
+    let scan = Scan::open(pair.base(), access.resolved(), &supplied).unwrap();
+    let source = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+    let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
+    let diagnosis = bind(source, catalog);
     let cx = diagnosis.context(pair.base().fields(), access.profile(), snapshot.workload_absence_problem().is_none());
     portable::verify_line(&cx, expect, culprit_model::sql::is_session_statement(&q.text))
+}
+
+#[test]
+fn heavy_and_log_advice_refuse_a_catalog_from_another_scan_with_identical_metadata() {
+    use culprit_check_kit::Diagnosis;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let snapshot = postgres_demo();
+    let source = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let supplied = culprit_check_kit::Contributions::default();
+    let pair = snapshot.checked_pair().unwrap();
+    let scan = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
+    let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
+    let heavy = bind(source, catalog.clone());
+    let log = crate::analysis::checks::signals::log_volume::bind(source, catalog);
+    assert!(heavy.decide(&scan).is_ok());
+    assert!(log.decide(&scan).is_ok());
+
+    let mut other = snapshot.clone();
+    other.indexes.clear();
+    let pair = other.checked_pair().unwrap();
+    let foreign = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
+    assert!(heavy.decide(&foreign).is_err());
+    assert!(log.decide(&foreign).is_err());
 }
 
 fn kind_of(q: &QueryStat) -> StatementKind {

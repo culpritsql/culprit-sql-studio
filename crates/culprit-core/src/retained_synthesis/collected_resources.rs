@@ -23,6 +23,7 @@ pub use blocking::blocking_in;
 pub use mssql::backup_history::backup_history;
 pub use mssql::cache_entry_memory::cache_entry_memory;
 pub use mssql::cached_plans::{cached_plans_in, explain_cached_plan_original_in};
+pub use mssql::catalog::{index_configuration, indexed_views, table_full_text, table_temporal};
 pub use mssql::change_feed::change_feed;
 pub use mssql::columnstore_rowgroups::columnstore_rowgroups;
 pub use mssql::full_text_populations::full_text_populations;
@@ -34,10 +35,6 @@ pub use mssql::compilation::compilation_in;
 pub use mssql::completed_spills::completed_spills;
 pub use mssql::instance_resources::{instance_resources, process_cpu_interval};
 pub use mssql::suspect_pages::suspect_pages;
-pub(super) use mssql::table_full_text::from_read as table_full_text_from_read;
-pub use mssql::table_full_text::table_full_text;
-pub(super) use mssql::table_temporal::from_read as table_temporal_from_read;
-pub use mssql::table_temporal::table_temporal;
 pub use mssql::tuning::tuning;
 mod memory_clerks;
 pub use memory_clerks::memory_clerks;
@@ -156,7 +153,3 @@ pub use mysql::galera::galera;
 pub use mssql::pool_settings::pool_settings;
 
 pub use mssql::managed_instance_resources::managed_instance_resources;
-
-pub use mssql::index_configuration::index_configuration;
-
-pub use mssql::indexed_views::indexed_views;

@@ -26,8 +26,10 @@ pub enum CatalogObservation<'a> {
     Index(ObservedSample<'a>, &'a MssqlIndexSnapshot),
 }
 
-/// A warehouse selection supplies an outcome. A retained capture derives it from the original coverage.
+/// Recorded coverage is authoritative. A supplied archive outcome is a claim
+/// to verify. Capture-specific wording is rendered only by the native owner.
 pub enum CatalogSource<'a> {
+    Recorded,
     Archive(&'a SourceOutcome),
     Capture { partial: fn() -> Message, error: fn(ErrorCode) -> Message },
 }
@@ -36,11 +38,18 @@ impl CatalogSource<'_> {
     fn resolve(self, coverage: &StateSourceCoverage, count: usize, complete: bool) -> Result<SourceOutcome> {
         let mut outcome = read_outcome(coverage, count, complete)?;
         match self {
+            Self::Recorded => {}
             Self::Archive(claim) => {
-                if outcome.source != claim.source || outcome.state != claim.state {
+                if outcome.source != claim.source
+                    || outcome.state != claim.state
+                    || claim.reason.as_ref().is_some_and(|reason| {
+                        reason.source().is_none()
+                            || reason.source() != outcome.reason.as_ref().and_then(|expected| expected.source())
+                            || !reason.source_matches_text()
+                    })
+                {
                     return Err(locate_error!(invalid()));
                 }
-                outcome.reason.clone_from(&claim.reason);
             }
             Self::Capture { partial, error } => {
                 let reason = outcome.reason.map(|_| partial()).or_else(|| coverage.failure_message(error));

@@ -206,7 +206,7 @@ pub(in crate::telemetry) fn focus(
     let original_source = CollectionDescription {
         target: input.context.target.clone(),
         partition,
-        source: "mysql-native-activity".into(),
+        source: crate::source_id::SESSIONS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: input.context.partition.native_epoch().map(str::to_string),
@@ -218,7 +218,7 @@ pub(in crate::telemetry) fn focus(
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
             observations: 1,
-            coverage: StateSourceCoverage::observed("mysql-native-activity".into(), 1, false),
+            coverage: StateSourceCoverage::observed(crate::source_id::SESSIONS.into(), 1, false),
         }),
     };
     let capture = CaptureIdentity {

@@ -2,10 +2,11 @@
 
 use super::{Category, CheckInfo, Finding, t};
 use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_check_kit::{Contributed, Scan};
+use culprit_checks::indexes::AdmittedCatalog;
 use culprit_checks::log_volume::LogVolumeDiagnosis;
-use culprit_model::{CheckId, SnapshotBase};
+use culprit_model::CheckId;
 
 const ID: &str = "log-volume";
 
@@ -22,17 +23,17 @@ pub fn log_volume_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(LogVolumeCheck: log_volume_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::LogBytes)]);
 
-pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, base: &SnapshotBase) -> LogVolumeDiagnosis<'s> {
-    let usage = crate::analysis::indexes::diagnosis::usage(source.wire(), source.engine().spec());
+pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, catalog: AdmittedCatalog<'s>) -> LogVolumeDiagnosis<'s> {
     LogVolumeDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
         source.policies(),
         source.plans(),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), usage),
+        catalog,
         crate::analysis::support::query_handle_of,
     )
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+    let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, scan)?;
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, catalog))
 }

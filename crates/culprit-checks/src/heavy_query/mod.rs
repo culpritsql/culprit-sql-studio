@@ -44,8 +44,8 @@ pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
 pub use shared::{average_metrics, describe_node, reads_table};
 pub use writes::WriteFacts;
 
-use crate::indexes::catalog::{KeyLayout, SearchIndex, Usage};
 use crate::indexes::filtered_scan::plan_target_in;
+use crate::indexes::{AdmittedCatalog, catalog::SearchIndex};
 use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
 use idle::NOTHING_READS;
@@ -57,7 +57,7 @@ const HEAVY_SHARE: f64 = 0.05;
 const HEAVY_QUERIES: usize = 6;
 
 /// Supplemental observations for the exact query selected from the admitted base.
-/// Native plan evaluation and catalog admission stay with the host.
+/// Native plan evaluation stays with the host.
 #[derive(Default)]
 pub struct QueryProof {
     pub position: usize,
@@ -78,8 +78,6 @@ pub struct QueryProof {
 pub trait Observations: Send + Sync {
     fn read(&self, position: usize) -> QueryProof;
     fn lock_holder(&self, position: usize) -> LockHolder;
-    fn index_epoch(&self) -> String;
-    fn catalog_has_index_evidence(&self) -> bool;
 }
 
 pub struct Context<'a> {
@@ -90,8 +88,8 @@ pub struct Context<'a> {
     pub wait_source: fn(WaitSource, &str) -> String,
     pub history: IntervalHistoryPolicy,
     pub complete: bool,
-    usage: Usage,
-    catalog: std::cell::OnceCell<crate::table_catalog::TableCatalogIndex>,
+    catalog: &'a AdmittedCatalog<'a>,
+    tables: std::cell::OnceCell<crate::table_catalog::TableCatalogIndex>,
 }
 
 impl Context<'_> {
@@ -99,6 +97,12 @@ impl Context<'_> {
     pub fn read(&self, position: usize, query: &QueryStat) -> QueryProof {
         let mut proof = self.support.read(position);
         proof.position = position;
+        proof.material_index_work = proof.plan_policy.is_some()
+            && culprit_check_kit::workload_finding::index_work_is_material(
+                self.snapshot.workload.as_ref(),
+                self.complete,
+                &[query],
+            );
         if proof.kind == Some(StatementKind::Write) {
             proof.write = WriteFacts::observe(self, query, &proof);
         }
@@ -109,7 +113,7 @@ impl Context<'_> {
 pub struct HeavyDiagnosis<'a> {
     decl: CheckDecl,
     positions: Contributed<Vec<usize>>,
-    usage: Usage,
+    catalog: AdmittedCatalog<'a>,
     support: Box<dyn Observations + 'a>,
     handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
     wait_source: fn(WaitSource, &str) -> String,
@@ -120,7 +124,7 @@ impl<'a> HeavyDiagnosis<'a> {
     pub fn bind(
         id: CheckId,
         positions: Contributed<Vec<usize>>,
-        usage: Usage,
+        catalog: AdmittedCatalog<'a>,
         support: Box<dyn Observations + 'a>,
         handle: fn(&QueryStat) -> culprit_check_kit::statement_handle::Handle,
         wait_source: fn(WaitSource, &str) -> String,
@@ -131,7 +135,7 @@ impl<'a> HeavyDiagnosis<'a> {
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
         })];
-        Self { decl, positions, usage, support, handle, wait_source, history }
+        Self { decl, positions, catalog, support, handle, wait_source, history }
     }
 
     pub fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
@@ -141,12 +145,12 @@ impl<'a> HeavyDiagnosis<'a> {
         Context {
             snapshot: base,
             profile,
-            usage: self.usage,
+            catalog: &self.catalog,
             support: self.support.as_ref(),
             handle: self.handle,
             wait_source: self.wait_source,
             history: self.history,
-            catalog: std::cell::OnceCell::new(),
+            tables: std::cell::OnceCell::new(),
             complete,
         }
     }
@@ -160,6 +164,7 @@ impl Diagnosis for HeavyDiagnosis<'_> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let profile = self.catalog.require_scan(scan)?;
         let positions = scan.contribution(&self.positions)?;
         let base = scan.base().fields();
         let Some(workload) = &base.workload else { return Ok(Vec::new()) };
@@ -176,7 +181,7 @@ impl Diagnosis for HeavyDiagnosis<'_> {
         let (history, running): (Vec<_>, Vec<_>) = selected
             .into_iter()
             .partition(|(_, query, _)| culprit_check_kit::evidence::query_is_history(Some(workload), query, complete));
-        let cx = self.context(base, scan.engine().spec(), complete);
+        let cx = self.context(base, profile, complete);
         Ok(running
             .into_iter()
             .take(HEAVY_QUERIES)
@@ -944,10 +949,8 @@ fn catalog<'a>(cx: &'a Context<'a>) -> RewriteCatalog<'a, impl Clone + Iterator<
     RewriteCatalog {
         plan: cx.profile.plan,
         database: &cx.snapshot.server.database,
-        // A leading column is recorded text. This projection has no native
-        // hash-group proof and cannot justify seeking or creating an index.
-        indexes: cx.snapshot.indexes.iter().map(|row| SearchIndex::from_catalog(row, KeyLayout::Unknown)),
-        qualified: cx.support.catalog_has_index_evidence(),
+        indexes: cx.catalog.search_indexes(),
+        qualified: cx.catalog.available(),
     }
 }
 

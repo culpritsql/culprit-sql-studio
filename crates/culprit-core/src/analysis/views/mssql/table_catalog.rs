@@ -50,7 +50,7 @@ pub(super) fn captured<'a>(
     original(&read.description, read.observations.iter(), source, read.read_complete)
 }
 
-fn original<'a>(
+pub(crate) fn original<'a>(
     description: &CollectionDescription,
     observations: impl ExactSizeIterator<Item = &'a Observation>,
     source: CatalogSource<'_>,

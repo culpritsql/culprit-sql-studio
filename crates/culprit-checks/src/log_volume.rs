@@ -1,6 +1,6 @@
 //! Diagnose recorded log volume with the admitted write targets and catalog evidence.
 
-use crate::indexes::catalog::Usage;
+use crate::indexes::AdmittedCatalog;
 use crate::large_rows::{large_values, page_bytes};
 use crate::refine::admitted_query_plan;
 use crate::table_catalog::TableCatalogIndex;
@@ -8,7 +8,7 @@ use culprit_model::sql::main_statement;
 use std::cell::OnceCell;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
     query_health::ImageCompression,
@@ -32,7 +32,7 @@ pub struct LogVolumeDiagnosis<'a> {
     policies: &'a AnalysisPolicies,
     declaration: CheckDecl,
     plans: CheckPlans<'a>,
-    usage: Contributed<Usage>,
+    catalog: AdmittedCatalog<'a>,
     handle: fn(&QueryStat) -> Handle,
 }
 
@@ -41,7 +41,7 @@ impl<'a> LogVolumeDiagnosis<'a> {
         id: CheckId,
         policies: &'a AnalysisPolicies,
         plans: CheckPlans<'a>,
-        usage: Contributed<Usage>,
+        catalog: AdmittedCatalog<'a>,
         handle: fn(&QueryStat) -> Handle,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
@@ -58,7 +58,7 @@ impl<'a> LogVolumeDiagnosis<'a> {
                     .is_some_and(|bytes| bytes.is_finite() && bytes >= 0.0)
             })
         })];
-        Self { declaration, policies, plans, usage, handle }
+        Self { declaration, policies, plans, catalog, handle }
     }
 }
 
@@ -70,15 +70,16 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let usage = *scan.contribution(&self.usage)?;
+        self.catalog.require_scan(scan)?;
+        let usage = self.catalog.usage();
         let fields = scan.base().fields();
         let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
         let observed =
             scan.application_queries().map(|(_, query)| query).filter(|query| is_write_statement(&query.text));
         let grammar = scan.engine().grammar();
-        let catalog = OnceCell::new();
+        let tables = OnceCell::new();
         let target = |query: &QueryStat| {
-            let catalog = catalog.get_or_init(|| TableCatalogIndex::build(&fields.tables, grammar));
+            let catalog = tables.get_or_init(|| TableCatalogIndex::build(&fields.tables, grammar));
             let plan = admitted_query_plan(query, Some(self.plans));
             let target = catalog.write_target(query, plan, &fields.server.database, grammar).ok()??;
             let unread = target.indexes(fields).any(|index| usage.proves_unused(index, fields.taken_at.as_str()));
