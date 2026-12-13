@@ -8,7 +8,7 @@ use culprit_protocol::DiagnosticCaptureRef;
 use serde::Serialize;
 use ts_rs::TS;
 
-use culprit_protocol::{WindowNativeClock, WindowPublishedRules, WindowRowPlacement};
+use culprit_protocol::{WindowNativeClock, WindowPublishedRules, WindowRowPlacement, WindowWaitInterval};
 pub use presentation::prepare_window_report_for_reader;
 
 pub type WindowOriginal = culprit_protocol::WindowOriginal<TelemetryCollection>;
@@ -99,31 +99,6 @@ pub struct WindowResourceCapture {
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
     pub samples: Vec<crate::ResourceSample>,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct WindowWaitDelta {
-    pub category: String,
-    pub wait_type: Option<String>,
-    pub wait_ms: f64,
-    pub signal_wait_ms: f64,
-    pub waiting_tasks: f64,
-    pub max_wait_ms: Option<u64>,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct WindowWaitInterval {
-    pub baseline: DiagnosticCaptureRef,
-    pub current: DiagnosticCaptureRef,
-    pub from: String,
-    pub until: String,
-    pub scope: culprit_model::MeasurementScope,
-    pub read_complete: bool,
-    pub waits: Vec<WindowWaitDelta>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

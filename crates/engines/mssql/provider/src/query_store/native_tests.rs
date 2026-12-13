@@ -439,7 +439,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(native_waits.iter().all(|row| {
         culprit_model::ids::valid_evidence_key(&row.name)
             && row.scope == MeasurementScope::Server
-            && row.counts().into_iter().any(|count| count > 0)
+            && row.counts() != Default::default()
     }));
     let sampled = crate::pressure::sample(&mut wait_reader, crate::waits::Scope::Server, 1).await.unwrap();
     assert!(sampled.seconds >= 1.0);

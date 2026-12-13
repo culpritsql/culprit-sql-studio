@@ -5,22 +5,21 @@ use crate::retained_synthesis::collected_evidence::native_operations::{NativeMea
 use crate::telemetry::TelemetryRecord;
 use crate::warehouse_projection::BuiltinWarehouseProjection;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_evidence::original_projection::{admit_captures_in, references::from_capture};
+use culprit_evidence::original_projection::{
+    admit_captures_in, references::from_capture, state::CapturedRows, wait_intervals::WaitIntervals,
+};
 use culprit_model::Result;
+use culprit_protocol::WarehouseProjection;
 use culprit_protocol::WindowNativeClock;
-use culprit_protocol::{DiagnosticCaptureRef, WarehouseProjection};
 
 use crate::{
     ResourceSample, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint, WindowReplicationPoint,
-    WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint, WindowTelemetry, WindowWaitDelta,
-    WindowWaitInterval,
+    WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint, WindowTelemetry,
     telemetry::{SnapshotDataset, TelemetryCollection},
 };
-use culprit_model::{MeasurementScope, time::ResetMarker};
+use culprit_model::WaitClass;
 use culprit_protocol::{ActivityWaitOwner, wait_semantics::WaitCounterObservation};
 use std::collections::{BTreeMap, BTreeSet};
-
-const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
 
 pub(super) type OperationalWindows = BTreeMap<String, QualifiedWindowProjection>;
 
@@ -51,16 +50,7 @@ pub(super) fn project(
     let mut telemetry = WindowTelemetry::default();
     let mut seen_deadlocks = BTreeSet::new();
 
-    type WaitPoint<'a> = (
-        DiagnosticCaptureRef,
-        String,
-        String,
-        bool,
-        culprit_model::ResolvedEngine,
-        MeasurementScope,
-        Vec<&'a WaitCounterObservation>,
-    );
-    let mut wait_groups: BTreeMap<String, Vec<WaitPoint<'_>>> = BTreeMap::new();
+    let mut waits = WaitIntervals::default();
     let mut schema_heads: Vec<(SnapshotDataset, (String, String), &EvidenceCapture)> = Vec::new();
 
     for capture in captures {
@@ -253,114 +243,23 @@ pub(super) fn project(
         }
 
         if capture.families().contains(&EvidenceFamily::WaitCounterSamples)
-            && source
-                .observation
-                .snapshot()
-                .is_some_and(|snap| snap.dataset.stream() == culprit_protocol::TelemetryStream::WaitCounterSamples)
-            && let WindowNativeClock::Observation { from, until } | WindowNativeClock::Interval { from, until } =
-                &native_clock
+            && let Some(snapshot) = source.observation.snapshot()
+            && snapshot.dataset.stream() == culprit_protocol::TelemetryStream::WaitCounterSamples
         {
-            let mut rows = Vec::new();
-            for record in capture.records() {
-                if let TelemetryRecord::WaitCounter(row) = &record.row().record {
-                    rows.push(row);
-                }
-            }
-            if !rows.is_empty() {
-                let original = from_capture(capture)?;
-                let group_key = original.source_scope_id.clone();
-                let scope = rows.first().map_or(source.target.measurement_scope(), |row| row.scope);
-                wait_groups.entry(group_key).or_default().push((
-                    original,
-                    from.clone(),
-                    until.clone(),
-                    capture.is_read_complete(),
-                    owner,
-                    scope,
-                    rows,
-                ));
-            }
-        }
-    }
-
-    for points in wait_groups.values_mut() {
-        check_cancelled()?;
-        points.sort_by(|a, b| (&a.1, &a.2, &a.0.manifest_sha256).cmp(&(&b.1, &b.2, &b.0.manifest_sha256)));
-        for pair in points.windows(2) {
-            let [prev, curr] = pair else { continue };
-            if prev.2 > curr.1 || (prev.1 == curr.1 && prev.2 == curr.2) {
-                continue;
-            }
-            let mut baseline_map = BTreeMap::new();
-            for row in &prev.6 {
-                if row.reset != ResetMarker::Unknown {
-                    baseline_map.insert((row.source.as_str(), row.wait_type.as_str()), *row);
-                }
-            }
-            let mut waits = Vec::new();
-            let native = crate::native_spec(curr.4);
-            for row in &curr.6 {
-                if row.reset == ResetMarker::Unknown {
-                    continue;
-                }
-                let Some(before) = baseline_map
-                    .get(&(row.source.as_str(), row.wait_type.as_str()))
-                    .filter(|before| before.scope == row.scope && before.reset == row.reset)
-                else {
-                    continue;
-                };
-                let (Some(curr_wait), Some(prev_wait)) =
-                    (row.wait_time_ms.parse::<u64>().ok(), before.wait_time_ms.parse::<u64>().ok())
-                else {
-                    continue;
-                };
-                let (Some(curr_sig), Some(prev_sig)) =
-                    (row.signal_wait_time_ms.parse::<u64>().ok(), before.signal_wait_time_ms.parse::<u64>().ok())
-                else {
-                    continue;
-                };
-                let (Some(curr_tasks), Some(prev_tasks)) =
-                    (row.waiting_tasks_count.parse::<u64>().ok(), before.waiting_tasks_count.parse::<u64>().ok())
-                else {
-                    continue;
-                };
-                if curr_wait < prev_wait || curr_sig < prev_sig || curr_tasks < prev_tasks {
-                    continue;
-                }
-                let wait_ms = (curr_wait - prev_wait) as f64;
-                let waiting_tasks = (curr_tasks - prev_tasks) as f64;
-                if wait_ms <= 0.0 && waiting_tasks <= 0.0 {
-                    continue;
-                }
-                let category = row
+            let native = crate::native_spec(owner);
+            let sources = CapturedRows::<WaitCounterObservation>::sources(capture, snapshot.dataset)?;
+            let rows = sources.into_iter().flat_map(CapturedRows::into_rows).map(|row| {
+                let class = row
                     .mechanism
                     .map(|mechanism| mechanism.class())
                     .or_else(|| native.native_wait_class(&row.wait_type))
-                    .map_or_else(|| "Other".to_owned(), |class| class.category().to_owned());
-                waits.push(WindowWaitDelta {
-                    category,
-                    wait_type: Some(row.wait_type.clone()),
-                    wait_ms,
-                    signal_wait_ms: (curr_sig - prev_sig) as f64,
-                    waiting_tasks,
-                    max_wait_ms: row.max_wait_time_ms.parse::<u64>().ok(),
-                });
-            }
-            if !waits.is_empty() {
-                waits.sort_by(|a, b| b.wait_ms.total_cmp(&a.wait_ms));
-                waits.truncate(MAX_WAIT_DELTAS_PER_INTERVAL);
-                telemetry.wait_intervals.push(WindowWaitInterval {
-                    baseline: prev.0.clone(),
-                    current: curr.0.clone(),
-                    from: prev.2.clone(),
-                    until: curr.2.clone(),
-                    scope: curr.5,
-                    read_complete: prev.3 && curr.3,
-                    waits,
-                });
-            }
+                    .unwrap_or(WaitClass::Other);
+                (row, class)
+            });
+            waits.include(from_capture(capture)?, &native_clock, capture.is_read_complete(), rows)?;
         }
     }
+    telemetry.wait_intervals = waits.finish(check_cancelled)?;
 
     if !schema_heads.is_empty() {
         let mut catalog = WindowSchemaCatalog::default();
@@ -390,7 +289,6 @@ pub(super) fn project(
     telemetry.spills.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
     telemetry.jobs.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
     telemetry.deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
-    telemetry.wait_intervals.sort_by(|a, b| (&a.from, &a.until).cmp(&(&b.from, &b.until)));
 
     if telemetry.is_empty() { Ok(None) } else { Ok(Some(telemetry)) }
 }

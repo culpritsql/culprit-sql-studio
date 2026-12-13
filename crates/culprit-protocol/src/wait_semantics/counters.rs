@@ -4,6 +4,37 @@ use crate::{CollectionBudget, ObservationReadContext};
 use culprit_model::{SourceState, StateSourceCoverage};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Native cumulative values before any round trip through display numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WaitCounterValues {
+    pub waiting_tasks: u64,
+    pub wait_ms: u64,
+    pub signal_wait_ms: u64,
+    pub max_wait_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitIncrease {
+    pub waiting_tasks: u64,
+    pub wait_ms: u64,
+    pub signal_wait_ms: u64,
+}
+
+impl WaitCounterValues {
+    /// The maximum is a cumulative high-water mark. A decrease is evidence of
+    /// a reset, but the difference between maxima is not interval wait time.
+    pub fn increase_from(self, previous: Self) -> Option<WaitIncrease> {
+        if self.max_wait_ms < previous.max_wait_ms {
+            return None;
+        }
+        Some(WaitIncrease {
+            waiting_tasks: self.waiting_tasks.checked_sub(previous.waiting_tasks)?,
+            wait_ms: self.wait_ms.checked_sub(previous.wait_ms)?,
+            signal_wait_ms: self.signal_wait_ms.checked_sub(previous.signal_wait_ms)?,
+        })
+    }
+}
+
 const MAX_WAIT_COUNTER_SOURCES: usize = 128;
 
 pub const MAX_WAIT_COUNTER_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;
