@@ -33,7 +33,7 @@ impl Resource<ReadCell<'_>> {
             .map(|value| {
                 let metric = ResourceMetricSample::deserialize(value).map_err(|_| locate_error!(invalid()))?;
                 if value.get(DESCRIBES_SUBJECT).and_then(Value::as_bool) != Some(metric.describes_subject(scope)) {
-                    return Err(locate_error!(invalid(), "evidence.resource_sample.projection_matches_original"));
+                    return Err(locate_error!(invalid(), "evidence.resource_sample.subject_matches_scope"));
                 }
                 Ok(metric)
             })
