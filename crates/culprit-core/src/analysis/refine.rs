@@ -211,13 +211,6 @@ pub(crate) fn query_stopped<'q>(snapshot: &Snapshot, q: &'q QueryStat) -> Option
     evidence::query_stopped(workload, q, complete_workload(workload, &snapshot.sources))
 }
 
-pub(crate) fn all_stopped(snapshot: &Snapshot, queries: &[&QueryStat]) -> bool {
-    snapshot
-        .workload
-        .as_ref()
-        .is_some_and(|w| evidence::all_stopped(w, queries, complete_workload(w, &snapshot.sources)))
-}
-
 #[cfg(test)]
 fn query_quiet<'q>(snapshot: &Snapshot, q: &'q QueryStat) -> Option<(f64, &'q str)> {
     let workload = snapshot.workload.as_ref()?;

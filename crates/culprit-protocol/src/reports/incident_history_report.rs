@@ -65,10 +65,10 @@ pub struct IncidentHistoryEntry {
     pub analysis: DiagnosticAnalysisStatus,
     pub title: ReportText,
     pub phase: ReportText,
-    pub first_seen_at: String,
-    pub last_seen_at: String,
+    pub first_seen_at: culprit_model::UtcInstant,
+    pub last_seen_at: culprit_model::UtcInstant,
     /// Collector analysis time, never an invented native recovery or event timestamp.
-    pub recorded_at: String,
+    pub recorded_at: culprit_model::UtcInstant,
     pub original: Option<DiagnosticEvidenceRef>,
     pub evidence: Vec<IncidentHistoryEvidence>,
     pub input_references: u32,
@@ -94,6 +94,7 @@ impl IncidentHistoryEntry {
             && valid_digest(&self.target_id)
             && valid_digest(&self.scope_id)
             && self.previous_revision == self.revision.previous()
+            && self.first_seen_at.datetime() <= self.last_seen_at.datetime()
             && valid_derived_utc(&self.recorded_at)
             && self.original.as_ref().is_none_or(|original| original == reference)
             && self.evidence.iter().all(IncidentHistoryEvidence::is_valid)

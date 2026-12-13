@@ -219,7 +219,7 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent,
         step_id: digest(b"step"),
-        analyzed_at: "2020-01-01T12:30:00Z".into(),
+        analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:30:00Z").unwrap(),
         records: 0,
         checkpoint_records: 1,
         scope_bindings: Default::default(),

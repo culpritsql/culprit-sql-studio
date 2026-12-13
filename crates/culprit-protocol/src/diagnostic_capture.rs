@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use crate::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity,
-    SourcePartition, canonical_time, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
+    SourcePartition, capture_digest, diagnostic_revision::RevisionEvidence, invalid_page,
     replication_pressure::ReplicationPressurePoint,
 };
 
@@ -214,7 +214,7 @@ pub struct DiagnosticCaptureDescription<Scope> {
     pub parent: DiagnosticCaptureRef,
     pub step_id: String,
     /// Analysis time on the collector; native observation clocks remain in referenced evidence.
-    pub analyzed_at: String,
+    pub analyzed_at: culprit_model::UtcInstant,
     pub records: u32,
     pub checkpoint_records: u32,
     /// Private recovery bindings for every native scope referenced by this update, including older epochs.
@@ -229,7 +229,6 @@ impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
         self.controller_version > 0
             && self.parent.is_valid()
             && valid_digest(&self.step_id)
-            && canonical_time(&self.analyzed_at).is_ok()
             && self.records <= MAX_DIAGNOSTIC_EPISODES as u32
             && self.checkpoint_records > 0
             && self.checkpoint_records <= MAX_DIAGNOSTIC_EPISODES as u32

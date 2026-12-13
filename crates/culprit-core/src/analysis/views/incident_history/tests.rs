@@ -13,6 +13,23 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 pub(crate) fn first() -> DiagnosticRevision {
+    let scope = DiagnosticScope {
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "private-db",
+            "private-host",
+            1433,
+            None,
+        )
+        .into(),
+        partition: SourcePartition::Target,
+        source: "activity".into(),
+        population: DiagnosticPopulation::Activity {
+            population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+        },
+        measurement_scope: culprit_model::MeasurementScope::Database,
+        native_epoch: Some("native-process".into()),
+    };
     let reference = DiagnosticEvidenceRef {
         capture: CaptureIdentity {
             observation_id: "native-first".into(),
@@ -24,7 +41,7 @@ pub(crate) fn first() -> DiagnosticRevision {
         },
         batch_id: batch_id("native-first", TelemetryStream::ActivityObservations).unwrap(),
         manifest_sha256: digest(b"manifest"),
-        source_scope_id: digest(b"native-scope"),
+        source_scope_id: scope.receipt_scope_id().unwrap(),
         stream: TelemetryStream::ActivityObservations,
         native_key: NativeRecordIdentity::Activity(ActivityKey {
             session: NativeActivityIdentity { id: "42".into(), generation: "login".into() },
@@ -38,29 +55,13 @@ pub(crate) fn first() -> DiagnosticRevision {
     };
     let NativeRecordIdentity::Activity(key) = &reference.native_key else { unreachable!() };
     let episode = DiagnosticEpisode::start(
-        DiagnosticScope {
-            target: culprit_model::identity::DatabaseIdentity::server(
-                culprit_portable_roster::engine_ids::MSSQL,
-                "private-db",
-                "private-host",
-                1433,
-                None,
-            )
-            .into(),
-            partition: SourcePartition::Target,
-            source: "activity".into(),
-            population: DiagnosticPopulation::Activity {
-                population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
-            },
-            measurement_scope: culprit_model::MeasurementScope::Database,
-            native_epoch: Some("native-process".into()),
-        },
+        scope,
         DiagnosticSignal::Activity {
             key: key.clone(),
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        "2020-01-01T12:00:00Z".into(),
+        culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap(),
         reference,
     )
     .unwrap();
@@ -126,7 +127,7 @@ fn repeats_are_idempotent_and_same_revision_contradictions_beyond_the_display_ce
     let first = first();
     assert_eq!(imported(&[first.clone(), first.clone()], true).unwrap().entries.len(), 1);
     let mut changed = first.clone();
-    changed.analyzed_at = "2020-01-01T12:00:02Z".into();
+    changed.analyzed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap();
     assert!(changed.is_valid());
     let mut rows = vec![first.clone(); MAX_INCIDENT_HISTORY_REVISIONS + 1];
     rows.push(changed);

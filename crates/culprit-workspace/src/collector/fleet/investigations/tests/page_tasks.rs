@@ -456,7 +456,7 @@ async fn an_original_missing_token_cannot_starve_an_eligible_sibling_from_the_sa
     let mut update = DiagnosticUpdate {
         historical_episodes: vec![],
         step_id: digest(&serde_json::to_vec(&("invalid-population-trigger-first", &input.parent)).unwrap()),
-        analyzed_at: at,
+        analyzed_at: culprit_model::UtcInstant::try_from(at).unwrap(),
         revisions: observed.revisions,
         checkpoint: observed.checkpoint,
     };

@@ -80,7 +80,7 @@ impl ArchivedFocus {
         let update = crate::collector::outbox::DiagnosticUpdate {
             historical_episodes: vec![],
             step_id: digest(step.as_bytes()),
-            analyzed_at: "2020-01-01T12:00:02Z".into(),
+            analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
             revisions: vec![],
             checkpoint: DiagnosticCheckpoint {
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,

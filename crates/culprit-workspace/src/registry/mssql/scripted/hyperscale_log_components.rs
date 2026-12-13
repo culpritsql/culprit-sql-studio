@@ -190,7 +190,7 @@ fn log_rate_request() -> CollectionRequest {
             key: actor.key,
             statement_identity: actor.statement_identity,
         }),
-        original.original_observed_at,
+        culprit_model::UtcInstant::try_from(original.original_observed_at).unwrap(),
         basis,
     )
     .unwrap();

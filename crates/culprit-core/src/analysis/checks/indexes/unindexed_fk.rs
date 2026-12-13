@@ -1,11 +1,7 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
-use super::{
-    Capability, Category, CheckInfo, Finding, IndexCatalogRows, IndexWriteCost, Snapshot, diagnosis, index_write_cost,
-    query_impact, severity_for_impact, since_phrase_in, watched_long_enough_in,
-};
+use super::{Capability, Category, CheckInfo, Finding, Snapshot, diagnosis, since_phrase_in, watched_long_enough_in};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::foreign_keys as portable;
-use culprit_checks::indexes::scan_heavy::QueryImpact as PortableImpact;
 #[cfg(test)]
 use culprit_model::EngineId;
 use culprit_model::catalog::ForeignKey;
@@ -87,33 +83,6 @@ impl portable::Measurements for ForeignKeys<'_> {
     }
     fn touching(&self, key: &ForeignKey) -> Vec<portable::KeyRead> {
         through_foreign_key_in(self.snapshot, key, self.access, self.plans)
-    }
-    fn history(&self, position: usize) -> bool {
-        self.snapshot
-            .queries()
-            .get(position)
-            .is_some_and(|query| crate::analysis::query_is_history(self.snapshot, query))
-    }
-    fn impact(&self, positions: &[usize]) -> Option<PortableImpact> {
-        let queries = diagnosis::native_queries(self.snapshot, positions.iter().copied())?;
-        let impact = query_impact(self.snapshot, &queries)?;
-        Some(PortableImpact {
-            share: impact.share,
-            per_day_ms: impact.per_day_ms,
-            severity: severity_for_impact(self.snapshot, &queries, &impact),
-        })
-    }
-    fn create_sql(&self, key: &ForeignKey) -> Option<culprit_model::AdviceSql> {
-        let server = culprit_model::ResolvedServer::open(&self.snapshot.server, self.access.resolved()).ok()?;
-        IndexCatalogRows::from_snapshot(self.snapshot).target(&key.schema, &key.table).create(
-            server,
-            &key.columns,
-            &[],
-            None,
-        )
-    }
-    fn write_cost(&self, key: &ForeignKey) -> Option<IndexWriteCost> {
-        index_write_cost(self.snapshot, self.access, &key.schema, &key.table)
     }
 }
 

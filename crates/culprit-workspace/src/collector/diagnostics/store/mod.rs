@@ -43,7 +43,6 @@ const MAX_INVESTIGATION_BYTES: usize = crate::collector::collection_files::MAX_M
 /// The committed revision ids already authenticate their complete evidence lists.
 fn replay_digest(update: &DiagnosticUpdate) -> Result<String> {
     if !culprit_model::valid_digest(&update.step_id)
-        || culprit_model::parse_utc_instant(&update.analyzed_at).is_err()
         || !update.checkpoint.is_valid()
         || !update.revisions.iter().all(DiagnosticRevision::is_valid)
     {

@@ -44,7 +44,7 @@ fn derived_page_and_whole_output_limits_reject_before_appending_the_oversized_pa
                 parent: parent.clone(),
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 step_id: step_id.clone(),
-                analyzed_at: "2020-01-01T12:00:02Z".into(),
+                analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
                 records: 2,
                 checkpoint_records: 1,
                 scope_bindings: BTreeMap::from([(

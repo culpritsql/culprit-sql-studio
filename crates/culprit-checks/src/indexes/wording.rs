@@ -55,16 +55,9 @@ enum WriteCostObservation {
 }
 
 impl IndexWriteCost {
-    pub fn observed(
-        table: String,
-        period: CounterPeriod,
-        writes: f64,
-        days: f64,
-        watched_a_week: bool,
-        may_have_reset: bool,
-        measured_per_day: bool,
-    ) -> Self {
-        let observation = if writes <= 0.0 && watched_a_week {
+    pub fn observed(table: String, reading: CounterReading, usage: Usage, writes: f64, days: f64) -> Self {
+        let CounterReading { period, may_have_reset, say_per_day: measured_per_day, .. } = reading;
+        let observation = if writes <= 0.0 && usage.covers_week() {
             WriteCostObservation::NoWrites
         } else if writes <= 0.0 && may_have_reset {
             WriteCostObservation::PossiblyReset

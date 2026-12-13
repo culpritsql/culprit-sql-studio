@@ -363,7 +363,7 @@ async fn a_caller_cannot_commit_partial_current_work_as_a_completed_native_expla
     let update = DiagnosticUpdate {
         historical_episodes: vec![],
         step_id: digest(b"forged complete current-work analysis"),
-        analyzed_at: at.into(),
+        analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
         revisions: analysis.revisions,
         checkpoint: analysis.checkpoint,
     };

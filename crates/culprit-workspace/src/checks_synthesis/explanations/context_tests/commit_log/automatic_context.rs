@@ -54,7 +54,7 @@ async fn commit(
             input,
             DiagnosticUpdate {
                 step_id,
-                analyzed_at: "2020-01-01T12:00:20Z".into(),
+                analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:20Z").unwrap(),
                 revisions,
                 checkpoint,
                 historical_episodes: vec![],

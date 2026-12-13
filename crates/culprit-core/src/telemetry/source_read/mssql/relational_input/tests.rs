@@ -206,7 +206,7 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        "2020-01-01T12:00:00Z".into(),
+        culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap(),
         basis_ref,
     )
     .unwrap();
@@ -372,7 +372,7 @@ fn later_current_work_parent(f: &mut Fixture) -> (CollectionDescription, Exporte
         DiagnosticEvidenceRef::from_export(&f.work_source, &digest(b"later-current-native-manifest"), &f.work, 0)
             .unwrap();
     f.episode.latest = selected.clone();
-    f.episode.last_seen_at = "2020-01-01T12:00:00.5Z".into();
+    f.episode.last_seen_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:00.5Z").unwrap();
     f.episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: f.work_ref.clone() });
     assert!(f.episode.is_valid());
     (later_source, later, selected)

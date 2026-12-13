@@ -1,81 +1,56 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
 
 use crate::telemetry::SnapshotInput;
-use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition};
 use culprit_yugabyte_knowledge::{
     evidence::ysql_operational_source, maintenance_progress::YsqlMaintenanceProgressObservation,
 };
 
 use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
-use culprit_model::{error::Result, error_detail::CollectionStop, plan::DefinitionPayload, time::SourceContinuity};
+use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_protocol::SourcePartition;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_read::NativePagedCapture;
-use culprit_yugabyte_knowledge::paged_capture::{
-    PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
-};
+use culprit_yugabyte_knowledge::paged_capture::{PageHeader, PageRow};
 use std::convert::Infallible;
 
 pub struct YugabytePageBinding;
-
-pub fn yugabyte_page_dataset(read: PageRead) -> SnapshotDataset {
-    match read {
-        PageRead::Statements => SnapshotDataset::StatementCounters,
-        PageRead::Definitions => SnapshotDataset::StatementDefinitions,
-        PageRead::Plans => SnapshotDataset::RetainedPlans,
-        PageRead::Schema(kind) => match kind {
-            SchemaRead::Tables => SnapshotDataset::Tables,
-            SchemaRead::Indexes => SnapshotDataset::Indexes,
-            SchemaRead::Settings => SnapshotDataset::Settings,
-            SchemaRead::Catalog(kind) => kind.into(),
-        },
-    }
-}
 
 impl<R> PageBinding<R> for YugabytePageBinding
 where
     R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = Infallible, Work = ClientReadMetrics>,
 {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
-        let read = header.read;
-        let source = header.source();
         Ok(CollectionDescription {
-            partition: header.partition.clone(),
-            target: header.target.clone().into(),
-            source,
+            partition: header.partition().clone(),
+            target: header.target().clone().into(),
+            source: header.source(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::paged(PagedSnapshotDescription {
-                dataset: yugabyte_page_dataset(read),
-                observed_from: header.observed_from.clone(),
-                sources: vec![read.source().into()],
-            }),
+            observation: SourceObservation::paged(header.snapshot()),
         })
     }
 
     fn record(&self, row: PageRow, header: &PageHeader, description: &CollectionDescription) -> Result<SnapshotRecord> {
-        let source = header.read.source();
-        let record = match (header.read, row) {
-            (PageRead::Statements, PageRow::StatementCounters(sample)) => TelemetryRecord::Operational(
-                Observation::sample(source, sample.key()?, ObservationBody::StatementCounters(Box::new(sample))),
-            ),
-            (PageRead::Definitions, PageRow::StatementDefinition(id, row)) => object(
-                source,
-                ObjectDefinitionFact::Statement(Box::new(row.bind(
-                    id,
-                    description,
-                    header.max_sql_bytes,
-                    header.owner.grammar(),
-                )?)),
-            )?,
-            (PageRead::Plans, PageRow::RetainedPlan(row)) => retained(row, header, description)?,
-            (PageRead::Schema(SchemaRead::Settings), PageRow::Setting(row)) => {
-                TelemetryRecord::Setting(row.into_observation(Some(&header.node))?)
+        let source = header.native_source();
+        let record = match row {
+            PageRow::StatementCounters(sample) => {
+                let sample = header.counters(sample)?;
+                TelemetryRecord::Operational(Observation::sample(
+                    source,
+                    sample.key()?,
+                    ObservationBody::StatementCounters(Box::new(sample)),
+                ))
             }
-            (PageRead::Schema(_), catalog @ (PageRow::Catalog(..) | PageRow::Relation(_))) => {
+            PageRow::StatementDefinition(id, row) => {
+                object(source, ObjectDefinitionFact::Statement(Box::new(header.statement(id, row, description)?)))?
+            }
+            PageRow::RetainedPlan(row) => {
+                object(source, ObjectDefinitionFact::RetainedPlan(Box::new(header.retained(row, description)?)))?
+            }
+            PageRow::Setting(row) => TelemetryRecord::Setting(header.setting(row)?),
+            catalog @ (PageRow::Catalog(..) | PageRow::Relation(_)) => {
                 TelemetryRecord::from_catalog(source, header.catalog(catalog)?)?
             }
-            _ => return Err(CollectionStop::InvalidPage.error()),
         };
         Ok(SnapshotRecord { source: source.into(), record, complete_scope: true })
     }
@@ -83,30 +58,6 @@ where
 
 fn object(source: &str, fact: ObjectDefinitionFact) -> Result<TelemetryRecord> {
     ObjectDefinitionRecord::new(source.into(), fact).map(TelemetryRecord::ObjectDefinition)
-}
-
-fn retained(row: RetainedPlanRow, header: &PageHeader, source: &CollectionDescription) -> Result<TelemetryRecord> {
-    let id = row.identity.definition_id(source)?;
-    let plan = match &row.body {
-        PlanBody::Observed(text) => plan_in(text, header.owner.plan_policy()),
-        PlanBody::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
-    };
-    let counters = row.lifetime_counters(&id, &header.node);
-    let definition = NativeRetainedPlan {
-        definition: PlanDefinition {
-            id,
-            identity: row.identity,
-            query_definition_id: None,
-            engine_version: Some(header.version.clone()),
-            native_properties: RetainedPlanRow::native_properties(),
-            source_text_bytes: row.bytes.map(|bytes| bytes.to_string()),
-            plan,
-        },
-        counters,
-        first_used: row.first_used,
-        last_used: row.last_used,
-    };
-    object(PLAN_CACHE, ObjectDefinitionFact::RetainedPlan(Box::new(definition)))
 }
 
 fn progress_focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> {

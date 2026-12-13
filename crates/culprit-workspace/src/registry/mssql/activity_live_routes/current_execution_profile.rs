@@ -308,7 +308,7 @@ async fn execution_profile_request(writable: bool, begin: u32) -> CollectionRequ
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        focus.original_observed_at.clone(),
+        culprit_model::UtcInstant::parse(&focus.original_observed_at).unwrap(),
         focus.parent.clone(),
     )
     .unwrap();
@@ -939,7 +939,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        request.original_observed_at.clone(),
+        culprit_model::UtcInstant::parse(&request.original_observed_at).unwrap(),
         request.parent.clone(),
     )
     .unwrap();

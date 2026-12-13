@@ -178,7 +178,7 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
             task: Box::new(task.clone()),
             database_writable: true,
         }),
-        task.observed_at.clone(),
+        culprit_model::UtcInstant::parse(&task.observed_at).unwrap(),
         page_reference,
     )
     .unwrap();

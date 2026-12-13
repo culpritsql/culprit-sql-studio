@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticUpdate<Episode, Event> {
     pub step_id: String,
-    pub analyzed_at: String,
+    pub analyzed_at: culprit_model::UtcInstant,
     pub revisions: Vec<DiagnosticRevision<Episode, Event>>,
     /// Transaction replay data, authenticated against original revision bodies before proposal.
     pub historical_episodes: Vec<Episode>,

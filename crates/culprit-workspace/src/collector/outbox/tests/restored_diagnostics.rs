@@ -45,7 +45,7 @@ pub(super) fn pending_update(input: &DiagnosticInput, step: &str) -> DiagnosticU
     DiagnosticUpdate {
         historical_episodes: vec![],
         step_id: digest(step.as_bytes()),
-        analyzed_at: "2020-01-01T06:03:00Z".into(),
+        analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T06:03:00Z").unwrap(),
         revisions: update.revisions,
         checkpoint: update.checkpoint,
     }

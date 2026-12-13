@@ -7,8 +7,6 @@ use culprit_model::finding::{Category, CheckInfo};
 
 use crate::analysis::indexes::scan_groups_in;
 
-use crate::analysis::support::*;
-
 mod over_indexed;
 mod overlapping_index;
 mod scan_heavy;

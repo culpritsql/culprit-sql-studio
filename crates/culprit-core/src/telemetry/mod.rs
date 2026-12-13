@@ -14,7 +14,6 @@ pub type CollectionManifest = culprit_protocol::CollectionManifest<
 >;
 
 use async_trait::async_trait;
-use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -148,7 +147,6 @@ mod replication_snapshot;
 mod replication_trends;
 mod resources;
 mod retained_actual;
-mod retained_plans;
 mod runtime;
 mod runtime_distributions;
 mod settings;
@@ -277,7 +275,6 @@ pub use resources::{
     readable_resource_observation,
 };
 pub use retained_actual::RetainedActualPlan;
-pub use retained_plans::NativeRetainedPlan;
 pub use runtime::RuntimeMeasurement;
 pub use settings::{
     CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, RecordedPoolSettingsRead,

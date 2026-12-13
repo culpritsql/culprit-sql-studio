@@ -501,14 +501,14 @@ fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_
         assert!(super::DiagnosticRevision::between(Some(original), changed, "2020-01-01T01:00:00Z").is_err());
     };
     let mut rewritten = before.clone();
-    rewritten.first_seen_at = "2020-01-01T00:02:00Z".into();
+    rewritten.first_seen_at = culprit_model::UtcInstant::parse("2020-01-01T00:02:00Z").unwrap();
     rejected(before, rewritten);
     let mut regressed = before.clone();
     regressed.latest = first.checkpoint.episodes[0].latest.clone();
     regressed.last_seen_at = before.first_seen_at.clone();
     rejected(before, regressed);
     let mut freshened = before.clone();
-    freshened.last_seen_at = "2020-01-01T00:04:00Z".into();
+    freshened.last_seen_at = culprit_model::UtcInstant::parse("2020-01-01T00:04:00Z").unwrap();
     rejected(before, freshened);
 
     let closed = observe(&frame(4, vec![], true), Some(&later.checkpoint));
@@ -788,9 +788,9 @@ fn complete_scope_recovery_proof_cannot_clear_a_newer_positive_observation_or_a_
         assert_eq!(episode.accepts_recovery(&proof, &capture.0, &capture.1, None), accepted);
     }
     let proof = DiagnosticRecoveryProof::CompleteScope { capture: fresh.1.clone() };
-    let mut malformed = episode.clone();
-    malformed.last_seen_at = "unrecorded-native-clock".into();
-    assert!(!malformed.accepts_recovery(&proof, &fresh.0, &fresh.1, None));
+    let mut malformed = serde_json::to_value(episode).unwrap();
+    malformed["last_seen_at"] = serde_json::json!("unrecorded-native-clock");
+    assert!(serde_json::from_value::<crate::telemetry::DiagnosticEpisode>(malformed).is_err());
     let mut source = fresh.0;
     let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut source.observation else { panic!() };
     snapshot.at = "unrecorded-native-clock".into();
@@ -827,9 +827,9 @@ fn focused_database_recovery_proof_checks_native_upper_bound_against_the_last_po
         snapshot.observed_until = result.observed_until.clone();
         assert!(episode.accepts_recovery(&proof, &source, &focused.1, None));
     }
-    let mut malformed = episode.clone();
-    malformed.last_seen_at = "unrecorded-native-clock".into();
-    assert!(!malformed.accepts_recovery(&proof, &source, &focused.1, None));
+    let mut malformed = serde_json::to_value(episode).unwrap();
+    malformed["last_seen_at"] = serde_json::json!("unrecorded-native-clock");
+    assert!(serde_json::from_value::<crate::telemetry::DiagnosticEpisode>(malformed).is_err());
     let SourceObservation::Snapshot {
         header: None,
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),

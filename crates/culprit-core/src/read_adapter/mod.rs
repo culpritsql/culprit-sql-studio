@@ -9,7 +9,7 @@ pub use pgwire_activity::{bind_postgres_activity, bind_yugabyte_activity};
 mod yugabyte;
 pub use yugabyte::{
     YugabyteOperationalBinding, YugabytePageBinding, bind_yugabyte_progress, bind_yugabyte_progress_snapshot,
-    yugabyte_page_dataset, yugabyte_progress_origin,
+    yugabyte_progress_origin,
 };
 
 use culprit_read::invalid_source;

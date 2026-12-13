@@ -241,7 +241,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CommitPipelineIntervalMechanism CommitPipelineIntervalScope CommitPipelineIntervalValue
     CommitPipelineOriginal CommitPipelineProducerActor CommitPipelineReport CommitPipelineStage
     WindowActivityPoint
-    PlanDefinition QueryDefinition
+    NativeRetainedPlan PlanDefinition QueryDefinition
     SourceReadStageState SourceReadStage SourceReadStages
     CollectedWindowComparison
     BuiltinRecipeSafety RecipeAdmission RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission

@@ -1,8 +1,8 @@
 //! The `filtered-scan` check: Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.
 
 use super::{
-    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, QueryStat, Severity, Snapshot,
-    check_query_plan, diagnosis, index_write_cost, large_includes_in, query_impact, severity_for_time_of, widen_fix_in,
+    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, QueryStat, Snapshot, check_query_plan,
+    diagnosis, large_includes_in, query_impact, widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::indexed_app_queries;
@@ -119,15 +119,15 @@ fn run(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_model::error::Result<Vec<Finding>> {
-    let check = bind_filtered(source, scan.base());
+    let check = bind_filtered(source, diagnosis::admitted_catalog(source, scan)?);
     Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind_filtered<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a culprit_model::SnapshotBase,
+    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
 ) -> portable::FilteredCheck<'a, impl portable::Measurements<'a>> {
-    portable::FilteredCheck::bind(base, PreparedFilter { source }, declared_id())
+    portable::FilteredCheck::bind(catalog, source.policies(), PreparedFilter { source }, declared_id())
 }
 
 struct PreparedFilter<'a> {
@@ -139,50 +139,9 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
         scan_groups_in(self.source.wire(), self.source.access(), Some(self.source.plans()))
     }
 
-    fn impact(&self, group: &ScanGroup<'_>) -> Option<portable::QueryImpact> {
-        let queries = diagnosis::native_queries(self.source.wire(), group.positions())?;
-        let impact = query_impact(self.source.wire(), &queries)?;
-        Some(portable::QueryImpact { share: impact.share, per_day_ms: impact.per_day_ms })
-    }
-
-    fn severity(&self, group: &ScanGroup<'_>, time_ms: f64, share: f64) -> Severity {
-        diagnosis::native_queries(self.source.wire(), group.positions())
-            .map_or(Severity::Low, |queries| severity_for_time_of(self.source.wire(), &queries, time_ms, share))
-    }
-
-    fn history(&self, position: usize) -> bool {
-        self.source
-            .wire()
-            .queries()
-            .get(position)
-            .is_some_and(|query| crate::analysis::query_is_history(self.source.wire(), query))
-    }
-
-    fn disabled(&self, group: &ScanGroup<'_>) -> Option<usize> {
-        disabled_leading_index(self.source.wire(), group).map(|(position, _)| position)
-    }
-
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<culprit_model::i18n::Message> {
         large_includes_in(self.source.wire(), self.source.access().id(), schema, table, include)
             .map(|note| note.message(schema, table))
-    }
-
-    fn proposed_index(
-        &self,
-        schema: &str,
-        table: &str,
-        keys: &[String],
-        include: &[String],
-    ) -> culprit_checks::indexes::wording::NewIndexAdvice {
-        let snapshot = self.source.wire();
-        culprit_checks::indexes::wording::NewIndexAdvice::observe(
-            self.source.server(),
-            self.source.policies(),
-            IndexCatalogRows::from_snapshot(snapshot).target(schema, table),
-            keys,
-            include,
-            index_write_cost(snapshot, self.source.access(), schema, table),
-        )
     }
 
     fn restore(&self, position: usize, include: &[String]) -> Fix {

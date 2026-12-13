@@ -124,7 +124,7 @@ fn start_task_episode(frame: &ActivityFrameEvidence<'_>, focus: &PageTaskHolderF
     DiagnosticEpisode::start(
         frame.source().diagnostic_scope()?,
         signal,
-        focus.task.observed_at.clone(),
+        culprit_model::UtcInstant::parse(&focus.task.observed_at).map_err(|_| locate_error!(invalid()))?,
         focus.page.clone(),
     )
 }

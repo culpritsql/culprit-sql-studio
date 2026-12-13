@@ -217,7 +217,7 @@ fn incident_claim(
                 condition: ActivityCondition::LongRunning,
                 policy: ActivityPolicy::default(),
             },
-            "2020-01-01T12:00:02Z".into(),
+            culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
             reference,
         )
     };
@@ -263,7 +263,7 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     checkpoint.id = checkpoint.expected_id().unwrap();
     let SourceObservation::Diagnostics(header) = &mut source.observation else { panic!() };
     header.parent = parent;
-    header.analyzed_at = at.into();
+    header.analyzed_at = culprit_model::UtcInstant::parse(at).unwrap();
 
     let primary = ReadOnlyFixture::capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
     let display = DerivedDisplayContext { connection_alias: "Orders".into(), environment: None, database_name: None };
@@ -366,7 +366,7 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         record.body = culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision));
         let SourceObservation::Diagnostics(header) = &mut diagnosis.observation else { panic!("diagnostics") };
         header.parent = parent;
-        header.analyzed_at = at.into();
+        header.analyzed_at = culprit_model::UtcInstant::parse(at).unwrap();
         header.scope_bindings = [(scope.key().unwrap(), scope.clone())].into();
         let primary =
             ReadOnlyFixture::capture_selected(diagnosis, records, 584, at, &[EvidenceFamily::OperationalSamples]).await;

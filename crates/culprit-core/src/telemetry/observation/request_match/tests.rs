@@ -187,7 +187,7 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent: parent.clone(),
         step_id: digest(b"step"),
-        analyzed_at: UNTIL.into(),
+        analyzed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         records: 0,
         checkpoint_records: 2,
         scope_bindings: Default::default(),

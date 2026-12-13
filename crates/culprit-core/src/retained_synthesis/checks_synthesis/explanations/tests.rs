@@ -17,7 +17,7 @@ fn opening(first: &dyn OriginalProjection<NativeProjection>) -> DiagnosticEpisod
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        "2020-01-01T12:00:02Z".into(),
+        culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
         first.reference(0).unwrap(),
     )
     .unwrap()

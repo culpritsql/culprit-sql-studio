@@ -234,7 +234,7 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
             }),
-            source.observation.activity().unwrap().at.clone(),
+            culprit_model::UtcInstant::parse(&source.observation.activity().unwrap().at).unwrap(),
             focus.basis.as_ref().clone(),
         )
         .unwrap();

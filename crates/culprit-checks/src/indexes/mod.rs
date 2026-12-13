@@ -46,6 +46,26 @@ pub struct CounterReading {
     pub period: CounterPeriod,
     pub days: Option<f64>,
     pub say_per_day: bool,
+    may_have_reset: bool,
+}
+
+impl CounterReading {
+    pub fn observed<P, C, V, W>(
+        server: &culprit_model::ServerInfo,
+        workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
+        uptime_hours: Option<f64>,
+        taken_at: &str,
+        profile: &culprit_model::Profile,
+    ) -> Self {
+        use culprit_check_kit::settings;
+        let days = settings::counter_days_for_rate(uptime_hours);
+        Self {
+            period: settings::CounterClock::observed(server, workload, uptime_hours, taken_at, profile).period(),
+            days,
+            say_per_day: days.is_some_and(|days| settings::counters_measure_a_day(server, workload, days, profile)),
+            may_have_reset: settings::statement_counters_may_have_reset(server, workload, profile),
+        }
+    }
 }
 
 #[derive(Clone, EngineOwners)]
@@ -54,7 +74,6 @@ pub struct CatalogFacts<'a> {
     pub catalog_available: bool,
     pub layouts: Vec<KeyLayout<'a>>,
     pub usage: Usage,
-    pub reading: CounterReading,
 }
 
 #[derive(Clone, Copy)]
@@ -82,7 +101,9 @@ impl CatalogRule {
 pub struct AdmittedCatalog<'a> {
     base: &'a SnapshotBase,
     review: Arc<CatalogReview<'a>>,
+    server: culprit_model::ResolvedServer<'a>,
     reading: CounterReading,
+    complete: bool,
     available: bool,
 }
 
@@ -116,7 +137,21 @@ impl<'a> AdmittedCatalog<'a> {
             .collect();
         let review =
             CatalogReview::new(rows, &fields.foreign_keys, facts.usage, fields.taken_at.as_str(), scan.engine().spec());
-        Ok(Self { base, review: Arc::new(review), reading: facts.reading, available: facts.catalog_available })
+        let workload = fields.workload.as_ref();
+        Ok(Self {
+            base,
+            review: Arc::new(review),
+            server: culprit_model::ResolvedServer::open(&fields.server, scan.engine())?,
+            reading: CounterReading::observed(
+                &fields.server,
+                workload,
+                fields.pressure.as_ref().and_then(|p| p.uptime_hours),
+                fields.taken_at.as_str(),
+                scan.engine().spec(),
+            ),
+            complete: workload.is_some_and(|w| culprit_check_kit::evidence::complete_workload(w, &fields.sources)),
+            available: facts.catalog_available,
+        })
     }
 
     pub(crate) fn require_scan(&self, scan: &Scan<'_>) -> Result<&'static culprit_model::Profile> {
@@ -146,6 +181,41 @@ impl<'a> AdmittedCatalog<'a> {
 
     pub fn reading(&self) -> CounterReading {
         self.reading
+    }
+
+    fn target<'t>(&self, schema: &'t str, table: &'t str) -> culprit_check_kit::IndexTarget<'t>
+    where
+        'a: 't,
+    {
+        culprit_check_kit::IndexTarget {
+            schema,
+            table,
+            kind: self.base.table(schema, table).and_then(|row| row.kind.as_deref()),
+        }
+    }
+
+    fn write_cost(&self, schema: &str, table: &str) -> Option<wording::IndexWriteCost> {
+        let (writes, days) = culprit_check_kit::index_findings::measured_table_writes(
+            self.base.table(schema, table),
+            self.base.indexes_on(schema, table),
+            self.base.fields().pressure.as_ref().and_then(|p| p.uptime_hours),
+        )?;
+        Some(wording::IndexWriteCost::observed(format!("{schema}.{table}"), self.reading, self.usage(), writes, days))
+    }
+
+    fn statement(&self, position: usize) -> Result<&'a culprit_model::workload::QueryStat> {
+        self.base.queries().get(position).ok_or_else(|| EngineRefusal::InvalidSource.into())
+    }
+
+    fn history(&self, query: &culprit_model::workload::QueryStat) -> bool {
+        culprit_check_kit::evidence::query_is_history(self.base.fields().workload.as_ref(), query, self.complete)
+    }
+
+    fn impact(
+        &self,
+        queries: &[&culprit_model::workload::QueryStat],
+    ) -> Option<culprit_check_kit::workload_finding::QueryImpact> {
+        culprit_check_kit::workload_finding::query_impact(self.base.fields().workload.as_ref()?, queries)
     }
 
     /// A native recommendation adds no evidence when these counters already establish

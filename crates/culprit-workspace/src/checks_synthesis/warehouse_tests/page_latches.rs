@@ -246,7 +246,7 @@ async fn synthesize_writers(
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),
         signal,
-        focus_clone.waiter.participant.original_observed_at.clone(),
+        culprit_model::UtcInstant::parse(&focus_clone.waiter.participant.original_observed_at).unwrap(),
         waiter_ref.clone(),
     )
     .unwrap();
@@ -410,7 +410,7 @@ async fn synthesize_focused_page(
             statement_identity: Some(focus.participant.statement_identity.clone()),
             resource: focus.resource.clone(),
         }),
-        original_at,
+        culprit_model::UtcInstant::try_from(original_at).unwrap(),
         waiter_ref.clone(),
     )
     .unwrap();
@@ -536,7 +536,7 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),
         signal,
-        focus_clone.task.observed_at.clone(),
+        culprit_model::UtcInstant::parse(&focus_clone.task.observed_at).unwrap(),
         page_ref.clone(),
     )
     .unwrap();
@@ -776,7 +776,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
                 statement_identity: Some(focus_clone.waiter.participant.statement_identity.clone()),
                 resource: focus_clone.waiter.resource.clone(),
             }),
-            focus_clone.waiter.participant.original_observed_at.clone(),
+            culprit_model::UtcInstant::parse(&focus_clone.waiter.participant.original_observed_at).unwrap(),
             waiter_ref,
         )
         .unwrap();
@@ -1072,7 +1072,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
                 condition: ActivityCondition::LongRunning,
                 policy: ActivityPolicy::default(),
             },
-            at,
+            culprit_model::UtcInstant::try_from(at).unwrap(),
             basis.clone(),
         )
         .unwrap();

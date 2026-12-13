@@ -75,7 +75,7 @@ impl WriterInvestigation {
                 DiagnosticUpdate {
                     historical_episodes: vec![],
                     step_id: digest(b"writer original native frame"),
-                    analyzed_at: "2020-01-01T12:00:00.100000000Z".into(),
+                    analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.100000000Z").unwrap(),
                     checkpoint: observed.checkpoint,
                     revisions: observed.revisions,
                 },
@@ -186,7 +186,7 @@ impl WriterInvestigation {
                 DiagnosticUpdate {
                     historical_episodes: vec![],
                     step_id: digest(b"writer original mapped page"),
-                    analyzed_at: "2020-01-01T12:00:01Z".into(),
+                    analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:01Z").unwrap(),
                     checkpoint: explained.checkpoint.clone(),
                     revisions: explained.revisions,
                 },
@@ -273,7 +273,7 @@ impl WriterInvestigation {
         DiagnosticUpdate {
             historical_episodes: vec![],
             step_id: digest(b"writer native relationship"),
-            analyzed_at: "2020-01-01T12:00:03Z".into(),
+            analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:03Z").unwrap(),
             checkpoint: analyzed.checkpoint,
             revisions: analyzed.revisions,
         }
@@ -297,7 +297,7 @@ impl WriterInvestigation {
                 DiagnosticUpdate {
                     historical_episodes: vec![],
                     step_id: digest(revision.id.as_bytes()),
-                    analyzed_at: at.into(),
+                    analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
                     checkpoint,
                     revisions: vec![revision],
                 },

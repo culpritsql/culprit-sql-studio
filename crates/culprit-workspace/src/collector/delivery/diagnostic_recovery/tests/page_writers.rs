@@ -164,7 +164,7 @@ impl WriterArchive {
                 statement_identity: Some(focus.waiter.participant.statement_identity.clone()),
                 resource: focus.waiter.resource.clone(),
             }),
-            focus.waiter.participant.original_observed_at.clone(),
+            culprit_model::UtcInstant::parse(&focus.waiter.participant.original_observed_at).unwrap(),
             original_refs[0].clone(),
         )
         .unwrap();

@@ -172,7 +172,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
             condition: ActivityCondition::LongRunning,
             policy: ActivityPolicy::default(),
         },
-        baseline.original_observed_at.clone(),
+        culprit_model::UtcInstant::parse(&baseline.original_observed_at).unwrap(),
         baseline.parent.clone(),
     )
     .unwrap();

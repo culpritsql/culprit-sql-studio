@@ -5,6 +5,7 @@ use culprit_model::{
     Result,
     error_detail::CollectionStop,
     identity::{NativePlanIdentity, NativeQueryIdentity, native_properties_valid},
+    native_counters::NativeCounterSet,
     plan::DefinitionPayload,
     runtime_measurement::StatementReferences,
     valid_digest,
@@ -13,6 +14,8 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(test)]
+mod retained_plan_tests;
 #[cfg(test)]
 mod variant_tests;
 
@@ -121,6 +124,34 @@ impl PlanDefinition {
             && self.plan.is_valid()
             && self.engine_version.as_ref().is_none_or(|version| !version.is_empty() && version.len() <= 128)
             && native_properties_valid(&self.native_properties)
+    }
+}
+
+/// Native plan-cache counters have a lifetime independent of a statement’s running totals.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct NativeRetainedPlan {
+    pub definition: PlanDefinition,
+    pub counters: NativeCounterSet,
+    pub first_used: Option<String>,
+    pub last_used: Option<String>,
+}
+
+impl NativeRetainedPlan {
+    pub fn is_valid(&self) -> bool {
+        self.definition.is_valid()
+            && self.counters.identity.id == self.definition.id
+            && self.counters.is_valid()
+            && self.valid_lifetime()
+    }
+
+    fn valid_lifetime(&self) -> bool {
+        use culprit_model::time::{ObservationBounds, parse_utc_instant};
+        match (self.first_used.as_deref(), self.last_used.as_deref()) {
+            (Some(first), Some(last)) => ObservationBounds::new(first, last).is_some(),
+            (Some(at), None) | (None, Some(at)) => parse_utc_instant(at).is_ok(),
+            (None, None) => true,
+        }
     }
 }
 

@@ -91,7 +91,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
     let mut episode = DiagnosticEpisode::start(
         source.diagnostic_scope().unwrap(),
         DiagnosticSignal::OriginalObservation { condition, native_key: original.record.native_identity() },
-        context.observed_until.clone(),
+        culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
         reference.clone(),
     )
     .unwrap();

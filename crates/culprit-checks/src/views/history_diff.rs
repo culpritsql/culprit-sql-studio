@@ -743,18 +743,14 @@ pub fn setting_changes<'a, Identity>(
                 format!("{}: {} → {}", setting.name, setting_text(&old.value), setting_text(&setting.value))
             })
             .collect();
-        return vec![scans(
-            ChangeEvent::new(
-                EventKind::Setting,
-                EventSource::Scans,
-                "many",
-                at,
+        return vec![
+            ChangeEvent::settings_change(
+                None,
+                (after, at),
                 message!("engine.history.settings_changed", n = changed.len(), count = changed.len().to_string()),
             )
-            .action(EventAction::Changed)
             .detail(format!("{}; …", detail.join("; "))),
-            after,
-        )];
+        ];
     }
     changed
         .into_iter()
@@ -762,17 +758,10 @@ pub fn setting_changes<'a, Identity>(
             let name = &setting.name;
             let from = setting_text(&old.value);
             let to = setting_text(&setting.value);
-            scans(
-                ChangeEvent::new(
-                    EventKind::Setting,
-                    EventSource::Scans,
-                    name,
-                    at,
-                    message!("engine.history.setting_changed", name = name, from = &from, to = &to),
-                )
-                .action(EventAction::Changed)
-                .object(name.clone()),
-                after,
+            ChangeEvent::settings_change(
+                Some(name),
+                (after, at),
+                message!("engine.history.setting_changed", name = name, from = &from, to = &to),
             )
         })
         .collect()

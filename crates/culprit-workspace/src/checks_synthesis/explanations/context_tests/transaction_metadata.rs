@@ -57,7 +57,7 @@ async fn scenario_point(
             statement_identity: actor.statement_identity.clone(),
             mechanism,
         }),
-        basis.source().observation.activity().unwrap().at.clone(),
+        culprit_model::UtcInstant::parse(&basis.source().observation.activity().unwrap().at).unwrap(),
         reference,
     )
     .unwrap();
@@ -597,7 +597,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 statement_identity: actor.statement_identity.clone(),
                 mechanism: TransactionMetadataWait::Subtransaction,
             }),
-            basis.source().observation.activity().unwrap().at.clone(),
+            culprit_model::UtcInstant::parse(&basis.source().observation.activity().unwrap().at).unwrap(),
             first_ref,
         )
         .unwrap();

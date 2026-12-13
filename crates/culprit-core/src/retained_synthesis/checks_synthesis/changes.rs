@@ -1,34 +1,34 @@
 //! Bind the selected configuration and job originals to the installed native interpreters.
 use super::{Result, SourceObservation, TelemetryRecord};
-use crate::{JobExecutionIdentity, evidence::NativeProjection};
+use crate::{JobExecutionIdentity, JobExecutionProjection, evidence::NativeProjection};
 use culprit_evidence::original_projection::{
-    OriginalProjection,
-    changes::{ChangeRows, JobChanges},
+    OriginalProjection, SelectedOriginals,
+    changes::{ChangePlan, SettingChanges},
     settings::Comparison,
 };
 
-pub(super) fn jobs(
-    primary: &dyn OriginalProjection<NativeProjection>,
-) -> Result<Option<JobChanges<'_, TelemetryRecord, JobExecutionIdentity>>> {
+pub(super) fn plan<'a>(
+    selection: &SelectedOriginals<'a, NativeProjection>,
+    comparison: Option<Comparison<'a, NativeProjection>>,
+    measurements: &[&str],
+) -> Result<ChangePlan<'a, TelemetryRecord, JobExecutionIdentity>> {
+    let settings = comparison.map(|comparison| {
+        let events = culprit_checks::views::history_diff::setting_changes(
+            comparison.before(),
+            comparison.after(),
+            comparison.bounds(),
+            measurements,
+        );
+        SettingChanges { comparison, events }
+    });
+    ChangePlan::select(selection, settings, jobs(selection.primary())?)
+}
+
+fn jobs(primary: &dyn OriginalProjection<NativeProjection>) -> Result<Option<JobExecutionProjection>> {
     if !matches!(&primary.source().observation, SourceObservation::Snapshot { header: None, scope: Some(scope), .. } if scope.is_jobs_scope())
     {
         return Ok(None);
     }
     let read = crate::retained_synthesis::collected_resources::jobs::from_original(primary)?;
-    let projection = culprit_core::analysis::jobs::execution_projection(&read)?;
-    Ok(Some(JobChanges::from_primary(primary, projection)))
-}
-
-pub(super) fn settings(
-    comparison: Comparison<'_, NativeProjection>,
-    measurements: &[&str],
-    rows: &mut ChangeRows<'_, JobExecutionIdentity>,
-) -> Result<()> {
-    let events = culprit_checks::views::history_diff::setting_changes(
-        comparison.before(),
-        comparison.after(),
-        comparison.bounds(),
-        measurements,
-    );
-    rows.settings(&comparison, events)
+    crate::analysis::jobs::execution_projection(&read).map(Some)
 }

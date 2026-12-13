@@ -257,7 +257,7 @@ pub(super) fn empty_diagnostics_for_version(
             parent: parent.clone(),
             controller_version,
             step_id,
-            analyzed_at: "2020-01-01T06:03:00Z".into(),
+            analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T06:03:00Z").unwrap(),
             records: 0,
             checkpoint_records: 1,
             scope_bindings: Default::default(),

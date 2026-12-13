@@ -2,12 +2,12 @@
 #[cfg(test)]
 export_bindings!(ObjectDefinitionFact, ObjectDefinitionRecord,);
 
-use super::{Deserialize, NativeRetainedPlan, Result, Serialize, TS};
+use super::{Deserialize, Result, Serialize, TS};
 use crate::telemetry::valid_key;
 use culprit_model::{error_detail::CollectionStop, valid_digest};
 #[cfg(test)]
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
-use culprit_protocol::query_definitions::QueryDefinition;
+use culprit_protocol::query_definitions::{NativeRetainedPlan, QueryDefinition};
 mod mssql;
 pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
 pub(crate) use mssql::MssqlDefinitionFact;
@@ -62,7 +62,12 @@ impl ObjectDefinitionFact {
         let grammar = profile.grammar();
         match self {
             Self::NativeCatalog(catalog) => catalog.redact(grammar),
-            Self::RetainedPlan(plan) => plan.redact(profile),
+            Self::RetainedPlan(retained) => {
+                let plan = &mut retained.definition.plan;
+                if let culprit_model::plan::DefinitionPayload::Available { text, .. } = plan {
+                    *plan = super::plan_for_profile(text, profile);
+                }
+            }
             Self::Statement(statement) => {
                 statement.sql.redact_for_grammar(grammar);
             }

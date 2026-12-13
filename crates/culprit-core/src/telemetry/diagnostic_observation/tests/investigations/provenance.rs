@@ -286,7 +286,7 @@ fn delayed_parent_event_is_an_exact_input_and_missing_or_conflicting_provenance_
     let later = frame(2, vec![actor()], true);
     let mut before = scenario.episode.clone();
     before.latest = later.2[0].0.clone();
-    before.last_seen_at = later.0.observation.activity().unwrap().at.clone();
+    before.last_seen_at = culprit_model::UtcInstant::parse(&later.0.observation.activity().unwrap().at).unwrap();
     before.revision = "2".parse().unwrap();
     assert!(before.is_valid());
     let original = event(&scenario);

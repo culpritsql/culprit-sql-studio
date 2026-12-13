@@ -188,7 +188,7 @@ impl CapturedInvestigation {
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 parent: self.original.capture_ref(),
                 step_id: step_id.clone(),
-                analyzed_at: at.into(),
+                analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
                 records: 1,
                 checkpoint_records: 1,
                 scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),

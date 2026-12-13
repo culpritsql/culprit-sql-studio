@@ -284,7 +284,7 @@ fn later_authenticated_request_parent_enrolls_without_rebinding_first_or_recursi
     let mut episode = DiagnosticEpisode::start(
         fixture.episode.scope.clone(),
         fixture.episode.signal.clone(),
-        "2020-01-01T11:59:59Z".into(),
+        culprit_model::UtcInstant::parse("2020-01-01T11:59:59Z").unwrap(),
         first.clone(),
     )
     .unwrap();

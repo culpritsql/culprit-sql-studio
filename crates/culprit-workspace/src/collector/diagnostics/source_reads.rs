@@ -130,7 +130,8 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
             &serde_json::to_vec(&("diagnostic-source-read-control-v1", &input.parent, &revisions))
                 .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?,
         ),
-        analyzed_at: at.into(),
+        analyzed_at: culprit_model::UtcInstant::parse(at)
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?,
         revisions,
         checkpoint,
     }))
