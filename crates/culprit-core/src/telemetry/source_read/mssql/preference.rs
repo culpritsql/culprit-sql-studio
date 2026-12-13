@@ -29,14 +29,7 @@ impl DiagnosticEpisode {
         let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = answer.as_ref() else {
             return None;
         };
-        if answer.basis != *focus.basis
-            || &answer.current_work != observation.as_ref()
-            || !answer.evidence.has_relational_input_context()
-        {
-            return None;
-        }
-        let inputs = answer.evidence.relational_inputs.as_deref()?;
-        (inputs.context.as_ref() == context.as_ref())
-            .then_some(SourceReadContextReuse { question: profile.focus.question, reference: &answer.observation })
+        let reference = answer.relational_input_reference(&focus.basis, observation, context)?;
+        Some(SourceReadContextReuse { question: profile.focus.question, reference })
     }
 }
