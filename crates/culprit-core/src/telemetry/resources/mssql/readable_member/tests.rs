@@ -1,4 +1,4 @@
-use super::{SourceObservation, readable_resource_accepts, readable_resource_observation};
+use super::{SourceObservation, readable_resource_observation};
 use crate::telemetry::CollectionDescription;
 use crate::telemetry::{ExportedRecord, NativeResourceReplicaRole, ResourceMeasurement, TelemetryRecord};
 use culprit_model::resources::{
@@ -181,7 +181,7 @@ fn native_window_bounds_do_not_invent_sample_continuity_or_erase_retention_and_f
     history.observed_role = None;
     assert!(history.is_valid());
     assert_eq!(history.history.coverage_stop(), Some(CollectionStop::SourceNotReady));
-    assert!(!readable_resource_accepts(&history, &sample()));
+    assert!(!sample().belongs_to_readable_history(&history));
 }
 
 #[test]

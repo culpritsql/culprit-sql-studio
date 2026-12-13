@@ -6,7 +6,6 @@ pub use managed_instance::{
     managed_instance_observation,
 };
 mod readable_member;
-pub(crate) use readable_member::readable_resource_accepts;
 pub use readable_member::readable_resource_observation;
 
 #[cfg(test)]
