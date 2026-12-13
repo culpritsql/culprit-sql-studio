@@ -246,7 +246,7 @@ impl DiagnosticSignal {
         use culprit_model::waits::{WaitClass, WaitMechanism};
 
         let (class, mechanism) = match self {
-            Self::WorkerStarvation { .. } => (WaitClass::Workers, None),
+            Self::Mssql(signal) => return signal.unenrolled_wait_question().map(SourceReadQuestion::Mssql),
             Self::ClientResultOutput { .. } => (WaitClass::Network, Some(WaitMechanism::ClientResultOutput)),
             _ => return None,
         };
@@ -257,14 +257,7 @@ impl DiagnosticSignal {
     /// Other signals own only their explicit child questions, even while their aggregate status is pending.
     fn has_primary_question(&self) -> bool {
         self.recorded_execution_selector().is_some()
-            || matches!(
-                self,
-                Self::LockWait { .. }
-                    | Self::PageWait { .. }
-                    | Self::PageTaskWait { .. }
-                    | Self::RequestMemory { .. }
-                    | Self::CompilationAdmission { .. }
-                    | Self::Activity { condition: ActivityCondition::LongRunning, .. }
-            )
+            || matches!(self, Self::Mssql(native) if native.has_primary_question())
+            || matches!(self, Self::LockWait { .. } | Self::Activity { condition: ActivityCondition::LongRunning, .. })
     }
 }
