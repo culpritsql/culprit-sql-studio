@@ -167,6 +167,61 @@ mod tests {
     use culprit_model::finding::QueryRef;
 
     #[tokio::test]
+    async fn a_history_incident_links_its_measurement_and_only_the_definition_that_supplied_its_statement() {
+        use super::{DefinitionPayload, PayloadUnavailable, TelemetryRecord, from_record};
+        use culprit_evidence::analytical::evidence::EvidenceReadBudget;
+        use culprit_evidence::original_projection::OriginalProjection;
+
+        let (source, rows) = captures::orders_history();
+        let fixture =
+            ReadOnlyFixture::capture_at(source, rows, 490, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
+        let capture = fixture
+            .read_selected(
+                &[EvidenceFamily::QueryRuntime, EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions],
+                EvidenceReadBudget::default(),
+            )
+            .await;
+        let original = capture.verified_original().unwrap();
+        let runtime = original
+            .records()
+            .iter()
+            .position(|row| matches!(row.row().record, TelemetryRecord::QueryRuntime(_)))
+            .unwrap();
+        let (definition, sql) = original
+            .records()
+            .iter()
+            .enumerate()
+            .find_map(|(position, row)| {
+                let TelemetryRecord::QueryDefinition(definition) = &row.row().record else { return None };
+                Some((position, &definition.sql))
+            })
+            .unwrap();
+        let query = from_record(&original, runtime).unwrap().unwrap();
+        assert!(query.sql.is_available());
+        assert_eq!(&query.sql, sql);
+        assert!(query.is_valid());
+        let measurement = original.reference(runtime).unwrap();
+        assert_eq!(query.evidence, vec![measurement.clone(), original.reference(definition).unwrap()]);
+
+        let mut missing = query.clone();
+        missing.evidence.pop();
+        assert!(!missing.is_valid());
+        let mut crossed = query.clone();
+        crossed.evidence[1].manifest_sha256 = culprit_model::plan::digest(b"foreign manifest");
+        assert!(!crossed.is_valid());
+        let mut reversed = query.clone();
+        reversed.evidence.reverse();
+        assert!(!reversed.is_valid());
+
+        let partial = fixture.read_selected(&[EvidenceFamily::QueryRuntime], EvidenceReadBudget::default()).await;
+        let original = partial.verified_original().unwrap();
+        let unlinked = from_record(&original, 0).unwrap().unwrap();
+        assert!(unlinked.is_valid());
+        assert_eq!(unlinked.evidence, vec![measurement]);
+        assert_eq!(unlinked.sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    }
+
+    #[tokio::test]
     async fn one_resolved_query_does_not_establish_a_single_origin_for_a_multi_query_finding() {
         let (source, rows) = captures::orders_history();
         let capture = ReadOnlyFixture::capture_selected(
