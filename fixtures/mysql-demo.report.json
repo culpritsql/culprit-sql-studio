@@ -2331,7 +2331,7 @@
         "table": "orders"
       }
     ],
-    "format": 72,
+    "format": 73,
     "histograms": [
       {
         "buckets": 4.0,

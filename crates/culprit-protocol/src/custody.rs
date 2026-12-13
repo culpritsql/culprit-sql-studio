@@ -10,8 +10,8 @@ use ts_rs::TS;
 pub(crate) mod canonical;
 pub(super) mod original_receipts;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 95;
-pub const REPRESENTATION_VERSION: u32 = 7;
+pub const EXPORT_FORMAT_VERSION: u32 = 96;
+pub const REPRESENTATION_VERSION: u32 = 8;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", content = "reason", rename_all = "kebab-case")]

@@ -1,5 +1,5 @@
-//! Keep the CLI and MCP corpus reproducible from Workspace's native builders.
-//! Re-record explicitly with CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 and this test.
+//! Reproduce retained originals and CLI and MCP inputs from the same native builders.
+//! Re-record explicitly with CULPRIT_UPDATE_FRONT_DOOR_CAPTURES=1 and the recorded_captures tests.
 use crate::capture_fixtures as native;
 use culprit_workspace::fixture_admission::{
     cases::*,
@@ -41,12 +41,46 @@ impl Corpus {
     }
 }
 
+fn update_requested() -> bool {
+    std::env::var("CULPRIT_UPDATE_FRONT_DOOR_CAPTURES").as_deref() == Ok("1")
+}
+
+fn check_retained_original(name: &str, original: impl Serialize) {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/retained").join(format!("{name}.json"));
+    let mut expected = serde_json::to_string_pretty(&original).unwrap();
+    expected.push('\n');
+    if update_requested() {
+        std::fs::write(&path, &expected).unwrap();
+    }
+    assert!(std::fs::read_to_string(path).unwrap() == expected, "retained original changed: {name}");
+}
+
+#[test]
+fn retained_originals_match_their_native_builders() {
+    let (mut source, output) = native::derived_diagnoses::derived_diagnosis_output(false, false);
+    let culprit_core::telemetry::SourceObservation::DerivedDiagnosis(header) = &mut source.observation else {
+        panic!("expected a derived diagnosis");
+    };
+    let [finding] = output.findings.as_slice() else { panic!("expected a single finding") };
+    // This sample retains just the finding from the analysis and its original input reference.
+    header.counts.incidents = 0;
+    header.counts.changes = 0;
+    check_retained_original("finding", (&source, finding));
+    check_retained_original("query_reference", &finding.inputs[0]);
+    check_retained_original("blocking_context", native::blocking::blocking_evidence_with_backend_context());
+    check_retained_original(
+        "clickhouse_source",
+        native::current_request_work::clickhouse_current_request_work_evidence().0,
+    );
+}
+
 #[test]
 fn front_door_inputs_match_native_builders() {
     let mut inputs = Corpus::default();
     named_cases(&mut inputs);
     single_inputs(&mut inputs);
-    if std::env::var("CULPRIT_UPDATE_FRONT_DOOR_CAPTURES").as_deref() == Ok("1") {
+    if update_requested() {
         inputs.write();
     }
     let recorded = recorded::read_originals();
