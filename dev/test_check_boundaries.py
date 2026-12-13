@@ -14,7 +14,7 @@ from unittest.mock import call, patch
 
 
 from test_boundary_pgwire import PgwireBoundaryTests
-from test_seventh_engine_touchpoints import SeventhEngineTouchpoints
+from test_seventh_engine_touchpoints import SeventhEngineTouchpoints, append_fixture_owner
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
@@ -3296,6 +3296,50 @@ class ArchitectureCeilingTests(unittest.TestCase):
             cli.write_text(cli.read_text() + '\n[build-dependencies]\nsecond = { package = "culprit-store-second", version = "1" }')
             with self.assertRaisesRegex(RuntimeError, r"(?s)2 direct concrete store.*culprit-store-first.*culprit-store-second"):
                 BOUNDARIES.verify_ceilings(self.root)
+
+    def checker_with_seventh_engine(self):
+        # Load the checker exactly as CI would after an owner registers, without
+        # modifying the checkout or overriding any derived lists or patterns.
+        manifest = BOUNDARIES.ROOT / BOUNDARIES.ROSTER_PATH / "engines.toml"
+        expanded = self.write("engines.toml", manifest.read_text())
+        append_fixture_owner(expanded)
+        read = Path.read_text
+
+        def read_with_fixture(path, *args, **kwargs):
+            return read(expanded if path == manifest else path, *args, **kwargs)
+
+        checker = importlib.util.module_from_spec(SPEC)
+        with patch.object(Path, "read_text", read_with_fixture):
+            SPEC.loader.exec_module(checker)
+        return checker
+
+    def test_seventh_engine_cannot_escape_boundaries_by_spelling_its_tag_differently(self):
+        checker = self.checker_with_seventh_engine()
+        foundation = self.root / "crates/culprit-protocol"
+        self.write("crates/culprit-protocol/src/lib.rs", (
+            'const ID: &str = "fixture-seventh";\n'
+            'use fixture_seventh::Source;\n'
+            'type Native = FixtureSeventhPlanFacts;\n'
+        ))
+        rust = checker.RustSources(self.root)
+
+        def sites(owner=None):
+            return list(checker.foundation_engine_sites(self.root, foundation, rust, owner=owner))
+
+        self.assertEqual(len(sites()), 3)
+        self.assertEqual(len(sites("postgres")), 3)
+        self.assertEqual(sites("fixture-seventh"), [])
+        self.assertTrue(checker.ENGINE_FIELD.match("fixture_seventh_rows"))
+        self.assertTrue(checker.ENGINE_FIELD.match("fixtureSeventhRows"))
+        for path in ("fixture_seventh.rs", "fixture-seventh/items.rs", "registry/fixture_seventh/items.rs"):
+            self.assertEqual(checker.engine_path_owner(Path(path)), "fixture-seventh")
+        for fact in ("FixtureSeventhFact", "EngineFact::FixtureSeventh", "facts::fixture_seventh"):
+            self.assertIsNotNone(checker.engine_fact_pattern("postgres").fullmatch(fact))
+            self.assertIsNone(checker.engine_fact_pattern("fixture-seventh").fullmatch(fact))
+        for spelling in ("fixture-seventh", "fixture_seventh", "FixtureSeventh",
+                         "fixture-db", "fixture_db", "FixtureDb"):
+            with self.subTest(spelling=spelling):
+                self.assertIsNotNone(checker.NATIVE_ENGINE_OR_PRODUCT.fullmatch(spelling))
 
     def test_manifest_owner_drives_directory_type_and_fact_rules(self):
         self.write("crates/culprit-checks/src/example/rule.rs", "type Native = ExampleFact;")
