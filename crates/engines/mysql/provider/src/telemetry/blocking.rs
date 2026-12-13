@@ -22,7 +22,7 @@ use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 #[cfg(any(test, feature = "native-test-support"))]
 #[path = "blocking/metadata_context/tests.rs"]
 mod metadata_context;
-#[cfg(test)]
+#[cfg(any(test, feature = "native-test-support"))]
 use culprit_mysql_knowledge::reads::capture::blocking::metadata_budget;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_mysql_knowledge::reads::capture::blocking::{METADATA_MAX_QUERIES, bounded_budget};

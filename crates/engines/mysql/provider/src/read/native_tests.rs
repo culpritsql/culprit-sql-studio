@@ -171,7 +171,7 @@ fn catalog_schema() -> String {
 }
 
 async fn table_name_mode(connection: &mut impl QueryRead) -> u64 {
-    crate::rows::query_one(connection, "SELECT @@lower_case_table_names AS mode")
+    culprit_mysql_knowledge::reads::session::query_one(connection, "SELECT @@lower_case_table_names AS mode")
         .await
         .unwrap()
         .unwrap()

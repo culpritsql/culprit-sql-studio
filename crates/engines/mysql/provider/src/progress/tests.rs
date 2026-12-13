@@ -2,6 +2,7 @@ use super::*;
 use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::{Error, ErrorCode, SourceState, plan::DefinitionPayload};
+use culprit_mysql_knowledge::request_work::valid_current_request_read;
 use culprit_protocol::{CollectionReadFields, TelemetryStream};
 use culprit_read::FrozenStream;
 use test_support::*;

@@ -69,7 +69,7 @@ async fn final_original_owner_verification_honors_prepare_execute_setup_budget_a
     assert_eq!(CollectionStop::from_error(&reader.verify().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(reader.query_count(), 24);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    let mut reader = super::tests::reader();
+    let mut reader = self::reader();
     let mut rows = replies(vec![event("one")]);
     let mut changed = context("2026-11-20T12:00:03Z");
     let original = changed.remove(0).unwrap().remove(0);

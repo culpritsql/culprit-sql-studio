@@ -1,0 +1,310 @@
+//! Process-list reads and native action authority share the same held database identity.
+use super::deadlocks::{self, BlockingEvidence};
+use crate::reads::{
+    Flavor,
+    native::{
+        self,
+        local_context::{self as context, Context},
+        locks::LiveLockWait,
+    },
+    session::{QueryRead, Rec, SessionHost, TAG, Target, Value, query_one},
+};
+use culprit_model::{Error, GrammarProfile, Result, SessionAction, format, session_number, t, time::canonical_time};
+use culprit_protocol::{NativeReadContext, Session, SessionActionTarget};
+use std::collections::HashMap;
+pub struct LiveReply {
+    pub notes: Vec<String>,
+    pub taken_at: String,
+    pub sessions: Vec<Session>,
+    pub lock_waits: Vec<LiveLockWait>,
+    pub wait_counts: Vec<(String, u32)>,
+    pub session_actions: Vec<SessionAction>,
+}
+
+pub async fn acquire(reader: &mut impl QueryRead, host: &impl SessionHost, production: bool) -> Result<LiveReply> {
+    let now = query_one(reader, crate::scan::pressure::NOW_SQL).await?.map(|row| row.string("now")).unwrap_or_default();
+    let rows = live_rows(reader, host.target(), production, host.flavor()).await?;
+    let blocking = deadlocks::blocking_evidence(reader).await;
+    let owner = host.owner();
+    let last_statements = deadlocks::last_statements(reader, owner.grammar()).await;
+    Ok(rows.project(now, blocking, last_statements, owner.grammar()))
+}
+pub struct LiveRows {
+    pub rows: Vec<Rec>,
+    context: Option<NativeReadContext>,
+    instrumented: bool,
+}
+
+impl LiveRows {
+    pub fn session_actions(&self) -> Vec<SessionAction> {
+        let mut cancel = false;
+        let mut terminate = false;
+        for target in self.rows.iter().filter_map(|row| self.target(row)) {
+            cancel |= target.is_valid_for(SessionAction::Cancel);
+            terminate |= target.is_valid_for(SessionAction::Terminate);
+        }
+        [(SessionAction::Cancel, cancel), (SessionAction::Terminate, terminate)]
+            .into_iter()
+            .filter_map(|(action, supported)| supported.then_some(action))
+            .collect()
+    }
+
+    pub fn target(&self, row: &Rec) -> Option<SessionActionTarget> {
+        let context = self.context.as_ref()?;
+        observed_target(row, context, self.instrumented).ok().flatten()
+    }
+}
+
+pub fn observed_target(
+    row: &Rec,
+    context: &NativeReadContext,
+    instrumented: bool,
+) -> Result<Option<SessionActionTarget>> {
+    let Some(database) = context.target.database().map(|database| database.database.as_str()) else { return Ok(None) };
+    if row.text("info").is_some_and(|info| info.contains(TAG)) {
+        return Err(Error::invalid(t!("provider.mysql.session.own", id = row.string("id"))));
+    }
+    if row.text("user_name").as_deref().is_none_or(|user| user.is_empty() || user == "system user")
+        || matches!(row.text("command").as_deref(), Some("Daemon" | "Binlog Dump" | "Binlog Dump GTID"))
+    {
+        return Ok(None);
+    }
+    let Some(original) = native::activity::decode(row, database, instrumented)? else { return Ok(None) };
+    if original.database.as_deref() != Some(database) {
+        return Ok(None);
+    }
+    let target = SessionActionTarget {
+        context: context.clone(),
+        activity: original.key,
+        statement: original.statement_identity,
+    };
+    Ok(target.is_valid_for(SessionAction::Terminate).then_some(target))
+}
+
+pub async fn live_rows<R: QueryRead>(
+    reader: &mut R,
+    target: Target<'_>,
+    production: bool,
+    flavor: Flavor,
+) -> Result<LiveRows> {
+    let before = if production { None } else { Context::read(reader, target).await? };
+    let rows = reader
+        .read(&crate::activity::live_query(flavor, before.is_some()), vec![], culprit_model::limits::MAX_RESULT_ROWS)
+        .await;
+    let (rows, before) = match rows {
+        Ok(rows) => (rows, before),
+        Err(error) if before.is_some() && context::optional(&error) => {
+            // Missing instrumentation visibility must not hide ordinary process-list diagnostics.
+            (
+                reader
+                    .read(&crate::activity::live_query(flavor, false), vec![], culprit_model::limits::MAX_RESULT_ROWS)
+                    .await?,
+                None,
+            )
+        }
+        Err(error) => return Err(error),
+    };
+    let instrumented = before.as_ref().is_some_and(|context| context.instrumented);
+    let context = match before {
+        Some(before) => Context::read(reader, target).await?.and_then(|after| before.completed(&after)),
+        None => None,
+    };
+    Ok(LiveRows { rows, context, instrumented })
+}
+
+/// The driver sends the administrative signal only after the native session and statement
+/// have both been revalidated on this connection.
+pub async fn validate_signal(
+    reader: &mut impl QueryRead,
+    endpoint: Target<'_>,
+    target: &SessionActionTarget,
+    action: SessionAction,
+) -> Result<u64> {
+    if !target.is_valid_for(action) {
+        return Err(SessionActionTarget::unavailable());
+    }
+    let id = session_number(&target.activity.session.id)?;
+    if id == 0 || id.to_string() != target.activity.session.id {
+        return Err(SessionActionTarget::unavailable());
+    }
+    let before = Context::read(reader, endpoint).await?.ok_or_else(SessionActionTarget::unavailable)?;
+    let after = Context::read(reader, endpoint).await?.ok_or_else(SessionActionTarget::unavailable)?;
+    let mut context = before.completed(&after).ok_or_else(SessionActionTarget::changed)?;
+    let rows = reader
+        .read(
+            &native::activity::target_query(),
+            vec![Value::from(id), Value::from(before.connection.database_name.clone())],
+            1,
+        )
+        .await?;
+    let [row] = rows.as_slice() else { return Err(SessionActionTarget::changed()) };
+    context.observed_until = canonical_time(&native::text(row, "observed_at")?)?;
+    let current = observed_target(row, &context, before.instrumented)?.ok_or_else(SessionActionTarget::changed)?;
+    target.require_current(&current, action)?;
+
+    Ok(id)
+}
+
+struct ProjectedSession {
+    session: Session,
+    wait_class: Option<&'static str>,
+    unresolved_metadata: bool,
+}
+impl LiveRows {
+    fn project(
+        &self,
+        taken_at: String,
+        mut blocking: BlockingEvidence,
+        last_statements: HashMap<String, String>,
+        grammar: &GrammarProfile,
+    ) -> LiveReply {
+        let mut sessions = Vec::new();
+        let mut wait_counts: Vec<(String, u32)> = Vec::new();
+        let mut unresolved_metadata = false;
+        for row in &self.rows {
+            if row.text("info").is_some_and(|sql| {
+                culprit_model::workload::StatementOrigin::from_sql_for_grammar(&sql, grammar).0.is_culprit()
+            }) {
+                continue;
+            }
+            let point = self.project_session(row, &blocking, &last_statements, grammar);
+            sessions.push(point.session);
+            unresolved_metadata |= point.unresolved_metadata;
+            if let Some(category) = point.wait_class {
+                match wait_counts.iter_mut().find(|(kind, _)| kind == category) {
+                    Some((_, count)) => *count += 1,
+                    None => wait_counts.push((category.to_owned(), 1)),
+                }
+            }
+        }
+        if unresolved_metadata {
+            blocking.notes.push(unresolved_metadata_lock());
+        }
+        LiveReply {
+            notes: blocking.notes,
+            taken_at,
+            sessions,
+            lock_waits: blocking.locks,
+            wait_counts,
+            session_actions: self.session_actions(),
+        }
+    }
+
+    fn project_session(
+        &self,
+        r: &Rec,
+        blocking: &BlockingEvidence,
+        last_statements: &HashMap<String, String>,
+        grammar: &GrammarProfile,
+    ) -> ProjectedSession {
+        let id = r.string("id");
+        let command = r.string("command");
+        let transaction_ms = r.number("trx_ms");
+        let in_transaction = transaction_ms.is_some();
+        let active = command != "Sleep";
+        let state = match (active, in_transaction) {
+            (false, true) => "idle in transaction",
+            (false, false) => "idle",
+            (true, _) => "active",
+        }
+        .to_owned();
+        let wait = if active { r.text("state").filter(|s| !s.is_empty()) } else { None };
+        let blocked = blocking.blockers.contains_key(&id);
+        let waiting_on_lock = native::activity::waiting_on_lock(wait.as_deref(), blocked);
+        let raw_wait = wait.as_deref().unwrap_or_default().to_ascii_lowercase();
+        let unresolved_metadata = !blocked && raw_wait.contains("metadata lock");
+        let wait_class = active.then_some(if waiting_on_lock == Some(true) {
+            "Lock"
+        } else if raw_wait.starts_with("waiting") {
+            "Waiting"
+        } else {
+            "Running"
+        });
+        let session = Session {
+            resource_usage: None,
+            progress_eligible: None,
+            sql_context: None,
+            activity_key: None,
+            action_target: self.target(r),
+            blocked_by: blocking.blockers.get(&id).cloned(),
+            user: r.text("user_name"),
+            application: None,
+            host: r.text("host"),
+            database: r.text("db"),
+            command: active.then(|| command.to_uppercase()),
+            waiting_on_lock: waiting_on_lock,
+            wait: wait.map(|w| with_progress(w, r)),
+            wait_ms: None,
+            wait_resources: blocking.resources.get(&id).cloned(),
+            elapsed_ms: r.number("ms").or_else(|| r.number("seconds").map(|s| s * 1000.0)),
+            transaction_ms,
+            cpu_ms: None,
+            reads: None,
+            // An idle session in a transaction shows its last statement: usually what took the locks.
+            sql: r
+                .text("info")
+                .filter(|s| !s.is_empty())
+                .or_else(|| in_transaction.then(|| last_statements.get(&id).cloned()).flatten()),
+            maintenance: if active {
+                r.text("info").filter(|s| !s.is_empty()).and_then(|raw| {
+                    culprit_model::StatementMaintenance::classify_for_grammar(&raw, grammar).maintenance_kind()
+                })
+            } else {
+                None
+            },
+            state,
+            id,
+        };
+        ProjectedSession { session, wait_class, unresolved_metadata }
+    }
+}
+/// A process-list state with MariaDB's progress report, when the statement has one (ALTER TABLE, LOAD DATA, …).
+fn with_progress(state: String, r: &Rec) -> String {
+    progress_label(state, r.number("progress"), r.number("stage"), r.number("max_stage"))
+}
+
+fn progress_label(state: String, progress: Option<f64>, stage: Option<f64>, max: Option<f64>) -> String {
+    let Some(progress) = progress.filter(|p| *p > 0.0) else {
+        return state;
+    };
+    let percent = format::digits(format!("{progress:.0}"));
+    match (stage, max) {
+        (Some(stage), Some(max)) if max > 1.0 => t!(
+            "provider.mysql.live.progress_stage",
+            state = state,
+            stage = format::digits(format!("{stage:.0}")),
+            stages = format::digits(format!("{max:.0}")),
+            percent = percent
+        ),
+        _ => t!("provider.mysql.live.progress", state = state, percent = percent),
+    }
+}
+
+fn unresolved_metadata_lock() -> String {
+    t!("provider.mysql.live.unresolved_metadata_lock")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_progress_and_unresolved_metadata_are_rendered_in_english() {
+        assert_eq!(progress_label("altering table".into(), None, None, None), "altering table");
+        assert_eq!(progress_label("altering table".into(), Some(0.0), Some(1.0), Some(2.0)), "altering table");
+        assert_eq!(
+            progress_label("altering table".into(), Some(42.4), Some(1.0), Some(2.0)),
+            "altering table · stage 1 of 2, 42%"
+        );
+        assert_eq!(
+            progress_label("copy to tmp table".into(), Some(7.6), Some(1.0), Some(1.0)),
+            "copy to tmp table · 8%"
+        );
+        assert_eq!(progress_label("copy to tmp table".into(), Some(50.0), None, None), "copy to tmp table · 50%");
+        assert_eq!(
+            unresolved_metadata_lock(),
+            "A metadata-lock wait is visible but its holder could not be resolved. Check sys.schema_table_lock_waits, \
+             metadata-lock instrumentation and this login's visibility; an unresolved blocker is not an unblocked \
+             session."
+        );
+    }
+}
