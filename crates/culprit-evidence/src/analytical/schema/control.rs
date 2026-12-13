@@ -1,5 +1,14 @@
 //! One nonrecursive completion row per verified capture, including explicit successful-empty coverage.
 use super::*;
+
+const PUBLICATION_ID: &str = "PublicationId";
+
+pub fn publication_id(row: &ProjectedRow) -> Result<&str> {
+    row.get(PUBLICATION_ID)
+        .and_then(Value::as_str)
+        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "delivery.control.publish.id_exists"))
+}
+
 columns! {
     PublishedRange {
         contract_id => "ContractId": required String,
@@ -7,7 +16,7 @@ columns! {
         schema_digest => "SchemaDigest": required String,
         recovery_store_id => "RecoveryStoreId": required String,
         receipts_sha256 => "ReceiptsSha256": required String,
-        publication_id => "PublicationId": required String,
+        publication_id => PUBLICATION_ID: required String,
         resource_id => "ResourceId": required String,
         resource_kind => "ResourceKind": required String,
         database_selector => "DatabaseSelector": optional String,
