@@ -5,6 +5,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, memory::request_memory_investigation_fixture,
     observe_diagnostic_activity,
 };
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     ActivityCompilationAdmissionFocusResult, CollectionRequest, CompilerWaiterObservation, DiagnosticFocusPlan,
@@ -60,7 +61,9 @@ pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
         .checkpoint
         .episodes
         .into_iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::CompilationAdmission { .. }))
+        .find(|episode| {
+            matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
+        })
         .unwrap();
     let DiagnosticFocusPlan::Ready(focus) =
         fixture.episode.plan_focus(&fixture.baseline_source, original, &reference).unwrap()

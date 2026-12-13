@@ -1,6 +1,7 @@
 //! Explicit admission of one authenticated native task point. Repeated task addresses do not join incidents.
 use super::SourceObservation;
 use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::diagnostic_observation::{invalid, record_transition};
 use crate::telemetry::{
     ActivityFrameEvidence, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
@@ -93,7 +94,7 @@ fn validate_previous(
 }
 
 fn start_task_episode(frame: &ActivityFrameEvidence<'_>, focus: &PageTaskHolderFocus) -> Result<DiagnosticEpisode> {
-    let signal = DiagnosticSignal::PageTaskWait {
+    let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
         key: focus.participant.original.key.clone(),
         statement_identity: focus.participant.statement_identity.clone(),
         parent: Box::new(focus.participant.parent.clone()),
@@ -103,7 +104,7 @@ fn start_task_episode(frame: &ActivityFrameEvidence<'_>, focus: &PageTaskHolderF
             .participant
             .database_writable
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?,
-    };
+    });
     let episode = DiagnosticEpisode::start(
         frame.source().diagnostic_scope()?,
         signal,

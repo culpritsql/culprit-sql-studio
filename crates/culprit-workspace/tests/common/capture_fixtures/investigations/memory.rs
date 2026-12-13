@@ -5,6 +5,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::observations::request_memory_evidence;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     ActivityRequestMemoryFocusResult, CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal,
@@ -95,7 +96,7 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
         .checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::RequestMemory { .. }))
+        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. })))
         .unwrap()
         .clone();
     let DiagnosticFocusPlan::Ready(focus) =

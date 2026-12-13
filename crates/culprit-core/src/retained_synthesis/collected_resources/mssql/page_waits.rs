@@ -13,14 +13,6 @@ pub fn page_waits_in(
     activity: Option<&EvidenceCapture>,
     roster: &culprit_model::Roster,
 ) -> Result<CollectedPageWaitAnalysis> {
-    page_waits_impl(capture, activity, roster)
-}
-
-fn page_waits_impl(
-    capture: &EvidenceCapture,
-    activity: Option<&EvidenceCapture>,
-    roster: &culprit_model::Roster,
-) -> Result<CollectedPageWaitAnalysis> {
     let input =
         CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)))?;
     if let SourceObservation::Snapshot {
@@ -48,12 +40,7 @@ fn page_waits_impl(
         .rows()
         .iter()
         .map(|row| {
-            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
-                observation,
-            ))) = &row.body
-            else {
-                return Err(locate_error!(invalid()));
-            };
+            let observation = row.body.page_wait().ok_or_else(|| locate_error!(invalid()))?;
             // The authenticated source binds shared authority, original request scope and native bounds together.
             if !crate::telemetry::page_wait_fits_source(observation, capture.source()) {
                 return Err(locate_error!(invalid()));
@@ -68,7 +55,7 @@ fn page_waits_impl(
             {
                 return Err(locate_error!(invalid()));
             }
-            Ok(observation.as_ref())
+            Ok(observation)
         })
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome()?;
@@ -82,12 +69,7 @@ fn page_waits_impl(
         }
         _ => PageWaitActivityEvidence::Tasks { source: capture.source(), frame },
     });
-    {
-        if let Some(evidence) = participation {
-            evidence.validate()?;
-        }
-        culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
-    }
+    culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
     let engine =
         culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
     let report = culprit_core::analysis::page_waits::explain(&observations, Some(&source), participation, engine)?;

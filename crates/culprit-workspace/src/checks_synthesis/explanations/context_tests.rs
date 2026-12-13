@@ -1,4 +1,5 @@
 use culprit_core::evidence::NativeProjection;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_model::plan::digest;
 use culprit_model::{
     coverage::SourceState,
@@ -169,20 +170,23 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     let page_reference = page.reference(0).unwrap();
     let episode = DiagnosticEpisode::start(
         original.source().diagnostic_scope().unwrap(),
-        DiagnosticSignal::PageTaskWait {
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
             key: waiter.key.clone(),
             statement_identity: waiter.statement_identity.clone().unwrap(),
             parent: Box::new(parent.clone()),
             page: Box::new(page_reference.clone()),
             task: Box::new(task.clone()),
             database_writable: true,
-        },
+        }),
         task.observed_at.clone(),
         page_reference,
     )
     .unwrap();
     let mut wrong_statement = episode.signal.clone();
-    let DiagnosticSignal::PageTaskWait { statement_identity, .. } = &mut wrong_statement else { panic!() };
+    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { statement_identity, .. }) = &mut wrong_statement
+    else {
+        panic!()
+    };
     *statement_identity = NativeIdentity::new("another-statement-in-the-same-native-request");
     let wrong_episode = DiagnosticEpisode::start(
         episode.scope.clone(),

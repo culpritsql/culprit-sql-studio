@@ -1,5 +1,6 @@
 //! Real Outbox/Fleet/CAS ownership over controlled native facts; no fixture qualifies production cost.
 
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
@@ -134,7 +135,9 @@ async fn episode(runtime: &mut Runtime) -> DiagnosticEpisode {
         .checkpoints
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::CompilationAdmission { .. }))
+        .find(|episode| {
+            matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }))
+        })
         .unwrap()
 }
 

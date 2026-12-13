@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity,
@@ -566,7 +567,7 @@ fn validate_new_episode(
     {
         return Err(locate_error!(integrity()));
     }
-    if matches!(episode.signal, DiagnosticSignal::PageTaskWait { .. }) {
+    if matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })) {
         let frame = original.ok_or_else(|| locate_error!(integrity()))?;
         let Some(page) = row.row.record.operational().and_then(|row| row.body.page_wait()) else {
             return Err(locate_error!(integrity()));

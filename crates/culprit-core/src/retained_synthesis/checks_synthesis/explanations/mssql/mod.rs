@@ -7,12 +7,12 @@ use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, PageWaitObservation, SourceObservation, TaskSpaceObservation,
 };
-use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
 use culprit_model::plan::ActivityClient;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
@@ -75,34 +75,16 @@ pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position
     Ok(compiler::incident(report, &point.key))
 }
 
-pub(super) fn page(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    owner: ResolvedEngine,
-) -> Result<Explanation> {
+fn page(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
     let read = native_rows(original)?;
     let point = operational_point(original, position)?;
     let rows = read
         .observations
         .iter()
-        .map(|row| match &row.body {
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
-                page,
-            ))) => Ok(page.as_ref()),
-            _ => Err(locate_error!(invalid())),
-        })
+        .map(|row| row.body.page_wait().ok_or_else(|| locate_error!(invalid())))
         .collect::<Result<Vec<_>>>()?;
     let outcome = source(&read, &point.source)?;
-    let report =
-        culprit_core::analysis::page_waits::explain(&rows, Some(&outcome), None, EngineAccess::admitted(owner))?;
-    let mut explanation = report
-        .entries
-        .iter()
-        .find(|entry| entry.observation_key == point.key)
-        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
-        .unwrap_or_default();
-    explanation.add_limits(report.limitations);
-    Ok(explanation)
+    incident::waiter(&rows, &outcome, &point.key)
 }
 
 pub fn writers(
@@ -237,14 +219,7 @@ pub(super) fn task_space_report(
 // The selected page is independently authenticated and remains distinct from the focused report body.
 
 fn page_observation(row: &ExportedRecord) -> Option<&PageWaitObservation> {
-    use crate::facts::{EngineFact, MssqlFact};
-    match &row.record {
-        TelemetryRecord::Operational(crate::Observation {
-            body: crate::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWait(point))),
-            ..
-        }) => Some(point),
-        _ => None,
-    }
+    row.record.operational()?.body.page_wait()
 }
 
 pub(crate) trait MssqlRetainedExplanation {
@@ -281,7 +256,7 @@ impl MssqlRetainedExplanation for crate::facts::MssqlFact {
             (
                 MssqlFact::FocusedPageWaitScope { .. },
                 DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. }),
-            ) => page(original, position, owner),
+            ) => page(original, position),
             (
                 MssqlFact::PageWaitWritersScope { .. },
                 DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { .. }),
@@ -313,7 +288,9 @@ impl DiagnosticEpisode {
         originals: &super::IncidentReferences<'_>,
     ) -> Result<Option<bool>> {
         let scope = &self.scope;
-        if let DiagnosticSignal::PageTaskWait { page, key, statement_identity, task, .. } = &self.signal
+        if let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
+            page, key, statement_identity, task, ..
+        }) = &self.signal
             && page.as_ref() == reference
         {
             return Ok(Some(

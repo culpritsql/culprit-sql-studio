@@ -5,12 +5,9 @@ use super::{
     DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSignal, Error, ReferencedObservation, Result,
     TelemetryRecord, diagnostic_baseline_can_resolve,
 };
-use culprit_model::wait_resources::WaitResourceKind;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds, waits::WaitMechanism};
-use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityCondition, ActivityWaitClass, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
-    DiagnosticLifecycle,
+    ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -222,71 +219,41 @@ fn signals(
     if row.key.request.is_none() {
         return signals;
     }
+    let owner = crate::engines::native_spec_for_id(&engine);
     if row.scope == ActivityScopeBasis::RequestDatabase
-        && row.wait.as_ref().and_then(|wait| wait.native_type.as_deref()).is_some_and(|wait| {
-            crate::engines::native_spec_for_id(&engine).wait_rules().mechanism(wait)
-                == Some(WaitMechanism::ClientResultOutput)
-        })
+        && row
+            .request_wait()
+            .and_then(|wait| wait.native_type.as_deref())
+            .is_some_and(|native| owner.wait_rules().mechanism(native) == Some(WaitMechanism::ClientResultOutput))
     {
         signals.push(DiagnosticSignal::ClientResultOutput {
             key: row.key.clone(),
             statement_identity: row.statement_identity.clone(),
         });
     }
-    if row.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission)) {
-        signals.push(DiagnosticSignal::CompilationAdmission {
-            key: row.key.clone(),
-            statement_identity: row.statement_identity.clone(),
-        });
-    }
-    if row.scope == ActivityScopeBasis::RequestDatabase
-        && row.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::WorkerQueue))
-    {
-        signals.push(DiagnosticSignal::WorkerStarvation {
-            key: row.key.clone(),
-            statement_identity: row.statement_identity.clone(),
-        });
-    }
-    if row.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::ExecutionGrant)) {
-        signals.push(DiagnosticSignal::RequestMemory {
-            key: row.key.clone(),
-            statement_identity: row.statement_identity.clone(),
-        });
-    }
-    if row.scope == ActivityScopeBasis::RequestDatabase
-        && row.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::LogRateGovernance))
-    {
-        signals.push(DiagnosticSignal::LogRateGovernance {
-            key: row.key.clone(),
-            statement_identity: row.statement_identity.clone(),
-        });
-    }
-    if matches!(row.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
-        && let Some(mechanism) =
-            row.wait.as_ref().and_then(|wait| wait.class).and_then(TransactionMetadataWait::from_class)
-    {
-        signals.push(DiagnosticSignal::TransactionMetadataWait {
-            key: row.key.clone(),
-            statement_identity: row.statement_identity.clone(),
-            mechanism,
-        });
-    }
-    if row.waiting_on_lock == Some(true) {
-        signals.push(DiagnosticSignal::LockWait { key: row.key.clone() });
-    }
-    for resource in row
-        .wait
-        .iter()
-        .flat_map(|wait| &wait.identified_resources)
-        .filter(|resource| matches!(resource.kind, WaitResourceKind::MemoryPage | WaitResourceKind::PageIo))
-    {
-        signals.push(DiagnosticSignal::PageWait {
-            key: row.key.clone(),
-            statement_identity: row.statement_identity.clone(),
-            resource: resource.clone(),
-        });
-    }
+    owner.observe_request_waits(RequestWaitObservation { point: row, signals: &mut signals });
     signals
+}
+
+/// One point in the activity stream. Native readers contribute their own
+/// evidence while the journal owns ordering and the independent lock verdict.
+pub struct RequestWaitObservation<'a> {
+    point: &'a ActivityObservation,
+    signals: &'a mut Vec<DiagnosticSignal>,
+}
+
+impl<'a> RequestWaitObservation<'a> {
+    pub fn point(&self) -> &'a ActivityObservation {
+        self.point
+    }
+
+    pub fn record(self, request: Option<DiagnosticSignal>, resources: impl IntoIterator<Item = DiagnosticSignal>) {
+        self.signals.extend(request);
+        if self.point.waiting_on_lock == Some(true) {
+            self.signals.push(DiagnosticSignal::LockWait { key: self.point.key.clone() });
+        }
+        self.signals.extend(resources);
+    }
 }
 
 pub(super) fn record_transition(

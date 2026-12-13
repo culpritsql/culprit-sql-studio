@@ -379,7 +379,11 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             }
         }
         f.changed_columns.retain_mut(|col| {
-            if !is_valid_decoded_plan_ident(col.table.as_str()) || !is_valid_decoded_plan_ident(col.column.as_str()) {
+            // A masked database cannot establish ownership in a different catalog.
+            if col.catalog.is_some()
+                || !is_valid_decoded_plan_ident(col.table.as_str())
+                || !is_valid_decoded_plan_ident(col.column.as_str())
+            {
                 return false;
             }
             col.schema = if policy.plan.plan_ident_keep_parts >= 2 {
@@ -1112,6 +1116,7 @@ mod tests {
                     expression: "y = 'CANARY_PLAN_CONV_EXPR'".into(),
                 }],
                 changed_columns: vec![PlanChangedColumn {
+                    catalog: None,
                     schema: Some(SqlIdent::new("bad; \u{202E}CANARY_CHG_SCH").unwrap()),
                     table: SqlIdent::new("orders").unwrap(),
                     column: SqlIdent::new("email").unwrap(),
@@ -1483,6 +1488,7 @@ mod tests {
                 props: Properties::new(),
                 facts: PlanFacts {
                     changed_columns: vec![PlanChangedColumn {
+                        catalog: None,
                         schema: Some(SqlIdent::new(chg_sch_raw).unwrap()),
                         table: SqlIdent::new("orders").unwrap(),
                         column: SqlIdent::new("email").unwrap(),

@@ -1,9 +1,10 @@
 use super::{
     ActivityKey, CollectionDescription, FocusedRequestResult, MaintenanceProgressSnapshot, NativeIdentity,
-    SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, bind_postgres_maintenance,
-    bind_yugabyte_maintenance,
+    StateSourceCoverage, bind_postgres_maintenance, bind_yugabyte_maintenance,
 };
-use crate::telemetry::{ActivityRequestFocus, ExportedRecord, SourceObservation};
+use crate::telemetry::{
+    ActivityRequestFocus, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+};
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SharedResourceKind, SourceContinuity,
 };
@@ -416,6 +417,34 @@ fn source_and_raw_carrier_require_the_same_local_owner_for_complete_positive_or_
         point.coverage = StateSourceCoverage::observed(point.source.clone(), records, false);
         assert!(point.is_valid());
         assert!(source(&point).partition_is_consistent());
+    }
+}
+
+#[test]
+fn empty_and_unread_maintenance_points_still_require_the_declared_engine() {
+    for native_rows in [0, 1] {
+        let mut point = snapshot();
+        point.context.partition = SourcePartition::Target;
+        point.observations.clear();
+        point.coverage = StateSourceCoverage::observed(point.source.clone(), native_rows, false);
+        if native_rows == 0 {
+            point.result.membership = FocusedRequestMembership::NotObserved;
+        }
+        let read_complete = native_rows == 0;
+        assert!(point.is_valid_read(read_complete));
+        assert!(source(&point).partition_is_consistent());
+
+        point.context.target = culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "sample",
+            "owned.invalid",
+            1433,
+            None,
+        )
+        .into();
+        assert!(point.context.is_valid());
+        assert!(!point.is_valid_read(read_complete));
+        assert!(!source(&point).partition_is_consistent());
     }
 }
 

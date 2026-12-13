@@ -1,9 +1,9 @@
 //! Same native progress envelope for both wire family members.
 
 use crate::maintenance_command::MaintenanceCommand;
+use culprit_model::StateSourceCoverage;
 use culprit_model::{ActivityKey, NativeIdentity, Result, plan::digest, time::canonical_time};
-use culprit_model::{StateSourceCoverage, ids::valid_evidence_key};
-use culprit_protocol::{CollectionStop, MAX_FOCUSED_REQUEST_OBSERVATIONS, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -73,7 +73,13 @@ pub fn oid(value: &str) -> bool {
 
 /// Authenticating a collection header and matching the exact original request use the host's receipts.
 pub trait ProgressCapture<Row> {
-    fn accepts_header(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool;
+    fn accepts_readback(
+        &self,
+        context: &NativeReadContext,
+        coverage: &StateSourceCoverage,
+        observed: usize,
+        read_complete: bool,
+    ) -> bool;
     fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &Row) -> bool;
 }
 
@@ -95,13 +101,8 @@ impl<Focus: ProgressCapture<Row>, Row> MaintenanceProgressSnapshot<Focus, Row> {
 
     /// The original membership rules survive a partial warehouse readback.
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        valid_evidence_key(&self.source)
-            && self.coverage.source == self.source
-            && self.observations.len() <= self.coverage.records as usize
-            && (!read_complete || self.coverage.records as usize == self.observations.len())
-            && self.observations.len() <= MAX_FOCUSED_REQUEST_OBSERVATIONS
-            && (self.context.has_qualified_local_owner() || !self.coverage.complete_scope)
-            && self.result.accepts_header(&self.context, &self.coverage)
+        self.coverage.source == self.source
+            && self.result.accepts_readback(&self.context, &self.coverage, self.observations.len(), read_complete)
             && self.observations.iter().all(|row| self.result.accepts_point(&self.context, &self.source, row))
     }
 }

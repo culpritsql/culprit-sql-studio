@@ -239,14 +239,19 @@ fn plan_policy_coverage_precedence_matrix() {
         let mut plan = plan(engine.clone(), node(0, "Sort", NodeKind::Sort));
         if engine == ids::MSSQL {
             let policy = crate::fixture_admission::admit_plan(&plan).policy();
-            mark_query_in(&mut plan, "UPDATE STATISTICS app.orders", policy).unwrap();
+            mark_query_with(&mut plan, "UPDATE STATISTICS app.orders", policy, builtin_analysis_policies()).unwrap();
             assert!(plan.facts().statistics_maintenance.is_some());
         }
         crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.statement = Some("CREATE INDEX example ON orders (id)".into())
         });
         let after_generic = if engine == ids::MSSQL {
-            statistics_maintenance_note(ids::MSSQL, "UPDATE STATISTICS app.orders").unwrap()
+            statistics_maintenance_note(
+                crate::fixture_admission::fixture_engine(ids::MSSQL).plan_policy(),
+                "UPDATE STATISTICS app.orders",
+                builtin_analysis_policies(),
+            )
+            .unwrap()
         } else {
             t!("insight.note.changes_schema")
         };

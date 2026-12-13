@@ -2,6 +2,7 @@
 
 use super::*;
 use culprit_core::evidence::NativeRange;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticEvidenceRef;
@@ -11,7 +12,7 @@ pub(super) async fn authenticate_episode(
     contract: &culprit_evidence::delivery::contract::Contract,
     episode: &DiagnosticEpisode,
 ) -> Result<()> {
-    let DiagnosticSignal::PageTaskWait { parent, page, .. } = &episode.signal else {
+    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. }) = &episode.signal else {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.signal_variant"));
     };
     let (original, page_source, point) = originals(store, contract, parent, page).await?;

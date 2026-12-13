@@ -41,10 +41,10 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
     }
 
     pub fn is_valid_header<D>(&self, snapshot: &StateSnapshotDescription<DatasetFields<D>>) -> bool {
-        snapshot.is_valid()
-            && matches!(snapshot.dataset, DatasetFields::MaintenanceProgress | DatasetFields::CurrentRequestWork)
-            && snapshot.sources.len() == 1
-            && snapshot.records as usize <= MAX_FOCUSED_REQUEST_OBSERVATIONS
+        let [coverage] = snapshot.sources.as_slice() else { return false };
+        matches!(snapshot.dataset, DatasetFields::MaintenanceProgress | DatasetFields::CurrentRequestWork)
+            && snapshot.is_valid()
+            && self.matches_coverage(coverage)
             && match &self.focus {
                 None => self.binding == FocusedRequestBinding::Independent,
                 Some(focus) => {
@@ -53,7 +53,27 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
                         && ObservationBounds::new(&focus.original_observed_at, &snapshot.observed_until).is_some()
                 }
             }
-            && self.outcome().fits_coverage(snapshot.records, snapshot.sources[0].state)
+    }
+
+    fn matches_coverage(&self, coverage: &StateSourceCoverage) -> bool {
+        coverage.records as usize <= MAX_FOCUSED_REQUEST_OBSERVATIONS
+            && self.outcome().fits_coverage(coverage.records, coverage.state)
+    }
+
+    /// The native receipt owns the original membership. A partial readback can omit a point
+    /// but cannot exceed the recorded population or turn a missing point into a complete read.
+    pub fn accepts_readback(
+        &self,
+        context: &NativeReadContext,
+        coverage: &StateSourceCoverage,
+        observed: usize,
+        read_complete: bool,
+    ) -> bool {
+        observed <= coverage.records as usize
+            && (!read_complete || observed == coverage.records as usize)
+            && coverage.is_valid()
+            && self.matches_coverage(coverage)
+            && self.accepts_read(context, coverage)
     }
 
     pub fn is_valid_source<D>(
@@ -76,13 +96,7 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
         snapshot: &StateSnapshotDescription<D>,
     ) -> NativeReadContext {
         let (target, partition) = source.target_partition();
-        NativeReadContext {
-            target: target.clone(),
-            partition: partition.clone(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-            database_writable: self.database_writable,
-        }
+        snapshot.read_context(target.clone(), partition.clone(), self.database_writable)
     }
 
     pub fn is_valid_for(&self, context: &NativeReadContext) -> bool {

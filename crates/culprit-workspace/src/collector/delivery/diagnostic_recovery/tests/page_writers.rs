@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::evidence::RangeManifest;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
@@ -158,11 +159,11 @@ impl WriterArchive {
         .unwrap();
         let mut episode = DiagnosticEpisode::start(
             fixture.activity_source.diagnostic_scope().unwrap(),
-            DiagnosticSignal::PageWait {
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
                 key: focus.waiter.participant.original.key.clone(),
                 statement_identity: Some(focus.waiter.participant.statement_identity.clone()),
                 resource: focus.waiter.resource.clone(),
-            },
+            }),
             focus.waiter.participant.original_observed_at.clone(),
             original_refs[0].clone(),
         )

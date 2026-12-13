@@ -1,5 +1,6 @@
 use super::*;
 use crate::collector::diagnostics::planning::{declared_issue, rebuild_revisions, source_read};
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::locate_error;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
@@ -77,7 +78,7 @@ fn qualify_task_questions(
     for episode in &mut update.checkpoint.episodes {
         if episode.analysis.needs_work()
             && episode.latest.capture_ref() == input.parent
-            && matches!(episode.signal, DiagnosticSignal::PageTaskWait { .. })
+            && matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
         {
             episode.analysis = DiagnosticAnalysisStatus::Deferred;
             episode.issue = Some(declared_issue(recipe));

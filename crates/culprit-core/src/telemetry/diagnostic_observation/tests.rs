@@ -2,7 +2,7 @@ use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis,
     CollectionDescription, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof,
-    DiagnosticSignal, TelemetryRecord, WaitResourceKind, observe_diagnostic_activity,
+    DiagnosticSignal, TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -16,7 +16,11 @@ use culprit_model::{
     ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity, SourceContinuity,
     StateSourceCoverage,
 };
-use culprit_model::{EngineId, MeasurementScope, identity::DatabaseIdentity, wait_resources::ObservedWaitResource};
+use culprit_model::{
+    EngineId, MeasurementScope,
+    identity::DatabaseIdentity,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -149,6 +153,49 @@ fn observe(
         .collect::<Vec<_>>();
     observe_diagnostic_activity(&frame.0, &frame.1, &rows, before, &ActivityPolicy::default(), "2020-01-01T01:00:00Z")
         .unwrap()
+}
+
+#[test]
+fn native_wait_signals_keep_the_original_tag_and_require_the_recording_engine() {
+    use culprit_model::{OwnerVisitor, OwnerWalkError};
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
+    use culprit_protocol::ActivityWaitClass;
+    let mut pg = actor();
+    let wait = pg.wait.as_mut().unwrap();
+    wait.class = Some(ActivityWaitClass::SubtransactionMetadata);
+    wait.native_type = Some("LWLock: SubtransSLRU".into());
+    wait.identified_resources.clear();
+    let mut grant = actor();
+    let wait = grant.wait.as_mut().unwrap();
+    wait.class = Some(ActivityWaitClass::ExecutionGrant);
+    wait.native_type = Some("RESOURCE_SEMAPHORE".into());
+    wait.identified_resources.clear();
+    let signals = |point, engine| super::signals(point, None, false, &ActivityPolicy::default(), engine);
+    for (point, owner, foreign, kind) in [
+        (actor(), MSSQL, POSTGRES, "page-wait"),
+        (grant, MSSQL, POSTGRES, "request-memory"),
+        (pg, POSTGRES, MSSQL, "transaction-metadata-wait"),
+    ] {
+        assert!(signals(&point, foreign).is_empty());
+        assert!(signals(&point, MYSQL).is_empty());
+        let selected = signals(&point, owner.clone());
+        let [signal] = selected.as_slice() else { panic!("expected one wait signal for {owner:?}") };
+        assert!(signal.is_valid());
+        let value = serde_json::to_value(signal).unwrap();
+        assert_eq!(value["kind"], kind);
+        assert_eq!(value["key"], serde_json::to_value(&point.key).unwrap());
+        assert_eq!(value["statement_identity"], serde_json::to_value(&point.statement_identity).unwrap());
+        let wire = serde_json::to_vec(signal).unwrap();
+        assert!(wire.starts_with(format!(r#"{{"kind":"{kind}","key":"#).as_bytes()));
+        let restored: DiagnosticSignal = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(signal, &restored);
+        assert_eq!(signal.key().unwrap(), restored.key().unwrap());
+        assert!(OwnerVisitor::walk(&restored, &mut |id| id == &owner).is_ok());
+        assert_eq!(OwnerVisitor::walk(&restored, &mut |id| id != &owner), Err(OwnerWalkError::Refused));
+        let mut extra = value;
+        extra["ambiguous"] = serde_json::Value::Bool(true);
+        assert!(serde_json::from_value::<DiagnosticSignal>(extra).is_err());
+    }
 }
 
 #[test]

@@ -234,6 +234,12 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
+    fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
+        use crate::telemetry::{DiagnosticSignal, PostgresDiagnosticSignal as Signal};
+        let point = observation.point();
+        observation.record(Signal::request(point).map(DiagnosticSignal::Postgres), []);
+    }
+
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
         &culprit_postgres_knowledge::wait_policy::RULES
     }

@@ -1,6 +1,7 @@
 //! The task question retains the exact paired originals. A later same-ID Activity row is not a prerequisite.
 
 use super::*;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 
@@ -11,7 +12,7 @@ impl EvidencePlanner<'_> {
         target: &FleetTarget,
         episode: &DiagnosticEpisode,
     ) -> Result<Option<Box<DiagnosticFocus>>> {
-        let DiagnosticSignal::PageTaskWait { parent, page, .. } = &episode.signal else {
+        let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. }) = &episode.signal else {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         let Some((page_source, row)) =

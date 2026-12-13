@@ -97,6 +97,16 @@ impl<'a> MappedWait<'a> {
 }
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
+    /// Task evidence names its own resource. Coordinator evidence must match the original wait.
+    pub fn matches_waiter(&self, waiter: &culprit_protocol::activity::ActivityRequestFocus<Request>) -> bool {
+        ObservationBounds::new(&waiter.original_observed_at, &self.observed_from).is_some()
+            && self.request.key() == waiter.original.key()
+            && self.request.statement_identity() == Some(&waiter.statement_identity)
+            && (self.task_wait.is_some()
+                || waiter.original.observed_wait_resources().contains(&self.resource)
+                    && waiter.original.native_wait_type() == self.request.native_wait_type())
+    }
+
     /// A shared target belongs to its own capture and cannot change the affected request's database.
     pub fn fits_capture(
         &self,
@@ -161,10 +171,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
             && self.source == FocusSourceState::Matched
             && bounds.contains(&page.observed_from)
             && bounds.contains(&page.observed_until)
-            && page.request.key == self.focus.participant().original.key
-            && page.request.statement_identity.as_ref() == Some(&self.focus.participant().statement_identity)
-            && page.request.wait.as_ref().and_then(|wait| wait.native_type.as_ref())
-                == self.focus.participant().original.wait.as_ref().and_then(|wait| wait.native_type.as_ref())
+            && page.matches_waiter(self.focus.participant())
             && page.resource == self.focus.resource
     }
 

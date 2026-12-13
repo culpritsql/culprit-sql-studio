@@ -1,4 +1,5 @@
 use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
@@ -73,8 +74,16 @@ fn exact_replay_is_idempotent_but_reused_task_address_in_a_new_capture_never_ext
     assert_eq!(next.checkpoint.episodes.len(), 2);
     assert_eq!(next.checkpoint.episodes[0], first.checkpoint.episodes[0]);
     assert_ne!(next.checkpoint.episodes[1].id, first.checkpoint.episodes[0].id);
-    let DiagnosticSignal::PageTaskWait { task: original, .. } = &first.checkpoint.episodes[0].signal else { panic!() };
-    let DiagnosticSignal::PageTaskWait { task: next, .. } = &next.checkpoint.episodes[1].signal else { panic!() };
+    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: original, .. }) =
+        &first.checkpoint.episodes[0].signal
+    else {
+        panic!()
+    };
+    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { task: next, .. }) =
+        &next.checkpoint.episodes[1].signal
+    else {
+        panic!()
+    };
     assert_eq!(original, next, "a native task address alone is never a cross-capture generation");
 }
 
@@ -266,7 +275,7 @@ fn task_admission_preserves_the_independent_coordinator_question_and_never_reuse
             .checkpoint
             .episodes
             .iter()
-            .any(|episode| matches!(episode.signal, DiagnosticSignal::PageWait { .. }))
+            .any(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })))
     );
     let next = observe(&scenario, Some(&coordinator.checkpoint)).unwrap();
     assert_eq!(next.checkpoint.episodes.len(), coordinator.checkpoint.episodes.len() + 1);
@@ -275,7 +284,7 @@ fn task_admission_preserves_the_independent_coordinator_question_and_never_reuse
         .checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::PageTaskWait { .. }))
+        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })))
         .unwrap();
     assert_eq!(task.analysis, DiagnosticAnalysisStatus::Pending);
     assert!(task.report.is_none());

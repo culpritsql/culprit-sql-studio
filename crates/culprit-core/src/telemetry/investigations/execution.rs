@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticInvestigationIntent, RecipeCostScope, Result, Serialize, SourceReadExecutionScope, TS, invalid,
 };
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::{
     ActivityCaptureHeader, CollectionSelection, DiagnosticSignal, ExportedRecord, RecordedExecutionFocus,
     SourceObservation, TelemetryCollection, TelemetryRecord,
@@ -157,7 +158,7 @@ impl DiagnosticInvestigationIntent {
         self.is_valid()
             && episode.is_valid()
             && episode.scope == *scope
-            && matches!(&episode.signal, DiagnosticSignal::PageTaskWait { parent, .. }
+            && matches!(&episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, .. })
                 if parent.capture_ref() == focus.parent.capture_ref())
     }
 

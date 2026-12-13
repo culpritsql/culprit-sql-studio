@@ -602,9 +602,10 @@ fn task_recorded_context_uses_the_initial_token_and_full_native_request_generati
     let (source, page) = paired_task(&fixture);
     let evidence = PageWaitActivityEvidence::Tasks { source: &source, frame: &frame };
     assert!(page.statement_identity.is_none());
-    let original = evidence.recorded_task_request(&page).unwrap().unwrap();
-    assert_eq!(original.observation, &fixture.rows[0]);
-    assert_eq!(original.reference, Some(&fixture.references[0]));
+    evidence.admit(&[&page]).unwrap();
+    let (original, receipt) = frame.page_activity().recorded_task_request(&page).unwrap();
+    assert_eq!(original, &fixture.rows[0]);
+    assert_eq!(receipt, &fixture.references[0]);
     for field in ["missing-token", "different-token", "login", "request-generation", "negative-initial-session"] {
         let mut changed = page.clone();
         match field {
@@ -624,7 +625,8 @@ fn task_recorded_context_uses_the_initial_token_and_full_native_request_generati
             }
             _ => unreachable!(),
         }
-        assert!(evidence.recorded_task_request(&changed).unwrap().is_none(), "{field}");
+        evidence.admit(&[&changed]).unwrap();
+        assert!(frame.page_activity().recorded_task_request(&changed).is_none(), "{field}");
     }
 }
 
@@ -686,7 +688,8 @@ fn partial_original_bodies_and_negative_mars_peers_never_supply_recorded_task_sq
         let rows = borrowed(&fixture.rows[..present], &fixture.references[..present]);
         let frame = ActivityFrameEvidence::new(&fixture.source, &rows, false).unwrap();
         let evidence = PageWaitActivityEvidence::Tasks { source: &source, frame: &frame };
-        assert!(evidence.recorded_task_request(&page).unwrap().is_none());
+        evidence.admit(&[&page]).unwrap();
+        assert!(frame.page_activity().recorded_task_request(&page).is_none());
     }
     let mut peer = fixture.rows[0].clone();
     peer.key.request.as_mut().unwrap().id = "1".into();
@@ -703,10 +706,6 @@ fn partial_original_bodies_and_negative_mars_peers_never_supply_recorded_task_sq
     let frame =
         ActivityFrameEvidence::new(&fixture.source, &borrowed(&fixture.rows, &fixture.references), true).unwrap();
     assert!(!frame.has_session_generation_authority(&page.request.key.session));
-    assert!(
-        PageWaitActivityEvidence::Tasks { source: &source, frame: &frame }
-            .recorded_task_request(&page)
-            .unwrap()
-            .is_none()
-    );
+    PageWaitActivityEvidence::Tasks { source: &source, frame: &frame }.admit(&[&page]).unwrap();
+    assert!(frame.page_activity().recorded_task_request(&page).is_none());
 }

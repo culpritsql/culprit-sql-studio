@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion,
 };
+use crate::telemetry::PostgresDiagnosticSignal;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_postgres_portable::capture::PostgresQuestion;
 
@@ -32,7 +33,11 @@ impl PostgresQuestionReceipts for PostgresQuestion {
         match self {
             Self::TransactionMetadata => {
                 let (
-                    DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism },
+                    DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
+                        key,
+                        statement_identity: Some(statement),
+                        mechanism,
+                    }),
                     None,
                 ) = (&episode.signal, &episode.report)
                 else {

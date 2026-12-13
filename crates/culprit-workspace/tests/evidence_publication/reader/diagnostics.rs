@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_evidence::delivery::evidence::RowReceipt;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, valid_digest};
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -229,10 +230,10 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
         let TelemetryRecord::Activity(actor) = &original.record else { panic!() };
         let mut episode = DiagnosticEpisode::start(
             source.diagnostic_scope().unwrap(),
-            DiagnosticSignal::LogRateGovernance {
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
-            },
+            }),
             source.observation.activity().unwrap().at.clone(),
             focus.basis.as_ref().clone(),
         )

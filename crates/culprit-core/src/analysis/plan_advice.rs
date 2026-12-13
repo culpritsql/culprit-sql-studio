@@ -111,7 +111,7 @@ fn native_statistics_note(
     statement: &str,
     policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Option<String> {
-    crate::analysis::plan_catalog::statistics_maintenance_note_for_policy(input.policy(), statement, policies)
+    culprit_checks::plan_catalog::statistics_maintenance_note(input.policy(), statement, policies)
 }
 
 fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {

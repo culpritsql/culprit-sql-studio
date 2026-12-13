@@ -4,6 +4,7 @@ use super::{
     DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, PageWaitFocusPlan, Result, invalid,
 };
 use crate::telemetry::MssqlDiagnosticFocus;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::{PageWaitObservation, TelemetryRecord};
 
 mod holders;
@@ -40,7 +41,7 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
-        if matches!(self.signal, DiagnosticSignal::PageWait { .. }) {
+        if matches!(self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })) {
             return Ok(match self.plan_page_wait_focus(source, original, reference)? {
                 PageWaitFocusPlan::Ready(focus) => {
                     DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWait {
@@ -52,8 +53,12 @@ impl DiagnosticEpisode {
             });
         }
         let (statement_identity, compilation) = match &self.signal {
-            DiagnosticSignal::RequestMemory { statement_identity, .. } => (statement_identity, false),
-            DiagnosticSignal::CompilationAdmission { statement_identity, .. } => (statement_identity, true),
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { statement_identity, .. }) => {
+                (statement_identity, false)
+            }
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { statement_identity, .. }) => {
+                (statement_identity, true)
+            }
             _ => return Ok(DiagnosticFocusPlan::NotRequired),
         };
         let Some(focus) = self.original_request_focus(source, original, reference)? else {

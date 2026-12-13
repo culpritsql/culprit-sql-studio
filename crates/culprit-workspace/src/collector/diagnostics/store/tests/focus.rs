@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::recovery::RecoveryRead;
@@ -53,11 +54,11 @@ pub(super) fn focus_at(input: &DiagnosticInput, ordinal: usize) -> ActivityWaitF
 pub(super) fn page_episode(input: &DiagnosticInput, focus: &ActivityWaitFocus) -> DiagnosticEpisode {
     DiagnosticEpisode::start(
         input.source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::PageWait {
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant().original.key.clone(),
             statement_identity: Some(focus.participant().statement_identity.clone()),
             resource: focus.resource.clone(),
-        },
+        }),
         focus.participant().original_observed_at.clone(),
         focus.participant().parent.clone(),
     )

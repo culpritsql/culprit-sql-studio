@@ -3,6 +3,7 @@ use super::{
     ActivityRequestFocus, ActivityRequestSelector, CollectionDescription, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
 };
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
 use culprit_model::error_detail::DeliveryProblem;
@@ -26,20 +27,24 @@ impl From<PageInvestigation> for RecipeSelector {
 impl DiagnosticEpisode {
     pub fn native_primary_questions(&self) -> [Option<RecipeSelector>; 2] {
         match &self.signal {
-            DiagnosticSignal::PageTaskWait { .. } => [Some(PageInvestigation::Holders.into()), None],
-            DiagnosticSignal::RequestMemory { .. } => {
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }) => {
+                [Some(PageInvestigation::Holders.into()), None]
+            }
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }) => {
                 [Some(RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))), None]
             }
-            DiagnosticSignal::CompilationAdmission { .. } => [
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }) => [
                 Some(RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission))),
                 None,
             ],
-            DiagnosticSignal::PageWait { .. }
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })
                 if matches!(self.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. }))) =>
             {
                 [Some(PageInvestigation::Writers.into()), Some(PageInvestigation::Wait.into())]
             }
-            DiagnosticSignal::PageWait { .. } => [Some(PageInvestigation::Wait.into()), None],
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }) => {
+                [Some(PageInvestigation::Wait.into()), None]
+            }
             _ => [None, None],
         }
     }

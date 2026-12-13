@@ -584,14 +584,14 @@ impl EngineFact {
         snapshot: &crate::telemetry::StateSnapshotDescription,
         request: &crate::telemetry::CollectionRequest,
     ) -> bool {
-        let crate::telemetry::CollectionSelection::Snapshot { dataset, .. } = &request.selection else {
+        let crate::telemetry::CollectionSelection::Snapshot { dataset, input } = &request.selection else {
             return false;
         };
         if *dataset != snapshot.dataset || snapshot.records > request.budget.max_snapshot_rows {
             return false;
         }
         match self {
-            Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, request),
+            Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, &request.subject, input.as_ref()),
             Self::Postgres(fact) => fact.matches_selection_scope(source, snapshot, request),
             Self::Mysql(fact) => fact.matches_selection_scope(source, snapshot, request),
             Self::Yugabyte(_) => false,

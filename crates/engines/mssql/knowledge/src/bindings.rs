@@ -75,6 +75,7 @@ fn export_engine_declarations() {
     crate::request_work::workers::report::WorkerStarvationReport::export(&config).unwrap();
     crate::operations::compiler_receipts::CompilationAdmissionReport::export(&config).unwrap();
     crate::diagnostic_report::MssqlDiagnosticReport::export(&config).unwrap();
+    crate::diagnostic_signal::MssqlDiagnosticSignal::export(&config).unwrap();
     crate::request_work::compiler::CompilerWaiterObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::MssqlPageTaskWait::export(&config).unwrap();
     crate::request_work::page_waits::PageIndexOperationRelation::export(&config).unwrap();

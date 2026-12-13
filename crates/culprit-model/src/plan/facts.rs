@@ -625,11 +625,40 @@ impl PlanConversion {
 #[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanChangedColumn {
+    /// An explicit catalog qualifier must still match when a saved conversion is re-evaluated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub catalog: Option<crate::SqlIdent>,
     pub schema: Option<crate::SqlIdent>,
     pub table: crate::SqlIdent,
     pub column: crate::SqlIdent,
     pub data_type: String,
 }
+impl PlanChangedColumn {
+    /// An omitted or withheld schema cannot suppress a conversion on another relation.
+    pub fn resolves(&self, reference: &crate::PlanColumnReference, target: &str) -> bool {
+        let Some(relation) = reference.catalog_relation() else { return false };
+        self.catalog == relation.catalog
+            && self
+                .schema
+                .as_ref()
+                .zip(relation.schema.as_ref())
+                .is_some_and(|(current, observed)| current.as_str().eq_ignore_ascii_case(observed.as_str()))
+            && self.table.as_str().eq_ignore_ascii_case(relation.relation.as_str())
+            && self.column.as_str().eq_ignore_ascii_case(reference.column.as_str())
+            && Self::same_type(&self.data_type, target)
+    }
+
+    /// The length of a character type does not change its conversion family.
+    pub fn same_type(current: &str, target: &str) -> bool {
+        let normalize = |value: &str| value.to_ascii_lowercase().replace(' ', "");
+        let (current, target) = (normalize(current), normalize(target));
+        let base = current.split('(').next();
+        current == target
+            || (matches!(base, Some("varchar" | "nvarchar" | "char" | "nchar")) && base == target.split('(').next())
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }

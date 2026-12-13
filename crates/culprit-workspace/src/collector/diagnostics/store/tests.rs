@@ -1,3 +1,4 @@
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::{mutations::Fence, recovery::RecoveryOrder};
 use culprit_model::{
@@ -598,14 +599,14 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
     };
     for number in 0..100 {
         let mut episode = original.clone();
-        episode.signal = DiagnosticSignal::PageWait {
+        episode.signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: episode.signal.activity_key().unwrap().clone(),
             statement_identity: None,
             resource: culprit_model::wait_resources::ObservedWaitResource {
                 kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
                 native: NativeIdentity::new(format!("native-resource-{number}")),
             },
-        };
+        });
         episode.id = episode.expected_id().unwrap();
         checkpoint.episodes.push(episode);
     }

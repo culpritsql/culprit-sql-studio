@@ -1,13 +1,12 @@
 use super::{
     ActivityKey, CollectionDescription, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult,
-    NativeIdentity, SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, bind_mysql_request_work,
-    mysql_request_work_fits_source,
+    NativeIdentity, StateSourceCoverage, bind_mysql_request_work, mysql_request_work_fits_source,
 };
-use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotSelectionFocus,
     SourceObservation, TelemetryRecord,
 };
+use crate::telemetry::{SnapshotDataset, SnapshotInput, StateSnapshotDescription};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity};

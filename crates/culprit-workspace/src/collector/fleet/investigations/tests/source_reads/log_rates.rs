@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitClass, DiagnosticLifecycle, NativeReadContext, NativeSourceReadScope, SourcePartition,
@@ -69,7 +70,9 @@ async fn log_episode(runtime: &mut Runtime) -> DiagnosticEpisode {
         .checkpoints
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::LogRateGovernance { .. }))
+        .find(|episode| {
+            matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }))
+        })
         .unwrap()
 }
 
