@@ -357,6 +357,37 @@ fn an_empty_native_window_is_unavailable_instead_of_a_healthy_empty_analysis() {
 }
 
 #[tokio::test]
+async fn disjoint_positive_wait_fragments_cannot_vanish_into_a_complete_window_in_either_order() {
+    use culprit_model::{native_counters::MAX_EXACT_COUNT, runtime_measurement::MeasurementValue};
+
+    async fn with_wait(hour: u32, total: u64) -> EvidenceCapture {
+        let (source, mut rows) = case(hour, Some("controlled-native-database-epoch"));
+        let mut totals = [total, 0].into_iter();
+        for row in &mut rows {
+            if let TelemetryRecord::QueryWaits(wait) = row {
+                wait.total = MeasurementValue::Integer(totals.next().unwrap().to_string());
+            }
+        }
+        assert_eq!(totals.next(), None);
+        capture(source, rows, u64::from(hour)).await
+    }
+
+    for [early, late] in [[1, MAX_EXACT_COUNT], [MAX_EXACT_COUNT, 1]] {
+        let first = with_wait(6, early).await;
+        let second = with_wait(7, late).await;
+        let result = analyze_window(&[&first, &second], &window(6, 8)).unwrap();
+        let [section] = result.sections.as_slice() else { panic!() };
+        let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        assert_eq!(query.observed_wait_ms(WaitClass::Lock), Some(MAX_EXACT_COUNT as f64));
+        assert_eq!(section.analysis.runtime_totals.as_ref().unwrap().executions, "100");
+        assert!(
+            section.analysis.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::CounterPrecision)
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_unselected_wait_family_withholds_zero_and_retains_independently_observed_positive_waits() {
     let first = standard(6, 1).await;
     let (source, rows) = case(7, Some("controlled-native-database-epoch"));
