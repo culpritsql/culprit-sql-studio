@@ -123,6 +123,33 @@ impl DriverSelectionError {
     }
 }
 
+/// An admitted operation owns the profile, even when the caller installed a
+/// custom roster. Only standalone factories fall back to their built-in profile.
+#[cfg(any(
+    test,
+    feature = "mssql",
+    feature = "postgres",
+    feature = "yugabyte",
+    feature = "mysql",
+    feature = "sqlite",
+    feature = "clickhouse"
+))]
+fn driver_owner(
+    spec: &ConnectionSpec,
+    context: &culprit_core::ProviderReadContext,
+    expected: EngineId,
+) -> Result<culprit_model::ResolvedEngine> {
+    if let Some(owner) = context.admitted_engine() {
+        culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&expected)?;
+        culprit_core::ResolvedConnection::open(spec, owner)?;
+        return Ok(owner);
+    }
+    if spec.engine.as_ref().is_some_and(|id| id != &expected) {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
+    culprit_portable_roster::builtin_roster().require(&expected)
+}
+
 pub(crate) fn driver_registration(
     engine: &EngineId,
 ) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
@@ -137,7 +164,7 @@ pub(crate) fn driver_registration(
             Arc::new(|spec, context| {
                 let driver = culprit_yugabyte_provider::YugabyteProvider::new_in(
                     spec,
-                    context.admitted_engine(),
+                    driver_owner(spec, &context, engine_ids::YUGABYTE)?,
                     pgwire::observe(&context),
                 )?;
                 context.complete_reader_coverage();
@@ -202,7 +229,7 @@ fn postgres_registration() -> Result<ProviderRegistration> {
         Arc::new(|spec, context| {
             let driver = culprit_postgres_provider::PostgresProvider::new_in(
                 spec,
-                context.admitted_engine(),
+                driver_owner(spec, &context, engine_ids::POSTGRES)?,
                 pgwire::observe(&context),
             )?;
             context.complete_reader_coverage();
@@ -265,6 +292,24 @@ mod tests {
 
     use super::*;
     use culprit_model::error::ErrorCode;
+
+    #[test]
+    fn driver_requires_the_admitted_profile_and_wire_owner_to_agree() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for owner in roster.engines() {
+            let context = culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(owner);
+            let standalone = culprit_core::ProviderReadContext::unobserved();
+            let wire = ConnectionSpec { engine: Some(owner.id()), ..Default::default() };
+            assert_eq!(driver_owner(&wire, &context, owner.id()).unwrap().id(), owner.id());
+            assert!(driver_owner(&ConnectionSpec::default(), &context, owner.id()).is_err());
+            for other in roster.engines().filter(|other| other.id() != owner.id()) {
+                let foreign = ConnectionSpec { engine: Some(other.id()), ..Default::default() };
+                assert!(driver_owner(&wire, &context, other.id()).is_err());
+                assert!(driver_owner(&foreign, &context, owner.id()).is_err());
+                assert!(driver_owner(&foreign, &standalone, owner.id()).is_err());
+            }
+        }
+    }
 
     #[test]
     fn builtins_declare_only_the_selected_feature_gated_provider_catalog() {

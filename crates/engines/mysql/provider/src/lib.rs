@@ -40,8 +40,8 @@ use std::time::Instant;
 
 use crate::rows::Value;
 use culprit_model::{
-    ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, Roster, ServerInfo,
-    SessionAction, format,
+    ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, ServerInfo, SessionAction,
+    format,
     interactive::{ExplainMode, ResultSet},
     plan::PlanKind,
     snapshot_options::SnapshotOptions,
@@ -76,21 +76,11 @@ pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclar
     telemetry::recipes()
 }
 
-fn native_roster() -> Roster {
-    Roster::new([&culprit_mysql_portable::PROFILE], &[&culprit_mysql_portable::ID])
-        .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> ResolvedEngine {
-    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_mysql_portable::ID).expect("the native profile admits its own id")
-    })
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_mysql_portable::PROFILE);
 
 #[cfg(test)]
 fn fixture_owner() -> ResolvedEngine {
-    native_owner()
+    DRIVER.owner()
 }
 
 pub use culprit_mysql_knowledge::reads::acquire::live::LiveReply;
@@ -102,7 +92,7 @@ pub struct MysqlProvider {
 
 impl MysqlProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_in(spec, native_owner(), None)
+        Self::new_in(spec, DRIVER.owner(), None)
     }
 
     pub fn new_in(

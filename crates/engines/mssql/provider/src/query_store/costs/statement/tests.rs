@@ -52,7 +52,7 @@ fn missing_optional_definition_and_conflicting_duplicates_never_choose_a_represe
     let mut conflicting = statement.clone();
     conflicting.statement = DefinitionPayload::sql_with_grammar(
         "SELECT id FROM dbo.changed OPTION (RECOMPILE)",
-        crate::native_owner().grammar(),
+        crate::DRIVER.owner().grammar(),
     );
     assert!(!bind_statement(&mut native, [Some(&statement), Some(&conflicting)]));
     assert_eq!(native.origin, StatementOrigin::Unknown);

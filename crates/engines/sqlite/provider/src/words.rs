@@ -170,7 +170,7 @@ fn plans() {
     use culprit_sqlite_portable::plan::{parse_text_in, plan_from_rows_for_grammar};
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)").unwrap();
-    let owner = crate::native_owner();
+    let owner = crate::DRIVER.owner();
     let grammar = owner.grammar();
     let plan = explain(&conn, "SELECT name FROM t WHERE id = ?", grammar).unwrap();
     let reason = "Planned without parameter values: with statistics that hold value distributions, the chosen index \

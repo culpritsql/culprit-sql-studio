@@ -461,7 +461,7 @@ impl Drop for Fixture {
 }
 
 fn other_target_gate_statement(database: &str) -> String {
-    let database = crate::native_owner().spec().dialect().quote(database).unwrap();
+    let database = crate::DRIVER.owner().spec().dialect().quote(database).unwrap();
     format!(
         "SET LOCK_TIMEOUT 1000; BEGIN TRANSACTION; SELECT id FROM {database}.dbo.page_fixture_split WITH(UPDLOCK,HOLDLOCK,ROWLOCK) WHERE id=1;"
     )

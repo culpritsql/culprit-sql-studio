@@ -57,7 +57,7 @@ pub fn owner() -> String {
 }
 
 pub async fn specification(database: &str, budget: CollectionBudget) -> ConnectionSpec {
-    let roster = crate::native_roster();
+    let roster = crate::DRIVER.roster();
     let engine = roster.require(&culprit_postgres_knowledge::ID).unwrap();
     let specification = connection_spec();
     assert_eq!(specification.database.as_deref(), Some(database));

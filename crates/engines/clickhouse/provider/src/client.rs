@@ -251,14 +251,14 @@ impl Session for Client {
 /// Report whether the native client would use HTTP or HTTPS without making a request.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    let client = Client::new(spec, crate::test_owner(), None)?;
+    let client = Client::new(spec, crate::DRIVER.owner(), None)?;
     Ok(if client.endpoint.url.starts_with("https://") { "verify-full" } else { "disable" })
 }
 
 /// Plaintext permitted, chain verified, and server identity verified.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
-    let client = Client::new(spec, crate::test_owner(), None)?;
+    let client = Client::new(spec, crate::DRIVER.owner(), None)?;
     let plaintext = !client.endpoint.url.starts_with("https://");
     let verifies = !plaintext && !client.endpoint.agent.config().tls_config().disable_verification();
     Ok((plaintext, verifies, verifies))
@@ -266,7 +266,7 @@ pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, boo
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
-    let client = Client::new(spec, crate::test_owner(), None)?;
+    let client = Client::new(spec, crate::DRIVER.owner(), None)?;
     Ok(matches!(client.endpoint.agent.config().tls_config().root_certs(), ureq::tls::RootCerts::Specific(_)))
 }
 
@@ -280,13 +280,13 @@ fn configured_ca_replaces_bundled_roots_in_clickhouse_tls_options() {
         engine: Some(culprit_clickhouse_portable::ID),
         ..Default::default()
     };
-    let default = Client::new(&spec, crate::test_owner(), None).unwrap();
+    let default = Client::new(&spec, crate::DRIVER.owner(), None).unwrap();
     assert!(matches!(default.endpoint.agent.config().tls_config().root_certs(), RootCerts::WebPki));
 
     let path =
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
     spec.options.insert("sslrootcert".into(), path.into());
-    let configured = Client::new(&spec, crate::test_owner(), None).unwrap();
+    let configured = Client::new(&spec, crate::DRIVER.owner(), None).unwrap();
     let RootCerts::Specific(certs) = configured.endpoint.agent.config().tls_config().root_certs() else {
         panic!("a configured CA must select specific roots");
     };
@@ -514,7 +514,7 @@ mod failure_tests {
         };
         let approved = Arc::new(AtomicBool::new(true));
         let active = approved.clone();
-        let client = Client::new(&spec, crate::test_owner(), None)
+        let client = Client::new(&spec, crate::DRIVER.owner(), None)
             .unwrap()
             .with_budget(&CollectionBudget::default(), Some(Arc::new(move || active.load(Ordering::Acquire))))
             .unwrap();
@@ -564,7 +564,8 @@ mod failure_tests {
         ca_conflict.options.insert("sslmode".into(), "verify-full".into());
         ca_conflict.options.insert("sslrootcert".into(), "/test/a.pem".into());
         ca_conflict.options.insert("sslca".into(), "/test/b.pem".into());
-        let err = Client::new(&ca_conflict, crate::test_owner(), None).err().expect("conflicting CAs must be refused");
+        let err =
+            Client::new(&ca_conflict, crate::DRIVER.owner(), None).err().expect("conflicting CAs must be refused");
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert_eq!(err.message, culprit_model::t!("core.connection_security.unsupported_certificate_options"));
 
@@ -572,7 +573,7 @@ mod failure_tests {
         let mut disable_with_ca = base();
         disable_with_ca.options.insert("sslmode".into(), "disable".into());
         disable_with_ca.options.insert("sslrootcert".into(), "/test/a.pem".into());
-        let err = Client::new(&disable_with_ca, crate::test_owner(), None)
+        let err = Client::new(&disable_with_ca, crate::DRIVER.owner(), None)
             .err()
             .expect("sslmode=disable with sslrootcert must be refused");
         assert_eq!(err.code, ErrorCode::InvalidInput);
@@ -583,19 +584,19 @@ mod failure_tests {
         mode_conflict.options.insert("sslmode".into(), "verify-full".into());
         mode_conflict.options.insert("ssl-mode".into(), "disable".into());
         let err =
-            Client::new(&mode_conflict, crate::test_owner(), None).err().expect("conflicting modes must be refused");
+            Client::new(&mode_conflict, crate::DRIVER.owner(), None).err().expect("conflicting modes must be refused");
         assert_eq!(err.code, ErrorCode::InvalidInput);
 
         // Agreeing mode aliases succeed.
         let mut mode_agree = base();
         mode_agree.options.insert("sslmode".into(), "verify-full".into());
         mode_agree.options.insert("ssl-mode".into(), "VERIFY-FULL".into());
-        assert!(Client::new(&mode_agree, crate::test_owner(), None).is_ok());
+        assert!(Client::new(&mode_agree, crate::DRIVER.owner(), None).is_ok());
 
         // Undeclared option keys are refused naming the key and never the value.
         let mut undeclared = base();
         undeclared.options.insert("sslcert".into(), "/secret/CANARY_CH_CERT.pem".into());
-        let err = Client::new(&undeclared, crate::test_owner(), None)
+        let err = Client::new(&undeclared, crate::DRIVER.owner(), None)
             .err()
             .expect("ClickHouse client must refuse undeclared option sslcert");
         assert_eq!(err.code, ErrorCode::InvalidInput);

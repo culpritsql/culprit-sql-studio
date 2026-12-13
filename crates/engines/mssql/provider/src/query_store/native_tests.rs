@@ -570,7 +570,7 @@ async fn session_setup_is_tagged_on_the_wire_and_retains_its_safety_settings() {
         .unwrap();
         let [row] = rows.as_slice() else { panic!("one owned setup session") };
         let sql = row.string("sent_sql");
-        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&sql, crate::native_owner().grammar())
+        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&sql, crate::DRIVER.owner().grammar())
             .unwrap()
             .unwrap();
         assert!(

@@ -39,14 +39,7 @@ pub fn component_version() -> ComponentVersion {
     )
 }
 
-#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
-fn test_owner() -> ResolvedEngine {
-    let owner = &culprit_clickhouse_portable::ID;
-    culprit_model::Roster::new([&culprit_clickhouse_portable::PROFILE], &[owner])
-        .expect("one native profile has one engine id")
-        .require(owner)
-        .expect("the native profile admits its own id")
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_clickhouse_portable::PROFILE);
 
 pub struct ClickHouseProvider {
     client: client::Client,
@@ -55,7 +48,11 @@ pub struct ClickHouseProvider {
     environment: Environment,
 }
 impl ClickHouseProvider {
-    pub fn new(
+    pub fn new(spec: &ConnectionSpec) -> Result<Self> {
+        Self::new_in(spec, DRIVER.owner(), None)
+    }
+
+    pub fn new_in(
         spec: &ConnectionSpec,
         engine: ResolvedEngine,
         observer: Option<Arc<dyn StatementObserver>>,

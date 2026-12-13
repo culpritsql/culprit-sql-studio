@@ -9,6 +9,8 @@ mod capture;
 mod capture_buffer;
 mod connection_accounting;
 pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPhaseGuard, ReadConnectionRecorder};
+mod driver_profile;
+pub use driver_profile::DriverProfile;
 mod fence;
 mod history_capture;
 mod observation;

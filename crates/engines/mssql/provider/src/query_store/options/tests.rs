@@ -57,7 +57,7 @@ fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_es
         let provenance = crate::statement_origin::read(&native_flags, Some(&inner));
         assert_eq!(provenance.origin, StatementOrigin::CulpritMonitoring);
         assert!(provenance.template_id.is_some());
-        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&inner, crate::native_owner().grammar())
+        let comments = culprit_model::sql::lexer::block_comments_for_grammar(&inner, crate::DRIVER.owner().grammar())
             .unwrap()
             .unwrap();
         assert!(comments.contains(&crate::statement_origin::MONITORING_QUERY_MARKER));

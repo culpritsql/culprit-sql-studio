@@ -44,7 +44,7 @@ mod workload;
 
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{
-    ComponentVersion, Environment, Error, ResolvedEngine, Result, Roster, ServerInfo, SessionAction,
+    ComponentVersion, Environment, Error, ResolvedEngine, Result, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
     limits::OBSERVE_TIMEOUT,
     t,
@@ -64,21 +64,11 @@ pub fn component_version() -> ComponentVersion {
     )
 }
 
-fn native_roster() -> Roster {
-    Roster::new([&culprit_postgres_portable::PROFILE], &[&culprit_postgres_portable::ID])
-        .expect("one native profile has one engine id")
-}
-
-fn native_owner() -> ResolvedEngine {
-    static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| {
-        native_roster().require(&culprit_postgres_portable::ID).expect("the native profile admits its own id")
-    })
-}
+static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_postgres_portable::PROFILE);
 
 #[cfg(test)]
 fn fixture_owner() -> ResolvedEngine {
-    native_owner()
+    DRIVER.owner()
 }
 
 pub struct PostgresProvider {
@@ -90,12 +80,17 @@ pub struct PostgresProvider {
 
 impl PostgresProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Self::new_in(spec, None, None)
+        if spec.engine.is_some() {
+            return Self::new_in(spec, DRIVER.owner(), None);
+        }
+        let mut standalone = spec.copy_with_credentials();
+        standalone.engine = Some(culprit_postgres_portable::ID);
+        Self::new_in(&standalone, DRIVER.owner(), None)
     }
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        owner: Option<ResolvedEngine>,
+        owner: ResolvedEngine,
         observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
     ) -> Result<Self> {
         if let Some(engine) = &spec.engine
@@ -103,12 +98,7 @@ impl PostgresProvider {
         {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
-        let connector = match owner {
-            Some(owner) if owner.id() == culprit_postgres_portable::ID => crate::wire::connector(spec, owner)?,
-            Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
-            None => Connector::new_with_owner(spec, native_owner(), &wire::POLICY)?,
-        }
-        .with_observer(observer);
+        let connector = crate::wire::connector(spec, owner)?.with_observer(observer);
         Ok(PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
             executor: SqlExecutor::with_connector(spec, connector.clone()),
