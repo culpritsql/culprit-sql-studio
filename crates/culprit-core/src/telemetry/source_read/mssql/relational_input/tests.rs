@@ -456,6 +456,30 @@ fn type_or_cached_plan_without_adverse_original_and_complete_current_binding_can
     );
 }
 #[test]
+fn detached_relational_input_requires_one_current_work_row_and_the_selected_cache_receipt() {
+    let selected = answer(&fixture(), Some("9007199254740993"));
+    assert!(selected.is_valid());
+    let mut changed = selected.clone();
+    changed.work.row_ordinal = 1;
+    assert!(!changed.is_valid());
+    for defect in ["source", "identity", "ordinal"] {
+        let mut changed = selected.clone();
+        let RelationalInputSelection::Observed { observation, .. } = &mut changed.selection else { panic!() };
+        let culprit_protocol::NativeRecordIdentity::ObjectDefinition { source, key } = &mut observation.native_key
+        else {
+            panic!()
+        };
+        match defect {
+            "source" => *source = "other-definition".into(),
+            "identity" => *key = digest(b"another-retained-cache"),
+            _ => observation.row_ordinal = 1,
+        }
+        assert!(observation.is_valid());
+        assert!(!changed.is_valid(), "{defect}");
+    }
+}
+
+#[test]
 fn retained_plan_answer_checks_the_supplied_export_envelope() {
     let f = fixture();
     let (source, capture, rows) = result(&f, Some("9007199254740993"));
