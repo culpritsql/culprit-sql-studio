@@ -1140,6 +1140,7 @@ dependencies = [
  "culprit-notify",
  "culprit-plans",
  "culprit-portable-roster",
+ "culprit-process",
  "culprit-protocol",
  "culprit-read",
  "culprit-warehouse",
@@ -1226,6 +1227,7 @@ dependencies = [
  "culprit-admission",
  "culprit-evidence",
  "culprit-model",
+ "culprit-process",
  "culprit-protocol",
  "culprit-read",
  "rusqlite",
@@ -1765,6 +1767,7 @@ name = "culprit-sqlite-provider"
 version = "0.6.5"
 dependencies = [
  "culprit-model",
+ "culprit-process",
  "culprit-protocol",
  "culprit-read",
  "culprit-sqlite-knowledge",
