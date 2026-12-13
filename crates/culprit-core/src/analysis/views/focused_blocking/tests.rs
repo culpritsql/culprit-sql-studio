@@ -1,10 +1,9 @@
 use super::{
     ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityFrameRow, ActivityObservation, ActivityRequestFocus,
-    BlockingReport, CollectionDescription, EngineAccess, SourceObservation, SourceState, explain_in, explain_in_roster,
-    explain_with, t,
+    BlockingReport, CollectionDescription, EngineAccess, SourceObservation, explain_in, explain_in_roster,
+    explain_with,
 };
 use crate::analysis::views::maintenance::tests as native;
-use culprit_model::MeasurementScope;
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -15,6 +14,7 @@ use culprit_model::{
     },
     plan::digest,
 };
+use culprit_model::{MeasurementScope, SourceState, t};
 use culprit_protocol::maintenance::MaintenanceDirection;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, MAX_BLOCKING_LOOKUPS,

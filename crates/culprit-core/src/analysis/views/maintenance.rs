@@ -1,8 +1,8 @@
 //! Match each original activity observation to its owner before projecting maintenance inputs.
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, CollectionDescription};
-use culprit_checks::views::maintenance::{self, MaintenanceRequest};
+use culprit_checks::views::maintenance;
 use culprit_model::{ResolvedEngine, Result, engine_access::EngineAccess};
-use culprit_protocol::maintenance::{MaintenanceClassification, MaintenanceReport};
+use culprit_protocol::maintenance::MaintenanceReport;
 
 pub fn explain_in(
     source: &CollectionDescription,
@@ -12,18 +12,15 @@ pub fn explain_in(
 ) -> Result<MaintenanceReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
     EngineAccess::admitted(owner).require_owner(source.target.engine())?;
-    let requests = rows.iter().map(|row| {
-        let observation = row.observation;
-        MaintenanceRequest {
-            row: observation,
-            classification: MaintenanceClassification::from_activity(observation),
-            blocking_status: observation.blocking_status,
-            waiting_on_lock: observation.waiting_on_lock,
-            elapsed_ms: observation.elapsed_ms.as_deref(),
-            counters: observation.request_counters.as_ref(),
-        }
-    });
-    Ok(maintenance::explain(super::activity_read(&frame), requests))
+    explain_frame(&frame, rows)
+}
+
+/// Keep source presentation order when reusing the qualified participant index of a blocking report.
+pub(super) fn explain_frame<'a>(
+    frame: &ActivityFrameEvidence<'a>,
+    rows: &[ActivityFrameRow<'a>],
+) -> Result<MaintenanceReport> {
+    maintenance::explain(super::activity_read(frame), rows.iter().map(|row| row.observation))
 }
 
 #[cfg(test)]

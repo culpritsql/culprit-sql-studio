@@ -15,3 +15,10 @@ pub struct ActivityRead<'frame, 'source, Row> {
     pub index: &'frame ActivityIndex<'source, Row>,
     pub references: &'frame BTreeMap<ActivityKey, &'source DiagnosticEvidenceRef>,
 }
+
+impl<Row: culprit_protocol::activity::ActivityFrameEntry> ActivityRead<'_, '_, Row> {
+    /// Read gaps qualify the available population without replacing a native refusal.
+    pub fn outcome(&self) -> culprit_model::Result<culprit_model::SourceOutcome> {
+        culprit_model::coverage::read_outcome(&self.native.coverage, self.index.by_key().len(), self.read_complete)
+    }
+}
