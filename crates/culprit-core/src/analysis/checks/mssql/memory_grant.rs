@@ -34,11 +34,7 @@ pub(crate) fn bind<'a>(
     base: &culprit_model::SnapshotBase,
 ) -> MemoryGrantDiagnosis<'a> {
     let snapshot = source.wire();
-    let reads = snapshot
-        .pressure
-        .iter()
-        .flat_map(|pressure| &pressure.native.grants)
-        .filter_map(|read| read.retained_read().ok());
+    let reads = snapshot.pressure.iter().flat_map(|pressure| &pressure.native.grants);
     MemoryGrantDiagnosis::bind(
         crate::analysis::portable::scan_origin(source, base),
         reads,

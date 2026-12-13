@@ -1,11 +1,13 @@
 //! Decide whether a qualified SQL Server cache entry records disproportionate memory grants.
 
-use crate::plan_cache::grants::{GrantEntry, RetainedGrantRead, StatementGrantStatistics};
-use culprit_mssql_portable::reports::statements::StatementGrantReference;
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::LazyLock,
+use crate::plan_cache::{
+    grants::{
+        GrantEntry, RetainedGrantRead, StatementGrantSnapshot, StatementGrantStatistics, snapshot::retained_reads,
+    },
+    runtime::read::StatementSource,
 };
+use culprit_mssql_portable::reports::statements::StatementGrantReference;
+use std::{collections::BTreeSet, sync::LazyLock};
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
@@ -70,19 +72,16 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
 pub struct MemoryGrantDiagnosis<'a>(Contributed<Vec<RetainedEntry<'a>>>);
 
 impl<'a> MemoryGrantDiagnosis<'a> {
-    pub fn bind(
+    pub fn bind<Source: StatementSource + 'a>(
         origin: SectionProvenance,
-        reads: impl IntoIterator<Item = RetainedGrantRead<'a>>,
+        reads: impl IntoIterator<Item = &'a StatementGrantSnapshot<Source>>,
         outcome: Option<SourceState>,
     ) -> Self {
-        // A replay receipt must identify exactly one original read. Keep other independent captures
-        // even when one key is ambiguous, including when a later copy has unusable rows.
-        let mut captures = HashMap::new();
-        for read in reads {
-            captures.entry(read.snapshot_key.clone()).and_modify(|slot| *slot = None).or_insert(Some(read));
-        }
-        let entries =
-            captures.into_values().flatten().filter_map(|read| retained_entries(read, outcome)).flatten().collect();
+        let entries = retained_reads(reads)
+            .filter_map(Result::ok)
+            .filter_map(|read| retained_entries(read, outcome))
+            .flatten()
+            .collect();
         Self(Contributed::new(origin, entries))
     }
 

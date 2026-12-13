@@ -113,15 +113,27 @@ fn ambiguous_cache_receipts_never_hide_an_independent_grant_or_authorize_a_findi
     independent.observations[0].context.identity.plan_handle = "0xAABB".into();
     let expected_key = independent.key().unwrap();
 
-    for (a, b) in [(&first, &conflicting), (&conflicting, &first)] {
-        let grants = &mut snapshot.pressure.as_mut().unwrap().native.grants;
-        *grants = vec![a.clone(), independent.clone(), b.clone()];
-        assert!(statement_grants::explain(grants, &[]).is_err());
-        let findings = memory_grant(&snapshot);
-        assert_eq!(findings.len(), 1);
-        let receipt = findings[0].facts.statement_grant.as_ref().unwrap();
-        assert_eq!(receipt.snapshot_key, expected_key);
-        assert_eq!(receipt.identity, independent.observations[0].context.identity);
+    // A changed clock creates another digest, but it does not create another capture.
+    let mut shifted = first.clone();
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut shifted.description.observation else { panic!() };
+    header.observed_until = "2026-11-03T12:00:00.030Z".into();
+    assert!(shifted.is_valid());
+    assert_ne!(shifted.key().unwrap(), first.key().unwrap());
+    let mut invalid = first.clone();
+    invalid.description.source = source_id::CURRENT_REQUEST_MEMORY.into();
+    assert!(!invalid.is_valid());
+
+    for duplicate in [&conflicting, &shifted, &invalid] {
+        for (a, b) in [(&first, duplicate), (duplicate, &first)] {
+            let grants = &mut snapshot.pressure.as_mut().unwrap().native.grants;
+            *grants = vec![a.clone(), independent.clone(), b.clone()];
+            assert!(statement_grants::explain(grants, &[]).is_err());
+            let findings = memory_grant(&snapshot);
+            assert_eq!(findings.len(), 1);
+            let receipt = findings[0].facts.statement_grant.as_ref().unwrap();
+            assert_eq!(receipt.snapshot_key, expected_key);
+            assert_eq!(receipt.identity, independent.observations[0].context.identity);
+        }
     }
 }
 
