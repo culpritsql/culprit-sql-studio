@@ -476,7 +476,13 @@ async fn a_failed_explicit_group_cannot_borrow_an_application_logs_unpartitioned
     let selected = SnapshotOptions { workload_population: Some(NativeIdentity::new("7")), ..options() };
     let missing_log = home.path().join("must-not-be-opened.jsonl");
     let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-        workspace.scan_with_log("shop", &selected, Some(&missing_log), operation).await
+        workspace
+            .scan(
+                "shop",
+                culprit_workspace::ScanRequest { options: &selected, query_log: Some(&missing_log) },
+                operation,
+            )
+            .await
     })
     .await
     .unwrap();

@@ -6,6 +6,41 @@ use culprit_core::{
 use culprit_model::Roster;
 use std::pin::Pin;
 
+/// Scan options and the optional external query log used by file databases.
+#[derive(Clone, Copy, Debug)]
+pub struct ScanRequest<'a> {
+    pub options: &'a culprit_core::SnapshotOptions,
+    pub query_log: Option<&'a std::path::Path>,
+}
+
+impl<'a> From<&'a culprit_core::SnapshotOptions> for ScanRequest<'a> {
+    fn from(options: &'a culprit_core::SnapshotOptions) -> Self {
+        Self { options, query_log: None }
+    }
+}
+
+/// A settled read and the acquisition information that may be published with it.
+/// Publication refusal withholds both the receipt and the original provider failure.
+pub struct ProjectedRead<T> {
+    pub result: culprit_core::Result<T>,
+    pub acquisition: Option<culprit_core::ProviderAcquisitionReport>,
+    pub original_failure: Option<culprit_core::Error>,
+}
+
+impl<T> ProjectedRead<T> {
+    pub fn finish(
+        observation: culprit_core::ProviderReadObservation,
+        call: culprit_core::Result<culprit_core::ProviderCall<T>>,
+    ) -> Self {
+        let attempt = observation.finish_call(call);
+        Self {
+            acquisition: attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain),
+            original_failure: attempt.original_failure().cloned(),
+            result: attempt.into_result(),
+        }
+    }
+}
+
 /// The caller can schedule or cancel the native future. Workspace keeps the receipt until it settles.
 pub type ProbeTask<'a> =
     Pin<Box<dyn Future<Output = culprit_core::Result<culprit_core::ProviderCall<ServerInfo>>> + Send + 'a>>;
@@ -165,25 +200,29 @@ impl crate::Workspace {
         project_probe_attempt_in(attempt, self.roster())
     }
 
-    /// Start, settle and project one scan under the existing acquisition contract.
-    pub async fn observed_scan(
+    /// The caller can select a captured or already-bound scan while Workspace owns its observation.
+    pub async fn scan_attempt<T, F>(
         &self,
-        name: &str,
-        options: &culprit_core::SnapshotOptions,
-        query_log: Option<&std::path::Path>,
-    ) -> culprit_core::Result<culprit_core::ObservedScanAttempt> {
-        self.observed_scan_with_recovery(name, options, query_log, None).await.map(|(attempt, _)| attempt)
+        start: impl FnOnce(culprit_core::ProviderOperationObservation) -> F,
+    ) -> culprit_core::Result<ProjectedRead<T>>
+    where
+        F: Future<Output = culprit_core::Result<culprit_core::ProviderCall<T>>>,
+    {
+        let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+        let result = start(observation.operation()?).await;
+        Ok(ProjectedRead::finish(observation, result))
     }
 
-    /// Return the exact saved route that supplied the scan's admission, including pre-admission failures.
-    pub async fn observed_scan_with_recovery(
+    /// Return the exact saved route that supplied admission, including pre-admission failures.
+    pub async fn observed_scan<'a>(
         &self,
         name: &str,
-        options: &culprit_core::SnapshotOptions,
-        query_log: Option<&std::path::Path>,
+        request: impl Into<ScanRequest<'a>>,
         retry: Option<&culprit_protocol::ScanRecoveryRoute>,
     ) -> culprit_core::Result<(culprit_core::ObservedScanAttempt, Option<culprit_protocol::ScanRecoveryRoute>)> {
         use crate::source_operation::scan_recovery_route;
+
+        let ScanRequest { options, query_log } = request.into();
 
         let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
         let operation = observation.operation()?;
@@ -211,7 +250,7 @@ impl crate::Workspace {
             }
             Err(error) => (Err(error), retry.cloned()),
         };
-        let call = call.map(|call| call.map(|reports| reports.requested));
+        let call = call.map(requested_call);
         Ok((project_scan_attempt(observation.finish_call(call))?, target))
     }
 

@@ -34,7 +34,7 @@ async fn provisioned_scan_and_verify_publish_the_real_file_query_log_without_lit
     let workspace = Workspace::create_in(root.path().join("workspace"), roster, Arc::new(Memory::default())).unwrap();
     disclosure_scan::install_scan(&workspace, root.path());
     let owner = workspace.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
-    let result = workspace.scan("local", &Default::default(), owner.operation().unwrap()).await;
+    let result = workspace.scan("local", &culprit_core::SnapshotOptions::default(), owner.operation().unwrap()).await;
     let report = owner.finish_call(result).into_result().unwrap();
     let admitted = culprit_workspace::resolve_report(&report, workspace.roster()).unwrap();
     let disclosed = disclosure::report(&admitted).unwrap();

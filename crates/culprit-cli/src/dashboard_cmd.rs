@@ -69,30 +69,24 @@ async fn from_connection(
         let defaults = SnapshotOptions::default();
         let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()))?;
         out.progress(&culprit_core::t!("cli.scanning", connection = &args.connection));
-        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
-        #[cfg(test)]
-        BEFORE_SCAN.with(|hook| {
-            if let Some(change) = hook.take() {
-                change();
-            }
-        });
-        let result = source.scan(&options, observation.operation()?).await;
+        let selected = &mut *source;
+        let options = &options;
+        let attempt = ws
+            .scan_attempt(move |operation| {
+                #[cfg(test)]
+                BEFORE_SCAN.with(|hook| {
+                    if let Some(change) = hook.take() {
+                        change();
+                    }
+                });
+                selected.scan(options, operation)
+            })
+            .await?;
         // A replaced route cannot publish even the progress receipt of its original operation.
         source.require_current()?;
-        let attempt = observation.finish_call(result);
-        let current = attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain);
-        match attempt.into_result() {
-            Ok(_) => {
-                if let Some(current) = &current {
-                    out.current_acquisition(current);
-                }
-            }
-            Err(error) => {
-                if let Some(current) = &current {
-                    out.acquisition_failure(current, &error);
-                }
-                return Err(error);
-            }
+        let (_, acquisition) = crate::commands::finish_scan(attempt, out)?;
+        if let Some(current) = &acquisition {
+            out.current_acquisition(current);
         }
     }
     source.dashboard(window, !args.no_live).await

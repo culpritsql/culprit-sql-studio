@@ -1295,6 +1295,33 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
 }
 
 #[tokio::test]
+async fn projected_scans_keep_original_failures_but_hide_receipts_after_publication_refusal() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = saved(home.path(), &state);
+    let failed: ProjectedRead<()> =
+        ws.scan_attempt(|_| async { Err(Error::invalid("controlled rejection")) }).await.unwrap();
+    assert_eq!(failed.result.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(failed.original_failure.unwrap().code, ErrorCode::InvalidInput);
+    assert!(failed.acquisition.is_some());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+
+    let options = SnapshotOptions::default();
+    let hidden = ws
+        .scan_attempt(|operation| async {
+            let call = ws.scan("pilot", &options, operation).await?;
+            Ok(call.with_publication_check(Err(crate::store::connection_not_found("pilot"))))
+        })
+        .await
+        .unwrap();
+    assert_eq!(hidden.result.err().unwrap().code, ErrorCode::NotFound);
+    assert!(hidden.original_failure.is_none());
+    assert!(hidden.acquisition.is_none());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+    assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
+}
+
+#[tokio::test]
 async fn a_probe_capability_cannot_label_or_start_a_scan_and_a_scan_capability_cannot_start_a_probe() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());

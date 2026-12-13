@@ -85,8 +85,12 @@ async fn scan_body(
     let options = args.try_snapshot_options()?;
     match (&args.captured.evidence_outbox, args.captured.original()?) {
         (None, None) => {
-            boxed_report(workspace.scan_with_log(&args.connection, &options, args.query_log.as_deref(), observation))
-                .await
+            boxed_report(workspace.scan(
+                &args.connection,
+                culprit_workspace::ScanRequest { options: &options, query_log: args.query_log.as_deref() },
+                observation,
+            ))
+            .await
         }
         (Some(directory), Some(original)) => {
             let reader = OutboxLocalCaptureReader::directory(

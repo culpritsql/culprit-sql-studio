@@ -602,24 +602,19 @@ impl Workspace {
     ) -> Result<culprit_core::ProviderReadObservation> {
         culprit_core::ProviderReadObservation::begin(culprit_admission::observation_identity()?.observation_id, kind)
     }
-    pub async fn scan(
+    /// Read the requested workload population. The caller supplies the observation for its own operation.
+    pub async fn scan<'a>(
         &self,
         name: &str,
-        options: &SnapshotOptions,
+        request: impl Into<ScanRequest<'a>>,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        self.scan_with_log(name, options, None, observation).await
+        let ScanRequest { options, query_log } = request.into();
+        Box::pin(self.scan_observation(name, options, query_log, None, observation))
+            .await
+            .map(provider_reads::requested_call)
     }
-    pub async fn scan_with_log(
-        &self,
-        name: &str,
-        options: &SnapshotOptions,
-        query_log: Option<&std::path::Path>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-        let call = Box::pin(self.scan_observation(name, options, query_log, None, observation)).await?;
-        Ok(call.map(|reports| reports.requested))
-    }
+
     pub async fn scan_populations(
         &self,
         name: &str,
@@ -649,7 +644,7 @@ impl Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
         let call = Box::pin(self.scan_observation_on(route, options, None, None, observation)).await?;
-        Ok(call.map(|reports| reports.requested))
+        Ok(provider_reads::requested_call(call))
     }
 
     pub(crate) async fn scan_observation_on(
@@ -817,7 +812,7 @@ pub use local_captures::LocalManagedInstanceResources;
 
 pub use local_captures::LocalIncidentHistory;
 mod provider_reads;
-pub use provider_reads::{ProbeTask, present_probe_attempt};
+pub use provider_reads::{ProbeTask, ProjectedRead, ScanRequest, present_probe_attempt};
 
 #[cfg(feature = "evidence")]
 pub mod evidence;

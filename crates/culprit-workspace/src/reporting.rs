@@ -46,7 +46,7 @@ impl LocalSavedReport<'_> {
         let (call, successor) =
             self.workspace.scan_observation_and_route(&self.route, options, None, None, observation).await?;
         self.route = successor;
-        Ok(call?.map(|reports| reports.requested))
+        call.map(crate::provider_reads::requested_call)
     }
 
     pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {

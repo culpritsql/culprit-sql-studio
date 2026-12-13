@@ -485,13 +485,11 @@ fn complete_tool(
                     Err(culprit_core::telemetry::DeliveryProblem::Integrity.error())
                 }
             });
-            let attempt = observation.finish_call(call);
-            let acquisition = attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain);
-            let original_failure = attempt.original_failure().cloned();
+            let read = culprit_workspace::ProjectedRead::finish(observation, call);
             CompletedTool {
-                result: attempt.into_result().map_err(AgentReadFailure::Ordinary),
-                acquisition,
-                original_failure,
+                result: read.result.map_err(AgentReadFailure::Ordinary),
+                acquisition: read.acquisition,
+                original_failure: read.original_failure,
             }
         }
     }

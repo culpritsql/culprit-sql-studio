@@ -105,8 +105,7 @@ pub(super) async fn scan_report(
         workload_population: population,
         ..defaults.with_window_minutes(window).map_err(DesktopError::for_call(asked_for))?
     };
-    let (attempt, route) =
-        ws.observed_scan_with_recovery(name, &options, None, retry).await.map_err(DesktopError::for_call(asked_for))?;
+    let (attempt, route) = ws.observed_scan(name, &options, retry).await.map_err(DesktopError::for_call(asked_for))?;
     let attempt = match attempt {
         culprit_core::ObservedScanAttempt::Complete { report } => culprit_core::ObservedScanAttempt::Complete {
             report: Box::new(for_ui(*report).map_err(DesktopError::for_call(asked_for))?),

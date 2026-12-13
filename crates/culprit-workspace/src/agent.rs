@@ -756,7 +756,7 @@ impl AgentRead<'_> {
             self.workspace.scan_observation_and_route(self.admission.route(), options, None, None, observation).await?;
         let successor = self.workspace.bind_agent_route(route);
         successor.require_visible_grant()?;
-        Ok((call.map(|call| call.map(|reports| reports.requested)), successor))
+        Ok((call.map(crate::provider_reads::requested_call), successor))
     }
 
     /// Re-scan and compare the latest report. The settled outcome, including a failed rescan,
