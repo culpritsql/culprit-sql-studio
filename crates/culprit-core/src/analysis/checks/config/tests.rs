@@ -466,6 +466,15 @@ fn autovacuum_scale_skips_append_only_tables_and_their_own_settings() {
     assert!(found(&postgres::check(&s), "config:autovacuum-scale").is_none(), "it has its own factor");
 }
 
+#[test]
+fn a_configuration_value_cannot_stand_in_for_eviction_evidence() {
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    set(&mut snapshot, "pg_stat_statements.max", "5000");
+    set(&mut snapshot, "pg_stat_statements.dealloc", "9007199254740993");
+    assert!(found(&postgres::check(&snapshot), "config:pg_stat_statements.max").is_none());
+    assert!(crate::analysis::history::counters(&snapshot).unwrap().evictions.is_none());
+}
+
 // C7: ALTER SYSTEM is refused on managed PostgreSQL; never propose a smaller pg_stat_statements.max.
 #[test]
 fn postgres_settings_are_worded_where_they_run() {

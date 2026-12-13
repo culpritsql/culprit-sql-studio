@@ -440,6 +440,54 @@ fn admitted_replay_binds_a_nested_plan_to_its_own_engine() {
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
 }
 
+fn classified_read(snapshot: &Snapshot, text: &str, plan: Option<Plan>) -> StatementKind {
+    let mut query = snapshot.queries()[0].clone();
+    query.text = text.into();
+    query.plan = plan;
+    with_context(snapshot, &query, |_, _, _, _, proof| proof.kind.expect("statement shape"))
+}
+
+#[test]
+fn a_lock_clause_belongs_to_executable_sql_in_the_observed_dialect() {
+    let pg = postgres_demo();
+    let ms = mssql_demo();
+    let mysql = mysql_demo();
+    for (snapshot, text) in [
+        (&pg, "SELECT 'FOR UPDATE' FROM jobs"),
+        (&pg, "SELECT id FROM jobs -- FOR UPDATE"),
+        (&pg, "SELECT id /* FOR NO KEY UPDATE */ FROM jobs"),
+        (&pg, "SELECT \"FOR SHARE\" FROM jobs"),
+        (&pg, "SELECT id FROM jobs WITH (UPDLOCK)"),
+        (&pg, "SELECT id FROM jobs LOCK IN SHARE MODE"),
+        (&pg, "SELECT id FROM jobs; SELECT id FROM users FOR UPDATE"),
+        (&mysql, "SELECT id FROM jobs FOR NO KEY UPDATE"),
+        (&mysql, "SELECT id FROM jobs # FOR UPDATE"),
+        (&ms, "SELECT [HOLDLOCK] AS [XLOCK] FROM dbo.jobs"),
+        (&ms, "SELECT 'UPDLOCK' FROM dbo.jobs"),
+        (&ms, "SELECT id FROM jobs FOR UPDATE"),
+    ] {
+        assert_eq!(classified_read(snapshot, text, None), StatementKind::Read, "{text}");
+    }
+    for (snapshot, text) in [
+        (&pg, "SELECT id FROM jobs FOR /* queue */ UPDATE SKIP LOCKED"),
+        (&pg, "SELECT id FROM jobs FOR KEY SHARE"),
+        (&mysql, "SELECT id FROM jobs LOCK IN SHARE MODE"),
+        (&ms, "SELECT id FROM dbo.jobs WITH (ROWLOCK, HOLDLOCK)"),
+    ] {
+        assert_eq!(classified_read(snapshot, text, None), StatementKind::Locking, "{text}");
+    }
+}
+
+#[test]
+fn a_display_operation_cannot_establish_a_locking_read() {
+    let mut plan = apps_plan();
+    crate::analysis::plan_fixture::edit(&mut plan, |plan| plan.root.op = "LockRows".into());
+    let text = "SELECT id FROM jobs";
+    assert_eq!(classified_read(&postgres_demo(), text, Some(plan.clone())), StatementKind::Read);
+    let relabelled = crate::analysis::plan_fixture::for_owner(&plan, culprit_portable_roster::engine_ids::MYSQL);
+    assert_eq!(classified_read(&mysql_demo(), text, Some(relabelled)), StatementKind::Read);
+}
+
 #[test]
 fn a_read_that_locks_its_rows_is_a_locking_statement() {
     for text in [
