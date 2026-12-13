@@ -55,7 +55,7 @@ pub fn decode_record(
         }
         TelemetryStream::CollectorConnections => {
             let connection = Connection::decode(values)?;
-            Decoded::Record(Box::new(TelemetryRecord::CollectorConnection(connection)))
+            Decoded::Record(Box::new(TelemetryRecord::CollectorConnection(Box::new(connection))))
         }
         TelemetryStream::QueryRuntime => Runtime::decode(values)?.map(TelemetryRecord::QueryRuntime),
         TelemetryStream::QueryWaits => Waits::decode(values)?.map(TelemetryRecord::QueryWaits),

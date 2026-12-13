@@ -175,6 +175,7 @@ pub fn project(flavor: Flavor, row: &SettingObservation) -> Option<Setting> {
         || row.scope != MeasurementScope::Server
         || row.nature != SettingNature::Configuration
         || row.native_context.as_deref() != Some(NAMESPACE)
+        || row.native_source.is_some()
         || row.value.is_some()
         || row.value_for_secondary.is_some()
         || row.pending_restart.is_some()
