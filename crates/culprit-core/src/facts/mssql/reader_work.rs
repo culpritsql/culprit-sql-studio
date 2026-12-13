@@ -1,10 +1,8 @@
 //! Attach SQL Server session work and both paid qualification phases to captured client metrics.
 use crate::telemetry::{MssqlQualificationReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics};
-use culprit_mssql::resources::session_read::qualification::{CapturedRead, Phase, Qualification};
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::read_metrics::NativeWork;
+use culprit_mssql::resources::session_read::qualification::{Phase, Qualification, SourceReadMetrics};
 
-pub fn bind_reader_work(metrics: CapturedRead<ClientReadMetrics>) -> ReadWorkMetrics {
+pub fn bind_reader_work(metrics: SourceReadMetrics) -> ReadWorkMetrics {
     ReadWorkMetrics {
         native_session_work: metrics
             .session
@@ -12,14 +10,14 @@ pub fn bind_reader_work(metrics: CapturedRead<ClientReadMetrics>) -> ReadWorkMet
         ..metrics.client.into()
     }
 }
-fn bind_qualification(proof: Qualification<ClientReadMetrics>) -> MssqlQualificationReadWork {
+fn bind_qualification(proof: Qualification) -> MssqlQualificationReadWork {
     MssqlQualificationReadWork {
         aggregate_budget: proof.aggregate_budget,
         preparation: bind_phase(proof.preparation),
         observer: bind_phase(proof.observer),
     }
 }
-fn bind_phase(phase: Phase<ClientReadMetrics>) -> ReadPhaseAccounting {
+fn bind_phase(phase: Phase) -> ReadPhaseAccounting {
     ReadPhaseAccounting {
         queries: phase.queries,
         metrics: Box::new(ReadWorkMetrics {
@@ -32,13 +30,6 @@ fn bind_phase(phase: Phase<ClientReadMetrics>) -> ReadPhaseAccounting {
     }
 }
 
-/// Apply the archive's original size and preview rules before the held reader transfers to the source phase.
-pub fn admit_qualification_phase(phase: Phase<ClientReadMetrics>) -> Option<Phase<ClientReadMetrics>> {
-    phase.admit(ClientReadMetrics::is_valid, ClientReadMetrics::restricted, |session| {
-        NativeSessionReadWork::mssql(session.clone().into_unqualified()).summary(None).is_ok()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::bind_reader_work;
@@ -49,7 +40,7 @@ mod tests {
     use culprit_mssql::resources::session_read::{
         MssqlSessionReadInterval, MssqlSessionReadPoint, MssqlSessionReadWork, NativeReadSettlement,
         NativeReadWorkIssue,
-        qualification::{CapturedRead, Phase, Qualification},
+        qualification::{Phase, Qualification, SourceReadMetrics},
     };
     use culprit_protocol::read_metrics::ClientReadMetrics;
     use culprit_protocol::{CollectionBudget, NativeReadContext, ReadQueryMetrics, SourcePartition};
@@ -97,7 +88,7 @@ mod tests {
 
     #[test]
     fn captured_read_serializes_identically_to_bound_core_read_work() {
-        let unqualified = CapturedRead::unqualified(
+        let unqualified = SourceReadMetrics::unqualified(
             empty_client(),
             Some(MssqlSessionReadWork {
                 qualification_work: None,
@@ -109,7 +100,7 @@ mod tests {
         let bound_unqualified = bind_reader_work(unqualified.clone());
         assert_eq!(serde_json::to_value(&unqualified).unwrap(), serde_json::to_value(&bound_unqualified).unwrap());
 
-        let qualified = CapturedRead {
+        let qualified = SourceReadMetrics {
             client: empty_client(),
             session: Some(MssqlSessionReadWork {
                 qualification_work: Some(Box::new(Qualification {
@@ -163,7 +154,7 @@ mod tests {
             charged_value_bytes: "32".into(),
             client_elapsed_ms: 1.5,
         };
-        let settled = bind_reader_work(CapturedRead {
+        let settled = bind_reader_work(SourceReadMetrics {
             client: ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,
@@ -180,7 +171,7 @@ mod tests {
         assert_eq!(summary_json["templates"][0]["statement"]["state"], "unavailable");
         assert!(!serde_json::to_string(&summary).unwrap().contains("SELECT @P1 AS label"));
 
-        let unconfirmed_session = bind_reader_work(CapturedRead {
+        let unconfirmed_session = bind_reader_work(SourceReadMetrics {
             client: ClientReadMetrics {
                 connection_work: None,
                 active_tasks: 0,

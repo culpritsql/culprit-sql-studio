@@ -80,12 +80,7 @@ async fn capture(
     assert_native_row(&first, detail);
     assert_native_row(&last, detail);
     let metrics = metrics.expect("actual native reader accounting");
-    assert!(
-        metrics.is_valid(
-            culprit_protocol::read_metrics::ClientReadMetrics::is_valid,
-            culprit_protocol::read_metrics::ClientReadMetrics::task_count
-        ) && !metrics.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
-    );
+    assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     let id = digest(query(IdentityDetail::Endpoint, detail).as_bytes());
     let projection = metrics
         .client

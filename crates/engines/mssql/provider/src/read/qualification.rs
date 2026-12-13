@@ -14,9 +14,6 @@ use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{NativeSourceReadScope, SourceShutdown};
 use std::sync::Mutex;
 
-type QualificationPhase = Phase<ClientReadMetrics>;
-pub type AdmitQualificationPhase = fn(QualificationPhase) -> Option<QualificationPhase>;
-
 /// Shared by both native connections, including their actual session-setup batches.
 pub(crate) struct Admission {
     budget: CollectionBudget,
@@ -173,10 +170,10 @@ impl Drop for SetupTask<'_> {
 }
 
 pub(crate) trait QualificationSession: NativeStreamRead + Sized {
-    fn accounting(&self) -> Option<QualificationPhase>;
-    fn ready_for_transfer(&self, accounting: &QualificationPhase) -> Result<()>;
-    fn confirmed_phase(&self, admit: AdmitQualificationPhase) -> Result<QualificationPhase> {
-        let phase = self.accounting().and_then(admit).ok_or_else(invalid_data)?;
+    fn accounting(&self) -> Option<Phase>;
+    fn ready_for_transfer(&self, accounting: &Phase) -> Result<()>;
+    fn confirmed_phase(&self) -> Result<Phase> {
+        let phase = self.accounting().and_then(Phase::admit).ok_or_else(invalid_data)?;
         self.ready_for_transfer(&phase)?;
         Ok(phase)
     }
@@ -194,7 +191,7 @@ impl ReadSession {
     }
 }
 impl QualificationSession for ReadSession {
-    fn accounting(&self) -> Option<QualificationPhase> {
+    fn accounting(&self) -> Option<Phase> {
         Some(Phase {
             queries: self.queries(),
             client: self.client_metrics()?,
@@ -205,7 +202,7 @@ impl QualificationSession for ReadSession {
             },
         })
     }
-    fn ready_for_transfer(&self, accounting: &QualificationPhase) -> Result<()> {
+    fn ready_for_transfer(&self, accounting: &Phase) -> Result<()> {
         if self.client.is_none()
             || self.active.is_some()
             || self.streaming.is_some()
@@ -257,34 +254,20 @@ pub(crate) struct QualificationRead<R: QualificationSession = ReadSession> {
     host: String,
     port: u16,
     prepared: Option<PreparedSession>,
-    preparation: Option<QualificationPhase>,
-    admit_phase: AdmitQualificationPhase,
+    preparation: Option<Phase>,
     stage: Stage,
     shutdown: Option<SourceShutdown>,
 }
 impl QualificationRead {
-    pub(crate) fn new(
-        pool: Arc<Pool>,
-        budget: CollectionBudget,
-        host: String,
-        port: u16,
-        admit_phase: AdmitQualificationPhase,
-    ) -> Result<Self> {
+    pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget, host: String, port: u16) -> Result<Self> {
         let admission = Arc::new(Admission::new(budget)?);
         let source = ReadSession::qualification(pool.clone(), admission.clone());
         let observer = ReadSession::qualification(pool, admission.clone());
-        Ok(Self::with_sessions(source, observer, admission, host, port, admit_phase))
+        Ok(Self::with_sessions(source, observer, admission, host, port))
     }
 }
 impl<R: QualificationSession> QualificationRead<R> {
-    fn with_sessions(
-        owner: R,
-        observer: R,
-        admission: Arc<Admission>,
-        host: String,
-        port: u16,
-        admit_phase: AdmitQualificationPhase,
-    ) -> Self {
+    fn with_sessions(owner: R, observer: R, admission: Arc<Admission>, host: String, port: u16) -> Self {
         Self {
             owner: Some(owner),
             observer,
@@ -293,7 +276,6 @@ impl<R: QualificationSession> QualificationRead<R> {
             port,
             prepared: None,
             preparation: None,
-            admit_phase,
             stage: Stage::Unprepared,
             shutdown: None,
         }
@@ -325,14 +307,14 @@ impl<R: QualificationSession> QualificationRead<R> {
         }
         require_primary(prepared.context.database_writable)?;
         NativeSourceReadScope::from_context(&prepared.context)?;
-        source.confirmed_phase(self.admit_phase)?;
+        source.confirmed_phase()?;
         observed_session::observer_scope(&mut self.observer, &prepared.context, &self.host, self.port).await?;
         let before =
             observed_session::sample(&mut self.observer, &prepared.identity).await?.ok_or_else(invalid_data)?;
         if before.active {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let accounting = source.confirmed_phase(self.admit_phase)?;
+        let accounting = source.confirmed_phase()?;
         let source = self.owner.take().ok_or_else(invalid_data)?;
         self.owner = Some(source.into_source_phase());
         self.preparation = Some(accounting);
@@ -381,10 +363,10 @@ impl<R: QualificationSession> QualificationRead<R> {
     }
     async fn final_boundary(&mut self) -> Result<()> {
         self.admission.remaining()?;
-        self.owner.as_ref().ok_or_else(invalid_data)?.confirmed_phase(self.admit_phase)?;
+        self.owner.as_ref().ok_or_else(invalid_data)?.confirmed_phase()?;
         let prepared = self.prepared.as_ref().ok_or_else(invalid_data)?;
         observed_session::observer_scope(&mut self.observer, &prepared.context, &self.host, self.port).await?;
-        self.observer.confirmed_phase(self.admit_phase)?;
+        self.observer.confirmed_phase()?;
         let after = observed_session::sample(&mut self.observer, &prepared.identity).await?.ok_or_else(invalid_data)?;
         self.boundary(&after, self.queries())
     }
@@ -448,7 +430,7 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         let preparation = match &self.preparation {
             Some(preparation) => preparation.clone(),
-            None => self.owner.as_ref()?.accounting().and_then(self.admit_phase)?,
+            None => self.owner.as_ref()?.accounting().and_then(Phase::admit)?,
         };
         let mut metrics = if self.preparation.is_some() {
             self.owner.as_ref()?.source_metrics()?
@@ -467,7 +449,7 @@ impl<R: QualificationSession> NativeRead for QualificationRead<R> {
         work.qualification_work = Some(Box::new(Qualification {
             aggregate_budget: self.admission.budget.clone(),
             preparation,
-            observer: self.observer.accounting().and_then(self.admit_phase)?,
+            observer: self.observer.accounting().and_then(Phase::admit)?,
         }));
         Some(metrics)
     }

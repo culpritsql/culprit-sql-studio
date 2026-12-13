@@ -129,7 +129,7 @@ async fn prove_positive_spills(pool: Arc<Pool>) {
     .await;
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let metrics = reader.source_metrics().unwrap();
-    assert!(!metrics.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work));
+    assert!(!metrics.has_unconfirmed_work());
     assert_eq!(reader.queries(), 4);
     let (layout, before, rows, after) = readback.unwrap();
     assert!(layout.supports(CachedRuntimeMetric::SpilledPages), "native fixture needs the optional spill columns");

@@ -10,26 +10,19 @@ use crate::{
 use culprit_model::{Error, ErrorCode, plan::digest};
 use culprit_mssql_knowledge::resources::session_read::{
     MssqlSessionReadWork, NativeReadWorkIssue,
-    qualification::{
-        AccountingView, CapturedRead, Phase, PhaseView, Qualification, covers_source_window, valid_source_session_work,
-    },
+    qualification::{AccountingView, Phase, PhaseView, Qualification, SourceReadMetrics, covers_source_window},
 };
-use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
 };
 use culprit_read::{ReadProgress, ReadTaskOutcome};
 use std::sync::atomic::Ordering;
 
-fn admit_phase(phase: Phase<ClientReadMetrics>) -> Option<Phase<ClientReadMetrics>> {
-    phase.admit(ClientReadMetrics::is_valid, ClientReadMetrics::restricted, valid_source_session_work)
-}
-
-fn phase_view(phase: &Phase<ClientReadMetrics>) -> PhaseView<'_> {
+fn phase_view(phase: &Phase) -> PhaseView<'_> {
     let session = phase.session.as_ref();
     PhaseView {
         queries: phase.queries,
-        valid: phase.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        valid: phase.is_valid(),
         metrics: AccountingView {
             valid: phase.client.is_valid(),
             settled: phase.client.is_settled()
@@ -52,10 +45,10 @@ fn phase_view(phase: &Phase<ClientReadMetrics>) -> PhaseView<'_> {
     }
 }
 
-fn covers(paid: &Qualification<ClientReadMetrics>, source: &CapturedRead<ClientReadMetrics>, queries: u32) -> bool {
+fn covers(paid: &Qualification, source: &SourceReadMetrics, queries: u32) -> bool {
     let session = source.session.as_ref();
     let source_view = AccountingView {
-        valid: source.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        valid: source.is_valid(),
         settled: source.client.is_settled()
             && session.is_none_or(|work| !work.has_unconfirmed_work() && work.issue.is_none()),
         tasks: source.client.task_count(),
@@ -66,7 +59,7 @@ fn covers(paid: &Qualification<ClientReadMetrics>, source: &CapturedRead<ClientR
     };
     covers_source_window(
         &paid.aggregate_budget,
-        paid.is_valid(ClientReadMetrics::is_valid, ClientReadMetrics::task_count),
+        paid.is_valid(),
         &phase_view(&paid.preparation),
         &phase_view(&paid.observer),
         &source_view,
@@ -79,13 +72,13 @@ fn scripted_reader(
     batches: Vec<ReadBatch>,
     budget: CollectionBudget,
 ) -> QualificationRead<ScriptedSession> {
-    super::scripted::scripted_reader(source_replies, batches, budget, admit_phase)
+    super::scripted::scripted_reader(source_replies, batches, budget)
 }
 
 fn protocol_reader() -> QualificationRead<ScriptedSession> {
     scripted_reader(vec![Ok(vec![Rec::of(&[("result", Val::Int(42))])])], vec![], CollectionBudget::default())
 }
-fn body(metrics: &CapturedRead<ClientReadMetrics>) -> &MssqlSessionReadWork<Qualification<ClientReadMetrics>> {
+fn body(metrics: &SourceReadMetrics) -> &MssqlSessionReadWork<Qualification> {
     metrics.session.as_ref().unwrap()
 }
 
@@ -132,7 +125,7 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
             first_query.finish(ReadConnectionOutcome::Completed);
         }
     }
-    let preparation = admit_phase(owner.accounting().unwrap()).unwrap();
+    let preparation = owner.accounting().unwrap().admit().unwrap();
     assert_eq!(preparation.queries, 3);
     assert_eq!(preparation.client.templates.len(), 3);
     assert!(preparation.client.templates.iter().all(|template| template.completed_tasks == 1));
@@ -162,7 +155,7 @@ fn consumed_transfer_preserves_lifetime_connection_history_and_sealed_preparatio
     drop(recorder.begin().phase(ReadConnectionStage::Acquire, None));
     let updated = source.source_metrics().unwrap();
     assert_eq!(updated.client.connection_work.as_ref().unwrap().attempted, 2);
-    assert!(updated.has_unconfirmed_work(ClientReadMetrics::has_unconfirmed_work));
+    assert!(updated.has_unconfirmed_work());
     assert_eq!(preparation, sealed, "the sealed preparation snapshot does not alias the live recorder");
     assert_eq!(preparation.client.connection_work.as_ref().unwrap().attempted, 1);
     assert!(!preparation.client.has_unconfirmed_work());

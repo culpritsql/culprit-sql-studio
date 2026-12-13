@@ -175,11 +175,8 @@ pub(in crate::activity::page_targets::native_tests) fn same_index_target(
 
 fn qualify_accounting(metrics: &crate::SourceReadMetrics, queries: u32) -> Result<()> {
     if queries != ROUND_QUERIES
-        || !metrics.is_valid(
-            culprit_protocol::read_metrics::ClientReadMetrics::is_valid,
-            culprit_protocol::read_metrics::ClientReadMetrics::task_count,
-        )
-        || metrics.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
+        || !metrics.is_valid()
+        || metrics.has_unconfirmed_work()
         || metrics.client.untracked_tasks != 0
         || metrics
             .client

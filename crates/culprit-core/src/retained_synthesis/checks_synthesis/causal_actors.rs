@@ -77,7 +77,7 @@ pub(super) fn blocking(
     Ok(actors)
 }
 
-fn actor(
+pub(super) fn actor(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     identity: DerivedQueryIdentity,
