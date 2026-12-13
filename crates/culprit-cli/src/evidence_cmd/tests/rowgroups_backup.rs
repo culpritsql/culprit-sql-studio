@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::format;
 #[test]
 fn selected_rowgroups_and_backup_archive_analyses_select_only_original_operational_rows() {
     for (name, kind) in [

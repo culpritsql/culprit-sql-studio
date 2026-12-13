@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::format;
 
 #[test]
 fn tempdb_metadata_analysis_uses_only_original_operational_rows_without_implicit_payload_or_companion_reads() {

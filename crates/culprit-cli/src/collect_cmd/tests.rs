@@ -1,5 +1,4 @@
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
-use culprit_model::identity::SharedResourceKind;
 use culprit_protocol::CollectionBudget;
 #[test]
 fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_contents() {
@@ -35,7 +34,6 @@ fn an_explicit_selection_file_never_falls_back_to_default_history_or_echoes_its_
 #[test]
 fn resource_discovery_and_capture_require_explicit_bounded_native_identity() {
     use clap::Parser;
-    use culprit_core::telemetry::*;
     use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     use culprit_protocol::CollectionSubject;
     assert!(crate::Cli::try_parse_from(["culprit", "collect", "resources", "fixture"]).is_err());

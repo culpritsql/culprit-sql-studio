@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{format, t};
+use culprit_model::t;
 #[test]
 fn incident_history_is_an_actual_closed_archive_analysis_over_only_operational_revisions() {
     for (options, format) in [(&["--json"][..], Format::Json), (&[][..], Format::Text)] {

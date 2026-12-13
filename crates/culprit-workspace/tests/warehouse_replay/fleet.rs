@@ -1,6 +1,6 @@
 use super::*;
 use crate::common::waits;
-use culprit_core::{telemetry::*, *};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_model::{

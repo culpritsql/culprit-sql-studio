@@ -11,8 +11,6 @@ use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_model::format;
 use culprit_model::{error::Result, error_detail::DeliveryProblem, identity::NativeIdentity, t, valid_digest};
-#[cfg(test)]
-use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;

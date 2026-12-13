@@ -1,8 +1,7 @@
 use super::*;
 use crate::{Cli, Command, arguments::parse_cursor};
 use clap::Parser;
-use culprit_model::t;
-use culprit_protocol::{PublishedResourceCursor, PublishedResourceWindow, WarehouseWindowView};
+use culprit_protocol::PublishedResourceCursor;
 #[test]
 fn ordinary_archive_window_accepts_only_resource_time_and_config_and_makes_full_workload_explicit() {
     let parse = |extra: &[&str]| {
@@ -59,7 +58,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
     let mut report = WarehouseWindowReport {
         request: WarehouseWindowQuery {
             resource: PublishedResourceSelector {
-                namespace_id: telemetry::digest(b"namespace"),
+                namespace_id: culprit_model::plan::digest(b"namespace"),
                 database: incidents.database.clone(),
             },
             window: PublishedResourceWindow { from: incidents.from.clone(), until: incidents.until.clone() },
@@ -72,11 +71,11 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
         originals: vec![],
         workload: WindowWorkload::NotRequested,
         next: Some(PublishedResourceCursor {
-            selection_key: telemetry::digest(b"selection"),
+            selection_key: culprit_model::plan::digest(b"selection"),
             position: PublishedResourcePosition {
-                resource_id: telemetry::digest(b"resource"),
-                source_id: telemetry::digest(b"source"),
-                range_id: telemetry::digest(b"range"),
+                resource_id: culprit_model::plan::digest(b"resource"),
+                source_id: culprit_model::plan::digest(b"source"),
+                range_id: culprit_model::plan::digest(b"range"),
             },
         }),
         archive_work: incidents.archive_work.clone(),
@@ -134,7 +133,7 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
     let report = WarehouseWindowReport {
         request: WarehouseWindowQuery {
             resource: PublishedResourceSelector {
-                namespace_id: telemetry::digest(b"namespace"),
+                namespace_id: culprit_model::plan::digest(b"namespace"),
                 database: incidents.database.clone(),
             },
             window: PublishedResourceWindow { from: incidents.from.clone(), until: incidents.until.clone() },

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::{error_detail::DeliveryProblem, format};
+use culprit_model::error_detail::DeliveryProblem;
 
 #[test]
 fn holder_analysis_reads_only_operational_facts_with_one_explicit_recovery_allowance() {

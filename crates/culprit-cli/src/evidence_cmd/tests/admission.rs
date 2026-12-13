@@ -5,7 +5,6 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
-    format,
     plan::{DefinitionPayload, digest},
     workload::StatementOrigin,
 };

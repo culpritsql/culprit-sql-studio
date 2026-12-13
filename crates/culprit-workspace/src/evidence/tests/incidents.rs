@@ -23,7 +23,7 @@ use culprit_protocol::{
     derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedDiagnosisDescription, DerivedInputReference},
 };
 
-use culprit_core::{telemetry::*, *};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
