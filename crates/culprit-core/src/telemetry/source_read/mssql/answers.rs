@@ -6,6 +6,7 @@ use crate::Result;
 use crate::telemetry::source_read::answer::SourceReadOriginals;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{DiagnosticEpisode, SourceReadFocus, SourceReadPrerequisite};
+use culprit_model::i18n::Message;
 
 native_answers!(MssqlAnswer, MssqlQuestion,
     TemporaryResources(TemporaryResourceAnswer) => TemporarySpaceContributors,
@@ -103,7 +104,7 @@ impl DiagnosticEpisode {
 }
 
 impl MssqlAnswer {
-    pub(crate) fn history_next_step(&self) -> Option<String> {
+    pub(crate) fn history_next_step(&self) -> Option<Message> {
         matches!(self, Self::TemporaryResources(_)).then(culprit_mssql::incident_history::temporary_resource_followup)
     }
 }

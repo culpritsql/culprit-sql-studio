@@ -2,35 +2,43 @@
 use super::{
     CommitPipelineContextBinding, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport,
     CommitPipelineStage, CounterUnit, MAX_COMMIT_PIPELINE_FACTS, MeasurementValue, NativeCounterSample, SourceState,
-    format, key, t,
+    format, key,
+};
+use culprit_model::{
+    i18n::{Message, MessageValue, ReportText},
+    message,
 };
 
-pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
-    report.summary = if report.stage.is_some() {
-        t!("view.commit_pipeline.summary.observed")
+pub(super) fn summary(stage: Option<CommitPipelineStage>, qualified: bool) -> ReportText {
+    if stage.is_some() {
+        ReportText::from(message!("view.commit_pipeline.summary.observed"))
     } else if qualified {
-        t!("view.commit_pipeline.summary.unknown")
+        ReportText::from(message!("view.commit_pipeline.summary.unknown"))
     } else {
-        t!("view.commit_pipeline.summary.unqualified")
-    };
-    report.mechanism = report.stage.map(|stage| crate::i18n::t(mechanism_key(stage), &[]));
-    report.investigation = report
-        .stage
-        .map(|stage| crate::i18n::t(action_key(stage), &[]))
-        .unwrap_or_else(|| t!("view.commit_pipeline.action.unknown"));
+        ReportText::from(message!("view.commit_pipeline.summary.unqualified"))
+    }
+}
+pub(super) fn investigation(stage: Option<CommitPipelineStage>) -> ReportText {
+    stage
+        .map(|stage| ReportText::from(Message::catalog(action_key(stage), &[])))
+        .unwrap_or_else(|| ReportText::from(message!("view.commit_pipeline.action.unknown")))
+}
+
+pub(super) fn render(report: &mut CommitPipelineReport) {
+    report.mechanism = report.stage.map(|stage| ReportText::from(Message::catalog(mechanism_key(stage), &[])));
     report.limitations = vec![
-        t!("view.commit_pipeline.limit.point"),
-        t!("view.commit_pipeline.limit.cause"),
-        t!("view.commit_pipeline.limit.totals"),
-        t!("view.commit_pipeline.limit.flush_size"),
-        t!("view.commit_pipeline.limit.clocks"),
-        t!("view.commit_pipeline.limit.absence"),
-        t!("view.commit_pipeline.limit.maintenance"),
+        ReportText::from(message!("view.commit_pipeline.limit.point")),
+        ReportText::from(message!("view.commit_pipeline.limit.cause")),
+        ReportText::from(message!("view.commit_pipeline.limit.totals")),
+        ReportText::from(message!("view.commit_pipeline.limit.flush_size")),
+        ReportText::from(message!("view.commit_pipeline.limit.clocks")),
+        ReportText::from(message!("view.commit_pipeline.limit.absence")),
+        ReportText::from(message!("view.commit_pipeline.limit.maintenance")),
     ];
     if report.inputs.iter().any(|input| {
         matches!(input.binding, CommitPipelineContextBinding::Unqualified | CommitPipelineContextBinding::Foreign)
     }) {
-        report.limitations.push(t!("view.commit_pipeline.limit.owner"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.owner")));
     }
     if report.inputs.iter().any(|input| {
         !input.read_complete
@@ -39,53 +47,65 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
                 .iter()
                 .any(|source| matches!(source.state, SourceState::Partial | SourceState::Unavailable))
     }) {
-        report.limitations.push(t!("view.commit_pipeline.limit.partial"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.partial")));
     }
     if report.facts.is_empty() {
-        report.limitations.push(t!("view.commit_pipeline.limit.context"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.context")));
     }
     if report.facts.iter().any(|fact| {
         !fact.original().read_complete
             || !fact.original().complete_source_scope
             || matches!(fact.original().source_state, SourceState::Partial | SourceState::Unavailable)
     }) {
-        report.limitations.push(t!("view.commit_pipeline.limit.partial"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.partial")));
     }
     if report.facts.iter().any(|fact| matches!(fact, CommitPipelineFact::FileIo { .. })) {
-        report.limitations.push(t!("view.commit_pipeline.limit.io"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.io")));
     }
     if report.facts.iter().any(|fact| matches!(fact, CommitPipelineFact::Replica { .. })) {
-        report.limitations.push(t!("view.commit_pipeline.limit.replica"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.replica")));
     }
     if report.facts.iter().any(|fact| matches!(fact, CommitPipelineFact::ConfiguredRates { .. })) {
-        report.limitations.push(t!("view.commit_pipeline.limit.configuration"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.configuration")));
     }
     let mut summaries = Vec::new();
     let mut limited = report.facts_limited;
     for fact in &report.facts {
         match fact {
             CommitPipelineFact::Counters { values, .. } => {
-                append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.counters"));
+                append(
+                    &mut summaries,
+                    &mut limited,
+                    ReportText::from(message!("view.commit_pipeline.context.counters")),
+                );
                 for counter in values {
                     append(&mut summaries, &mut limited, counter_summary(&counter.sample));
                 }
             }
             CommitPipelineFact::FileIo { .. } => {
-                append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.file_io"))
+                append(&mut summaries, &mut limited, ReportText::from(message!("view.commit_pipeline.context.file_io")))
             }
-            CommitPipelineFact::Allocation { .. } => {
-                append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.allocation"))
-            }
-            CommitPipelineFact::ConfiguredRates { .. } => {
-                append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.configuration"))
-            }
+            CommitPipelineFact::Allocation { .. } => append(
+                &mut summaries,
+                &mut limited,
+                ReportText::from(message!("view.commit_pipeline.context.allocation")),
+            ),
+            CommitPipelineFact::ConfiguredRates { .. } => append(
+                &mut summaries,
+                &mut limited,
+                ReportText::from(message!("view.commit_pipeline.context.configuration")),
+            ),
             CommitPipelineFact::Engine { fact, .. } => {
                 if let Some(summary) = fact.commit_context_summary() {
                     append(&mut summaries, &mut limited, summary);
                 }
             }
             CommitPipelineFact::Replica { entry, .. } => {
-                append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.replica"));
+                append(
+                    &mut summaries,
+                    &mut limited,
+                    ReportText::from(message!("view.commit_pipeline.context.replica")),
+                );
                 append(&mut summaries, &mut limited, entry.explanation.clone());
             }
         }
@@ -95,12 +115,14 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
             &mut summaries,
             &mut limited,
             match increase {
-                CommitPipelineIncrease::TransactionLogBytes { bytes, .. } => {
-                    t!("view.commit_pipeline.increase.transaction", bytes = format::digits(bytes.clone()))
-                }
-                CommitPipelineIncrease::CatalogLogAllocationBytes { bytes, .. } => {
-                    t!("view.commit_pipeline.increase.allocation", bytes = format::digits(bytes.clone()))
-                }
+                CommitPipelineIncrease::TransactionLogBytes { bytes, .. } => ReportText::from(message!(
+                    "view.commit_pipeline.increase.transaction",
+                    bytes = MessageValue::Digits(bytes.clone())
+                )),
+                CommitPipelineIncrease::CatalogLogAllocationBytes { bytes, .. } => ReportText::from(message!(
+                    "view.commit_pipeline.increase.allocation",
+                    bytes = MessageValue::Digits(bytes.clone())
+                )),
             },
         );
     }
@@ -108,18 +130,17 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
     report.facts_limited = limited;
     super::intervals::render(report);
     if report.facts_limited {
-        report.limitations.push(t!("view.commit_pipeline.limit.presentation"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.presentation")));
     }
     if report.increases.iter().any(|increase| matches!(increase, CommitPipelineIncrease::TransactionLogBytes { .. })) {
-        report.investigation.push_str("\n\n");
-        report.investigation.push_str(&t!("view.commit_pipeline.action.producer"));
+        report.investigation.append_paragraph(message!("view.commit_pipeline.action.producer"));
     }
     if report
         .increases
         .iter()
         .any(|increase| matches!(increase, CommitPipelineIncrease::CatalogLogAllocationBytes { .. }))
     {
-        report.limitations.push(t!("view.commit_pipeline.limit.growth"));
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.growth")));
     }
 }
 fn mechanism_key(stage: CommitPipelineStage) -> &'static str {
@@ -151,28 +172,28 @@ fn action_key(stage: CommitPipelineStage) -> &'static str {
     }
 }
 
-pub(super) fn append(summaries: &mut Vec<String>, limited: &mut bool, summary: String) {
+pub(super) fn append(summaries: &mut Vec<ReportText>, limited: &mut bool, summary: ReportText) {
     if summaries.len() < MAX_COMMIT_PIPELINE_FACTS {
         summaries.push(summary);
     } else {
         *limited = true;
     }
 }
-fn counter_summary(counter: &NativeCounterSample) -> String {
+fn counter_summary(counter: &NativeCounterSample) -> ReportText {
     let raw = match &counter.value {
         MeasurementValue::Integer(value) => value.clone(),
         MeasurementValue::Real(value) => value.to_string(),
     };
-    t!(
+    ReportText::from(message!(
         "view.commit_pipeline.context.counter",
         object = format::escaped_preview(&counter.native_object, 256).text,
         name = format::escaped_preview(&counter.native_name, 256).text,
-        value = format::digits(raw),
-        unit = match counter.unit {
+        value = MessageValue::Digits(raw),
+        unit = MessageValue::keyword(match counter.unit {
             CounterUnit::Bytes => "bytes",
             CounterUnit::Milliseconds => "milliseconds",
             CounterUnit::Count => "count",
             _ => "other",
-        }
-    )
+        })
+    ))
 }

@@ -1,6 +1,7 @@
 //! Interpret native transaction-log evidence without assigning a current producer.
 
-use culprit_model::{FileKind, t};
+use culprit_model::FileKind;
+use culprit_model::{i18n::ReportText, message};
 
 pub fn is_log_io(kind: FileKind) -> bool {
     kind == FileKind::Log
@@ -21,11 +22,11 @@ pub enum LogContext {
 }
 
 impl LogContext {
-    pub fn summary(self) -> String {
+    pub fn summary(self) -> ReportText {
         match self {
-            Self::Transaction => t!("view.commit_pipeline.context.transaction"),
-            Self::Allocation => t!("view.commit_pipeline.context.allocation"),
-            Self::RateComponent => t!("view.commit_pipeline.context.hyperscale"),
+            Self::Transaction => ReportText::from(message!("view.commit_pipeline.context.transaction")),
+            Self::Allocation => ReportText::from(message!("view.commit_pipeline.context.allocation")),
+            Self::RateComponent => ReportText::from(message!("view.commit_pipeline.context.hyperscale")),
         }
     }
 }

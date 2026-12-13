@@ -34,13 +34,11 @@ pub fn append(
         })
         .transpose()?;
     let report = culprit_core::analysis::readable_secondary_recovery::explain(answer, point.map(|(obs, _, _)| obs))?;
-    explanation.mechanism = Some(report.summary);
-    explanation.action = Some(report.investigation);
-    explanation.verify = Some(report.verify);
+    explanation.mechanism = Some(report.summary.into_message());
+    explanation.action = Some(report.investigation.into_message());
+    explanation.verify = Some(report.verify.into_message());
     for limitation in report.limitations {
-        if !explanation.limitations.contains(&limitation) {
-            explanation.limitations.push(limitation);
-        }
+        explanation.add_limitation(limitation.into_message());
     }
     if let (Some((_, membership, focus_original)), Some(reference)) = (point, &answer.observation) {
         for reader in report.readers {

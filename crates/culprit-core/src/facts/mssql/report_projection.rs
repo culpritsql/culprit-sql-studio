@@ -3,6 +3,7 @@ use super::{
     BlockingRequestState, CollectionStop, MssqlCurrentRequestPlan, MssqlFact, ReadableSecondaryRecoveryAnswer,
     ReadableSecondaryRecoveryReport,
 };
+use culprit_model::i18n::ReportText;
 
 pub(crate) trait MssqlReportFact {
     fn native_failure_descriptor(&self)
@@ -11,7 +12,7 @@ pub(crate) trait MssqlReportFact {
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
     fn commit_observation(&self, original: crate::CommitPipelineOriginal) -> Option<crate::CommitPipelineFact>;
-    fn commit_context_summary(&self) -> Option<String>;
+    fn commit_context_summary(&self) -> Option<ReportText>;
     fn log_file_reset(&self) -> Option<&crate::ResetMarker>;
     fn secondary_recovery_context(
         &self,
@@ -40,7 +41,7 @@ impl MssqlReportFact for MssqlFact {
                 .map(|row| {
                     let (title, explanation, investigation) = culprit_mssql::native_failures::explanation(&row.kind);
                     let mut entry = explanation_entry(row.position, title, explanation, investigation);
-                    entry.title_message = Some(culprit_mssql::native_failures::title_message(&row.kind));
+                    entry.title_message = Some(entry.title.message());
                     entry
                 })
                 .collect(),
@@ -131,7 +132,7 @@ impl MssqlReportFact for MssqlFact {
         }
     }
 
-    fn commit_context_summary(&self) -> Option<String> {
+    fn commit_context_summary(&self) -> Option<ReportText> {
         use culprit_mssql::commit_evidence::LogContext;
         let context = match self {
             Self::MssqlCleanupTransaction(_) => LogContext::Transaction,

@@ -51,6 +51,16 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/incident-history.sample.json")
     });
+    let ongoing = &cases["ongoing"].entries[0];
+    let messages = culprit_core::DerivedIncidentMessages::for_entry(
+        ongoing,
+        None,
+        None,
+        None,
+        culprit_model::message!("view.synthesis.verify"),
+    );
+    // The sample remains display-only. Formatter controls exercise the corresponding archive recipe.
+    std::fs::write(path.with_extension("messages.json"), serde_json::to_string_pretty(&messages)? + "\n")?;
     std::fs::write(path, serde_json::to_string_pretty(&cases)? + "\n")?;
     Ok(())
 }

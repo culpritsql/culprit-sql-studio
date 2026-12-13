@@ -1,7 +1,8 @@
 //! One pure explanation over the authenticated current-execution point. Uneven output is descriptive.
 use crate::i18n::{Message, MessageValue};
 use crate::telemetry::*;
-use culprit_model::{Result, format, locate_error, t};
+use culprit_model::{Result, locate_error};
+use culprit_model::{i18n::ReportText, message};
 
 pub fn explain(
     answer: &CurrentExecutionProfileAnswer,
@@ -70,17 +71,17 @@ pub fn explain_recorded(
     }
     let mut limitations = limitations(answer);
     match &point.profiles {
-        MssqlExecutionProfiles::Unavailable { .. } => limitations.push(t!("view.execution_profile.unavailable")),
+        MssqlExecutionProfiles::Unavailable { .. } => limitations.push(message!("view.execution_profile.unavailable")),
         MssqlExecutionProfiles::Observed { rows, operators, .. } => {
             if rows.is_empty() {
-                limitations.push(t!("view.execution_profile.not_observed"));
+                limitations.push(message!("view.execution_profile.not_observed"));
             }
             if matches!(operators, MssqlExecutionOperators::Unavailable { .. }) {
-                limitations.push(t!("view.execution_profile.plan_unavailable"));
+                limitations.push(message!("view.execution_profile.plan_unavailable"));
             }
         }
     }
-    let summary_message = summary_message(answer);
+    let summary_message = summary(answer);
     let mut report = CurrentExecutionProfileReport {
         context: point.context.clone(),
         source_state: answer.source_state,
@@ -89,25 +90,24 @@ pub fn explain_recorded(
         summary: summary_message.render(),
         mechanisms: mechanism_messages.iter().map(Message::render).collect(),
         investigation: if relational_inputs::has_input(&answer.evidence) {
-            t!("view.execution_profile.input.action")
+            message!("view.execution_profile.input.action")
         } else {
-            t!("view.execution_profile.action")
-        },
+            message!("view.execution_profile.action")
+        }
+        .into(),
         verify: if relational_inputs::has_input(&answer.evidence) {
-            t!("view.execution_profile.input.verify")
+            message!("view.execution_profile.input.verify")
         } else {
-            t!("view.execution_profile.verify")
-        },
-        limitations,
+            message!("view.execution_profile.verify")
+        }
+        .into(),
+        limitations: limitations.into_iter().map(ReportText::from).collect(),
     };
     mechanism_messages.extend(operator_context::append(&mut report));
     let paragraph = Message::paragraph(std::iter::once(summary_message).chain(mechanism_messages).collect());
     Ok((report, paragraph))
 }
-pub fn summary(answer: &CurrentExecutionProfileAnswer) -> String {
-    summary_message(answer).render()
-}
-fn summary_message(answer: &CurrentExecutionProfileAnswer) -> Message {
+pub fn summary(answer: &CurrentExecutionProfileAnswer) -> Message {
     match answer.profiles {
         ExecutionProfileAvailability::Unavailable { .. } => crate::message!("view.execution_profile.unavailable"),
         ExecutionProfileAvailability::NotObserved => crate::message!("view.execution_profile.not_observed"),
@@ -121,23 +121,23 @@ fn summary_message(answer: &CurrentExecutionProfileAnswer) -> Message {
 pub(super) fn digits(value: impl ToString) -> MessageValue {
     MessageValue::Digits(value.to_string())
 }
-pub fn limitations(answer: &CurrentExecutionProfileAnswer) -> Vec<String> {
+pub fn limitations(answer: &CurrentExecutionProfileAnswer) -> Vec<Message> {
     let evidence = &answer.evidence;
     let mut reasons = vec![
-        t!("view.execution_profile.population"),
-        t!("view.execution_profile.clocks"),
-        t!("view.execution_profile.plan_context"),
-        t!("view.execution_profile.caller"),
-        t!("view.execution_profile.units"),
+        message!("view.execution_profile.population"),
+        message!("view.execution_profile.clocks"),
+        message!("view.execution_profile.plan_context"),
+        message!("view.execution_profile.caller"),
+        message!("view.execution_profile.units"),
     ];
     reasons.extend(relational_inputs::limitations(evidence));
     if evidence.profiles_limited || evidence.tasks_limited {
-        reasons.push(t!("view.execution_profile.limited"));
+        reasons.push(message!("view.execution_profile.limited"));
     }
     if evidence.nodes_limited {
-        reasons.push(t!(
+        reasons.push(message!(
             "view.execution_profile.presentation_limited",
-            count = format::digits(MAX_PRESENTED_EXECUTION_NODES.to_string())
+            count = MessageValue::Digits(MAX_PRESENTED_EXECUTION_NODES.to_string())
         ));
     }
     if evidence
@@ -146,16 +146,16 @@ pub fn limitations(answer: &CurrentExecutionProfileAnswer) -> Vec<String> {
         .flat_map(|node| &node.threads)
         .any(|thread| thread.task_context != ExecutionTaskContext::CheckedAtBounds)
     {
-        reasons.push(t!("view.execution_profile.task_unverified"));
+        reasons.push(message!("view.execution_profile.task_unverified"));
     }
     if evidence.nodes.iter().any(|node| {
         node.rows_returned.interpreted != node.rows_returned.observed
             || node.rows_read.interpreted != node.rows_read.observed
     }) {
-        reasons.push(t!("view.execution_profile.counters_unknown"));
+        reasons.push(message!("view.execution_profile.counters_unknown"));
     }
     if answer.source_state == crate::SourceState::Partial {
-        reasons.push(t!("view.execution_profile.partial"));
+        reasons.push(message!("view.execution_profile.partial"));
     }
     reasons
 }

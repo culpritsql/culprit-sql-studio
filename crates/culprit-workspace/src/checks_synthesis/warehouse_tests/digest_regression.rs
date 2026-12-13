@@ -50,7 +50,7 @@ async fn archived_digest_regression_identifies_affected_work_and_requires_its_ex
         point.disk_tables = None;
     }
     assert!(without_temporary_measurements.is_valid());
-    assert!(!without_temporary_measurements.title().contains("temporary tables"));
+    assert!(!without_temporary_measurements.title().render().contains("temporary tables"));
     assert_eq!(without_temporary_measurements.recorded_details().len(), 1);
     let mut fewer_recent_calls = regression.clone();
     fewer_recent_calls.end.executions = "36".into();

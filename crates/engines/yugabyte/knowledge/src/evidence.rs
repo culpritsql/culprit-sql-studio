@@ -1,5 +1,6 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
 use chrono::DateTime;
+use culprit_model::i18n::ReportText;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, plan::digest, waits::ActivityHistory,
     workload::CounterScope,
@@ -305,7 +306,7 @@ impl<Read> YugabyteFact<Read> {
         false
     }
 
-    pub fn commit_context_summary(&self) -> Option<String> {
+    pub fn commit_context_summary(&self) -> Option<ReportText> {
         matches!(self, Self::MaintenanceProgress(_)).then(crate::maintenance_progress::commit_context)
     }
 

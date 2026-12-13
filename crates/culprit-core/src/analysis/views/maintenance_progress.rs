@@ -1,6 +1,7 @@
 //! A native maintenance point retains its actor and phase, without becoming completion or lock-owner history.
 use crate::{MaintenanceProgressEntry, MaintenanceProgressReport, telemetry::*};
 use culprit_model::{Error, Metric, Result, locate_error, t};
+use culprit_model::{i18n::ReportText, message};
 use culprit_postgres_knowledge::maintenance_progress as postgres;
 
 pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> Result<MaintenanceProgressReport> {
@@ -99,15 +100,17 @@ pub(crate) fn build_entry(
     command: MaintenanceCommand,
     phase: String,
     wait: Option<PostgresIndexBuildWait>,
-    wait_texts: Option<(String, String, String)>,
-    native_explanation: String,
+    wait_texts: Option<(ReportText, ReportText, ReportText)>,
+    native_explanation: ReportText,
     metrics: Vec<Metric>,
 ) -> MaintenanceProgressEntry {
     let (explanation, investigation, verify) = match wait_texts {
         Some(texts) => texts,
-        None => {
-            (native_explanation, t!("view.maintenance_progress.investigate"), t!("view.maintenance_progress.verify"))
-        }
+        None => (
+            native_explanation,
+            ReportText::from(message!("view.maintenance_progress.investigate")),
+            ReportText::from(message!("view.maintenance_progress.verify")),
+        ),
     };
     let title = t!("view.maintenance_progress.entry.title", session = &actor.session.id);
     MaintenanceProgressEntry {

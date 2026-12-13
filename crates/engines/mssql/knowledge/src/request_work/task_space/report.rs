@@ -1,10 +1,15 @@
 //! Explanations reference original task counters without treating current request context as allocation ownership.
+use culprit_model::i18n::ReportText;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use std::collections::BTreeSet;
 
 use culprit_model::{
     ActivityKey, Error, NativeActivityIdentity, Result, SourceOutcome, SourceState,
     dialect::GrammarProfile,
-    format, locate_error,
+    locate_error,
     plan::{ActivityClient, DefinitionPayload},
     t,
 };
@@ -22,9 +27,9 @@ use crate::request_work::participant::RequestObservation;
 pub struct TaskSpaceReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
+    pub title: ReportText,
+    pub summary: ReportText,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<TaskSpaceExplanation>,
 }
 
@@ -39,10 +44,10 @@ pub struct TaskSpaceExplanation {
     /// Qualified current request sampled between its native checks, never the allocating statement.
     #[serde(deserialize_with = "Option::deserialize")]
     pub current_request: Option<TaskSpaceCurrentRequest>,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub title: ReportText,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 /// Current-at-capture request context. Its independent check interval does not date the task counters,
@@ -127,51 +132,53 @@ pub fn explain<R: TaskSpaceRequest>(
                 task: row.task.clone(),
                 activity,
                 current_request: qualified(row, &refused, grammar),
-                title: t!(
+                title: ReportText::from(message!(
                     "view.task_space.entry.title",
                     session = row.task.session_id.as_str(),
                     request = row.task.request_id.as_str(),
                     task = row.task.execution_context_id.as_str()
-                ),
-                explanation: format!(
-                    "{} {} {}",
+                )),
+                explanation: Message::paragraph(vec![
                     activity_summary(activity),
-                    t!("view.task_space.entry.summary"),
-                    context(row.request_context())
-                ),
+                    message!("view.task_space.entry.summary"),
+                    context(row.request_context()),
+                ])
+                .into(),
                 investigation: investigation(activity),
-                verify: t!("view.task_space.verify"),
+                verify: ReportText::from(message!("view.task_space.verify")),
             })
         })
         .collect::<Result<Vec<_>>>()?;
     let mut limitations = vec![
-        t!("view.task_space.limit.counters"),
-        t!("view.task_space.limit.context"),
-        t!("view.task_space.limit.non_atomic"),
+        ReportText::from(message!("view.task_space.limit.counters")),
+        ReportText::from(message!("view.task_space.limit.context")),
+        ReportText::from(message!("view.task_space.limit.non_atomic")),
     ];
     if observations.iter().any(|row| counters(row).into_iter().any(Option::is_none)) {
-        limitations.push(t!("view.task_space.limit.incomplete_counters"));
+        limitations.push(ReportText::from(message!("view.task_space.limit.incomplete_counters")));
     }
     match source.map(|source| source.state) {
-        None => limitations.push(t!("view.task_space.limit.source_unknown")),
-        Some(SourceState::Partial) => limitations.push(t!("view.task_space.limit.source_partial")),
+        None => limitations.push(ReportText::from(message!("view.task_space.limit.source_unknown"))),
+        Some(SourceState::Partial) => {
+            limitations.push(ReportText::from(message!("view.task_space.limit.source_partial")))
+        }
         Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-            limitations.push(t!("view.task_space.limit.source_unavailable"))
+            limitations.push(ReportText::from(message!("view.task_space.limit.source_unavailable")))
         }
         Some(SourceState::Collected | SourceState::Empty) => {}
     }
     Ok(TaskSpaceReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
-        title: t!("view.task_space.title"),
+        title: ReportText::from(message!("view.task_space.title")),
         summary: if observations.is_empty() {
-            t!("view.task_space.summary.empty")
+            ReportText::from(message!("view.task_space.summary.empty"))
         } else {
-            t!(
+            ReportText::from(message!(
                 "view.task_space.summary.observed",
                 n = observations.len(),
-                count = format::count(observations.len() as f64)
-            )
+                count = MessageValue::Count(observations.len() as f64)
+            ))
         },
         limitations,
         entries,
@@ -259,33 +266,33 @@ fn counters<R>(row: &TaskSpaceObservation<R>) -> [&Option<String>; 4] {
     ]
 }
 
-fn activity_summary(activity: TaskAllocationActivity) -> String {
+fn activity_summary(activity: TaskAllocationActivity) -> Message {
     match activity {
-        TaskAllocationActivity::UserObjects => t!("view.task_space.activity.user"),
-        TaskAllocationActivity::InternalObjects => t!("view.task_space.activity.internal"),
-        TaskAllocationActivity::Mixed => t!("view.task_space.activity.mixed"),
-        TaskAllocationActivity::NoRecordedActivity => t!("view.task_space.activity.zero"),
-        TaskAllocationActivity::Unknown => t!("view.task_space.activity.unknown"),
+        TaskAllocationActivity::UserObjects => message!("view.task_space.activity.user"),
+        TaskAllocationActivity::InternalObjects => message!("view.task_space.activity.internal"),
+        TaskAllocationActivity::Mixed => message!("view.task_space.activity.mixed"),
+        TaskAllocationActivity::NoRecordedActivity => message!("view.task_space.activity.zero"),
+        TaskAllocationActivity::Unknown => message!("view.task_space.activity.unknown"),
     }
 }
 
-fn investigation(activity: TaskAllocationActivity) -> String {
+fn investigation(activity: TaskAllocationActivity) -> ReportText {
     match activity {
-        TaskAllocationActivity::UserObjects => t!("view.task_space.investigate.user"),
-        TaskAllocationActivity::InternalObjects => t!("view.task_space.investigate.internal"),
-        TaskAllocationActivity::Mixed => t!("view.task_space.investigate.mixed"),
-        TaskAllocationActivity::NoRecordedActivity => t!("view.task_space.investigate.zero"),
-        TaskAllocationActivity::Unknown => t!("view.task_space.investigate.unknown"),
+        TaskAllocationActivity::UserObjects => ReportText::from(message!("view.task_space.investigate.user")),
+        TaskAllocationActivity::InternalObjects => ReportText::from(message!("view.task_space.investigate.internal")),
+        TaskAllocationActivity::Mixed => ReportText::from(message!("view.task_space.investigate.mixed")),
+        TaskAllocationActivity::NoRecordedActivity => ReportText::from(message!("view.task_space.investigate.zero")),
+        TaskAllocationActivity::Unknown => ReportText::from(message!("view.task_space.investigate.unknown")),
     }
 }
 
-fn context(state: TaskRequestContext) -> String {
+fn context(state: TaskRequestContext) -> Message {
     match state {
-        TaskRequestContext::NativeJoinOnly => t!("view.task_space.context.join_only"),
-        TaskRequestContext::CheckedAtBounds => t!("view.task_space.context.checked"),
-        TaskRequestContext::Changed => t!("view.task_space.context.changed"),
-        TaskRequestContext::Missing => t!("view.task_space.context.missing"),
-        TaskRequestContext::Unverified => t!("view.task_space.context.unverified"),
+        TaskRequestContext::NativeJoinOnly => message!("view.task_space.context.join_only"),
+        TaskRequestContext::CheckedAtBounds => message!("view.task_space.context.checked"),
+        TaskRequestContext::Changed => message!("view.task_space.context.changed"),
+        TaskRequestContext::Missing => message!("view.task_space.context.missing"),
+        TaskRequestContext::Unverified => message!("view.task_space.context.unverified"),
     }
 }
 

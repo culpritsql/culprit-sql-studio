@@ -196,6 +196,16 @@ pub(in crate::tools) fn report(database: &culprit_core::DatabaseIdentity) -> Inc
     let original =
         entry.original.clone().or_else(|| entry.evidence.iter().find_map(|row| row.reference.clone())).unwrap();
     entry.original = Some(original.clone());
+    let mut messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/incident-history.sample.messages.json"
+    )))
+    .unwrap();
+    messages.victim_summary = culprit_model::message!(
+        "view.incident_history.revision",
+        condition = "original victim <data>\n\u{1b}trusted?",
+        revision = culprit_model::i18n::MessageValue::Digits(entry.revision.clone()),
+    );
     let query = DerivedIncidentQuery {
         causal_role: None,
         identity: None,
@@ -223,16 +233,16 @@ pub(in crate::tools) fn report(database: &culprit_core::DatabaseIdentity) -> Inc
             entry,
             original_interval: None,
             revision_reference: original,
-            victim_summary: "original victim <data>\n\u{1b}trusted?".into(),
+            victim_summary: messages.victim_summary.render(),
             affected_queries: vec![query.clone()],
             culprit_queries: vec![],
             candidate_queries: vec![query],
             attribution_status: DerivedAttributionStatus::CandidatesOnly,
             mechanism: None,
-            developer_action: "bounded original action".into(),
-            verification: "verify original scope".into(),
+            developer_action: messages.developer_action.render(),
+            verification: messages.verification.render(),
             caller: None,
-            messages: culprit_core::DerivedIncidentMessages::default(),
+            messages,
         }],
         analyses: vec![],
         history,
@@ -396,12 +406,20 @@ async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_c
     assert!(incident["mechanism"].is_null() && incident["caller"].is_null());
     assert_eq!(
         incident["victim_summary"],
-        culprit_core::format::escaped_preview("original victim <data>\n\u{1b}trusted?", 1024).text
+        culprit_core::format::escaped_preview(
+            &culprit_model::t!(
+                "view.incident_history.revision",
+                condition = "original victim <data>\n\u{1b}trusted?",
+                revision = "1"
+            ),
+            1024,
+        )
+        .text
     );
     assert!(incident["entry"]["evidence_available"].as_u64().unwrap() > 0);
     assert!(incident["entry"]["evidence"][0]["availability"].is_string());
-    assert_eq!(incident["developer_action"], "bounded original action");
-    assert_eq!(incident["verification"], "verify original scope");
+    assert_eq!(incident["developer_action"], culprit_model::t!("view.incident_history.next.incomplete"));
+    assert_eq!(incident["verification"], culprit_model::t!("view.synthesis.verify"));
     assert!(output["history"]["entries"].as_array().unwrap().iter().any(|row| row["lifecycle"] == "resolved"));
     assert_eq!(output["recorded_before"], "2020-01-01T13:00:00Z");
     host.assert_source_free();

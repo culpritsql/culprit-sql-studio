@@ -56,9 +56,7 @@ fn temporary(
         explanation.action = native.action;
     }
     for limitation in report.limitations {
-        if !explanation.limitations.contains(&limitation) {
-            explanation.limitations.push(limitation);
-        }
+        explanation.add_limitation(limitation.into_message());
     }
     Ok(())
 }

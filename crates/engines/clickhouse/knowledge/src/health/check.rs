@@ -214,13 +214,15 @@ pub(crate) fn words(case: &Case) -> Words {
         }
     }
     if let Some(points) = &case.resource_points {
-        caveats.extend(points.iter().filter_map(|point| case.point.resource_context(point)));
+        caveats.extend(
+            points.iter().filter_map(|point| case.point.resource_context(point)).map(|message| message.render()),
+        );
     }
     Words {
-        title: case.incident.title(),
+        title: case.incident.title().render(),
         summary: summary.render(),
         caveats,
-        fix: Some(Fix { summary: case.incident.followup(), sql: None, cost: None }),
+        fix: Some(Fix { summary: case.incident.followup().render(), sql: None, cost: None }),
         verify: vec![verify.render()],
         messages: culprit_model::finding::FindingMessages {
             summary: Some(summary),
@@ -297,7 +299,7 @@ mod tests {
             for marker in ["private-node", "shop", "private-replica", "PRIVATE_TASK_TYPE", "private-queue-entry"] {
                 assert!(!context.label.contains(marker), "{}", context.label);
                 assert!(!mechanism.contains(marker), "{mechanism}");
-                assert!(!original.words.verify.contains(marker), "{}", original.words.verify);
+                assert!(!original.words.verify.render().contains(marker), "{}", original.words.verify.render());
             }
             assert!(report.caveats.is_empty());
             let mut summary = report.messages.summary.unwrap();

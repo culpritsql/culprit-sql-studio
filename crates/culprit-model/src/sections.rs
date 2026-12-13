@@ -252,10 +252,10 @@ pub struct JobsSection<Row> {
 pub struct RetainedFailureExplanation {
     /// References one original native row in the input snapshot, without cloning its potentially large JSON.
     pub position: u32,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub title: crate::i18n::ReportText,
+    pub explanation: crate::i18n::ReportText,
+    pub investigation: crate::i18n::ReportText,
+    pub verify: crate::i18n::ReportText,
     /// Catalog message whose render is `title`. Absent on older rows and on titles with no recorded arguments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

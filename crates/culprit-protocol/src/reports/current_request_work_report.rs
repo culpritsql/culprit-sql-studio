@@ -1,5 +1,6 @@
 //! One request's native counters remain observations, separate from delay, resource limits and incident causality.
 use crate::NativeReadContext;
+use culprit_model::i18n::ReportText;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::{ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, SourceState};
@@ -17,10 +18,10 @@ pub struct CurrentRequestWorkEntry {
     pub statement_identity: NativeIdentity,
     pub statement: DefinitionPayload,
     pub title: String,
-    pub explanation: String,
+    pub explanation: ReportText,
     pub metrics: Vec<Metric>,
-    pub investigation: String,
-    pub verify: String,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
@@ -37,6 +38,6 @@ pub struct CurrentRequestWorkReport {
     pub membership: FocusedRequestMembership,
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<CurrentRequestWorkEntry>,
 }

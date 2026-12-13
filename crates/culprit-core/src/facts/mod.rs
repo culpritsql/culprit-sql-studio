@@ -5,6 +5,7 @@
 //! only `<engine>` modules (`engines/<engine>/provider`, `checks/<engine>`, `views/<engine>`) may name or match any
 //! per-engine fact enum.
 
+use culprit_model::i18n::ReportText;
 pub mod clickhouse;
 pub mod mssql;
 pub mod mysql;
@@ -1247,7 +1248,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn commit_context_summary(&self) -> Option<String> {
+    pub(crate) fn commit_context_summary(&self) -> Option<ReportText> {
         match self {
             Self::Mssql(fact) => fact.commit_context_summary(),
             Self::Postgres(fact) => fact.commit_context_summary(),

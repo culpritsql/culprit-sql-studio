@@ -1,5 +1,7 @@
 //! DocDB backfill counters keep their native units.
 
+use culprit_model::i18n::ReportText;
+use culprit_model::message;
 use culprit_model::{Counter, Metric, key, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -28,16 +30,19 @@ pub fn limitation() -> String {
     t!("view.maintenance_progress.limit.ysql")
 }
 
-pub(crate) fn commit_context() -> String {
+pub(crate) fn commit_context() -> ReportText {
     crate::family::maintenance_commit_context()
 }
 
-pub fn explain_work(progress: &YsqlIndexBuildProgress) -> (String, Vec<Metric>) {
+pub fn explain_work(progress: &YsqlIndexBuildProgress) -> (ReportText, Vec<Metric>) {
     let labels = [
         (key!("view.maintenance_progress.metric.ysql_done"), &progress.tuples_done),
         (key!("view.maintenance_progress.metric.ysql_estimate"), &progress.tuples_total_estimate),
     ];
-    (t!("view.maintenance_progress.entry.ysql"), culprit_check_kit::request_work::counter_metrics(labels))
+    (
+        ReportText::from(message!("view.maintenance_progress.entry.ysql")),
+        culprit_check_kit::request_work::counter_metrics(labels),
+    )
 }
 
 use crate::family::maintenance_progress::{

@@ -1,4 +1,9 @@
 //! Page-target explanations reference observed waiters and metadata. They never assert transient latch ownership.
+use culprit_model::i18n::ReportText;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use std::collections::BTreeSet;
 
 use culprit_model::{
@@ -130,7 +135,7 @@ pub struct PageWaitReport {
     /// Authenticated original waiter context, independent of a later changed or missing request/page lookup.
     /// This records an incident; it establishes no current statement, physical target or latch ownership.
     pub recorded_incident: Option<PageWaitRecordedIncident>,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<PageWaitExplanation>,
 }
 
@@ -180,9 +185,9 @@ pub struct PageWaitExplanation {
     /// This never identifies the request that acquired a latch, a present owner or a page-writing cause.
     pub blocking: PageWaitBlockingParticipation,
     pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -333,20 +338,20 @@ fn validate<'a, Request: PageWaitRequest>(
         .collect()
 }
 
-fn limitations(source: Option<&SourceOutcome>, has_index_points: bool) -> Vec<String> {
+fn limitations(source: Option<&SourceOutcome>, has_index_points: bool) -> Vec<ReportText> {
     let mut limits = vec![
-        t!("view.page_waits.limit.ownership"),
-        t!("view.page_waits.limit.bounds"),
-        t!("view.page_waits.limit.clock"),
+        ReportText::from(message!("view.page_waits.limit.ownership")),
+        ReportText::from(message!("view.page_waits.limit.bounds")),
+        ReportText::from(message!("view.page_waits.limit.clock")),
     ];
     if has_index_points {
-        limits.push(t!("view.page_waits.limit.index_counters"));
+        limits.push(ReportText::from(message!("view.page_waits.limit.index_counters")));
     }
     match source.map(|source| source.state) {
-        None => limits.push(t!("view.page_waits.limit.source_unknown")),
-        Some(SourceState::Partial) => limits.push(t!("view.page_waits.limit.source_partial")),
+        None => limits.push(ReportText::from(message!("view.page_waits.limit.source_unknown"))),
+        Some(SourceState::Partial) => limits.push(ReportText::from(message!("view.page_waits.limit.source_partial"))),
         Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-            limits.push(t!("view.page_waits.limit.source_unavailable"))
+            limits.push(ReportText::from(message!("view.page_waits.limit.source_unavailable")))
         }
         Some(SourceState::Collected | SourceState::Empty) => {}
     }
@@ -360,41 +365,49 @@ fn render<Request: PageWaitRequest>(
 ) -> PageWaitExplanation {
     let observation = case.observation;
     let (title, base) = match (case.wait, observation.task_wait.is_some()) {
-        (WaitKind::Memory, false) => (t!("view.page_waits.memory.title"), t!("view.page_waits.memory.explanation")),
-        (WaitKind::Memory, true) => (t!("view.page_waits.memory.title"), t!("view.page_waits.task.memory")),
-        (WaitKind::Io, false) => (t!("view.page_waits.io.title"), t!("view.page_waits.io.explanation")),
-        (WaitKind::Io, true) => (t!("view.page_waits.io.title"), t!("view.page_waits.task.io")),
+        (WaitKind::Memory, false) => {
+            (message!("view.page_waits.memory.title"), message!("view.page_waits.memory.explanation"))
+        }
+        (WaitKind::Memory, true) => (message!("view.page_waits.memory.title"), message!("view.page_waits.task.memory")),
+        (WaitKind::Io, false) => (message!("view.page_waits.io.title"), message!("view.page_waits.io.explanation")),
+        (WaitKind::Io, true) => (message!("view.page_waits.io.title"), message!("view.page_waits.task.io")),
     };
     let mut details = vec![base];
     if let Some(task) = &observation.task_wait {
-        details
-            .push(t!("view.page_waits.task.context", context = format::digits(task.execution_context_id.to_string())));
+        details.push(message!(
+            "view.page_waits.task.context",
+            context = MessageValue::Digits(task.execution_context_id.to_string())
+        ));
     }
     if let Some(target) = &observation.target {
-        details.push(i18n::t(kind_message(target.kind), &[]));
+        details.push(Message::catalog(kind_message(target.kind), &[]));
         if let Investigation::MemoryLeaf(position) = case.investigation {
             let message = match position {
                 LeafPosition::End => key!("view.page_waits.leaf.end"),
                 LeafPosition::Followed => key!("view.page_waits.leaf.followed"),
             };
-            details.push(i18n::t(message, &[]));
+            details.push(Message::catalog(message, &[]));
         }
         if target.identity_basis == PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch {
-            details.push(t!("view.page_waits.target.primary_file_epoch"));
+            details.push(message!("view.page_waits.target.primary_file_epoch"));
         }
         if let Some(object) = &target.object {
             details.push(if let Some(index) = &object.index_name {
-                t!(
+                message!(
                     "view.page_waits.target.index",
                     schema = object.schema.as_str(),
                     object = object.name.as_str(),
                     index = index.as_str()
                 )
             } else {
-                t!("view.page_waits.target.object", schema = object.schema.as_str(), object = object.name.as_str())
+                message!(
+                    "view.page_waits.target.object",
+                    schema = object.schema.as_str(),
+                    object = object.name.as_str()
+                )
             });
             if matches!(case.investigation, Investigation::TempdbSystemCatalog) {
-                details.push(t!(
+                details.push(message!(
                     "view.page_waits.tempdb_catalog.detail",
                     schema = object.schema.as_str(),
                     object = object.name.as_str()
@@ -402,14 +415,17 @@ fn render<Request: PageWaitRequest>(
             }
         }
     } else {
-        details.push(i18n::t(unresolved_message(observation.resolution), &[]));
+        details.push(Message::catalog(unresolved_message(observation.resolution), &[]));
     }
-    details.push(i18n::t(recheck_message(observation.after_check.as_ref().or(observation.before_check.as_ref())), &[]));
+    details.push(Message::catalog(
+        recheck_message(observation.after_check.as_ref().or(observation.before_check.as_ref())),
+        &[],
+    ));
     if let Some(point) = &case.index {
         render_index_point(&mut details, point, case.wait);
     }
     render_blocking(&blocking, &mut details);
-    let investigation = i18n::t(investigation_message(case.investigation), &[]);
+    let investigation = Message::catalog(investigation_message(case.investigation), &[]);
     PageWaitExplanation {
         observation_key: case.key,
         request_key: observation.request.key().clone(),
@@ -417,28 +433,29 @@ fn render<Request: PageWaitRequest>(
         resource: observation.resource.clone(),
         recorded_request,
         blocking,
-        title,
-        explanation: details.join(" "),
-        investigation,
+        title: title.render(),
+        explanation: Message::paragraph(details).into(),
+        investigation: investigation.into(),
         verify: match case.investigation {
-            Investigation::TempdbSystemCatalog => t!("view.page_waits.verify.tempdb_catalog"),
+            Investigation::TempdbSystemCatalog => message!("view.page_waits.verify.tempdb_catalog"),
             Investigation::MemoryTarget(
                 PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam | PageWaitTargetKind::Iam,
-            ) => t!("view.page_waits.verify.allocation"),
-            _ => t!("view.page_waits.verify"),
-        },
+            ) => message!("view.page_waits.verify.allocation"),
+            _ => message!("view.page_waits.verify"),
+        }
+        .into(),
     }
 }
 
-fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<String>) {
+fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<Message>) {
     if !blocking.contexts.is_empty() {
-        details.push(t!(
+        details.push(message!(
             "view.page_waits.blocking.observed",
             n = blocking.contexts.len(),
-            count = format::digits(blocking.contexts.len().to_string()),
+            count = MessageValue::Digits(blocking.contexts.len().to_string()),
             at = blocking.basis.as_ref().map(|basis| basis.observed_at.as_str()).unwrap_or_default()
         ));
-        details.push(t!("view.page_waits.blocking.historical"));
+        details.push(message!("view.page_waits.blocking.historical"));
     }
     for issue in &blocking.issues {
         let message = match issue {
@@ -456,7 +473,7 @@ fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<S
             PageWaitBlockingIssue::ReadIncomplete => key!("view.page_waits.blocking.read_incomplete"),
             PageWaitBlockingIssue::NativePopulationPartial => key!("view.page_waits.blocking.population_partial"),
         };
-        details.push(i18n::t(message, &[]));
+        details.push(Message::catalog(message, &[]));
     }
 }
 
@@ -478,45 +495,47 @@ fn index_point(point: &PageIndexOperations, wait: WaitKind) -> IndexPoint<'_> {
     }
 }
 
-fn render_index_point(details: &mut Vec<String>, point: &IndexPoint<'_>, wait: WaitKind) {
+fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint<'_>, wait: WaitKind) {
     let relation = match point {
         IndexPoint::Measured { waits, milliseconds, relation } => {
             let message = match wait {
                 WaitKind::Memory => key!("view.page_waits.index.memory"),
                 WaitKind::Io => key!("view.page_waits.index.io"),
             };
-            details.push(i18n::t(
+            details.push(Message::catalog(
                 message,
                 &[
-                    ("waits", format::digits((*waits).to_owned()).into()),
-                    ("milliseconds", format::digits((*milliseconds).to_owned()).into()),
+                    ("waits", MessageValue::Digits((*waits).to_owned())),
+                    ("milliseconds", MessageValue::Digits((*milliseconds).to_owned())),
                 ],
             ));
             Some(*relation)
         }
         IndexPoint::Unknown { relation } => {
             details.push(match wait {
-                WaitKind::Memory => t!("view.page_waits.index.memory_unknown"),
-                WaitKind::Io => t!("view.page_waits.index.io_unknown"),
+                WaitKind::Memory => message!("view.page_waits.index.memory_unknown"),
+                WaitKind::Io => message!("view.page_waits.index.io_unknown"),
             });
             Some(*relation)
         }
         IndexPoint::Missing => {
-            details.push(t!("view.page_waits.index.missing"));
+            details.push(message!("view.page_waits.index.missing"));
             None
         }
         IndexPoint::Denied => {
-            details.push(t!("view.page_waits.index.denied"));
+            details.push(message!("view.page_waits.index.denied"));
             None
         }
         IndexPoint::Unavailable => {
-            details.push(t!("view.page_waits.index.unavailable"));
+            details.push(message!("view.page_waits.index.unavailable"));
             None
         }
     };
     match relation {
-        Some(PageIndexOperationRelation::ChangedTarget) => details.push(t!("view.page_waits.index.changed")),
-        Some(PageIndexOperationRelation::UnverifiedTarget) => details.push(t!("view.page_waits.index.unverified")),
+        Some(PageIndexOperationRelation::ChangedTarget) => details.push(message!("view.page_waits.index.changed")),
+        Some(PageIndexOperationRelation::UnverifiedTarget) => {
+            details.push(message!("view.page_waits.index.unverified"))
+        }
         Some(PageIndexOperationRelation::CheckedTarget) | None => {}
     }
 }

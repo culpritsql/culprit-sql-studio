@@ -1,5 +1,6 @@
 //! Native request-work counters and presentation over a qualified point.
 
+use culprit_model::{i18n::ReportText, message};
 pub mod copy;
 
 use culprit_check_kit::request_work::{RequestWorkDetails, counter_metrics};
@@ -115,11 +116,11 @@ pub fn not_observed() -> String {
     t!("view.current_request_work.copy.summary.not_observed")
 }
 
-pub fn limitations() -> [String; 3] {
+pub fn limitations() -> [ReportText; 3] {
     [
-        t!("view.current_request_work.copy.limit.total"),
-        t!("view.current_request_work.copy.limit.counters"),
-        t!("view.current_request_work.copy.limit.scope"),
+        ReportText::from(message!("view.current_request_work.copy.limit.total")),
+        ReportText::from(message!("view.current_request_work.copy.limit.counters")),
+        ReportText::from(message!("view.current_request_work.copy.limit.scope")),
     ]
 }
 
@@ -144,15 +145,15 @@ pub fn details(progress: &PostgresCopyProgress) -> RequestWorkDetails {
         (key!("view.current_request_work.copy.metric.tuples_skipped"), &progress.tuples_skipped),
     ]));
     let explanation = if progress.relation_oid == "0" {
-        t!("view.current_request_work.copy.entry.query")
+        ReportText::from(message!("view.current_request_work.copy.entry.query"))
     } else {
-        t!("view.current_request_work.copy.entry.table")
+        ReportText::from(message!("view.current_request_work.copy.entry.table"))
     };
     RequestWorkDetails {
         explanation,
         metrics,
-        investigation: t!("view.current_request_work.copy.investigate"),
-        verify: t!("view.current_request_work.copy.verify"),
+        investigation: ReportText::from(message!("view.current_request_work.copy.investigate")),
+        verify: ReportText::from(message!("view.current_request_work.copy.verify")),
     }
 }
 

@@ -4,6 +4,7 @@ use super::{
 };
 use crate::telemetry::source_read::{basis_is_activity, invalid};
 use crate::telemetry::{ActivityRequestFocus, TelemetryRecord, TransactionMetadataWait};
+use culprit_model::i18n::Message;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeIdentity};
 use culprit_protocol::CollectionTarget;
 use serde::{Deserialize, Serialize};
@@ -118,7 +119,7 @@ impl PostgresPrerequisite {
 }
 
 impl PostgresPrerequisite {
-    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+    pub(crate) fn append_history(&self, reasons: &mut Vec<Message>) {
         if matches!(self, Self::ObservedTransactionMetadataContinuation { .. }) {
             reasons.extend(culprit_postgres_knowledge::incident_history::transaction_metadata_prerequisite());
         }

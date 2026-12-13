@@ -1,4 +1,5 @@
 //! A native question declares a finite read, separately from any host receipt authorizing it.
+use culprit_model::{i18n::Message, message};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -34,9 +35,9 @@ impl PostgresDataset {
 impl PostgresQuestion {
     pub const ALL: &[Self] = &[Self::TransactionMetadata];
 
-    pub const fn prompt(self) -> fn() -> String {
+    pub const fn prompt(self) -> fn() -> Message {
         match self {
-            Self::TransactionMetadata => || culprit_model::t!("view.transaction_metadata.title"),
+            Self::TransactionMetadata => || message!("view.transaction_metadata.title"),
         }
     }
 

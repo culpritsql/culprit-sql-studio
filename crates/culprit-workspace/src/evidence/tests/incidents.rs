@@ -127,16 +127,22 @@ pub(super) async fn scenario() -> Scenario {
             entry: entry.clone(),
             original_interval: None,
             revision_reference: entry.original.clone().unwrap(),
-            victim_summary: entry.title.clone(),
+            victim_summary: entry.title.to_string(),
             affected_queries: vec![],
             culprit_queries: vec![],
             candidate_queries: vec![],
             attribution_status: DerivedAttributionStatus::Unestablished,
             mechanism: None,
-            developer_action: entry.next_step.clone(),
-            verification: entry.next_step.clone(),
+            developer_action: entry.next_step.to_string(),
+            verification: entry.next_step.to_string(),
             caller: None,
-            messages: culprit_core::DerivedIncidentMessages::default(),
+            messages: culprit_core::DerivedIncidentMessages::for_entry(
+                entry,
+                None,
+                None,
+                None,
+                entry.next_step.message(),
+            ),
         })
         .collect::<Vec<_>>();
     let derived = DerivedDiagnosis { description: description.clone(), incidents, findings: vec![], changes: vec![] };

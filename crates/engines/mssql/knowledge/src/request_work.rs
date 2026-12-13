@@ -1,5 +1,9 @@
 //! Request-local durations and the independent sample of its plan.
 
+use culprit_model::{
+    i18n::{Message, MessageValue, ReportText},
+    message,
+};
 pub mod original;
 pub mod progress;
 
@@ -43,12 +47,12 @@ pub fn not_observed() -> String {
     t!("view.current_request_work.mssql.not_observed")
 }
 
-pub fn limitations() -> Vec<String> {
+pub fn limitations() -> Vec<ReportText> {
     vec![
-        t!("view.current_request_work.mssql.limit.visibility"),
-        t!("view.current_request_work.mssql.limit.parallel"),
-        t!("view.current_request_work.mssql.limit.clock"),
-        t!("view.current_request_work.mssql.limit.plan"),
+        ReportText::from(message!("view.current_request_work.mssql.limit.visibility")),
+        ReportText::from(message!("view.current_request_work.mssql.limit.parallel")),
+        ReportText::from(message!("view.current_request_work.mssql.limit.clock")),
+        ReportText::from(message!("view.current_request_work.mssql.limit.plan")),
     ]
 }
 
@@ -67,9 +71,9 @@ pub fn details(work: RequestWorkReader<'_>) -> RequestWorkDetails {
             metrics.push(Metric::said_text(label, format::duration(f64::from(value))));
         }
     }
-    let mut words = vec![t!("view.current_request_work.mssql.observed")];
+    let mut words = vec![message!("view.current_request_work.mssql.observed")];
     if [work.elapsed_ms, work.cpu_ms].into_iter().flatten().any(|value| value < 0) {
-        words.push(t!("view.current_request_work.mssql.negative_time"));
+        words.push(message!("view.current_request_work.mssql.negative_time"));
     }
     words.push(match work.plan {
         PlanReading::Observed { from, until, generation, compiled, available } => {
@@ -80,30 +84,30 @@ pub fn details(work: RequestWorkReader<'_>) -> RequestWorkDetails {
                 ),
                 Metric::said_text(key!("view.current_request_work.mssql.metric.compiled"), compiled),
             ]);
-            t!(
+            message!(
                 "view.current_request_work.mssql.plan",
                 from = from,
                 until = until,
-                payload = if available { "available" } else { "unavailable" }
+                payload = MessageValue::keyword(if available { "available" } else { "unavailable" })
             )
         }
-        PlanReading::Unavailable { reason } => t!(
+        PlanReading::Unavailable { reason } => message!(
             "view.current_request_work.mssql.plan_unavailable",
-            reason = match reason {
+            reason = MessageValue::keyword(match reason {
                 MssqlCurrentPlanUnavailable::NotObserved => "not-observed",
                 MssqlCurrentPlanUnavailable::ChangedDuringRead => "changed",
                 MssqlCurrentPlanUnavailable::Ambiguous => "ambiguous",
                 MssqlCurrentPlanUnavailable::PermissionDenied => "denied",
                 MssqlCurrentPlanUnavailable::Unsupported => "unsupported",
                 MssqlCurrentPlanUnavailable::NotCollected => "not-collected",
-            }
+            })
         ),
     });
     RequestWorkDetails {
-        explanation: words.join(" "),
+        explanation: Message::paragraph(words).into(),
         metrics,
-        investigation: t!("view.current_request_work.mssql.investigate"),
-        verify: t!("view.current_request_work.mssql.verify"),
+        investigation: ReportText::from(message!("view.current_request_work.mssql.investigate")),
+        verify: ReportText::from(message!("view.current_request_work.mssql.verify")),
     }
 }
 

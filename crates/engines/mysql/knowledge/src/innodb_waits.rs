@@ -1,5 +1,9 @@
 //! A growing InnoDB wait counter proves an instance experienced waits during the sampled interval.
 use culprit_model::{NativeIdentity, parse_utc_instant, valid_digest};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -37,18 +41,18 @@ impl InnodbWait {
         }
     }
 
-    pub fn verification(self) -> String {
+    pub fn verification(self) -> Message {
         match self {
-            Self::LockTimeout => culprit_model::t!("incident.innodb.wait.lock_timeout.verify"),
-            Self::RedoLogBuffer | Self::FreeBufferPage => culprit_model::t!("incident.innodb.wait.verify"),
+            Self::LockTimeout => message!("incident.innodb.wait.lock_timeout.verify"),
+            Self::RedoLogBuffer | Self::FreeBufferPage => message!("incident.innodb.wait.verify"),
         }
     }
 
-    pub fn guidance(self) -> String {
+    pub fn guidance(self) -> Message {
         match self {
-            Self::RedoLogBuffer => culprit_model::t!("incident.innodb.wait.redo.action"),
-            Self::FreeBufferPage => culprit_model::t!("incident.innodb.wait.free_page.action"),
-            Self::LockTimeout => culprit_model::t!("incident.innodb.wait.lock_timeout.action"),
+            Self::RedoLogBuffer => message!("incident.innodb.wait.redo.action"),
+            Self::FreeBufferPage => message!("incident.innodb.wait.free_page.action"),
+            Self::LockTimeout => message!("incident.innodb.wait.lock_timeout.action"),
         }
     }
 }
@@ -123,25 +127,25 @@ impl InnodbWaitInterval {
         self.after.endpoint().increase_from(&self.before.endpoint(), INNODB_METRICS)
     }
 
-    pub fn title(&self) -> String {
-        let Some(n) = self.increase() else { return String::new() };
-        let count = culprit_model::format::digits(n.to_string());
+    pub fn title(&self) -> Message {
+        let Some(n) = self.increase() else { return Message::paragraph(Vec::new()) };
+        let count = MessageValue::Digits(n.to_string());
         match self.wait {
-            InnodbWait::RedoLogBuffer => culprit_model::t!(
+            InnodbWait::RedoLogBuffer => message!(
                 "incident.innodb.wait.redo",
                 n = n,
                 count = count,
                 from = &self.before.observed_at,
                 until = &self.after.observed_at
             ),
-            InnodbWait::LockTimeout => culprit_model::t!(
+            InnodbWait::LockTimeout => message!(
                 "incident.innodb.wait.lock_timeout",
                 n = n,
                 count = count,
                 from = &self.before.observed_at,
                 until = &self.after.observed_at
             ),
-            InnodbWait::FreeBufferPage => culprit_model::t!(
+            InnodbWait::FreeBufferPage => message!(
                 "incident.innodb.wait.free_page",
                 n = n,
                 count = count,

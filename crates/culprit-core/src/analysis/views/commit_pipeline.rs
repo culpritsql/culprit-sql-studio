@@ -158,16 +158,16 @@ fn explain_with(
         examined_rows: 0,
         facts_limited: false,
         title: t!("view.commit_pipeline.title"),
-        summary: String::new(),
+        summary: words::summary(stage, qualified),
         mechanism: None,
-        investigation: String::new(),
-        verify: t!("view.commit_pipeline.verify"),
+        investigation: words::investigation(stage),
+        verify: culprit_model::message!("view.commit_pipeline.verify").into(),
         limitations: vec![],
     };
     facts::append(originals, &mut report, owner)?;
     increases::append(originals, &mut report)?;
     intervals::append(originals, &mut report, owner)?;
-    words::render(&mut report, qualified);
+    words::render(&mut report);
     Ok(report)
 }
 fn context_binding(context: &NativeReadContext, primary: &NativeReadContext) -> CommitPipelineContextBinding {

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::telemetry::valid_key;
 use crate::telemetry::{ProviderIncidentSource, exact_counter};
+use culprit_model::i18n::Message;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -82,15 +83,15 @@ impl ReplicationPressureTrigger {
             .is_some_and(|(current, baseline)| self.gauge.observed_growth(baseline, current))
     }
 
-    pub fn title(&self) -> String {
+    pub fn title(&self) -> Message {
         let name = match self.gauge {
             ReplicationGauge::ChannelLag => culprit_mysql_knowledge::incidents::channel_display_name(&self.subject),
             _ => self.subject.clone(),
         };
         let (Ok(before), Ok(after)) = (self.baseline.value.parse(), self.confirmation.value.parse()) else {
-            return String::new();
+            return Message::paragraph(Vec::new());
         };
-        self.gauge.change(&name, before, after).render()
+        self.gauge.change(&name, before, after)
     }
 }
 

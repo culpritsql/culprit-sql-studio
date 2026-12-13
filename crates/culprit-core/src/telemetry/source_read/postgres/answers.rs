@@ -1,4 +1,5 @@
 use super::{PostgresQuestion, SourceReadFocus, TransactionMetadataAnswer};
+use culprit_model::i18n::Message;
 use culprit_protocol::NativeRecordIdentity;
 
 native_answers!(PostgresAnswer, PostgresQuestion,
@@ -14,7 +15,7 @@ impl PostgresAnswer {
 }
 
 impl PostgresAnswer {
-    pub(crate) fn history_reasons(&self) -> Vec<String> {
+    pub(crate) fn history_reasons(&self) -> Vec<Message> {
         let Self::TransactionMetadata(value) = self;
         let overflowed =
             (value.is_valid() && value.observation.is_some()).then_some(value.overflowed_backends.len() as u32);

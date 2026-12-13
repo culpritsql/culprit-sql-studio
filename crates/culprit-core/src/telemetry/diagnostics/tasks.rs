@@ -4,6 +4,7 @@ use super::{
     NativeRecordIdentity, PageTaskHolderFocus, TelemetryStream,
 };
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
+use culprit_model::i18n::Message;
 
 impl DiagnosticSignal {
     pub(crate) fn is_task_point(&self) -> bool {
@@ -47,7 +48,7 @@ impl DiagnosticSignal {
             _ => None,
         }
     }
-    pub fn recorded_details(&self) -> Vec<String> {
+    pub fn recorded_details(&self) -> Vec<Message> {
         match self {
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::Provider { incident }, .. } => {
                 incident.recorded_details()

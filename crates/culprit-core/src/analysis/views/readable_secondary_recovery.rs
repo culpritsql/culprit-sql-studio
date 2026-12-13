@@ -1,6 +1,8 @@
 //! Pure interpretation of authenticated native recovery context. Long-running reads and aggregate deltas are not causes.
 use crate::telemetry::*;
+use culprit_model::i18n::ReportText;
 use culprit_model::{Result, locate_error};
+use culprit_model::{i18n::Message, message};
 
 pub fn explain(
     answer: &ReadableSecondaryRecoveryAnswer,
@@ -11,19 +13,19 @@ pub fn explain(
     }
     let mut report = ReadableSecondaryRecoveryReport {
         source_state: answer.source_state,
-        summary: crate::t!("view.secondary_recovery.unavailable"),
-        investigation: crate::t!("view.secondary_recovery.action_unknown"),
-        verify: crate::t!("view.secondary_recovery.verify"),
+        summary: ReportText::from(message!("view.secondary_recovery.unavailable")),
+        investigation: ReportText::from(message!("view.secondary_recovery.action_unknown")),
+        verify: ReportText::from(message!("view.secondary_recovery.verify")),
         readers: vec![],
         conflict_changes: vec![],
         limitations: vec![
-            crate::t!("view.secondary_recovery.limit.cause"),
-            crate::t!("view.secondary_recovery.limit.sql"),
-            crate::t!("view.secondary_recovery.limit.endpoints"),
+            ReportText::from(message!("view.secondary_recovery.limit.cause")),
+            ReportText::from(message!("view.secondary_recovery.limit.sql")),
+            ReportText::from(message!("view.secondary_recovery.limit.endpoints")),
         ],
     };
     if answer.source_state == crate::SourceState::Partial {
-        report.limitations.push(crate::t!("view.secondary_recovery.limit.partial"));
+        report.limitations.push(ReportText::from(message!("view.secondary_recovery.limit.partial")));
     }
     let Some(observation) = observation else { return Ok(report) };
     if !observation.is_valid() || !answer.matches_observation(observation) {
@@ -31,22 +33,22 @@ pub fn explain(
     }
     let request_end = observation.secondary_recovery_context(answer, &mut report)?;
     if request_end != BlockingRequestState::SameStatement {
-        report.limitations.push(crate::t!("view.secondary_recovery.limit.request"));
+        report.limitations.push(ReportText::from(message!("view.secondary_recovery.limit.request")));
     }
     if report.readers.is_empty() {
-        report.limitations.push(crate::t!("view.secondary_recovery.limit.owner"));
+        report.limitations.push(ReportText::from(message!("view.secondary_recovery.limit.owner")));
     }
     Ok(report)
 }
 
-pub(crate) fn answer_reasons(answer: &ReadableSecondaryRecoveryAnswer) -> Vec<String> {
+pub(crate) fn answer_reasons(answer: &ReadableSecondaryRecoveryAnswer) -> Vec<Message> {
     vec![
-        crate::t!("view.secondary_recovery.question"),
+        message!("view.secondary_recovery.question"),
         if answer.observation.is_some() {
-            crate::t!("view.secondary_recovery.retained")
+            message!("view.secondary_recovery.retained")
         } else {
-            crate::t!("view.secondary_recovery.unavailable")
+            message!("view.secondary_recovery.unavailable")
         },
-        crate::t!("view.secondary_recovery.limit.cause"),
+        message!("view.secondary_recovery.limit.cause"),
     ]
 }

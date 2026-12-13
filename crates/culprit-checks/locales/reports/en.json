@@ -1271,6 +1271,7 @@
   "view.statement_work.title": "Native statement work and outcomes",
   "view.storage.field.observed_at": "Native observation time",
   "view.storage.scope": "Recorded allocations and files",
+  "view.synthesis.action_sql": "{action}\n{sql}",
   "view.synthesis.cause.blocking_owner": "The native wait identifies this blocking owner. Its current or last SQL does not establish which statement acquired the lock.",
   "view.synthesis.cause.grant_contributor": "This request retained a positive memory reservation while waiting to send results on the same admission resource. The observation establishes a reservation contribution, not an exclusive cause of another request’s wait or the statement that acquired the grant.",
   "view.synthesis.cause.granted_relation_holder": "The native actor holds a conflicting granted lock on the same relation while the queue gate waits. The statement that acquired this lock is not established; current or previous SQL is separate context.",

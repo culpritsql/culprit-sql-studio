@@ -3,6 +3,7 @@ use super::async_failures::AsyncInsertStatus;
 use super::*;
 use crate::reads::source_id;
 use culprit_model::i18n::{Message, MessageValue};
+use culprit_model::message;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -194,7 +195,7 @@ impl ClickHouseObservation {
             && (end - CLICKHOUSE_PART_CONTEXT_US / 1_000_000..=end - 60).contains(&minute.minute)
     }
     /// Compare only the last complete shared node minute with the time of this specific memory error.
-    pub fn resource_context(&self, context: &Self) -> Option<String> {
+    pub fn resource_context(&self, context: &Self) -> Option<Message> {
         let Self::Failure(failure) = self else { return None };
         let last_complete_minute = failure.ended_us.div_euclid(60_000_000) * 60 - 60;
         if let Self::ActivityMinute(row) = context
@@ -203,11 +204,11 @@ impl ClickHouseObservation {
             && row.database == failure.database
             && row.minute == last_complete_minute
         {
-            return Some(culprit_model::t!(
+            return Some(message!(
                 "provider.clickhouse.activity_context",
-                running = culprit_model::format::count(row.running_queries as f64),
-                merges = culprit_model::format::count(row.merges as f64),
-                mutations = culprit_model::format::count(row.mutations as f64)
+                running = MessageValue::Count(row.running_queries as f64),
+                merges = MessageValue::Count(row.merges as f64),
+                mutations = MessageValue::Count(row.mutations as f64)
             ));
         }
         let Self::NodeMinute(row) = context else { return None };
@@ -218,11 +219,11 @@ impl ClickHouseObservation {
         {
             return None;
         }
-        Some(culprit_model::t!(
+        Some(message!(
             "provider.clickhouse.memory_context",
-            memory = culprit_model::format::bytes(failure.memory_usage as f64),
-            resident = culprit_model::format::bytes(row.resident_bytes?),
-            headroom = culprit_model::format::bytes(row.cgroup_headroom_bytes?)
+            memory = MessageValue::Bytes(failure.memory_usage as f64),
+            resident = MessageValue::Bytes(row.resident_bytes?),
+            headroom = MessageValue::Bytes(row.cgroup_headroom_bytes?)
         ))
     }
     /// Render the recorded entity and native clock/counters for both live and archived findings.
@@ -369,100 +370,100 @@ impl ClickHouseIncident {
                 | Self::RejectedQuery
         )
     }
-    pub fn title(self) -> String {
+    pub fn title(self) -> Message {
         match self {
-            Self::SustainedCpu => culprit_model::t!("provider.clickhouse.pressure.cpu.title"),
-            Self::LowMemoryHeadroom => culprit_model::t!("provider.clickhouse.pressure.memory.title"),
-            Self::GlobalWorkerQueueDelay => culprit_model::t!("provider.clickhouse.pressure.worker_queue.title"),
-            Self::GrowingMergeQueue => culprit_model::t!("provider.clickhouse.pressure.merges.title"),
-            Self::DistributedQueryRegression => culprit_model::t!("provider.clickhouse.incident.regression.title"),
-            Self::ExternalSort => culprit_model::t!("provider.clickhouse.execution_pressure.sort.title"),
-            Self::ExternalAggregation => culprit_model::t!("provider.clickhouse.execution_pressure.aggregation.title"),
-            Self::ExternalJoin => culprit_model::t!("provider.clickhouse.execution_pressure.join.title"),
-            Self::ExternalDistinct => culprit_model::t!("provider.clickhouse.execution_pressure.distinct.title"),
-            Self::ExternalSet => culprit_model::t!("provider.clickhouse.execution_pressure.set.title"),
+            Self::SustainedCpu => message!("provider.clickhouse.pressure.cpu.title"),
+            Self::LowMemoryHeadroom => message!("provider.clickhouse.pressure.memory.title"),
+            Self::GlobalWorkerQueueDelay => message!("provider.clickhouse.pressure.worker_queue.title"),
+            Self::GrowingMergeQueue => message!("provider.clickhouse.pressure.merges.title"),
+            Self::DistributedQueryRegression => message!("provider.clickhouse.incident.regression.title"),
+            Self::ExternalSort => message!("provider.clickhouse.execution_pressure.sort.title"),
+            Self::ExternalAggregation => message!("provider.clickhouse.execution_pressure.aggregation.title"),
+            Self::ExternalJoin => message!("provider.clickhouse.execution_pressure.join.title"),
+            Self::ExternalDistinct => message!("provider.clickhouse.execution_pressure.distinct.title"),
+            Self::ExternalSet => message!("provider.clickhouse.execution_pressure.set.title"),
             Self::PackedPartWriterSpill => {
-                culprit_model::t!("provider.clickhouse.execution_pressure.packed_part.title")
+                message!("provider.clickhouse.execution_pressure.packed_part.title")
             }
-            Self::MemoryOvercommitWait => culprit_model::t!("provider.clickhouse.execution_pressure.memory_wait.title"),
-            Self::WorkerQueueWait => culprit_model::t!("provider.clickhouse.execution_pressure.worker.title"),
-            Self::CpuSlotWait => culprit_model::t!("provider.clickhouse.execution_pressure.cpu_slot.title"),
-            Self::ThreadPoolLockWait => culprit_model::t!("provider.clickhouse.execution_pressure.pool_lock.title"),
-            Self::ReadWriteLockWait => culprit_model::t!("provider.clickhouse.execution_pressure.rwlock.title"),
-            Self::MemoryLimit => culprit_model::t!("provider.clickhouse.incident.memorylimit.title"),
-            Self::PartsLimit => culprit_model::t!("provider.clickhouse.incident.partslimit.title"),
-            Self::ConcurrencyLimit => culprit_model::t!("provider.clickhouse.incident.concurrencylimit.title"),
-            Self::TaskSchedulingFailure => culprit_model::t!("provider.clickhouse.incident.scheduling.title"),
-            Self::DeadlockAvoided => culprit_model::t!("provider.clickhouse.incident.deadlock_avoided.title"),
-            Self::Timeout => culprit_model::t!("provider.clickhouse.incident.timeout.title"),
-            Self::DiskSpace => culprit_model::t!("provider.clickhouse.incident.diskspace.title"),
-            Self::Keeper => culprit_model::t!("provider.clickhouse.incident.keeper.title"),
-            Self::QueryLimit => culprit_model::t!("provider.clickhouse.incident.querylimit.title"),
-            Self::ReplicaUnavailable => culprit_model::t!("provider.clickhouse.incident.replicaunavailable.title"),
-            Self::NetworkFailure => culprit_model::t!("provider.clickhouse.incident.networkfailure.title"),
-            Self::ReadOnlyWrite => culprit_model::t!("provider.clickhouse.incident.readonlywrite.title"),
-            Self::RejectedQuery => culprit_model::t!("provider.clickhouse.incident.rejectedquery.title"),
-            Self::MutationFailure => culprit_model::t!("provider.clickhouse.incident.mutationfailure.title"),
-            Self::ReplicaReadOnly => culprit_model::t!("provider.clickhouse.incident.replicareadonly.title"),
+            Self::MemoryOvercommitWait => message!("provider.clickhouse.execution_pressure.memory_wait.title"),
+            Self::WorkerQueueWait => message!("provider.clickhouse.execution_pressure.worker.title"),
+            Self::CpuSlotWait => message!("provider.clickhouse.execution_pressure.cpu_slot.title"),
+            Self::ThreadPoolLockWait => message!("provider.clickhouse.execution_pressure.pool_lock.title"),
+            Self::ReadWriteLockWait => message!("provider.clickhouse.execution_pressure.rwlock.title"),
+            Self::MemoryLimit => message!("provider.clickhouse.incident.memorylimit.title"),
+            Self::PartsLimit => message!("provider.clickhouse.incident.partslimit.title"),
+            Self::ConcurrencyLimit => message!("provider.clickhouse.incident.concurrencylimit.title"),
+            Self::TaskSchedulingFailure => message!("provider.clickhouse.incident.scheduling.title"),
+            Self::DeadlockAvoided => message!("provider.clickhouse.incident.deadlock_avoided.title"),
+            Self::Timeout => message!("provider.clickhouse.incident.timeout.title"),
+            Self::DiskSpace => message!("provider.clickhouse.incident.diskspace.title"),
+            Self::Keeper => message!("provider.clickhouse.incident.keeper.title"),
+            Self::QueryLimit => message!("provider.clickhouse.incident.querylimit.title"),
+            Self::ReplicaUnavailable => message!("provider.clickhouse.incident.replicaunavailable.title"),
+            Self::NetworkFailure => message!("provider.clickhouse.incident.networkfailure.title"),
+            Self::ReadOnlyWrite => message!("provider.clickhouse.incident.readonlywrite.title"),
+            Self::RejectedQuery => message!("provider.clickhouse.incident.rejectedquery.title"),
+            Self::MutationFailure => message!("provider.clickhouse.incident.mutationfailure.title"),
+            Self::ReplicaReadOnly => message!("provider.clickhouse.incident.replicareadonly.title"),
             Self::ReplicaSessionExpired => {
-                culprit_model::t!("provider.clickhouse.incident.replicasessionexpired.title")
+                message!("provider.clickhouse.incident.replicasessionexpired.title")
             }
-            Self::ReplicationRetry => culprit_model::t!("provider.clickhouse.incident.replicationretry.title"),
-            Self::DistributedSendBlocked => culprit_model::t!("provider.clickhouse.incident.distributed.title"),
-            Self::ReplicaDelay => culprit_model::t!("provider.clickhouse.incident.lag.title"),
-            Self::MaterializedViewFailure => culprit_model::t!("provider.clickhouse.incident.view_failure.title"),
-            Self::SlowMaterializedView => culprit_model::t!("provider.clickhouse.incident.view_slow.title"),
-            Self::AsyncInsertFailure => culprit_model::t!("provider.clickhouse.incident.asyncinsertfailure.title"),
+            Self::ReplicationRetry => message!("provider.clickhouse.incident.replicationretry.title"),
+            Self::DistributedSendBlocked => message!("provider.clickhouse.incident.distributed.title"),
+            Self::ReplicaDelay => message!("provider.clickhouse.incident.lag.title"),
+            Self::MaterializedViewFailure => message!("provider.clickhouse.incident.view_failure.title"),
+            Self::SlowMaterializedView => message!("provider.clickhouse.incident.view_slow.title"),
+            Self::AsyncInsertFailure => message!("provider.clickhouse.incident.asyncinsertfailure.title"),
         }
     }
-    pub fn followup(self) -> String {
+    pub fn followup(self) -> Message {
         match self {
-            Self::SustainedCpu => culprit_model::t!("provider.clickhouse.pressure.cpu.followup"),
-            Self::LowMemoryHeadroom => culprit_model::t!("provider.clickhouse.pressure.memory.followup"),
-            Self::GlobalWorkerQueueDelay => culprit_model::t!("provider.clickhouse.pressure.worker_queue.followup"),
-            Self::GrowingMergeQueue => culprit_model::t!("provider.clickhouse.pressure.merges.followup"),
-            Self::DistributedQueryRegression => culprit_model::t!("provider.clickhouse.incident.regression.followup"),
-            Self::ExternalSort => culprit_model::t!("provider.clickhouse.execution_pressure.sort.followup"),
+            Self::SustainedCpu => message!("provider.clickhouse.pressure.cpu.followup"),
+            Self::LowMemoryHeadroom => message!("provider.clickhouse.pressure.memory.followup"),
+            Self::GlobalWorkerQueueDelay => message!("provider.clickhouse.pressure.worker_queue.followup"),
+            Self::GrowingMergeQueue => message!("provider.clickhouse.pressure.merges.followup"),
+            Self::DistributedQueryRegression => message!("provider.clickhouse.incident.regression.followup"),
+            Self::ExternalSort => message!("provider.clickhouse.execution_pressure.sort.followup"),
             Self::ExternalAggregation => {
-                culprit_model::t!("provider.clickhouse.execution_pressure.aggregation.followup")
+                message!("provider.clickhouse.execution_pressure.aggregation.followup")
             }
-            Self::ExternalJoin => culprit_model::t!("provider.clickhouse.execution_pressure.join.followup"),
-            Self::ExternalDistinct => culprit_model::t!("provider.clickhouse.execution_pressure.distinct.followup"),
-            Self::ExternalSet => culprit_model::t!("provider.clickhouse.execution_pressure.set.followup"),
+            Self::ExternalJoin => message!("provider.clickhouse.execution_pressure.join.followup"),
+            Self::ExternalDistinct => message!("provider.clickhouse.execution_pressure.distinct.followup"),
+            Self::ExternalSet => message!("provider.clickhouse.execution_pressure.set.followup"),
             Self::PackedPartWriterSpill => {
-                culprit_model::t!("provider.clickhouse.execution_pressure.packed_part.followup")
+                message!("provider.clickhouse.execution_pressure.packed_part.followup")
             }
             Self::MemoryOvercommitWait => {
-                culprit_model::t!("provider.clickhouse.execution_pressure.memory_wait.followup")
+                message!("provider.clickhouse.execution_pressure.memory_wait.followup")
             }
-            Self::WorkerQueueWait => culprit_model::t!("provider.clickhouse.execution_pressure.worker.followup"),
-            Self::CpuSlotWait => culprit_model::t!("provider.clickhouse.execution_pressure.cpu_slot.followup"),
-            Self::ThreadPoolLockWait => culprit_model::t!("provider.clickhouse.execution_pressure.pool_lock.followup"),
-            Self::ReadWriteLockWait => culprit_model::t!("provider.clickhouse.execution_pressure.rwlock.followup"),
-            Self::MemoryLimit => culprit_model::t!("provider.clickhouse.incident.memorylimit.followup"),
-            Self::PartsLimit => culprit_model::t!("provider.clickhouse.incident.partslimit.followup"),
-            Self::ConcurrencyLimit => culprit_model::t!("provider.clickhouse.incident.concurrencylimit.followup"),
-            Self::TaskSchedulingFailure => culprit_model::t!("provider.clickhouse.incident.scheduling.followup"),
-            Self::DeadlockAvoided => culprit_model::t!("provider.clickhouse.incident.deadlock_avoided.followup"),
-            Self::Timeout => culprit_model::t!("provider.clickhouse.incident.timeout.followup"),
-            Self::DiskSpace => culprit_model::t!("provider.clickhouse.incident.diskspace.followup"),
-            Self::Keeper => culprit_model::t!("provider.clickhouse.incident.keeper.followup"),
-            Self::QueryLimit => culprit_model::t!("provider.clickhouse.incident.querylimit.followup"),
-            Self::ReplicaUnavailable => culprit_model::t!("provider.clickhouse.incident.replicaunavailable.followup"),
-            Self::NetworkFailure => culprit_model::t!("provider.clickhouse.incident.networkfailure.followup"),
-            Self::ReadOnlyWrite => culprit_model::t!("provider.clickhouse.incident.readonlywrite.followup"),
-            Self::RejectedQuery => culprit_model::t!("provider.clickhouse.incident.rejectedquery.followup"),
-            Self::MutationFailure => culprit_model::t!("provider.clickhouse.incident.mutationfailure.followup"),
-            Self::ReplicaReadOnly => culprit_model::t!("provider.clickhouse.incident.replicareadonly.followup"),
+            Self::WorkerQueueWait => message!("provider.clickhouse.execution_pressure.worker.followup"),
+            Self::CpuSlotWait => message!("provider.clickhouse.execution_pressure.cpu_slot.followup"),
+            Self::ThreadPoolLockWait => message!("provider.clickhouse.execution_pressure.pool_lock.followup"),
+            Self::ReadWriteLockWait => message!("provider.clickhouse.execution_pressure.rwlock.followup"),
+            Self::MemoryLimit => message!("provider.clickhouse.incident.memorylimit.followup"),
+            Self::PartsLimit => message!("provider.clickhouse.incident.partslimit.followup"),
+            Self::ConcurrencyLimit => message!("provider.clickhouse.incident.concurrencylimit.followup"),
+            Self::TaskSchedulingFailure => message!("provider.clickhouse.incident.scheduling.followup"),
+            Self::DeadlockAvoided => message!("provider.clickhouse.incident.deadlock_avoided.followup"),
+            Self::Timeout => message!("provider.clickhouse.incident.timeout.followup"),
+            Self::DiskSpace => message!("provider.clickhouse.incident.diskspace.followup"),
+            Self::Keeper => message!("provider.clickhouse.incident.keeper.followup"),
+            Self::QueryLimit => message!("provider.clickhouse.incident.querylimit.followup"),
+            Self::ReplicaUnavailable => message!("provider.clickhouse.incident.replicaunavailable.followup"),
+            Self::NetworkFailure => message!("provider.clickhouse.incident.networkfailure.followup"),
+            Self::ReadOnlyWrite => message!("provider.clickhouse.incident.readonlywrite.followup"),
+            Self::RejectedQuery => message!("provider.clickhouse.incident.rejectedquery.followup"),
+            Self::MutationFailure => message!("provider.clickhouse.incident.mutationfailure.followup"),
+            Self::ReplicaReadOnly => message!("provider.clickhouse.incident.replicareadonly.followup"),
             Self::ReplicaSessionExpired => {
-                culprit_model::t!("provider.clickhouse.incident.replicasessionexpired.followup")
+                message!("provider.clickhouse.incident.replicasessionexpired.followup")
             }
-            Self::ReplicationRetry => culprit_model::t!("provider.clickhouse.incident.replicationretry.followup"),
-            Self::DistributedSendBlocked => culprit_model::t!("provider.clickhouse.incident.distributed.followup"),
-            Self::ReplicaDelay => culprit_model::t!("provider.clickhouse.incident.lag.followup"),
-            Self::MaterializedViewFailure => culprit_model::t!("provider.clickhouse.incident.view_failure.followup"),
-            Self::SlowMaterializedView => culprit_model::t!("provider.clickhouse.incident.view_slow.followup"),
-            Self::AsyncInsertFailure => culprit_model::t!("provider.clickhouse.incident.asyncinsertfailure.followup"),
+            Self::ReplicationRetry => message!("provider.clickhouse.incident.replicationretry.followup"),
+            Self::DistributedSendBlocked => message!("provider.clickhouse.incident.distributed.followup"),
+            Self::ReplicaDelay => message!("provider.clickhouse.incident.lag.followup"),
+            Self::MaterializedViewFailure => message!("provider.clickhouse.incident.view_failure.followup"),
+            Self::SlowMaterializedView => message!("provider.clickhouse.incident.view_slow.followup"),
+            Self::AsyncInsertFailure => message!("provider.clickhouse.incident.asyncinsertfailure.followup"),
         }
     }
 }

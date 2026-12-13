@@ -1304,6 +1304,11 @@ impl SweepWarehouse {
             caller: None,
             evidence: vec![ref_a.clone()],
         };
+        let messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/incident-history.sample.messages.json"
+        )))
+        .unwrap();
         let incident = IncidentReadReport {
             database: selector.database.clone(),
             from: "2020-01-01T11:55:00Z".into(),
@@ -1321,16 +1326,16 @@ impl SweepWarehouse {
                 entry,
                 original_interval: None,
                 revision_reference: ref_a.clone(),
-                victim_summary: "bounded incident victim".into(),
+                victim_summary: messages.victim_summary.render(),
                 affected_queries: vec![query.clone()],
                 culprit_queries: vec![],
                 candidate_queries: vec![query],
                 attribution_status: DerivedAttributionStatus::CandidatesOnly,
                 mechanism: None,
-                developer_action: "bounded original action".into(),
-                verification: "verify original scope".into(),
+                developer_action: messages.developer_action.render(),
+                verification: messages.verification.render(),
                 caller: None,
-                messages: Default::default(),
+                messages,
             }],
             analyses: vec![],
             history,

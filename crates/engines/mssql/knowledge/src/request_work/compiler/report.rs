@@ -1,5 +1,7 @@
 //! Explanations reference raw compiler facts once. A waiting request is affected, never a named memory holder.
 use culprit_check_kit::sections::memory_source_limitation;
+use culprit_model::i18n::ReportText;
+use culprit_model::message;
 use culprit_model::{ActivityKey, Error, NativeIdentity, Result, SourceOutcome, SourceState, format, locate_error, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -15,7 +17,7 @@ pub struct CompilerAdmissionReport {
     pub source_reason: Option<String>,
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub waiters: Vec<CompilerWaiterExplanation>,
     pub gateways: Vec<CompilerGatewayExplanation>,
 }
@@ -28,9 +30,9 @@ pub struct CompilerWaiterExplanation {
     pub observation_key: String,
     pub activity: ActivityKey,
     pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -69,9 +71,9 @@ pub fn explain_rows(
                     "view.compiler_admission.waiter.title",
                     request = &activity.request.as_ref().ok_or_else(|| locate_error!(invalid()))?.id
                 ),
-                explanation: t!("view.compiler_admission.waiter.explanation"),
-                investigation: t!("view.compiler_admission.waiter.investigate"),
-                verify: t!("view.compiler_admission.waiter.verify"),
+                explanation: ReportText::from(message!("view.compiler_admission.waiter.explanation")),
+                investigation: ReportText::from(message!("view.compiler_admission.waiter.investigate")),
+                verify: ReportText::from(message!("view.compiler_admission.waiter.verify")),
             }),
             CompilerAdmissionRow::Gateway { key, facts } => {
                 let mut explanation = vec![t!(
@@ -99,13 +101,13 @@ pub fn explain_rows(
         }
     }
     let mut limitations = vec![
-        t!("view.compiler_admission.limit.ownership"),
-        t!("view.compiler_admission.limit.memory"),
-        t!("view.compiler_admission.limit.clock"),
-        t!("view.compiler_admission.limit.history"),
+        ReportText::from(message!("view.compiler_admission.limit.ownership")),
+        ReportText::from(message!("view.compiler_admission.limit.memory")),
+        ReportText::from(message!("view.compiler_admission.limit.clock")),
+        ReportText::from(message!("view.compiler_admission.limit.history")),
     ];
     if !has_qualified_local_owner {
-        limitations.push(t!("view.compiler_admission.limit.context"));
+        limitations.push(ReportText::from(message!("view.compiler_admission.limit.context")));
     }
     limitations.extend(memory_source_limitation(source));
     Ok(CompilerAdmissionReport {

@@ -1,4 +1,6 @@
 //! Query compilation explanations and counter comparisons reference retained native facts independently of execution.
+use culprit_model::i18n::ReportText;
+use culprit_model::message;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
@@ -40,7 +42,7 @@ pub struct CompilationReport {
     pub source_reason: Option<String>,
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<CompilationExplanation>,
     /// The optional definition selection has its own archive coverage. Its runtime history interval is not an
     /// acquisition clock or a compilation population; the SDK retains the complete original capture context.
@@ -112,10 +114,10 @@ pub struct CompilationExplanation {
     pub observation_key: String,
     pub identity: NativeQueryIdentity,
     pub title: String,
-    pub explanation: String,
+    pub explanation: ReportText,
     pub metrics: Vec<Metric>,
-    pub investigation: String,
-    pub verify: String,
+    pub investigation: ReportText,
+    pub verify: ReportText,
     /// Derived statement authority, separate from the immutable native compiler counters and their origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -224,16 +226,20 @@ pub fn validate_bound_definition(
     Ok(())
 }
 
-fn append_definition_limitations(read: &QueryStoreDefinitionRead, limitations: &mut Vec<String>) {
-    limitations.push(t!("view.compilation.statement.limit.selection"));
-    limitations.push(t!("view.compilation.statement.limit.continuity"));
+fn append_definition_limitations(read: &QueryStoreDefinitionRead, limitations: &mut Vec<ReportText>) {
+    limitations.push(ReportText::from(message!("view.compilation.statement.limit.selection")));
+    limitations.push(ReportText::from(message!("view.compilation.statement.limit.continuity")));
     match read.namespace {
         QueryStoreDefinitionNamespace::Matched => (),
-        QueryStoreDefinitionNamespace::Unverified => limitations.push(t!("view.compilation.statement.limit.namespace")),
-        QueryStoreDefinitionNamespace::Changed => limitations.push(t!("view.compilation.statement.limit.changed")),
+        QueryStoreDefinitionNamespace::Unverified => {
+            limitations.push(ReportText::from(message!("view.compilation.statement.limit.namespace")))
+        }
+        QueryStoreDefinitionNamespace::Changed => {
+            limitations.push(ReportText::from(message!("view.compilation.statement.limit.changed")))
+        }
     }
     if !read.read_complete {
-        limitations.push(t!("view.compilation.statement.limit.partial"));
+        limitations.push(ReportText::from(message!("view.compilation.statement.limit.partial")));
     }
 }
 
@@ -284,11 +290,12 @@ pub fn explain_cases(
 fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
     let row = case.native;
     let count = format::digits(row.compilations.clone());
-    let mut explanation = vec![match case.count {
-        0 => t!("view.compilation.entry.zero"),
-        1 => t!("view.compilation.entry.single"),
-        _ => t!("view.compilation.entry.multiple", count = &count),
-    }];
+    let explanation = crate::pressure_checks::compilation_policy::compilation_summary(
+        case.count,
+        &row.compilations,
+        case.recompile.as_ref().map(|reason| reason.total_milliseconds),
+        row.memory.is_none(),
+    );
     let mut metrics = vec![
         Metric::said_text(key!("view.compilation.metric.count"), count),
         Metric::said_text(key!("view.compilation.metric.first"), case.first_compile_at),
@@ -300,8 +307,6 @@ fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
     ];
     metrics.extend(timing_metrics(row));
     if let Some(recompile) = case.recompile {
-        explanation
-            .push(t!("view.compilation.entry.recompile", total = format::duration(recompile.total_milliseconds)));
         metrics.push(Metric::said_text(
             key!("view.compilation.metric.lifetime_duration"),
             format::duration(recompile.total_milliseconds),
@@ -317,8 +322,6 @@ fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
                 metrics.push(Metric::said_text(label, t!("common.bytes.kib", n = format::digits(value.to_string()))));
             }
         }
-    } else {
-        explanation.push(t!("view.compilation.entry.memory_unknown"));
     }
     CompilationExplanation {
         observation_key: case.observation_key.to_owned(),
@@ -333,19 +336,19 @@ fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
         } else {
             t!("view.compilation.entry.title", query = &row.identity.query_id)
         },
-        explanation: explanation.join(" "),
+        explanation: explanation.into(),
         metrics,
         investigation: if case.recompile.is_some() {
-            t!("check.planning_time.fix.recompile_hint")
+            ReportText::from(message!("check.planning_time.fix.recompile_hint"))
         } else if case.count > 1 {
-            t!("view.compilation.investigate.multiple")
+            ReportText::from(message!("view.compilation.investigate.multiple"))
         } else {
-            t!("view.compilation.investigate.retained")
+            ReportText::from(message!("view.compilation.investigate.retained"))
         },
         verify: if case.recompile.is_some() {
-            t!("view.compilation.verify.recompile")
+            ReportText::from(message!("view.compilation.verify.recompile"))
         } else {
-            t!("view.compilation.verify")
+            ReportText::from(message!("view.compilation.verify"))
         },
         statement: case.statement.report,
     }

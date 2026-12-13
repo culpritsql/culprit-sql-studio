@@ -2,6 +2,10 @@
 use crate::blocking::{MetadataQueueIssue, MetadataQueueResource, MetadataQueueStatus};
 use crate::{MetadataQueueExplanation, MetadataQueueReport, telemetry::ActivityFrameEvidence};
 use culprit_model::{Result, format, t};
+use culprit_model::{
+    i18n::{MessageValue, ReportText},
+    message,
+};
 use culprit_mysql_knowledge::incident_history::{
     MetadataLockWords, metadata_lock_candidate_summary, metadata_lock_candidate_words,
 };
@@ -30,48 +34,53 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
         .cascades
         .iter()
         .map(|case| {
-            let resource =
-                case.object_label.as_deref().map(|label| format::escaped_preview(label, 256).text).unwrap_or_else(
-                    || match &case.resource {
-                        MetadataQueueResource::MssqlObject(tag) => t!(
-                            "view.metadata_queue.resource.native_object",
-                            database = &tag.database_id.to_string(),
-                            object = &tag.associated_entity_id
-                        ),
-                        MetadataQueueResource::PostgresRelation(tag) => t!(
-                            "view.metadata_queue.resource.native_relation",
-                            database = &tag.database_oid,
-                            relation = &tag.relation_oid
-                        ),
-                    },
-                );
+            let resource = case
+                .object_label
+                .as_deref()
+                .map(|label| MessageValue::Text(format::escaped_preview(label, 256).text))
+                .unwrap_or_else(|| match &case.resource {
+                    MetadataQueueResource::MssqlObject(tag) => MessageValue::from(message!(
+                        "view.metadata_queue.resource.native_object",
+                        database = &tag.database_id.to_string(),
+                        object = &tag.associated_entity_id
+                    )),
+                    MetadataQueueResource::PostgresRelation(tag) => MessageValue::from(message!(
+                        "view.metadata_queue.resource.native_relation",
+                        database = &tag.database_oid,
+                        relation = &tag.relation_oid
+                    )),
+                });
             MetadataQueueExplanation {
                 key: case.key.clone(),
-                victim_summary: t!(
+                victim_summary: ReportText::from(message!(
                     "view.metadata_queue.victim",
                     count = case.affected.len() as u32,
                     gate = &case.gatekeeper.session.id
-                ),
+                )),
                 mechanism: match &case.resource {
-                    MetadataQueueResource::MssqlObject(_) => t!(
+                    MetadataQueueResource::MssqlObject(_) => ReportText::from(message!(
                         "view.metadata_queue.mechanism.object",
                         gate = &case.gatekeeper.session.id,
                         mode = &case.requested_mode,
                         resource = resource,
                         holders = case.holders.len() as u32
-                    ),
-                    MetadataQueueResource::PostgresRelation(_) => t!(
+                    )),
+                    MetadataQueueResource::PostgresRelation(_) => ReportText::from(message!(
                         "view.metadata_queue.mechanism",
                         gate = &case.gatekeeper.session.id,
                         mode = &case.requested_mode,
                         resource = resource,
                         holders = case.holders.len() as u32
-                    ),
+                    )),
                 },
-                investigation: t!("view.metadata_queue.investigation"),
+                investigation: ReportText::from(message!("view.metadata_queue.investigation")),
                 verify: match &case.resource {
-                    MetadataQueueResource::MssqlObject(_) => t!("view.metadata_queue.verify.object"),
-                    MetadataQueueResource::PostgresRelation(_) => t!("view.metadata_queue.verify"),
+                    MetadataQueueResource::MssqlObject(_) => {
+                        ReportText::from(message!("view.metadata_queue.verify.object"))
+                    }
+                    MetadataQueueResource::PostgresRelation(_) => {
+                        ReportText::from(message!("view.metadata_queue.verify"))
+                    }
                 },
             }
         })
@@ -92,28 +101,38 @@ pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
         });
     }
     let mut limitations = vec![
-        t!("view.metadata_queue.limit.scope"),
-        t!("view.metadata_queue.limit.sql"),
-        t!("view.metadata_queue.limit.point"),
+        ReportText::from(message!("view.metadata_queue.limit.scope")),
+        ReportText::from(message!("view.metadata_queue.limit.sql")),
+        ReportText::from(message!("view.metadata_queue.limit.point")),
     ];
     for issue in &evidence.issues {
         limitations.push(reason(*issue));
     }
     Ok(MetadataQueueReport { evidence, summary, explanations, limitations })
 }
-fn reason(issue: MetadataQueueIssue) -> String {
+fn reason(issue: MetadataQueueIssue) -> ReportText {
     match issue {
-        MetadataQueueIssue::UnqualifiedOriginal => t!("view.metadata_queue.issue.original"),
-        MetadataQueueIssue::IncompleteRead => t!("view.metadata_queue.issue.incomplete"),
-        MetadataQueueIssue::NativeDetailsNotRecorded => t!("view.metadata_queue.issue.not_recorded"),
-        MetadataQueueIssue::NativeVisibilityUnavailable => t!("view.metadata_queue.issue.visibility"),
-        MetadataQueueIssue::UnqualifiedParticipant => t!("view.metadata_queue.issue.participant"),
-        MetadataQueueIssue::PointChanged => t!("view.metadata_queue.issue.changed"),
-        MetadataQueueIssue::LockEvidenceLimited => t!("view.metadata_queue.issue.limited"),
-        MetadataQueueIssue::UnsupportedResource => t!("view.metadata_queue.issue.resource"),
-        MetadataQueueIssue::UnknownModeOrEdge => t!("view.metadata_queue.issue.unknown_edge"),
-        MetadataQueueIssue::MixedGrantedAndPending => t!("view.metadata_queue.issue.mixed"),
-        MetadataQueueIssue::PendingBlockerNotExposed => t!("view.metadata_queue.issue.pending_native"),
-        MetadataQueueIssue::NativeLifetimeNotRecorded => t!("view.metadata_queue.issue.native_lifetime"),
+        MetadataQueueIssue::UnqualifiedOriginal => ReportText::from(message!("view.metadata_queue.issue.original")),
+        MetadataQueueIssue::IncompleteRead => ReportText::from(message!("view.metadata_queue.issue.incomplete")),
+        MetadataQueueIssue::NativeDetailsNotRecorded => {
+            ReportText::from(message!("view.metadata_queue.issue.not_recorded"))
+        }
+        MetadataQueueIssue::NativeVisibilityUnavailable => {
+            ReportText::from(message!("view.metadata_queue.issue.visibility"))
+        }
+        MetadataQueueIssue::UnqualifiedParticipant => {
+            ReportText::from(message!("view.metadata_queue.issue.participant"))
+        }
+        MetadataQueueIssue::PointChanged => ReportText::from(message!("view.metadata_queue.issue.changed")),
+        MetadataQueueIssue::LockEvidenceLimited => ReportText::from(message!("view.metadata_queue.issue.limited")),
+        MetadataQueueIssue::UnsupportedResource => ReportText::from(message!("view.metadata_queue.issue.resource")),
+        MetadataQueueIssue::UnknownModeOrEdge => ReportText::from(message!("view.metadata_queue.issue.unknown_edge")),
+        MetadataQueueIssue::MixedGrantedAndPending => ReportText::from(message!("view.metadata_queue.issue.mixed")),
+        MetadataQueueIssue::PendingBlockerNotExposed => {
+            ReportText::from(message!("view.metadata_queue.issue.pending_native"))
+        }
+        MetadataQueueIssue::NativeLifetimeNotRecorded => {
+            ReportText::from(message!("view.metadata_queue.issue.native_lifetime"))
+        }
     }
 }

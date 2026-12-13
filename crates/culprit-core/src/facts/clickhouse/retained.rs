@@ -13,11 +13,11 @@ use crate::{
         checks_synthesis::explanations::Explanation,
         collected_evidence::native_operations::{OperationalProjection, QualifiedWindowProjection},
     },
-    t,
 };
 use culprit_clickhouse_knowledge::health::original as meaning;
 use culprit_clickhouse_knowledge::reads::{DeclaredRead, WorkloadLog};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::message;
 use culprit_model::{Roster, error_detail::DeliveryProblem};
 
 pub(crate) struct Projection;
@@ -95,14 +95,13 @@ impl OperationalProjection for Projection {
                     label: context.label,
                     capture: reference.capture_ref(),
                     reference: Some(reference),
-                    availability: t!("view.incident_history.evidence.referenced"),
+                    availability: message!("view.incident_history.evidence.referenced").into(),
                 })
             })
             .collect::<Result<_>>()?;
         Ok(Some(Explanation {
             victim_summary: Some(incident.words.title),
-            mechanism: Some(incident.words.mechanism.render()),
-            mechanism_message: Some(incident.words.mechanism),
+            mechanism: Some(incident.words.mechanism),
             action: Some(incident.words.action),
             verify: Some(incident.words.verify),
             context_evidence,

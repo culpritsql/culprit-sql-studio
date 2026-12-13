@@ -1,6 +1,10 @@
 //! Integer allocation capacity shared by scan, retained catalog and incident interpretation.
 
-use culprit_model::{format, resources::SequenceCapacity, t};
+use culprit_model::resources::SequenceCapacity;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 /// Exact integer bounds `(min, max)` for MySQL/MariaDB `AUTO_INCREMENT` integer column types.
 pub fn integer_bounds(column_type: &str) -> Option<(&'static str, &'static str)> {
@@ -43,14 +47,14 @@ pub fn capacity(
     })
 }
 
-pub fn title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> String {
+pub fn title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> Message {
     match remaining_steps {
-        None => t!("incident.native.auto.boundary", name = name),
-        Some(steps) => t!(
+        None => message!("incident.native.auto.boundary", name = name),
+        Some(steps) => message!(
             "incident.native.auto.near_boundary",
             name = name,
             n = steps.get(),
-            count = format::digits(steps.to_string())
+            count = MessageValue::Digits(steps.to_string())
         ),
     }
 }

@@ -1,5 +1,6 @@
 //! Native commit-stage points and independent original context; none is a current cause or a workload rate.
 use crate::{ReplicationEntry, SourceState, telemetry::*};
+use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -159,15 +160,15 @@ pub struct CommitPipelineReport {
     pub increases: Vec<CommitPipelineIncrease>,
     pub intervals: Vec<CommitPipelineInterval>,
     pub interval_gaps: Vec<CommitPipelineIntervalGap>,
-    pub context_summaries: Vec<String>,
+    pub context_summaries: Vec<ReportText>,
     pub examined_rows: u32,
     pub facts_limited: bool,
     pub title: String,
-    pub summary: String,
-    pub mechanism: Option<String>,
-    pub investigation: String,
-    pub verify: String,
-    pub limitations: Vec<String>,
+    pub summary: ReportText,
+    pub mechanism: Option<ReportText>,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub limitations: Vec<ReportText>,
 }
 
 #[cfg(test)]

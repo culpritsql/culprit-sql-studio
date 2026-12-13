@@ -27,11 +27,10 @@ pub fn append(
         return Err(locate_error!(invalid()));
     };
     let (report, mechanism) = culprit_core::analysis::current_execution_profile::explain_recorded(answer, point)?;
-    explanation.mechanism = Some(mechanism.render());
-    explanation.mechanism_message = Some(mechanism);
-    explanation.action = Some(report.investigation);
-    explanation.verify = Some(report.verify);
-    explanation.limitations.extend(report.limitations);
+    explanation.mechanism = Some(mechanism);
+    explanation.action = Some(report.investigation.into_message());
+    explanation.verify = Some(report.verify.into_message());
+    explanation.add_limits(report.limitations);
     if point.binding == FocusedRequestBinding::Matched && point.membership == FocusedRequestMembership::Observed {
         let candidate = DerivedIncidentQuery {
             causal_role: None,

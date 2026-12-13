@@ -12,6 +12,11 @@ use ts_rs::TS;
 pub struct ReportText(LocalizedText);
 
 impl ReportText {
+    /// A wire value or an opaque placeholder has no replayable recipe.
+    pub fn display_only(text: impl Into<String>) -> Self {
+        Self(LocalizedText::raw(text))
+    }
+
     pub fn as_str(&self) -> &str {
         self.0.text()
     }
@@ -20,8 +25,25 @@ impl ReportText {
         self.0.message()
     }
 
+    /// Extend a displayed recommendation without losing the source of either paragraph.
+    pub fn append_paragraph(&mut self, paragraph: Message) {
+        *self = Message::sequence(vec![self.message(), paragraph], "\n\n").into();
+    }
+
     pub fn into_message(self) -> Message {
         self.0.into()
+    }
+}
+
+impl From<&ReportText> for super::Arg {
+    fn from(value: &ReportText) -> Self {
+        value.as_str().into()
+    }
+}
+
+impl From<ReportText> for super::Arg {
+    fn from(value: ReportText) -> Self {
+        value.as_str().into()
     }
 }
 
@@ -74,7 +96,7 @@ impl Serialize for ReportText {
 
 impl<'de> Deserialize<'de> for ReportText {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-        String::deserialize(input).map(|text| Self(LocalizedText::raw(text)))
+        String::deserialize(input).map(Self::display_only)
     }
 }
 

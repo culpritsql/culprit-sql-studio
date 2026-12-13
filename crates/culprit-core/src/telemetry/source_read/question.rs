@@ -5,6 +5,7 @@ use super::{
     Serialize, SourceReadPrerequisite, TS,
 };
 use crate::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
+use culprit_model::i18n::Message;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadAuthority {
@@ -20,7 +21,7 @@ pub(super) struct QuestionDefinition {
     pub(super) dataset: Option<SnapshotDataset>,
     pub(super) source: Option<&'static str>,
     pub(super) needs_live_episode: bool,
-    pub(super) prompt: Option<fn() -> String>,
+    pub(super) prompt: Option<fn() -> Message>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +53,7 @@ impl SourceReadQuestion {
                 dataset: Some(SnapshotDataset::ReadableSecondaryRecovery),
                 source: None,
                 needs_live_episode: true,
-                prompt: Some(|| crate::t!("view.secondary_recovery.question")),
+                prompt: Some(|| culprit_model::message!("view.secondary_recovery.question")),
             },
             Self::Mssql(question) => {
                 use culprit_mssql::source_read::{Authority, QuestionDataset};
@@ -133,7 +134,7 @@ impl SourceReadQuestion {
             _ => None,
         }
     }
-    pub fn recorded_prompt(self) -> Option<String> {
+    pub fn recorded_prompt(self) -> Option<Message> {
         self.definition().prompt.map(|render| render())
     }
     pub(in crate::telemetry) fn accepts_operational(
@@ -163,14 +164,14 @@ impl SourceReadQuestion {
 }
 
 impl SourceReadQuestion {
-    pub(crate) fn history_reuse(self) -> Option<(String, [String; 2])> {
+    pub(crate) fn history_reuse(self) -> Option<(Message, [Message; 2])> {
         match self {
             Self::Mssql(question) => question.history_reuse(),
             _ => None,
         }
     }
 
-    pub(crate) fn append_history_prerequisite(&self, proof: &SourceReadPrerequisite, reasons: &mut Vec<String>) {
+    pub(crate) fn append_history_prerequisite(&self, proof: &SourceReadPrerequisite, reasons: &mut Vec<Message>) {
         match (self, proof) {
             (Self::Mssql(_), SourceReadPrerequisite::Mssql(proof)) => proof.append_history(reasons),
             (Self::Postgres(_), SourceReadPrerequisite::Postgres(proof)) => proof.append_history(reasons),

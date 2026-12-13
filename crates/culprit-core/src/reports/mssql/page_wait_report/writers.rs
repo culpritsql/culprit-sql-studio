@@ -1,5 +1,6 @@
 //! A selected plan's object/index write access is distinct from physical-page contribution or latch ownership.
 use crate::{MaintenanceClassification, SourceState, telemetry::*};
+use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,9 +14,9 @@ pub struct PageWaitWriterReport {
     pub original_target: Box<MappedPageTarget>,
     pub focus_key: String,
     pub target_state: Option<PageWriterTargetState>,
-    pub title: String,
-    pub summary: String,
-    pub limitations: Vec<String>,
+    pub title: ReportText,
+    pub summary: ReportText,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<PageWaitWriterExplanation>,
 }
 
@@ -35,8 +36,8 @@ pub struct PageWaitWriterExplanation {
     /// Current guarded SQL can identify maintenance syntax. This does not identify who acquired a latch or
     /// establish that this statement allocated earlier temporary objects or caused another request's wait.
     pub maintenance: MaintenanceClassification,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub title: ReportText,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }

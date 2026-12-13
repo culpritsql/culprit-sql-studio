@@ -434,13 +434,13 @@ fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read
             phase: phase.into(),
             wait: None,
             title: t!("view.maintenance_progress.entry.title", session = "61"),
-            explanation: t!("view.maintenance_progress.entry.postgres"),
+            explanation: culprit_model::message!("view.maintenance_progress.entry.postgres").into(),
             metrics: vec![Metric::said_text(
                 culprit_core::key!("view.maintenance_progress.metric.blocks_total"),
                 exact.clone(),
             )],
-            investigation: t!("view.maintenance_progress.investigate"),
-            verify: t!("view.maintenance_progress.verify"),
+            investigation: culprit_model::message!("view.maintenance_progress.investigate").into(),
+            verify: culprit_model::message!("view.maintenance_progress.verify").into(),
         }],
     };
     let text = native::maintenance_progress(&report);

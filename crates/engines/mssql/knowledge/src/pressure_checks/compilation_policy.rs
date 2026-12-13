@@ -10,6 +10,10 @@ use culprit_model::finding::{
 };
 use culprit_model::resources::CompilationMemory;
 use culprit_model::{CheckId, EngineOwners, Fix, MetricKey, Result, Severity, SourceState, format, key, t};
+use culprit_model::{
+    i18n::{Message, MessageValue, ReportText},
+    message,
+};
 
 pub const COMPILATION_SOURCE: &str = "query compilation";
 const MAX_POLICY_FINDINGS: usize = 5;
@@ -34,26 +38,32 @@ pub struct CompilationCoverage {
 }
 
 impl CompilationCoverage {
-    pub fn limitations(self, explicit_policy: bool) -> Vec<String> {
+    pub fn limitations(self, explicit_policy: bool) -> Vec<ReportText> {
         let mut limitations = vec![
-            t!("view.compilation.limit.lifetime"),
-            t!("view.compilation.limit.population"),
-            if explicit_policy { t!("view.compilation.limit.policy") } else { t!("view.compilation.limit.causes") },
-            t!("check.planning_time.caveat.compile_memory"),
-            t!("view.compilation.limit.admission"),
-            t!("view.compilation.limit.stage_timings"),
+            ReportText::from(message!("view.compilation.limit.lifetime")),
+            ReportText::from(message!("view.compilation.limit.population")),
+            if explicit_policy {
+                ReportText::from(message!("view.compilation.limit.policy"))
+            } else {
+                ReportText::from(message!("view.compilation.limit.causes"))
+            },
+            ReportText::from(message!("check.planning_time.caveat.compile_memory")),
+            ReportText::from(message!("view.compilation.limit.admission")),
+            ReportText::from(message!("view.compilation.limit.stage_timings")),
         ];
         if self.clock_regression {
-            limitations.push(t!("view.compilation.limit.clock"));
+            limitations.push(ReportText::from(message!("view.compilation.limit.clock")));
         }
         if self.statement_unavailable {
-            limitations.push(t!("view.compilation.limit.statement"));
+            limitations.push(ReportText::from(message!("view.compilation.limit.statement")));
         }
         match self.source {
-            None => limitations.push(t!("view.compilation.limit.source_unknown")),
-            Some(SourceState::Partial) => limitations.push(t!("view.compilation.limit.source_partial")),
+            None => limitations.push(ReportText::from(message!("view.compilation.limit.source_unknown"))),
+            Some(SourceState::Partial) => {
+                limitations.push(ReportText::from(message!("view.compilation.limit.source_partial")))
+            }
             Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-                limitations.push(t!("view.compilation.limit.source_unavailable"))
+                limitations.push(ReportText::from(message!("view.compilation.limit.source_unavailable")))
             }
             Some(SourceState::Collected | SourceState::Empty) => {}
         }
@@ -273,21 +283,31 @@ fn decision(case: RecordedRecompilation, database: &str) -> Decision<RecordedRec
     }
 }
 
-fn words(case: &RecordedRecompilation) -> Words {
-    let caveats = case.coverage.limitations(true);
-    let row = &case.reading;
-    let count = format::digits(row.compilations.clone());
-    let mut explanation = vec![
-        match case.count {
-            0 => t!("view.compilation.entry.zero"),
-            1 => t!("view.compilation.entry.single"),
-            _ => t!("view.compilation.entry.multiple", count = count),
-        },
-        t!("view.compilation.entry.recompile", total = format::duration(case.total_milliseconds)),
-    ];
-    if row.memory.is_none() {
-        explanation.push(t!("view.compilation.entry.memory_unknown"));
+pub(crate) fn compilation_summary(
+    count: u64,
+    digits: &str,
+    recompile_ms: Option<f64>,
+    memory_unknown: bool,
+) -> Message {
+    let mut clauses = vec![match count {
+        0 => message!("view.compilation.entry.zero"),
+        1 => message!("view.compilation.entry.single"),
+        _ => message!("view.compilation.entry.multiple", count = MessageValue::Digits(digits.to_owned())),
+    }];
+    if let Some(total) = recompile_ms {
+        clauses.push(message!("view.compilation.entry.recompile", total = MessageValue::Duration(total)));
     }
+    if memory_unknown {
+        clauses.push(message!("view.compilation.entry.memory_unknown"));
+    }
+    Message::paragraph(clauses)
+}
+
+fn words(case: &RecordedRecompilation) -> Words {
+    let caveats = case.coverage.limitations(true).iter().map(ToString::to_string).collect();
+    let row = &case.reading;
+    let explanation =
+        compilation_summary(case.count, &row.compilations, Some(case.total_milliseconds), row.memory.is_none());
     const TITLE_CHARACTERS: usize = 160;
     let mut statement: String = row.statement.chars().take(TITLE_CHARACTERS).collect();
     if row.statement.chars().count() > TITLE_CHARACTERS {
@@ -297,7 +317,7 @@ fn words(case: &RecordedRecompilation) -> Words {
         metrics(case).into_iter().map(|(key, value)| (culprit_model::i18n::t(key, &[]), value.word())).unzip();
     Words {
         title: t!("view.compilation.entry.recompile_title", statement = statement),
-        summary: explanation.join(" "),
+        summary: explanation.render(),
         fix: Some(Fix { summary: t!("check.planning_time.fix.recompile_hint"), sql: None, cost: None }),
         verify: vec![t!("view.compilation.verify.recompile")],
         caveats,

@@ -31,11 +31,15 @@ pub fn append(
         return Err(locate_error!(invalid()));
     };
     let report = culprit_core::analysis::worker_starvation::explain(answer, point)?;
-    explanation.mechanism =
-        Some(std::iter::once(report.summary).chain(report.mechanisms).collect::<Vec<_>>().join(" "));
-    explanation.action = Some(report.investigation);
-    explanation.verify = Some(report.verify);
-    explanation.limitations.extend(report.limitations);
+    explanation.mechanism = Some(culprit_model::i18n::Message::paragraph(
+        std::iter::once(report.summary)
+            .chain(report.mechanisms)
+            .map(culprit_model::i18n::ReportText::into_message)
+            .collect(),
+    ));
+    explanation.action = Some(report.investigation.into_message());
+    explanation.verify = Some(report.verify.into_message());
+    explanation.add_limits(report.limitations);
     append_affected(point, answer, explanation)?;
     append_contributors(point, answer, explanation)?;
     append_blocking_owners(point, answer, explanation)?;

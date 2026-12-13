@@ -6,6 +6,7 @@ use crate::telemetry::{
     RetentionObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::ObservationBounds;
+use culprit_model::{i18n::Message, message};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -95,26 +96,26 @@ impl PostgresCleanupPin {
         Self::from_holder(source, row, holder, |kind| kind == self.horizon).as_ref() == Some(self)
     }
 
-    pub(in crate::telemetry) fn title(&self) -> String {
+    pub(in crate::telemetry) fn title(&self) -> Message {
         let owner = match self.holder {
-            CleanupHolder::Session => crate::t!("incident.pg_cleanup.session", name = &self.name),
-            CleanupHolder::PreparedTransaction => crate::t!("incident.pg_cleanup.prepared", name = &self.name),
-            CleanupHolder::ReplicationSlot => crate::t!("incident.pg_cleanup.slot", name = &self.name),
+            CleanupHolder::Session => message!("incident.pg_cleanup.session", name = &self.name),
+            CleanupHolder::PreparedTransaction => message!("incident.pg_cleanup.prepared", name = &self.name),
+            CleanupHolder::ReplicationSlot => message!("incident.pg_cleanup.slot", name = &self.name),
         };
         match self.horizon {
             CleanupHorizon::Catalog => {
-                crate::t!("incident.pg_cleanup.catalog", owner = owner, xid = &self.native_xid)
+                message!("incident.pg_cleanup.catalog", owner = owner, xid = &self.native_xid)
             }
-            _ => crate::t!("incident.pg_cleanup.data", owner = owner, xid = &self.native_xid),
+            _ => message!("incident.pg_cleanup.data", owner = owner, xid = &self.native_xid),
         }
     }
-    pub(in crate::telemetry) fn guidance(&self) -> String {
+    pub(in crate::telemetry) fn guidance(&self) -> Message {
         match self.holder {
-            CleanupHolder::Session => crate::t!("incident.pg_cleanup.session.next"),
+            CleanupHolder::Session => message!("incident.pg_cleanup.session.next"),
             CleanupHolder::PreparedTransaction => {
-                crate::t!("incident.pg_cleanup.prepared.next")
+                message!("incident.pg_cleanup.prepared.next")
             }
-            CleanupHolder::ReplicationSlot => crate::t!("incident.pg_cleanup.slot.next"),
+            CleanupHolder::ReplicationSlot => message!("incident.pg_cleanup.slot.next"),
         }
     }
 }

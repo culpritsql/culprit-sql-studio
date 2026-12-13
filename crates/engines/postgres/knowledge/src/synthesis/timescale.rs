@@ -1,4 +1,6 @@
 //! Retained Timescale policy definitions and continuous-aggregate pending ranges over typed points.
+use culprit_model::i18n::ReportText;
+use culprit_model::{i18n::Message, message};
 use std::collections::BTreeMap;
 
 use culprit_model::t;
@@ -12,15 +14,15 @@ use crate::timescale::jobs::evidence::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimescaleEvidenceCitation {
     pub position: usize,
-    pub label: String,
-    pub availability: String,
+    pub label: ReportText,
+    pub availability: ReportText,
 }
 
 /// Pure explanation additions for one retained Timescale failed job run.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TimescaleRunAnnotation {
-    pub mechanism_paragraphs: Vec<String>,
-    pub action: Option<String>,
+    pub mechanism_paragraphs: Vec<Message>,
+    pub action: Option<Message>,
     pub citations: Vec<TimescaleEvidenceCitation>,
 }
 
@@ -82,7 +84,7 @@ impl Aggregate<'_> {
     fn attach_pending(&self, out: &mut TimescaleRunAnnotation) {
         let Some(state) = &self.point.materialization else { return };
         let Some(range) = &state.pending else { return };
-        out.mechanism_paragraphs.push(t!(
+        out.mechanism_paragraphs.push(message!(
             "incident.timescale.policy.pending_range",
             schema = &self.point.view.schema,
             view = &self.point.view.name,
@@ -93,8 +95,8 @@ impl Aggregate<'_> {
         ));
         out.citations.push(TimescaleEvidenceCitation {
             position: self.position,
-            label: t!("view.jobs.continuous_aggregates.pending"),
-            availability: t!("incident.timescale.policy.range_evidence"),
+            label: message!("view.jobs.continuous_aggregates.pending").into(),
+            availability: message!("incident.timescale.policy.range_evidence").into(),
         });
     }
 }
@@ -103,14 +105,14 @@ impl Definition<'_> {
     fn attach(&self, out: &mut TimescaleRunAnnotation) {
         let state = self.state;
         let detail = match &state.hypertable {
-            Some(table) => t!(
+            Some(table) => message!(
                 "incident.timescale.policy.current_table",
                 job = &state.job_id,
                 at = &state.observed_at,
                 name = qualified(&state.procedure),
                 table = qualified(table)
             ),
-            None => t!(
+            None => message!(
                 "incident.timescale.policy.current",
                 job = &state.job_id,
                 at = &state.observed_at,
@@ -120,18 +122,18 @@ impl Definition<'_> {
         out.mechanism_paragraphs.push(detail);
         out.citations.push(TimescaleEvidenceCitation {
             position: self.position,
-            label: t!("view.jobs.metric.procedure"),
-            availability: t!("incident.timescale.policy.definition_evidence"),
+            label: message!("view.jobs.metric.procedure").into(),
+            availability: message!("incident.timescale.policy.definition_evidence").into(),
         });
     }
 }
 
-fn reported_procedure(reported: &TimescaleReportedJobProcedure) -> String {
+fn reported_procedure(reported: &TimescaleReportedJobProcedure) -> Message {
     let name = qualified(&reported.label);
     match reported.origin {
-        TimescaleJobProcedureOrigin::Stored => t!("incident.timescale.policy.stored", name = name),
-        TimescaleJobProcedureOrigin::StoredOrCurrent => t!("incident.timescale.policy.coalesced", name = name),
-        TimescaleJobProcedureOrigin::Unknown => t!("incident.timescale.policy.unknown", name = name),
+        TimescaleJobProcedureOrigin::Stored => message!("incident.timescale.policy.stored", name = name),
+        TimescaleJobProcedureOrigin::StoredOrCurrent => message!("incident.timescale.policy.coalesced", name = name),
+        TimescaleJobProcedureOrigin::Unknown => message!("incident.timescale.policy.unknown", name = name),
     }
 }
 
@@ -147,15 +149,17 @@ fn extension_policy(procedure: &TimescaleJobProcedure) -> bool {
     matches!(procedure.schema.as_str(), "_timescaledb_functions" | "_timescaledb_internal")
 }
 
-fn policy(procedure: &TimescaleJobProcedure) -> Option<String> {
+fn policy(procedure: &TimescaleJobProcedure) -> Option<Message> {
     if !extension_policy(procedure) {
         return None;
     }
     Some(match procedure.name.as_str() {
-        "policy_refresh_continuous_aggregate" => t!("incident.timescale.policy.refresh"),
-        "policy_retention" => t!("incident.timescale.policy.retention"),
-        "policy_reorder" => t!("incident.timescale.policy.reorder"),
-        "policy_compression" | "policy_recompression" | "policy_compaction" => t!("incident.timescale.policy.storage"),
+        "policy_refresh_continuous_aggregate" => message!("incident.timescale.policy.refresh"),
+        "policy_retention" => message!("incident.timescale.policy.retention"),
+        "policy_reorder" => message!("incident.timescale.policy.reorder"),
+        "policy_compression" | "policy_recompression" | "policy_compaction" => {
+            message!("incident.timescale.policy.storage")
+        }
         _ => return None,
     })
 }

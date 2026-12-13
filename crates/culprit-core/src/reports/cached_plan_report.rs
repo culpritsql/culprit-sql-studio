@@ -1,5 +1,6 @@
 //! Derived plan analysis refers to authenticated definitions; original SQL and XML remain in the evidence context.
 use crate::{Plan, SourceOutcome, collected_analysis::CollectedEvidenceContext, telemetry::*};
+use culprit_model::i18n::ReportText;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -40,7 +41,7 @@ pub struct CachedPlanEntry {
 #[ts(export)]
 pub struct CachedPlanLimitation {
     pub reason: CachedPlanLimit,
-    pub explanation: String,
+    pub explanation: ReportText,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

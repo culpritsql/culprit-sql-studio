@@ -1,5 +1,6 @@
 //! Bind worker-starvation point answers to the owner's pure interpreter.
 use crate::telemetry::*;
+use culprit_model::i18n::Message;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::workers::report::{self as owner, WorkerStarvationReport};
 
@@ -23,11 +24,11 @@ pub fn explain(answer: &WorkerStarvationAnswer, point: &MssqlWorkerStarvationPoi
     ))
 }
 
-pub fn summary(answer: &WorkerStarvationAnswer) -> String {
+pub fn summary(answer: &WorkerStarvationAnswer) -> Message {
     owner::summary(&answer.evidence)
 }
 
-pub fn limitations(evidence: &WorkerStarvationEvidence) -> Vec<String> {
+pub fn limitations(evidence: &WorkerStarvationEvidence) -> Vec<Message> {
     owner::limitations(evidence, MAX_PRESENTED_WORKER_ACTORS)
 }
 

@@ -3,12 +3,17 @@
 use crate::reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text};
 use culprit_check_kit::sections::memory_source_limitation;
 use culprit_model::coverage::consistent_source;
+use culprit_model::i18n::ReportText;
 use culprit_model::identity::{native_properties_valid, valid_activity_label};
 use culprit_model::ids::valid_evidence_key;
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{
     Counter, Error, ErrorCode, NativeActivityIdentity, NativeIdentity, Result, SharedResourceIdentity,
     SharedResourceKind, SourceOutcome, format, key, locate_error, t,
+};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
 };
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -353,17 +358,17 @@ impl SessionMemorySnapshot {
 pub struct SessionMemoryPresentation {
     pub title: String,
     pub summary: String,
-    pub limitations: Vec<String>,
+    pub limitations: Vec<ReportText>,
     pub entries: Vec<SessionMemoryParticipant>,
 }
 
 pub struct SessionMemoryParticipant {
     pub observation_key: String,
     pub observation_identity: NativeIdentity,
-    pub title: String,
-    pub explanation: String,
-    pub investigation: String,
-    pub verify: String,
+    pub title: ReportText,
+    pub explanation: ReportText,
+    pub investigation: ReportText,
+    pub verify: ReportText,
 }
 
 pub fn explain(
@@ -373,14 +378,14 @@ pub fn explain(
     let mut cases = validate(observations, source)?;
     cases.sort_by(|left, right| left.key.cmp(&right.key));
     let mut limitations = vec![
-        t!("view.session_memory.limit.observation"),
-        t!("view.session_memory.limit.tracked_subset"),
-        t!("view.session_memory.limit.high_water"),
-        t!("view.session_memory.limit.context"),
-        t!("view.session_memory.limitation.monitoring"),
+        ReportText::from(message!("view.session_memory.limit.observation")),
+        ReportText::from(message!("view.session_memory.limit.tracked_subset")),
+        ReportText::from(message!("view.session_memory.limit.high_water")),
+        ReportText::from(message!("view.session_memory.limit.context")),
+        ReportText::from(message!("view.session_memory.limitation.monitoring")),
     ];
     if observations.iter().any(|row| !row.tracking_enabled) {
-        limitations.push(t!("view.session_memory.limit.disabled"));
+        limitations.push(ReportText::from(message!("view.session_memory.limit.disabled")));
     }
     limitations.extend(memory_source_limitation(source));
     Ok(SessionMemoryPresentation {
@@ -432,20 +437,20 @@ fn validate<'a>(
 fn render(participant: Participant<'_>) -> SessionMemoryParticipant {
     let row = participant.observation;
     let (title, explanation) = if !row.tracking_enabled {
-        (t!("view.session_memory.disabled.title"), t!("view.session_memory.disabled.explanation"))
+        (message!("view.session_memory.disabled.title"), message!("view.session_memory.disabled.explanation"))
     } else if let Some(bytes) = &row.current_bytes {
         (
-            t!("view.session_memory.tracked.title", bytes = format::digits(bytes.clone())),
-            t!("view.session_memory.tracked.explanation"),
+            message!("view.session_memory.tracked.title", bytes = MessageValue::Digits(bytes.clone())),
+            message!("view.session_memory.tracked.explanation"),
         )
     } else {
-        (t!("view.session_memory.unknown.title"), t!("view.session_memory.unknown.explanation"))
+        (message!("view.session_memory.unknown.title"), message!("view.session_memory.unknown.explanation"))
     };
     let mut details = vec![explanation];
     details.push(if row.current_context.is_some() {
-        t!("view.session_memory.context.observed")
+        message!("view.session_memory.context.observed")
     } else {
-        t!("view.session_memory.context.unavailable")
+        message!("view.session_memory.context.unavailable")
     });
     for (value, message) in [
         (&row.current_bytes, key!("view.session_memory.metric.current")),
@@ -454,16 +459,16 @@ fn render(participant: Participant<'_>) -> SessionMemoryParticipant {
         (&row.controlled_high_water_bytes, key!("view.session_memory.metric.controlled_high_water")),
     ] {
         if let Some(value) = value {
-            details.push(culprit_model::i18n::t(message, &[("n", format::digits(value.clone()).into())]));
+            details.push(Message::catalog(message, &[("n", MessageValue::Digits(value.clone()))]));
         }
     }
     SessionMemoryParticipant {
         observation_key: participant.key,
         observation_identity: row.identity.clone(),
-        title,
-        explanation: details.join(" "),
-        investigation: t!("view.session_memory.investigation"),
-        verify: t!("view.session_memory.verify"),
+        title: title.into(),
+        explanation: Message::paragraph(details).into(),
+        investigation: message!("view.session_memory.investigation").into(),
+        verify: message!("view.session_memory.verify").into(),
     }
 }
 

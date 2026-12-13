@@ -44,12 +44,12 @@ fn append_impl(
     let inputs = inputs(originals, basis.original())?;
     let report = culprit_core::analysis::commit_pipeline::explain_in(&inputs, &episode.first, access)?;
     let Some(mechanism) = &report.mechanism else {
-        explanation.limitations.push(report.summary);
-        explanation.limitations.extend(report.limitations);
+        explanation.limitations.push(report.summary.into_message());
+        explanation.add_limits(report.limitations);
         return Ok(());
     };
     let mut projected = Explanation::words(mechanism, &report.investigation, &report.verify);
-    projected.victim_summary = Some(report.summary.clone());
+    projected.victim_summary = Some(report.summary.message());
     if let Some(query) = queries::from_record(basis, position)? {
         projected.affected.push(query);
     }
@@ -74,8 +74,8 @@ fn append_impl(
             evidence: vec![before.as_ref().clone(), after.as_ref().clone(), producer.reference.clone()],
         });
     }
-    projected.limitations = report.context_summaries;
-    projected.limitations.extend(report.limitations);
+    projected.add_limits(report.context_summaries);
+    projected.add_limits(report.limitations);
     explanation.merge_followup(projected);
     Ok(())
 }

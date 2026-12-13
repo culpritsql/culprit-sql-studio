@@ -12,6 +12,7 @@ use crate::{
 };
 use crate::{Roster, engines::PlanView};
 use culprit_core::analysis::plan_presentation::PlanInput;
+use culprit_model::message;
 use culprit_mssql::synthesis::cached_plans::{CachedPlanPayloadKind, payload_unavailable_explanation};
 use std::collections::BTreeSet;
 
@@ -283,7 +284,7 @@ fn add_limit(entry: &mut CachedPlanEntry, reason: CachedPlanLimit) {
         return;
     }
     let explanation = match reason {
-        CachedPlanLimit::UnsupportedDefinition => crate::t!("engine.cached_plans.limit.unsupported"),
+        CachedPlanLimit::UnsupportedDefinition => message!("engine.cached_plans.limit.unsupported"),
         CachedPlanLimit::PayloadUnavailable { payload, reason } => {
             let payload = match payload {
                 CachedPlanPayload::Statement => CachedPlanPayloadKind::Statement,
@@ -292,10 +293,10 @@ fn add_limit(entry: &mut CachedPlanEntry, reason: CachedPlanLimit) {
             };
             payload_unavailable_explanation(payload, reason)
         }
-        CachedPlanLimit::UnusablePlan => crate::t!("engine.cached_plans.limit.unusable"),
-        CachedPlanLimit::MissingActualMeasurements => crate::t!("engine.cached_plans.limit.actual"),
-        CachedPlanLimit::UnknownRelationalInput => crate::t!("engine.cached_plans.limit.input"),
-        CachedPlanLimit::MissingCurrentPrerequisites => crate::t!("engine.cached_plans.limit.prerequisites"),
+        CachedPlanLimit::UnusablePlan => message!("engine.cached_plans.limit.unusable"),
+        CachedPlanLimit::MissingActualMeasurements => message!("engine.cached_plans.limit.actual"),
+        CachedPlanLimit::UnknownRelationalInput => message!("engine.cached_plans.limit.input"),
+        CachedPlanLimit::MissingCurrentPrerequisites => message!("engine.cached_plans.limit.prerequisites"),
     };
-    entry.limitations.push(CachedPlanLimitation { reason, explanation });
+    entry.limitations.push(CachedPlanLimitation { reason, explanation: explanation.into() });
 }

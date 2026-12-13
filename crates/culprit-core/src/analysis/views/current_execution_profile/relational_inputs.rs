@@ -1,7 +1,8 @@
 //! Word the shared native evidence; no source access, runtime substitution or harmful-reuse verdict.
-use super::{CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, digits, format, t};
+use super::{CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable, digits};
 use crate::i18n::Message;
 use crate::plan_facts::RelationalInputKind;
+use culprit_model::{i18n::MessageValue, message};
 
 pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
     let mut lines = Vec::new();
@@ -53,12 +54,14 @@ pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> 
 pub(super) fn has_input(evidence: &CurrentExecutionProfileEvidence) -> bool {
     evidence.nodes.iter().any(|node| node.input_rows.is_some())
 }
-pub(super) fn limitations(evidence: &CurrentExecutionProfileEvidence) -> Vec<String> {
+pub(super) fn limitations(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
     if !has_input(evidence) {
         return vec![];
     }
-    let mut lines =
-        vec![t!("view.execution_profile.input.causality"), t!("view.execution_profile.input.comparison_missing")];
+    let mut lines = vec![
+        message!("view.execution_profile.input.causality"),
+        message!("view.execution_profile.input.comparison_missing"),
+    ];
     for node in &evidence.nodes {
         if let Some(ExecutionInputRows::Unavailable { reason }) = &node.input_rows {
             let reason = match reason {
@@ -69,10 +72,10 @@ pub(super) fn limitations(evidence: &CurrentExecutionProfileEvidence) -> Vec<Str
                 ExecutionInputRowsUnavailable::NativeTicksUnavailable => "ticks",
                 ExecutionInputRowsUnavailable::OutputCountsUnavailable => "counts",
             };
-            lines.push(t!(
+            lines.push(message!(
                 "view.execution_profile.input.denominator",
-                node = format::digits(node.node_id.to_string()),
-                reason = reason
+                node = MessageValue::Digits(node.node_id.to_string()),
+                reason = MessageValue::keyword(reason)
             ));
         }
     }

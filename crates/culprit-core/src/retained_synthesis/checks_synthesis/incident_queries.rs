@@ -7,15 +7,18 @@ use super::{
 use super::{
     DerivedIncidentQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, MAX_DERIVED_QUERIES, Result, incidents, invalid,
 };
-use crate::format;
-use crate::t;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
+
 use culprit_model::locate_error;
 
 pub(super) fn limit_details(
     affected: &mut Vec<DerivedIncidentQuery>,
     culprits: &mut Vec<DerivedIncidentQuery>,
     candidates: &mut Vec<DerivedIncidentQuery>,
-) -> Result<Option<String>> {
+) -> Result<Option<Message>> {
     if affected.iter().chain(culprits.iter()).chain(candidates.iter()).any(|query| !query.is_valid()) {
         return Err(locate_error!(invalid()));
     }
@@ -38,11 +41,11 @@ pub(super) fn limit_details(
     if omitted.iter().all(|count| *count == 0) {
         return Ok(None);
     }
-    Ok(Some(t!(
+    Ok(Some(message!(
         "view.synthesis.limit.query_details",
-        affected = format::digits(omitted[0].to_string()),
-        culprits = format::digits(omitted[1].to_string()),
-        candidates = format::digits(omitted[2].to_string())
+        affected = MessageValue::Digits(omitted[0].to_string()),
+        culprits = MessageValue::Digits(omitted[1].to_string()),
+        candidates = MessageValue::Digits(omitted[2].to_string())
     )))
 }
 
@@ -100,7 +103,7 @@ mod tests {
         assert_eq!(affected, original_affected);
         assert!(original_culprits.iter().all(|query| culprits.contains(query)));
         assert_eq!(affected.len() + culprits.len() + candidates.len(), MAX_DERIVED_QUERIES);
-        assert!(reason.contains("18"));
+        assert!(reason.render().contains("18"));
         assert!(affected.iter().chain(&candidates).all(|query| query.causal_role.is_none()));
     }
 

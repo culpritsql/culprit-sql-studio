@@ -840,10 +840,10 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             phase: "building".into(),
             wait: None,
             title: "Build".into(),
-            explanation: "Building".into(),
+            explanation: culprit_model::i18n::Message::from("Building").into(),
             metrics: vec![],
-            investigation: "Check".into(),
-            verify: "Verify".into(),
+            investigation: culprit_model::i18n::Message::from("Check").into(),
+            verify: culprit_model::i18n::Message::from("Verify").into(),
         }],
     }));
     // Report-level provenance baseline database & raw evidence snapshot.

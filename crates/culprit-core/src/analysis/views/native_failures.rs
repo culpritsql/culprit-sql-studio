@@ -1,12 +1,14 @@
 //! Source-owned error identifiers explain retained diagnostics without assigning a current query or resource owner.
 use crate::{RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, facts::EngineFact};
+use culprit_model::i18n::ReportText;
+use culprit_model::message;
 use culprit_model::{Error, Result, format, locate_error, t};
 
 pub(crate) struct NativeFailureDescriptor<'a> {
     pub source: &'a str,
     pub has_resource: bool,
     pub is_valid: bool,
-    pub engine_limitations: Vec<String>,
+    pub engine_limitations: Vec<ReportText>,
     pub entries: Vec<RetainedFailureExplanation>,
 }
 
@@ -30,19 +32,21 @@ pub fn explain(evidence: &EngineFact, source: Option<&SourceOutcome>) -> Result<
         return Err(locate_error!(Error::invalid(t!("view.native_failures.invalid_capture"))));
     }
     let mut limitations = vec![
-        t!("view.native_failures.limit.coverage"),
-        t!("view.native_failures.limit.attribution"),
-        t!("view.native_failures.limit.messages"),
+        ReportText::from(message!("view.native_failures.limit.coverage")),
+        ReportText::from(message!("view.native_failures.limit.attribution")),
+        ReportText::from(message!("view.native_failures.limit.messages")),
     ];
     if !desc.has_resource {
-        limitations.push(t!("view.memory_failures.limit.unowned"));
+        limitations.push(ReportText::from(message!("view.memory_failures.limit.unowned")));
     }
     limitations.extend(desc.engine_limitations);
     match source.map(|source| source.state) {
-        None => limitations.push(t!("view.memory_failures.limit.source_unknown")),
-        Some(SourceState::Partial) => limitations.push(t!("view.memory_failures.limit.source_partial")),
+        None => limitations.push(ReportText::from(message!("view.memory_failures.limit.source_unknown"))),
+        Some(SourceState::Partial) => {
+            limitations.push(ReportText::from(message!("view.memory_failures.limit.source_partial")))
+        }
         Some(SourceState::Unavailable | SourceState::NotApplicable) => {
-            limitations.push(t!("view.memory_failures.limit.source_unavailable"));
+            limitations.push(ReportText::from(message!("view.memory_failures.limit.source_unavailable")));
         }
         Some(SourceState::Collected | SourceState::Empty) => {}
     }
@@ -66,16 +70,16 @@ pub fn explain(evidence: &EngineFact, source: Option<&SourceOutcome>) -> Result<
 
 pub(crate) fn explanation_entry(
     position: u32,
-    title: String,
-    explanation: String,
-    investigation: String,
+    title: ReportText,
+    explanation: ReportText,
+    investigation: ReportText,
 ) -> RetainedFailureExplanation {
     RetainedFailureExplanation {
         position,
         title,
         explanation,
         investigation,
-        verify: t!("view.native_failures.verify"),
+        verify: ReportText::from(message!("view.native_failures.verify")),
         title_message: None,
     }
 }

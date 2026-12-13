@@ -1,10 +1,11 @@
 //! SQL Server source-question declaration and shared worker authority.
+use culprit_model::{i18n::Message, message};
 pub mod logical;
 pub mod query_compilation;
 pub mod temporary;
 use crate::dataset::MssqlDataset;
 use culprit_model::{
-    EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error, t,
+    EngineId, OwnerVisitor, OwnerWalkResult, Result, SharedResourceIdentity, SharedResourceKind, locate_error,
     waits::{WaitClass, WaitMechanism},
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
@@ -43,7 +44,7 @@ pub struct QuestionDefinition {
     pub dataset: QuestionDataset,
     pub source: Option<&'static str>,
     pub needs_live_episode: bool,
-    pub prompt: Option<fn() -> String>,
+    pub prompt: Option<fn() -> Message>,
 }
 
 impl MssqlQuestion {
@@ -61,7 +62,7 @@ impl MssqlQuestion {
         use self::Authority::{Local, LocalOrShared, Logical};
         use self::QuestionDataset::{Native, RetainedPlans};
 
-        let (order, authority, dataset, source, needs_live_episode, prompt): (_, _, _, _, _, Option<fn() -> String>) =
+        let (order, authority, dataset, source, needs_live_episode, prompt): (_, _, _, _, _, Option<fn() -> Message>) =
             match self {
                 Self::CompilationHistory => (0, Logical, Native(MssqlDataset::QueryCompilation), None, false, None),
                 Self::HyperscaleLogComponents => {
@@ -73,7 +74,7 @@ impl MssqlQuestion {
                     Native(MssqlDataset::TaskSpace),
                     None,
                     true,
-                    Some(|| t!("view.tempdb_question.question")),
+                    Some(|| message!("view.tempdb_question.question")),
                 ),
                 Self::WorkerStarvation => (
                     5,
@@ -81,10 +82,10 @@ impl MssqlQuestion {
                     Native(MssqlDataset::WorkerStarvation),
                     Some(WORKER_QUEUE_SOURCE),
                     true,
-                    Some(|| t!("view.worker_starvation.question")),
+                    Some(|| message!("view.worker_starvation.question")),
                 ),
                 Self::RelationalInputContext => {
-                    (6, Local, RetainedPlans, None, false, Some(|| t!("view.relational_input_question.question")))
+                    (6, Local, RetainedPlans, None, false, Some(|| message!("view.relational_input_question.question")))
                 }
                 Self::CurrentExecutionProfile => (
                     7,
@@ -92,7 +93,7 @@ impl MssqlQuestion {
                     Native(MssqlDataset::CurrentExecutionProfile),
                     None,
                     true,
-                    Some(|| t!("view.execution_profile.question")),
+                    Some(|| message!("view.execution_profile.question")),
                 ),
                 Self::OutputGrantRetention => (8, Local, Native(MssqlDataset::CurrentRequestMemory), None, true, None),
             };
@@ -109,7 +110,7 @@ impl MssqlQuestion {
         }
     }
 
-    pub fn history_reuse(self) -> Option<(String, [String; 2])> {
+    pub fn history_reuse(self) -> Option<(Message, [Message; 2])> {
         (self == Self::CurrentExecutionProfile).then(crate::incident_history::reused_execution_profile)
     }
 

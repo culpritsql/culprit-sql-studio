@@ -1,5 +1,9 @@
 //! Compare an operator's materialization objective with the database's own observation clock.
 use super::*;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -33,14 +37,14 @@ impl TimescaleContinuousAggregate {
         (self.materialized_only && objective.is_valid() && started <= observed)
             .then(|| observed - frontier > chrono::Duration::minutes(i64::from(objective.max_lag_minutes)))
     }
-    pub fn freshness_description(&self) -> Option<String> {
+    pub fn freshness_description(&self) -> Option<Message> {
         let late = self.behind_objective()?;
-        Some(culprit_model::t!(
+        Some(message!(
             "view.jobs.continuous_aggregates.freshness",
-            late = late.to_string(),
+            late = MessageValue::keyword(if late { "true" } else { "false" }),
             boundary = &self.materialization.as_ref()?.boundary,
             observed = &self.observed_at,
-            minutes = culprit_model::format::digits(self.objective()?.max_lag_minutes.to_string())
+            minutes = MessageValue::Digits(self.objective()?.max_lag_minutes.to_string())
         ))
     }
 }

@@ -2,6 +2,7 @@
 use crate::{CurrentRequestWorkEntry, CurrentRequestWorkReport, telemetry::*};
 use culprit_check_kit::request_work::RequestWorkDetails;
 use culprit_model::{Error, Result, locate_error, t};
+use culprit_model::{i18n::ReportText, message};
 use culprit_mssql::request_work as mssql;
 use culprit_mysql_knowledge::request_work as mysql;
 use culprit_postgres_knowledge::request_work as postgres;
@@ -12,24 +13,24 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
     }
     let entries: Vec<CurrentRequestWorkEntry> =
         snapshot.observations.iter().map(crate::Observation::request_work_entry).collect::<Result<_>>()?;
-    let mut limitations = vec![t!("view.current_request_work.limit.point")];
+    let mut limitations = vec![ReportText::from(message!("view.current_request_work.limit.point"))];
     if snapshot.profile == CurrentRequestWorkProfile::MysqlStatementEvent {
         limitations.extend(mysql::limitations());
     }
-    limitations.push(t!("view.current_request_work.limit.disappearance"));
+    limitations.push(ReportText::from(message!("view.current_request_work.limit.disappearance")));
     match snapshot.profile {
         CurrentRequestWorkProfile::MssqlRequest => limitations.extend(mssql::limitations()),
         CurrentRequestWorkProfile::PostgresCopy => limitations.extend(postgres::limitations()),
         _ => {}
     }
     if !snapshot.context.has_qualified_local_owner() {
-        limitations.push(t!("view.current_request_work.limit.current_scope"));
+        limitations.push(ReportText::from(message!("view.current_request_work.limit.current_scope")));
     }
     if !read_complete || snapshot.observations.len() != snapshot.coverage.records as usize {
-        limitations.push(t!("view.current_request_work.limit.read"));
+        limitations.push(ReportText::from(message!("view.current_request_work.limit.read")));
     }
     if !snapshot.coverage.complete_scope {
-        limitations.push(t!("view.current_request_work.limit.sampled"));
+        limitations.push(ReportText::from(message!("view.current_request_work.limit.sampled")));
     }
     let statement_events = || snapshot.observations.iter().filter_map(|row| row.body.statement_event_work());
     mysql::limitations_before_statement(
@@ -37,7 +38,7 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
         &mut limitations,
     );
     if entries.iter().any(|row| matches!(row.statement, DefinitionPayload::Unavailable { .. })) {
-        limitations.push(t!("view.current_request_work.limit.statement"));
+        limitations.push(ReportText::from(message!("view.current_request_work.limit.statement")));
     }
     mysql::limitations_after_statement(statement_events().map(|row| row.work.as_ref()), &mut limitations);
     Ok(CurrentRequestWorkReport {

@@ -1,6 +1,10 @@
 //! Native conflict evidence preserves exact counters, clocks and uncertainty during recovery.
 
-use culprit_model::{format, t};
+use culprit_model::t;
+use culprit_model::{
+    i18n::{MessageValue, ReportText},
+    message,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -63,27 +67,27 @@ pub enum RecoveryConflictChange {
     },
 }
 
-pub fn summary() -> String {
-    t!("view.secondary_recovery.postgres.summary")
+pub fn summary() -> ReportText {
+    ReportText::from(message!("view.secondary_recovery.postgres.summary"))
 }
 
-pub fn investigation() -> String {
-    t!("view.secondary_recovery.postgres.action")
+pub fn investigation() -> ReportText {
+    ReportText::from(message!("view.secondary_recovery.postgres.action"))
 }
 
-pub fn limitations(changes: &[RecoveryConflictChange]) -> Vec<String> {
-    let mut limitations = vec![t!("view.secondary_recovery.postgres.limit")];
+pub fn limitations(changes: &[RecoveryConflictChange]) -> Vec<ReportText> {
+    let mut limitations = vec![ReportText::from(message!("view.secondary_recovery.postgres.limit"))];
     limitations.extend(changes.iter().map(|change| match change {
-        RecoveryConflictChange::Observed { kind, from, until, reset_at, change, .. } => t!(
+        RecoveryConflictChange::Observed { kind, from, until, reset_at, change, .. } => ReportText::from(message!(
             "view.secondary_recovery.delta",
             counter = kind.native_name(),
-            count = format::digits(change.clone()),
+            count = MessageValue::Digits(change.clone()),
             from = from.as_str(),
             until = until.as_str(),
             reset = reset_at.as_str()
-        ),
+        )),
         RecoveryConflictChange::Unavailable { kind, .. } => {
-            t!("view.secondary_recovery.delta_unavailable", counter = kind.native_name())
+            ReportText::from(message!("view.secondary_recovery.delta_unavailable", counter = kind.native_name()))
         }
     }));
     limitations
