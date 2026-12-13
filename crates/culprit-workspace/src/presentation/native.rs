@@ -1102,16 +1102,13 @@ mod tests {
 
     #[test]
     fn cached_plan_output_bounds_entries_and_keeps_unavailable_plan_and_source_reasons() {
-        let report = CachedPlanReport {
-            title: culprit_model::message!("engine.cached_plans.title").into(),
-            summary: culprit_model::message!("engine.cached_plans.summary", count = 8).into(),
-            sources: vec![SourceOutcome {
+        let mut report = culprit_checks::plan_presentation::cached::report(
+            vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("native-definitions").expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
             }],
-            limitations: vec![culprit_model::message!("engine.cached_plans.limitation.population").into()],
-            entries: (0..8)
+            (0..8)
                 .map(|id| CachedPlanEntry {
                     source: "native-definitions".into(),
                     definition_key: format!("definition-{id}"),
@@ -1124,7 +1121,7 @@ mod tests {
                     }],
                 })
                 .collect(),
-        };
+        );
         let text = cached_plans(&report);
         assert_eq!(text.matches('•').count(), crate::presentation::text::BRIEF_FINDING_LIMIT);
         assert!(text.contains("Original native visibility was incomplete."));
@@ -1137,8 +1134,13 @@ mod tests {
             );
             assert!(text.contains(&expected), "missing cached plan explanation: {expected}");
         }
-        assert!(text.contains("Retained evidence has its own lifetime."));
+        let population = t!("engine.cached_plans.limitation.population");
+        assert_eq!(text.lines().last(), Some(population.as_str()));
         assert!(!text.contains("definition-7"));
+
+        report.limitations = vec![ReportText::display_only("Retained evidence has its own lifetime.")];
+        let text = cached_plans(&report);
+        assert!(text.contains("Retained evidence has its own lifetime."));
     }
 
     #[test]
