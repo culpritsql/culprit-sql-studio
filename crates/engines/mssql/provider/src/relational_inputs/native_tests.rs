@@ -15,6 +15,7 @@ use culprit_model::plan::{PlanInsights, PlanNode, PlanViewContext};
 use culprit_mssql_knowledge::plan_cache::definitions::{
     MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaExt, MssqlCurrentTypeSchemaStatus,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_mssql_knowledge::{
     plan_cache::definitions::MssqlCachedDefinition,
     plan_capture::{self, CachedInputContext, MssqlPlan, PlanInputOrigin, parse_cached_statement},
@@ -201,7 +202,10 @@ struct AlterAfterPayload {
 }
 #[cfg(test)]
 #[async_trait::async_trait]
-impl NativeRead for AlterAfterPayload {
+impl SqlServerSession for AlterAfterPayload {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, query: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         let rows = self.io.query(query, parameters, limit).await?;
         if query.contains("sys.dm_exec_text_query_plan") && !self.changed {
@@ -221,6 +225,9 @@ impl NativeRead for AlterAfterPayload {
         self.io.close().await
     }
 }
+
+#[cfg(test)]
+impl NativeRead for AlterAfterPayload {}
 
 #[cfg(test)]
 fn qualified_input(plan: &MssqlPlan) -> bool {

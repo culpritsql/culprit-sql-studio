@@ -146,9 +146,6 @@ impl FullScanFixture {
             })
             .await
             .unwrap()
-            .into_iter()
-            .map(crate::value::Rec::into_native)
-            .collect()
     }
 
     #[cfg(test)]

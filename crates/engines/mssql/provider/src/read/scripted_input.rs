@@ -1,4 +1,5 @@
 use culprit_mssql_knowledge::row::{NativeRow, Val};
+use culprit_mssql_knowledge::session::SqlServerSession;
 pub(crate) mod traced;
 use crate::{
     read::{NativeRead, Parameter, ReadResult},
@@ -66,7 +67,7 @@ impl FakeRead {
     }
 }
 #[async_trait::async_trait]
-impl NativeRead for FakeRead {
+impl SqlServerSession for FakeRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         crate::conn::standalone_owner()
     }
@@ -89,6 +90,8 @@ impl NativeRead for FakeRead {
         self.shutdown
     }
 }
+
+impl NativeRead for FakeRead {}
 
 pub fn replace(row: &NativeRow, values: &[(&str, Val)]) -> NativeRow {
     NativeRow::new(row.columns().map(|(name, original)| {

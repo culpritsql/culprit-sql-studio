@@ -7,6 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_mssql_knowledge::{
     query_store::page_server_reads::PageServerReadAvailability,
     resources::session_read::{
@@ -332,7 +333,10 @@ struct RecordingRead {
     generation: u64,
 }
 #[async_trait::async_trait]
-impl NativeRead for RecordingRead {
+impl SqlServerSession for RecordingRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.io.query(sql, parameters, limit).await
     }
@@ -342,13 +346,16 @@ impl NativeRead for RecordingRead {
     fn connection_generation(&self) -> Option<u64> {
         Some(self.generation)
     }
-    fn observe_session_work(&mut self, observation: Observation) {
-        self.work.observe(observation);
-    }
     async fn close(&mut self) -> SourceShutdown {
         let shutdown = self.io.close().await;
         self.work.close(shutdown, self.generation);
         shutdown
+    }
+}
+
+impl NativeRead for RecordingRead {
+    fn observe_session_work(&mut self, observation: Observation) {
+        self.work.observe(observation);
     }
 }
 fn context_row(cpu: Option<Val>, at: u32) -> Rec {

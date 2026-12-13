@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use std::collections::VecDeque;
 
 pub(super) struct StreamingRead {
@@ -15,7 +16,7 @@ pub(super) struct StreamingRead {
     pub(super) pause_batches: bool,
 }
 #[async_trait::async_trait]
-impl NativeRead for StreamingRead {
+impl SqlServerSession for StreamingRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.native.engine()
     }
@@ -32,6 +33,8 @@ impl NativeRead for StreamingRead {
         self.native.close().await
     }
 }
+
+impl NativeRead for StreamingRead {}
 #[async_trait::async_trait]
 impl NativeStreamRead for StreamingRead {
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {
@@ -76,7 +79,7 @@ pub(super) mod observed {
         pub(in crate::telemetry::streamed) trace: Arc<ReadTrace>,
     }
     #[async_trait::async_trait]
-    impl NativeRead for ObservedStream {
+    impl SqlServerSession for ObservedStream {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.io.engine()
         }
@@ -105,6 +108,8 @@ pub(super) mod observed {
             self.io.close().await
         }
     }
+
+    impl NativeRead for ObservedStream {}
     #[async_trait::async_trait]
     impl NativeStreamRead for ObservedStream {
         async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {

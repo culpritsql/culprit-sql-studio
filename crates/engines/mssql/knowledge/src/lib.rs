@@ -49,6 +49,7 @@ pub mod resources;
 pub mod row;
 pub mod scan;
 pub mod secondary_recovery;
+pub mod session;
 pub mod source_read;
 pub mod sql_lint;
 pub mod sql_parameter;

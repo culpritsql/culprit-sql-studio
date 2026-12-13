@@ -7,6 +7,7 @@ use crate::{
 use culprit_model::{Error, ErrorCode, ResetMarker, SourceState};
 use culprit_mssql_knowledge::operations::cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MssqlCdcData, MssqlCdcPermission};
 use culprit_mssql_knowledge::operations::change_capture::{ChangeCaptureRecord, MssqlChangeCaptureFamily};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 use std::sync::{
@@ -25,7 +26,10 @@ struct Reader {
     generation: Option<u64>,
 }
 #[async_trait::async_trait]
-impl NativeRead for Reader {
+impl SqlServerSession for Reader {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.trace.calls.lock().unwrap().push((
             sql.into(),
@@ -51,6 +55,8 @@ impl NativeRead for Reader {
         self.native.close().await
     }
 }
+
+impl NativeRead for Reader {}
 
 fn authority(at: &str) -> Rec {
     replace(

@@ -108,7 +108,7 @@ async fn capture_response(
                     QueryItem::Metadata(_) => capture.metadata(),
                     QueryItem::Row(row) => {
                         if capture.limit.is_none() {
-                            capture.row(&Rec::from_row(&row));
+                            capture.row(&crate::value::from_tds(&row));
                         }
                     }
                 }

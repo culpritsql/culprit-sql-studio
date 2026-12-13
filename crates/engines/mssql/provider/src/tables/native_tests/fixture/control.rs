@@ -30,7 +30,7 @@ impl Commands<'_> {
         let rows = self.client.simple_query(sql).await.unwrap().into_results().await.unwrap();
         let [rows] = rows.as_slice() else { panic!("one fully drained owned metadata result set") };
         let [row] = rows.as_slice() else { panic!("one selected owned metadata row") };
-        Rec::from_row(row)
+        crate::value::from_tds(row)
     }
 }
 impl Fixture<'_> {

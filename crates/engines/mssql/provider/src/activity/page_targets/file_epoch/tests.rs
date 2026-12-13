@@ -13,6 +13,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 use culprit_mssql_knowledge::request_work::page_waits::PageWaitResolution;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -23,7 +24,10 @@ struct ConnectionRead {
     changed_at: Option<usize>,
 }
 #[async_trait::async_trait]
-impl NativeRead for ConnectionRead {
+impl SqlServerSession for ConnectionRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, limit).await
     }
@@ -38,6 +42,8 @@ impl NativeRead for ConnectionRead {
         self.native.close().await
     }
 }
+
+impl NativeRead for ConnectionRead {}
 fn reader(
     rows: Vec<ReadResult<Vec<Rec>>>,
     generation: Option<u64>,

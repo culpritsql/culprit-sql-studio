@@ -121,7 +121,7 @@ async fn worker(
             .await
             .map_err(map_error)?
             .ok_or_else(crate::read::invalid_data)?;
-        let inserted = crate::read::integer(&crate::value::Rec::from_row(&row), "inserted")?;
+        let inserted = crate::read::integer(&crate::value::from_tds(&row), "inserted")?;
         assert_eq!(inserted, 1);
         completed += 1;
         latencies.push(started.elapsed().as_secs_f64() * 1000.0);

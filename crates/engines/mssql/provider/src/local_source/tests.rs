@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::NativeSourceReadScope;
 use culprit_protocol::SourceShutdown;
@@ -113,7 +114,10 @@ struct GenerationalRead {
     generation: u64,
 }
 #[async_trait::async_trait]
-impl NativeRead for GenerationalRead {
+impl SqlServerSession for GenerationalRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.inner.query(sql, parameters, limit).await
     }
@@ -127,6 +131,8 @@ impl NativeRead for GenerationalRead {
         self.inner.close().await
     }
 }
+
+impl NativeRead for GenerationalRead {}
 
 #[test]
 fn authority_templates_do_not_acquire_activity_column_metadata() {
@@ -287,7 +293,10 @@ struct HeldEpochRead {
     lose_epoch_owner: bool,
 }
 #[async_trait::async_trait]
-impl NativeRead for HeldEpochRead {
+impl SqlServerSession for HeldEpochRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(
         &mut self,
         sql: &str,
@@ -313,6 +322,8 @@ impl NativeRead for HeldEpochRead {
         self.inner.close().await
     }
 }
+
+impl NativeRead for HeldEpochRead {}
 #[tokio::test]
 async fn optional_epoch_transport_loss_stops_before_projection_and_preserves_the_original_error() {
     for failure in [false, true] {

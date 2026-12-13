@@ -14,10 +14,10 @@ pub const FIRST: &str = original::FIRST;
 pub const LAST: &str = original::LAST;
 
 pub fn authority(at: &str) -> NativeRow {
-    original::authority(at).into_native()
+    original::authority(at)
 }
 pub fn row() -> NativeRow {
-    crate::test_support::archive_rows::compilation_row().into_native()
+    crate::test_support::archive_rows::compilation_row()
 }
 pub fn original_waiter() -> (NativeReadContext, MssqlActivityPoint) {
     (
@@ -54,24 +54,15 @@ impl Default for Script {
 
 impl Script {
     pub fn capture(self, budget: &CollectionBudget, focus: Option<LogicalFocus>) -> (LogicalCapture, Arc<ReadTrace>) {
-        let before = Rec::from_native(self.before);
-        let after = Rec::from_native(self.after);
+        let before = self.before;
+        let after = self.after;
         let mut io = original::with_authority(before, after, self.shutdown, focus.is_some());
         if let Some(stop) = self.initial_stop {
             io.native =
                 FakeRead::new(vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Err(ReadError::Stopped(stop))]);
         }
         io.native.shutdown = self.shutdown;
-        io.batches = self
-            .batches
-            .into_iter()
-            .map(|batch| {
-                batch.map(|batch| culprit_read::ReadBatch {
-                    rows: batch.rows.into_iter().map(Rec::from_native).collect(),
-                    complete: batch.complete,
-                })
-            })
-            .collect();
+        io.batches = self.batches.into();
         let trace = Arc::new(ReadTrace::default());
         let source = LogicalReader::new(
             ObservedStream { io, trace: trace.clone() },

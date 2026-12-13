@@ -8,6 +8,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 #[tokio::test]
 async fn runtime_waits_and_display_use_one_bound_native_population_without_a_second_rolling_clock() {
@@ -97,7 +98,7 @@ async fn assert_no_followup_sql(reader: &mut Reader<FakeRead>) {
     assert!(reader.summary(60).await.is_err());
     assert!(reader.waits(60, None).await.is_err());
     assert!(reader.read_rows("SELECT /* culprit */ 1").await.is_err());
-    assert!(NativeRead::query(&mut *reader, "SELECT /* culprit */ 2", vec![], 1).await.is_err());
+    assert!(SqlServerSession::query(&mut *reader, "SELECT /* culprit */ 2", vec![], 1).await.is_err());
     assert_eq!(reader.queries(), queries, "a retired native window admits no scoped or raw SQL");
 }
 

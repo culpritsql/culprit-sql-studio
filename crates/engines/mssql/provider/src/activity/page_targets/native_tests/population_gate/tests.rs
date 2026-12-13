@@ -1,6 +1,7 @@
 use super::*;
 use crate::{read::session_work, resources::test_support::FakeRead, value::Val};
 use culprit_mssql_knowledge::resources::session_read::NativeReadWorkIssue;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct OriginalRead {
@@ -9,7 +10,10 @@ struct OriginalRead {
     observations: usize,
 }
 #[async_trait::async_trait]
-impl NativeRead for OriginalRead {
+impl SqlServerSession for OriginalRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.io.query(sql, parameters, row_limit).await
@@ -20,6 +24,12 @@ impl NativeRead for OriginalRead {
     fn connection_generation(&self) -> Option<u64> {
         Some(17)
     }
+    async fn close(&mut self) -> SourceShutdown {
+        self.io.close().await
+    }
+}
+
+impl NativeRead for OriginalRead {
     fn source_metrics(&self) -> Option<crate::SourceReadMetrics> {
         Some(crate::SourceReadMetrics::unqualified(
             culprit_read::ClientReadMetrics {
@@ -33,9 +43,6 @@ impl NativeRead for OriginalRead {
     }
     fn observe_session_work(&mut self, _: Observation) {
         self.observations += 1;
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.io.close().await
     }
 }
 

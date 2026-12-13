@@ -1,6 +1,7 @@
 use super::*;
 use crate::value::Val;
 use culprit_model::{DatabaseLocation, Error, ErrorCode, ErrorDetail, Result};
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{
     SourcePartition,
     connection::{ConnectionEndpoint, ConnectionTransport},
@@ -296,7 +297,10 @@ struct SettlingPreparation {
     settled: tokio::sync::oneshot::Receiver<()>,
 }
 #[async_trait::async_trait]
-impl NativeRead for SettlingPreparation {
+impl SqlServerSession for SettlingPreparation {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         self.native.query(sql, parameters, row_limit).await
     }
@@ -309,6 +313,8 @@ impl NativeRead for SettlingPreparation {
         self.native.close().await
     }
 }
+
+impl NativeRead for SettlingPreparation {}
 
 #[tokio::test]
 async fn preparation_failure_cannot_return_before_original_close_finishes() {

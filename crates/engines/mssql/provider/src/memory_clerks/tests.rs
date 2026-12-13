@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    read::NativeRead,
+    read::SqlServerSession,
     resources::test_support::{FakeRead, replace},
     value::Val,
 };

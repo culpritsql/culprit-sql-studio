@@ -9,6 +9,7 @@ use crate::{
 use culprit_model::{
     ActivityScopeBasis, EngineId, ErrorCode, MeasurementScope, SharedResourceIdentity, SharedResourceKind, SourceState,
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 
@@ -20,7 +21,10 @@ struct ObservedRead {
     calls: Calls,
 }
 #[async_trait::async_trait]
-impl NativeRead for ObservedRead {
+impl SqlServerSession for ObservedRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         let integers = parameters
             .iter()
@@ -42,6 +46,8 @@ impl NativeRead for ObservedRead {
         self.native.close().await
     }
 }
+
+impl NativeRead for ObservedRead {}
 
 async fn instance() -> SharedResourceIdentity {
     instance_on(8).await

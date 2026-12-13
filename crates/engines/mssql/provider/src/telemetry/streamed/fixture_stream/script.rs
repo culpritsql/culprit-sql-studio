@@ -6,7 +6,6 @@ use crate::{
         scripted_input::{FakeRead, traced::ReadTrace},
     },
     telemetry::streamed::{LogicalCapture, LogicalReader, SnapshotPurpose},
-    value::Rec,
 };
 use culprit_mssql_knowledge::{
     row::NativeRow,
@@ -27,9 +26,7 @@ pub struct StreamScript {
 }
 impl StreamScript {
     fn into_observed(self, query_limit: Option<u32>) -> (ObservedStream, Arc<ReadTrace>) {
-        let native_rows = |rows: Vec<NativeRow>| rows.into_iter().map(Rec::from_native).collect();
-        let replies = self.replies.into_iter().map(|reply| reply.map(native_rows)).collect();
-        let mut native = FakeRead::new(replies);
+        let mut native = FakeRead::new(self.replies);
         if let Some(limit) = query_limit {
             native = native.with_query_limit(limit);
         }
@@ -42,12 +39,7 @@ impl StreamScript {
         if self.unconfirmed_shutdown {
             native.shutdown = SourceShutdown::Unconfirmed;
         }
-        let batches = self
-            .batches
-            .into_iter()
-            .map(|batch| batch.map(|batch| ReadBatch { rows: native_rows(batch.rows), complete: batch.complete }))
-            .collect();
-        let io = StreamingRead { native, batches, starts: 0, pause_batches: self.pause_batches };
+        let io = StreamingRead { native, batches: self.batches.into(), starts: 0, pause_batches: self.pause_batches };
         let trace = Arc::new(ReadTrace::default());
         (ObservedStream { io, trace: trace.clone() }, trace)
     }

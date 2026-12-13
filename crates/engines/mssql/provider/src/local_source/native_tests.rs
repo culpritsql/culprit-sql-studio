@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     conn::SessionKind,
-    read::{NativeRead, Parameter, ReadSession, measurement::MeasuredRead},
+    read::{NativeRead, Parameter, ReadSession, SqlServerSession, measurement::MeasuredRead},
     test_support::{OwnedSourceFixture, config, connect, receipt_directory, save_cost_receipt},
 };
 use culprit_model::{Result, plan::digest};

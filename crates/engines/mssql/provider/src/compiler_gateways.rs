@@ -19,7 +19,7 @@ pub(crate) async fn read<R: NativeRead>(reader: &mut R, limit: usize) -> Result<
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
-    decode_gateways(rows.iter().map(|row| &**row))
+    decode_gateways(rows.iter())
 }
 
 pub(crate) struct CollectedGateways {

@@ -166,7 +166,8 @@ impl Fixture {
                     Box::pin(async {
                         let response = Box::pin(client.simple_query(sql)).await.map_err(ControlFailure::from)?;
                         let results = Box::pin(response.into_results()).await.map_err(ControlFailure::from)?;
-                        let rows = results.into_iter().flatten().map(|row| Rec::from_row(&row)).collect::<Vec<_>>();
+                        let rows =
+                            results.into_iter().flatten().map(|row| crate::value::from_tds(&row)).collect::<Vec<_>>();
                         if rows.len() > CONTROL_ROWS
                             || rows.iter().map(crate::read::value_bytes).sum::<usize>() > CONTROL_BYTES
                         {

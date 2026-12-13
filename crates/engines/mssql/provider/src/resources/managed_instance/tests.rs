@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead as BufferedRead, replace},
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 
 use crate::read::{ReadBatch, ReadResult};
 use culprit_model::ErrorCode;
@@ -35,7 +36,10 @@ impl StreamRead {
     }
 }
 #[async_trait::async_trait]
-impl NativeRead for StreamRead {
+impl SqlServerSession for StreamRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.buffered.query(sql, parameters, limit).await
     }
@@ -46,6 +50,8 @@ impl NativeRead for StreamRead {
         self.buffered.close().await
     }
 }
+
+impl NativeRead for StreamRead {}
 #[async_trait::async_trait]
 impl NativeStreamRead for StreamRead {
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<()> {

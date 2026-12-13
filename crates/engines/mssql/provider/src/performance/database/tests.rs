@@ -6,6 +6,7 @@ use crate::{
     value::Val,
 };
 use culprit_model::measurement::CounterUnit;
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 pub(crate) struct Reader {
     pub inner: FakeRead,
@@ -18,7 +19,10 @@ impl Reader {
     }
 }
 #[async_trait::async_trait]
-impl NativeRead for Reader {
+impl SqlServerSession for Reader {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.inner.query(sql, parameters, limit).await
     }
@@ -32,6 +36,8 @@ impl NativeRead for Reader {
         self.inner.close().await
     }
 }
+
+impl NativeRead for Reader {}
 pub(crate) fn authority(at: &str) -> Rec {
     replace(&crate::activity::database_context::tests::row(3), &[("observed_at", Val::Text(at.into()))])
 }

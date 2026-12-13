@@ -88,7 +88,7 @@ impl OwnedSourceAdmission {
         let rows = query.query(client).await.map_err(map_error)?.into_results().await.map_err(map_error)?;
         let [rows] = rows.as_slice() else { return Err(invalid_data()) };
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
-        self.validate_row(&Rec::from_row(row))
+        self.validate_row(&crate::value::from_tds(row))
     }
 }
 

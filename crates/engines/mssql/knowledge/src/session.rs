@@ -1,0 +1,94 @@
+//! Driver-free contract between declared SQL Server reads and one owned native session.
+//!
+//! The driver controls transport, cancellation and observation. A reader sees the admitted profile,
+//! typed parameters, strict rows and settlement of the original connection.
+use crate::{
+    row::{NativeRow, invalid_data},
+    sql_parameter::SqlParameter,
+};
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_protocol::CollectionStop;
+
+#[derive(Debug)]
+pub enum ReadError {
+    Source(Error),
+    Stopped(CollectionStop),
+}
+
+impl From<Error> for ReadError {
+    fn from(error: Error) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl ReadError {
+    pub fn into_error(self) -> Error {
+        match self {
+            Self::Source(error) => error,
+            Self::Stopped(reason) => reason.error(),
+        }
+    }
+}
+
+pub type ReadResult<T> = std::result::Result<T, ReadError>;
+
+/// Safety, ownership and whole-read budget failures forbid follow-up SQL. A completed source-specific error
+/// remains an independent coverage gap. RowLimit can be a per-source overflow witness; the enclosing owner must
+/// separately stop when its total snapshot row budget is exhausted.
+pub fn stops_remaining_reads(error: &Error) -> bool {
+    matches!(error.code, ErrorCode::Timeout | ErrorCode::ConnectionFailed | ErrorCode::AuthFailed)
+        || matches!(
+            error.detail,
+            Some(ErrorDetail::CollectionStopped(
+                CollectionStop::Cancelled
+                    | CollectionStop::CancellationUnconfirmed
+                    | CollectionStop::TimedOut
+                    | CollectionStop::QueryLimit
+                    | CollectionStop::ByteLimit
+                    | CollectionStop::PageLimit
+                    | CollectionStop::Pressure
+                    | CollectionStop::PressureUnavailable
+                    | CollectionStop::SourceChanged
+            ))
+        )
+}
+
+pub fn source_failure(source: String, error: Error) -> Result<culprit_model::StateSourceCoverage> {
+    let stopped = CollectionStop::from_error(&error);
+    if stops_remaining_reads(&error) {
+        return Err(error);
+    }
+    Ok(culprit_model::StateSourceCoverage::unavailable(source, error.code, Some(stopped)))
+}
+
+#[async_trait::async_trait]
+pub trait SqlServerSession: Send {
+    fn engine(&self) -> culprit_model::ResolvedEngine;
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, row_limit: usize)
+    -> ReadResult<Vec<NativeRow>>;
+    fn queries(&self) -> u32;
+    /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
+    /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
+    /// callers must still await that task and source completion. This is no native server/counter identity.
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
+    async fn close(&mut self) -> culprit_protocol::SourceShutdown;
+}
+
+const APPLICATION_ROWS: usize = 10_000;
+
+pub async fn rows<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<Vec<NativeRow>> {
+    let rows = reader.query(sql, vec![], APPLICATION_ROWS + 1).await.map_err(ReadError::into_error)?;
+    if rows.len() > APPLICATION_ROWS {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    Ok(rows)
+}
+pub async fn one<R: SqlServerSession>(reader: &mut R, sql: &str) -> Result<NativeRow> {
+    let mut rows = reader.query(sql, vec![], 2).await.map_err(ReadError::into_error)?;
+    if rows.len() != 1 {
+        return Err(invalid_data());
+    }
+    Ok(rows.remove(0))
+}

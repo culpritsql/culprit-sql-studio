@@ -7,6 +7,7 @@ use crate::{
     test_support::owned_case,
     value::{Rec, Val},
 };
+use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -218,7 +219,10 @@ struct CancellingRead {
     cancel_after: u32,
 }
 #[async_trait::async_trait]
-impl NativeRead for CancellingRead {
+impl SqlServerSession for CancellingRead {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         let result = self.reader.query(sql, parameters, limit).await;
         if self.reader.queries() == self.cancel_after {
@@ -233,6 +237,8 @@ impl NativeRead for CancellingRead {
         self.reader.close().await
     }
 }
+
+impl NativeRead for CancellingRead {}
 
 #[tokio::test]
 async fn cancellation_after_completed_module_absence_starts_no_exact_query() {

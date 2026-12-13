@@ -16,46 +16,46 @@ pub mod scripted {
     pub use crate::telemetry::{StreamReply, StreamScript, cache_script as cache, catalog_script as catalog};
     use culprit_mssql_knowledge::row::NativeRow;
     pub fn pool_member() -> NativeRow {
-        crate::resources::pool::test_support::identity_row().into_native()
+        crate::resources::pool::test_support::identity_row()
     }
     pub fn instance_metadata() -> NativeRow {
-        crate::instance::test_support::metadata().into_native()
+        crate::instance::test_support::metadata()
     }
     pub fn instance_epoch(ticks: i64) -> NativeRow {
-        crate::instance::test_support::epoch(ticks).into_native()
+        crate::instance::test_support::epoch(ticks)
     }
     pub fn database_context(edition: i64) -> NativeRow {
-        crate::activity::database_context::fixture::row(edition).into_native()
+        crate::activity::database_context::fixture::row(edition)
     }
     pub fn instance_pressure() -> NativeRow {
-        crate::resources::test_support::instance_pressure_row().into_native()
+        crate::resources::test_support::instance_pressure_row()
     }
     pub fn activity_metadata(session: i64) -> NativeRow {
-        crate::activity::fixture_metadata::metadata(session).into_native()
+        crate::activity::fixture_metadata::metadata(session)
     }
     pub fn activity_memory_columns() -> Vec<NativeRow> {
-        crate::activity::memory::fields::columns().into_iter().map(crate::value::Rec::into_native).collect()
+        crate::activity::memory::fields::columns()
     }
     pub fn space_row() -> NativeRow {
-        crate::operations::native::test_support::space_row().into_native()
+        crate::operations::native::test_support::space_row()
     }
     pub fn temp_space_row() -> NativeRow {
-        crate::operations::native::test_support::temp_space_row().into_native()
+        crate::operations::native::test_support::temp_space_row()
     }
     pub fn file_row() -> NativeRow {
-        crate::operations::native::test_support::file_row().into_native()
+        crate::operations::native::test_support::file_row()
     }
     pub fn memory_clerks_row() -> NativeRow {
-        crate::test_support::archive_rows::memory_clerks_row().into_native()
+        crate::test_support::archive_rows::memory_clerks_row()
     }
     pub fn schedulers_row() -> NativeRow {
-        crate::test_support::archive_rows::schedulers_row().into_native()
+        crate::test_support::archive_rows::schedulers_row()
     }
     pub fn schedulers_columns() -> Vec<NativeRow> {
-        crate::schedulers::fixture_columns().into_iter().map(crate::value::Rec::into_native).collect()
+        crate::schedulers::fixture_columns()
     }
     pub fn compilation_row() -> NativeRow {
-        crate::test_support::archive_rows::compilation_row().into_native()
+        crate::test_support::archive_rows::compilation_row()
     }
     pub fn demo_workload() -> culprit_mssql_knowledge::scan_workload::Workload {
         crate::workload::demo_workload()

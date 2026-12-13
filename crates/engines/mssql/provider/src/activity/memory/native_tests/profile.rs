@@ -235,7 +235,7 @@ impl ResourceProfile {
         let [row] = rows.as_slice() else {
             return Err(invalid_data());
         };
-        Ok(Rec::from_row(row))
+        Ok(crate::value::from_tds(row))
     }
 
     pub fn snapshot(&self) -> serde_json::Value {
