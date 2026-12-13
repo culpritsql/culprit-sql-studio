@@ -49,3 +49,16 @@ pub async fn read_snapshot<R: QueryRead>(reader: &mut R, host: &str, port: u16) 
     }
     Ok(values)
 }
+
+pub type Observation = (Option<Vec<NativeCounterSet>>, culprit_model::Coverage);
+
+pub fn complete(result: Result<Vec<NativeCounterSet>>, shutdown: culprit_protocol::SourceShutdown) -> Observation {
+    let result = if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
+        Err(CollectionStop::CancellationUnconfirmed.error())
+    } else {
+        result
+    };
+    let mut coverage = culprit_model::Coverage::default();
+    let counters = coverage.read_rows(&crate::scan_sources::SHARED_MEMORY_ALLOCATIONS, result);
+    (counters, coverage)
+}

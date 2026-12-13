@@ -11,8 +11,10 @@ mod jobs;
 mod memory;
 use culprit_postgres_knowledge::plan_capture as native_plan;
 use culprit_postgres_knowledge::probe;
+#[cfg(any(test, feature = "native-test-support"))]
+use culprit_postgres_knowledge::reads::catalog;
 use culprit_postgres_knowledge::reads::pressure;
-use culprit_postgres_knowledge::reads::{catalog, native, operations, recorded, signals, timescale};
+use culprit_postgres_knowledge::reads::{native, recorded};
 pub use native_plan::PostgresPlan;
 mod progress;
 mod read;
@@ -22,6 +24,7 @@ pub(crate) mod rows {
     pub(crate) use culprit_pgwire::rows::tagged;
     #[cfg(test)]
     pub(crate) use culprit_pgwire_host::rows::query;
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_postgres_knowledge::family::quote_ident_for;
 
     #[cfg(any(test, feature = "native-test-support"))]
