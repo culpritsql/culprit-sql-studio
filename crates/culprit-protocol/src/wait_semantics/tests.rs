@@ -93,3 +93,19 @@ fn current_mode_and_historical_interval_qualification_remain_independent_explici
     missing.as_object_mut().unwrap().remove("coverage");
     assert!(serde_json::from_value::<QueryWaitSemantics>(missing).is_err());
 }
+
+#[test]
+fn wait_counter_increases_subtract_exact_native_totals_and_decline_any_visible_reset() {
+    use super::counters::{WaitCounterValues, WaitIncrease};
+    let now = WaitCounterValues { waiting_tasks: u64::MAX, wait_ms: (1 << 53) + 1, signal_wait_ms: 4, max_wait_ms: 5 };
+    let before = WaitCounterValues { waiting_tasks: u64::MAX - 2, wait_ms: 1 << 53, signal_wait_ms: 3, max_wait_ms: 3 };
+    assert_eq!(now.increase_from(before), Some(WaitIncrease { waiting_tasks: 2, wait_ms: 1, signal_wait_ms: 1 }));
+    for restarted in [
+        WaitCounterValues { waiting_tasks: 0, ..now },
+        WaitCounterValues { wait_ms: 1, ..now },
+        WaitCounterValues { signal_wait_ms: 1, ..now },
+        WaitCounterValues { max_wait_ms: 1, ..now },
+    ] {
+        assert!(restarted.increase_from(before).is_none());
+    }
+}

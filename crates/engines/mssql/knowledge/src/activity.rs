@@ -171,13 +171,13 @@ impl WaitSample {
         })
     }
 
-    pub fn counts(&self) -> [u64; 4] {
-        [
-            self.waiting_tasks_count.get(),
-            self.wait_time_ms.get(),
-            self.signal_wait_time_ms.get(),
-            self.max_wait_time_ms.get(),
-        ]
+    pub fn counts(&self) -> culprit_protocol::wait_semantics::counters::WaitCounterValues {
+        culprit_protocol::wait_semantics::counters::WaitCounterValues {
+            waiting_tasks: self.waiting_tasks_count.get(),
+            wait_ms: self.wait_time_ms.get(),
+            signal_wait_ms: self.signal_wait_time_ms.get(),
+            max_wait_ms: self.max_wait_time_ms.get(),
+        }
     }
 
     pub fn mechanism(&self) -> Option<culprit_model::waits::WaitMechanism> {

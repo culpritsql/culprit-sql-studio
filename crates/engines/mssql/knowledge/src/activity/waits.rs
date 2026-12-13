@@ -197,29 +197,39 @@ pub fn totals(rows: &[WaitSample]) -> WaitTotals {
 /// A regression anywhere in a complete native snapshot invalidates the whole short sample.
 /// A reset that catches up between reads remains unknowable: exported observations keep Unknown reset evidence.
 pub fn deltas(before: &[WaitSample], after: &[WaitSample]) -> culprit_model::Result<WaitTotals> {
-    let by_type: HashMap<_, _> = after.iter().map(|row| (&row.name, row)).collect();
-    for previous in before {
-        let Some(current) = by_type.get(&previous.name) else {
-            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
-        };
-        if previous.scope != current.scope
-            || previous.counts().into_iter().zip(current.counts()).any(|(old, new)| new < old)
-        {
-            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+    let changed = || culprit_protocol::CollectionStop::SourceChanged.error();
+    let mut baseline = HashMap::with_capacity(before.len());
+    for row in before {
+        if baseline.insert(row.name.as_str(), row).is_some() {
+            return Err(changed());
         }
     }
-    let previous: HashMap<_, _> = before.iter().map(|row| (&row.name, row.counts())).collect();
-    Ok(after
-        .iter()
-        .filter(|row| relevant(&row.name))
-        .filter_map(|row| {
-            let old = previous.get(&row.name).copied().unwrap_or_default();
-            let new = row.counts();
-            let [tasks, ms, signal, _] = std::array::from_fn::<_, 4, _>(|index| new[index] - old[index]);
-            (ms > 0).then_some((row.name.clone(), (ms as f64, signal as f64, tasks as f64)))
-        })
-        .collect())
+    let mut totals = WaitTotals::new();
+    let mut observed = std::collections::HashSet::with_capacity(after.len());
+    for row in after {
+        if !observed.insert(row.name.as_str()) {
+            return Err(changed());
+        }
+        let previous = match baseline.remove(row.name.as_str()) {
+            Some(previous) if previous.scope == row.scope => previous.counts(),
+            Some(_) => return Err(changed()),
+            // A complete, nonzero-only native scan omits a type whose counters were all zero.
+            None => Default::default(),
+        };
+        let increase = row.counts().increase_from(previous).ok_or_else(changed)?;
+        if increase.wait_ms > 0 && relevant(&row.name) {
+            totals.insert(
+                row.name.clone(),
+                (increase.wait_ms as f64, increase.signal_wait_ms as f64, increase.waiting_tasks as f64),
+            );
+        }
+    }
+    if !baseline.is_empty() {
+        return Err(changed());
+    }
+    Ok(totals)
 }
+
 pub fn relevant(wait: &str) -> bool {
     !BENIGN_WAITS.contains(&wait) && !wait.starts_with("SLEEP_")
 }
