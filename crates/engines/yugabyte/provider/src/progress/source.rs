@@ -1,5 +1,4 @@
 //! The selected actor and the read session remain owned until focused capture settles.
-use super::{bounded_budget, reader};
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, NoticeRead, ReadSession};
 use culprit_protocol::{
@@ -8,6 +7,7 @@ use culprit_protocol::{
 };
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
 use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
+use culprit_yugabyte_knowledge::reads::progress::{bounded_budget, capture};
 
 pub struct ProgressReader<R = ReadSession> {
     io: R,
@@ -35,7 +35,7 @@ impl<R: NativeRead + NoticeRead> NativeFrozenCapture for ProgressReader<R> {
     type Frame = FocusedRequestRead<YsqlMaintenanceProgressObservation>;
     type Work = ClientReadMetrics;
     async fn observe(&mut self) -> Result<Self::Frame> {
-        let frame = reader::capture(&mut self.io, &self.host, self.port, self.focus.as_origin(), &self.budget).await?;
+        let frame = capture(&mut self.io, &self.host, self.port, self.focus.as_origin(), &self.budget).await?;
         self.observed = true;
         Ok(frame)
     }

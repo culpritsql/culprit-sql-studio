@@ -1,17 +1,17 @@
 //! One held local YSQL reader brackets actor, progress and native member/process metadata.
 use super::index;
-use crate::native::{self, metadata};
+use crate::maintenance_progress::YsqlMaintenanceProgressObservation;
+use crate::reads::native::{self, metadata};
+use crate::{activity::local, family::activity_point::BackendPoint};
 use culprit_model::{
     Error, ErrorCode, Result, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
-use culprit_pgwire_host::NoticeRead;
+use culprit_protocol::text_query::NoticeRead;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeReadContext, SourcePartition,
     request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin},
 };
-use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
-use culprit_yugabyte_knowledge::{activity::local, family::activity_point::BackendPoint};
 
 pub async fn capture(
     reader: &mut impl NoticeRead,
@@ -91,7 +91,7 @@ async fn actor(
     pid: u32,
     budget: &CollectionBudget,
 ) -> Result<Option<BackendPoint>> {
-    let sql = culprit_yugabyte_knowledge::activity::target_query(pid);
+    let sql = crate::activity::target_query(pid);
     let read_session = &mut *reader;
     let frame = local::acquire(
         &metadata.probe.oid.to_string(),
