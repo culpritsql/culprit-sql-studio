@@ -119,14 +119,8 @@ fn population_result(
 }
 
 fn start_task_episode(frame: &ActivityFrameEvidence<'_>, focus: &PageTaskHolderFocus) -> Result<DiagnosticEpisode> {
-    let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
-        key: focus.participant.original.key.clone(),
-        statement_identity: focus.participant.statement_identity.clone(),
-        parent: Box::new(focus.participant.parent.clone()),
-        page: Box::new(focus.page.clone()),
-        task: Box::new(focus.task.clone()),
-        database_writable: focus.participant.database_writable.ok_or_else(|| locate_error!(invalid()))?,
-    });
+    let signal =
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::from_task(focus).ok_or_else(|| locate_error!(invalid()))?);
     DiagnosticEpisode::start(
         frame.source().diagnostic_scope()?,
         signal,

@@ -104,7 +104,8 @@ pub struct PageTaskHolderFocus<Row> {
 
 impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>> {
     fn native_selection(&self) -> Option<TaskSelection<'_>> {
-        if !self.participant.is_valid()
+        if self.participant.parent.capture == self.page.capture
+            || !self.participant.is_valid()
             || self.participant.source != ACTIVITY_SESSIONS_SOURCE
             || self.participant.original.scope != ActivityScopeBasis::RequestDatabase
         {
@@ -150,7 +151,7 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
     ) -> bool {
         self.native_selection().is_some_and(|selected| {
             selected.wait.belongs_to(source, row, reference)
-                && source.activity_receipt().is_none_or(|activity| *activity == self.participant.parent.capture_ref())
+                && source.activity_receipt().is_none_or(|activity| self.participant.parent.belongs_to(activity))
                 && source.observed_role().is_ok_and(|role| role == self.participant.database_writable)
                 && selected.matches_page(row)
         })

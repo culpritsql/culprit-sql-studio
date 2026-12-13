@@ -52,7 +52,7 @@ where
         let (Some(statement), Some(_)) = (&original.statement_identity, &activity.native.epoch) else {
             return Ok(FocusPlan::Unavailable(Issue::MissingNativeIdentity));
         };
-        if source.activity_receipt().is_some_and(|expected| *expected != parent.capture_ref()) {
+        if source.activity_receipt().is_some_and(|expected| !parent.belongs_to(expected)) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let Some(page_statement) = page.statement_identity.as_ref() else {

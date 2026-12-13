@@ -64,11 +64,10 @@ impl<'a> MappedWait<'a> {
         target: &'a MappedPageTarget,
         task: Option<&MssqlPageTaskWait>,
     ) -> Option<Self> {
-        let NativeRecordIdentity::Operational { key, .. } = &reference.native_key else { return None };
         (Self::accepts_waiter(origin, resource)
             && reference.is_valid()
             && address.matches_focused_target(resource, target)
-            && *key == page_key(origin.actor, resource, task).ok()?)
+            && matches_page_receipt(reference, origin.actor, resource, task))
         .then_some(Self { origin, reference, resource, address, target })
     }
 

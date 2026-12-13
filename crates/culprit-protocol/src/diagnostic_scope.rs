@@ -76,6 +76,24 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
             partition => capture_digest(&(partition, native)),
         }
     }
+    /// Recreate the plain capture namespace from the original question. Focused results are independent inputs.
+    pub fn receipt_scope_id(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        match self.population {
+            DiagnosticPopulation::Activity { population } => self.partition.scoped_id(
+                crate::CAPTURE_SCOPE_DOMAIN,
+                &self.target,
+                &self.source,
+                &population.receipt_identity(&self.native_epoch, self.measurement_scope, &()),
+            ),
+            DiagnosticPopulation::Source { .. } => {
+                self.partition.scoped_id(crate::CAPTURE_SCOPE_DOMAIN, &self.target, &self.source, &())
+            }
+        }
+    }
+
     pub fn same_member(&self, other: &Self) -> bool {
         self.is_valid()
             && other.is_valid()

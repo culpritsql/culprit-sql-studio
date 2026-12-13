@@ -347,7 +347,7 @@ fn client_output_requires_a_producer_even_for_a_well_formed_activity_envelope() 
     let mut episode = client_output_episode(culprit_portable_roster::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
     episode.scope.target =
         DatabaseIdentity::file(culprit_portable_roster::engine_ids::SQLITE, "app", "/sample/app.db".into()).into();
-    let scope_id = crate::telemetry::identity::activity_receipt_scope_id(&episode.scope).unwrap();
+    let scope_id = episode.scope.receipt_scope_id().unwrap();
     episode.first.source_scope_id = scope_id.clone();
     episode.latest.source_scope_id = scope_id;
     episode.id = episode.expected_id().unwrap();

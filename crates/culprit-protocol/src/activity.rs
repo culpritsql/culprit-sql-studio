@@ -205,6 +205,19 @@ pub enum ActivityPopulation {
     DefaultDatabaseConnections,
     NodeClientBackendsAndConnectionWorkers,
 }
+
+impl ActivityPopulation {
+    /// A native restart, change of root predicate or measurement boundary starts a different population.
+    pub fn receipt_identity<'a>(
+        self,
+        epoch: &'a Option<String>,
+        scope: MeasurementScope,
+        identity: &'a impl Serialize,
+    ) -> impl Serialize + 'a {
+        (epoch, self, scope, identity)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]

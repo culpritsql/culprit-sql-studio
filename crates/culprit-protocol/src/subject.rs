@@ -12,6 +12,8 @@ use ts_rs::TS;
 
 use crate::{invalid_page, valid_key};
 
+/// Stable namespace for a retained source, shared by exported captures and replay.
+pub const CAPTURE_SCOPE_DOMAIN: &str = "outbox-source-v1";
 pub const READABLE_SECONDARY_RECOVERY_SOURCE: &str = "readable-secondary-recovery";
 pub const MAX_FOCUSED_LOCK_SNAPSHOT_ROWS: u32 = 512;
 pub const MAX_NATIVE_RELATION_LOCK_MODES: usize = 16;
@@ -196,6 +198,9 @@ impl SourcePartition {
         source: &str,
         identity: &impl Serialize,
     ) -> Result<String> {
+        if !self.is_valid_for(target) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
         match self {
             Self::Target => target.scoped_id(domain, source, identity),
             partition => target.scoped_id(domain, source, &(partition, identity)),
@@ -218,7 +223,7 @@ impl SourcePartition {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Ok(crate::CapturedRange {
-            scope_id: self.scoped_id("outbox-source-v1", &target, source, &())?,
+            scope_id: self.scoped_id(CAPTURE_SCOPE_DOMAIN, &target, source, &())?,
             range: crate::TelemetryRange::NativeInterval { interval: interval.clone() }.canonical()?,
         })
     }

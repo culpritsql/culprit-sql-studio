@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub mod original;
+mod tasks;
+pub use tasks::TaskPoint;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -82,6 +84,10 @@ impl MssqlDiagnosticSignal {
             })
     }
 
+    pub fn accepts_participant_recovery(&self) -> bool {
+        matches!(self, Self::PageWait { .. })
+    }
+
     /// A primary report and a separately enrolled source read have independent lifecycles.
     pub fn has_primary_question(&self) -> bool {
         matches!(
@@ -123,9 +129,10 @@ impl MssqlDiagnosticSignal {
                 statement_identity.is_valid()
                     && parent.is_valid()
                     && page.is_valid()
+                    && parent.capture != page.capture
                     && matches!(&parent.native_key, NativeRecordIdentity::Activity(original) if original == key)
                     && page.stream == TelemetryStream::OperationalSamples
-                    && matches!(&page.native_key, NativeRecordIdentity::Operational { .. })
+                    && crate::request_work::page_waits::matches_page_receipt(page, key, &task.resource, Some(task))
                     && task.is_valid()
                     && task.resource.kind == WaitResourceKind::MemoryPage
                     && task.matches_activity_key(key)
