@@ -5937,6 +5937,8 @@ class SemanticBoundaryTests(unittest.TestCase):
         projection = "crates/culprit-core/src/facts/mssql/recovery_capture.rs"
         source = "crates/culprit-core/src/telemetry/readable_secondary_recovery"
         held = "crates/engines/mssql/knowledge/src/activity/reads/held/telemetry"
+        reads = "crates/culprit-core/src/telemetry/source_read/"
+        protocol = "crates/culprit-protocol/src/"
         self.assert_frozen_dataset_route("ReadableSecondaryRecovery", (
             (host, "bind_recovery_capture(reader, request", "bind_recovery_capture(other, request"),
             (native, "let request = RecoveryRequest", "let request = OtherRequest"),
@@ -5958,7 +5960,21 @@ class SemanticBoundaryTests(unittest.TestCase):
              "Self::ReadableSecondaryRecovery(point) => point.verified_window()",
              "Self::ReadableSecondaryRecovery(point) => other.verified_window()"),
             (source + ".rs", "fact.recovery_window().ok_or_else", "other.recovery_window().ok_or_else"),
-            (source + ".rs", "dataset: SnapshotDataset::ReadableSecondaryRecovery", "dataset: SnapshotDataset::Other"),
+            (source + ".rs", "let context = window.context()", "let context = other.context()"),
+            (source + ".rs", "focus.snapshot_description(SourceReadQuestion::ReadableSecondaryRecovery",
+             "focus.snapshot_description(SourceReadQuestion::Other"),
+            (reads + "question.rs", "Self::ReadableSecondaryRecovery => QuestionDefinition::secondary_recovery()",
+             "Self::Other => QuestionDefinition::secondary_recovery()"),
+            (protocol + "secondary_recovery.rs", "dataset: crate::DatasetFields::ReadableSecondaryRecovery",
+             "dataset: crate::DatasetFields::Other"),
+            (reads + "scope.rs", "self.question != native", "self.question != other"),
+            (reads + "scope.rs", "Snapshot(contract) = native.definition()", "Snapshot(contract) = other.definition()"),
+            (reads + "scope.rs", "contract.single_source(&context, coverage)", "other.single_source(&context, coverage)"),
+            (reads + "scope.rs", "source_read(snapshot, native,", "source_read(other, native,"),
+            (reads + "scope.rs", "source_read(snapshot, native,", "source_read(snapshot, other,"),
+            (protocol + "source_read/policy.rs", "single_source(self.dataset, context,", "single_source(other, context,"),
+            (protocol + "snapshot.rs", "let snapshot = Self {\n            dataset,",
+             "let snapshot = Self {\n            dataset: other,"),
             (source + ".rs", "Ok((description, record))", "Ok((description, other))"),
         ))
 
