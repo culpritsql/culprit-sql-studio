@@ -442,7 +442,8 @@ async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_c
     assert!(incident["entry"]["evidence_available"].as_u64().unwrap() > 0);
     assert!(incident["entry"]["evidence"][0]["availability"].is_string());
     assert_eq!(incident["developer_action"], culprit_model::t!("view.incident_history.next.incomplete"));
-    assert_eq!(incident["verification"], culprit_model::t!("view.synthesis.verify"));
+    let verification = culprit_model::t!("view.synthesis.verify");
+    assert_eq!(incident["verification"], culprit_model::format::escaped_preview(&verification, 1024).text);
     assert!(output["history"]["entries"].as_array().unwrap().iter().any(|row| row["lifecycle"] == "resolved"));
     assert_eq!(output["recorded_before"], "2020-01-01T13:00:00Z");
     host.assert_source_free();
@@ -878,6 +879,36 @@ fn bounded_presentation_keeps_roles_distinct_reports_omissions_and_does_not_clai
         assert_eq!(row["culprit_queries"], json!([]));
         assert_eq!(row["text_truncated"], true);
     }
+}
+
+#[test]
+fn incident_catalog_arguments_escape_quotes_and_controls_once_even_in_advice() {
+    let host = Host::new();
+    let mut report = report(&host.database());
+    let incident = &mut report.incidents[0];
+    let message = culprit_model::message!(
+        "view.incident_history.revision",
+        condition = "user's \"label\"\\query\n\u{1b}end",
+        revision = culprit_model::i18n::MessageValue::Digits("1".into())
+    );
+    incident.messages.developer_action = message.clone();
+    incident.messages.verification = message.clone();
+    incident.messages.mechanism = Some(message.clone());
+    incident.developer_action = message.render();
+    incident.verification = message.render();
+    incident.mechanism = Some(message.render());
+
+    let output = presentation::value(&report).unwrap();
+    let shown = &output["incidents"][0];
+    let expected = culprit_model::t!(
+        "view.incident_history.revision",
+        condition = r#"user\'s \"label\"\\query\n\u{1b}end"#,
+        revision = "1"
+    );
+    for field in ["developer_action", "verification", "mechanism"] {
+        assert_eq!(shown[field], expected, "{field}");
+    }
+    assert_eq!(shown["text_truncated"], false);
 }
 
 #[test]
