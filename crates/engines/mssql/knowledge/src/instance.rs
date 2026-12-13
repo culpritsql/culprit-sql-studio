@@ -89,12 +89,13 @@ impl Context {
     }
 }
 
+fn unsupported_platform() -> Error {
+    Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported"))
+}
+
 pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<(Context, String)> {
     let observed = observe(reader).await?;
-    let context = observed
-        .context(reader)
-        .await?
-        .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))?;
+    let context = observed.context(reader).await?.ok_or_else(unsupported_platform)?;
     Ok((context, observed.observed_at))
 }
 
@@ -107,7 +108,8 @@ pub fn observation(row: &crate::row::NativeRow) -> Result<Observation> {
     let edition = integer(row, "edition")?;
     let major = text(row, "major")?.parse::<u32>().map_err(|_| invalid_data())?;
     let observed_at = canonical_time(&text(row, "observed_at")?)?;
-    if !crate::SqlServerVersion::from_native(edition, major)?.is_local_instance() {
+    let version = crate::SqlServerVersion::from_native(edition, major).map_err(|_| unsupported_platform())?;
+    if !version.is_local_instance() {
         return Ok(Observation { edition, major, observed_at, native: None });
     }
     let identity = SharedResourceIdentity {

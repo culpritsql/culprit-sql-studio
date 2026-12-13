@@ -43,6 +43,42 @@ async fn scan_and_operational_stream_reuse_the_same_exact_points_only_after_conf
 }
 
 #[tokio::test]
+async fn version_admission_skips_unqualified_history_without_claiming_an_azure_database() {
+    use culprit_model::SourceState;
+    use culprit_mssql_knowledge::suspect_pages::READ;
+
+    for (edition, major, state) in [
+        (5, Some(12), SourceState::NotApplicable),
+        (5, None, SourceState::NotApplicable),
+        (3, None, SourceState::Unavailable),
+        (6, Some(16), SourceState::Unavailable),
+        (73, Some(16), SourceState::Unavailable),
+    ] {
+        let mut probe = crate::probe::tests::probe(edition, false);
+        probe.database = "sample".into();
+        probe.capabilities.major = major;
+        let mut rows = replies();
+        rows.truncate(4);
+        let mut io = FakeRead::new(rows);
+        let target = target();
+        let identity = target.database().cloned();
+        let read = collect_with(&mut io, &probe, target, &server("sample"), identity.as_ref()).await;
+        assert_eq!(io.calls.len(), 4);
+        assert_eq!(io.closed, 1);
+        assert!(read.suspect_pages.is_none());
+        let section = (READ.meaning)(None, &read.coverage).unwrap().unwrap();
+        assert_eq!(section.source_state, state, "{edition}/{major:?}");
+        let expected = if state == SourceState::NotApplicable {
+            culprit_model::message!("provider.mssql.suspect_pages.not_applicable")
+        } else {
+            culprit_model::message!("view.suspect_pages.unsupported")
+        };
+        assert_eq!(section.unavailable_reason.unwrap().message(), expected);
+        assert!(section.active_rows.is_none());
+    }
+}
+
+#[tokio::test]
 async fn uncertain_shutdown_discards_staged_positives_and_preserves_explicit_unavailable_sources() {
     let mut io = FakeRead::new(replies());
     io.shutdown = SourceShutdown::Unconfirmed;
