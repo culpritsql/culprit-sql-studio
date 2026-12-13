@@ -113,18 +113,18 @@ impl TemporaryResourceAnswer {
         source_state: SourceState,
         tasks: &[(&DiagnosticEvidenceRef, &TaskSpaceObservation<R>)],
     ) -> Result<Self> {
-        if tasks.len() > MAX_TEMPORARY_ANSWER_TASKS || !boundary.is_valid() {
+        if tasks.len() > MAX_TEMPORARY_ANSWER_TASKS
+            || !boundary.is_valid()
+            || !DiagnosticEvidenceRef::are_distinct(tasks.iter().map(|(receipt, _)| *receipt))
+        {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut keys = BTreeSet::new();
-        let mut records = BTreeSet::new();
         let bounds = ObservationBounds::new(&result_context.observed_from, &result_context.observed_until)
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         for (ordinal, (receipt, task)) in tasks.iter().enumerate() {
-            if !receipt.is_valid()
-                || task.source != TASK_SPACE.id
+            if task.source != TASK_SPACE.id
                 || native_key(receipt, TASK_SPACE.id) != Some(task.key()?.as_str())
-                || !records.insert(&receipt.record_id)
                 || receipt.capture_ref() != *result
                 || receipt.row_ordinal != ordinal as u32
                 || !task.is_valid()

@@ -18,7 +18,6 @@ pub(super) fn distinct_rows<'a>(
     groups: impl IntoIterator<Item = &'a [DiagnosticEvidenceRef]>,
 ) -> Option<usize> {
     let mut by_position = BTreeMap::new();
-    let mut records = BTreeSet::new();
     let mut native_keys = BTreeSet::new();
     for group in groups {
         if !group.windows(2).all(|pair| pair[0].row_ordinal < pair[1].row_ordinal) {
@@ -32,14 +31,12 @@ pub(super) fn distinct_rows<'a>(
                 continue;
             }
             if reference.row_ordinal as usize >= observed
-                || !reference.is_valid()
                 || reference.capture_ref() != *capture
-                || !records.insert(&reference.record_id)
                 || !native_keys.insert(native_key(reference, source)?)
             {
                 return None;
             }
         }
     }
-    Some(by_position.len())
+    DiagnosticEvidenceRef::are_distinct(by_position.values().copied()).then_some(by_position.len())
 }
