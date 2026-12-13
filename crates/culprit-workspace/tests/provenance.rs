@@ -163,7 +163,7 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
 
 struct ReplicaReplay;
 #[async_trait]
-impl Provider for ReplicaReplay {
+impl culprit_core::ProviderReads for ReplicaReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -173,6 +173,10 @@ impl Provider for ReplicaReplay {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         culprit_core::SnapshotAcquisition::from_snapshot(replica())
     }
+}
+
+#[async_trait]
+impl Provider for ReplicaReplay {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("replay does not explain"))
     }

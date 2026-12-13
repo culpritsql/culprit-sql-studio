@@ -24,50 +24,28 @@ pub(crate) use recipes::declarations;
 mod telemetry;
 pub(crate) use builtin_safety::verify as verify_builtin_safety;
 #[async_trait::async_trait]
-impl Provider for PostgresBinding {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
-
+impl culprit_core::ProviderReads for PostgresBinding {
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         self.0.source_shutdown()
     }
-
     fn collector_version(&self) -> culprit_model::ComponentVersion {
         component_version()
     }
-
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.0.engine()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         self.0.probe().await
     }
-
     async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<SnapshotAcquisition> {
         SnapshotAcquisition::from_postgres(self.0.acquire(connection, options).await?, options)
     }
-
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        bind_plan(self.0.explain(sql, mode).await?)
-    }
-
-    async fn interrupt_session(
-        &self,
-        target: &SessionActionTarget,
-        action: SessionAction,
-    ) -> Result<SessionActionOutcome> {
-        self.0.interrupt_session(target, action).await
-    }
-
     async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
         self.0
             .lock_waits()
             .await
             .map(|waits| waits.into_iter().map(|wait| wait.map_native(|never| match never {})).collect())
     }
-
     async fn deadlocks_in(
         &self,
         since_hours: f64,
@@ -75,7 +53,6 @@ impl Provider for PostgresBinding {
     ) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.0.deadlocks(since_hours).await
     }
-
     async fn recorded_changes_in(
         &self,
         since: &str,
@@ -86,19 +63,9 @@ impl Provider for PostgresBinding {
             .await
             .map(|changes| changes.into_iter().map(culprit_core::facts::postgres::bind_catalog_change).collect())
     }
-
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         self.0.wait_sample(seconds).await.map(culprit_core::waits::bind_wait_sample)
     }
-
-    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
-        bind_plan(self.0.explain_recorded(statement).await?)
-    }
-
-    async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
-        bind_plan(self.0.explain_hypothetical(sql, indexes).await?)
-    }
-
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         let (read, plan) = self.0.query_progress(session, with_plan).await?;
         let bound = culprit_core::read_adapter::bind_postgres_progress(read, None)?;
@@ -121,19 +88,38 @@ impl Provider for PostgresBinding {
         }
         Ok(progress)
     }
+}
 
+#[async_trait::async_trait]
+impl Provider for PostgresBinding {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
+    }
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        bind_plan(self.0.explain(sql, mode).await?)
+    }
+    async fn interrupt_session(
+        &self,
+        target: &SessionActionTarget,
+        action: SessionAction,
+    ) -> Result<SessionActionOutcome> {
+        self.0.interrupt_session(target, action).await
+    }
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
+        bind_plan(self.0.explain_recorded(statement).await?)
+    }
+    async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<Plan> {
+        bind_plan(self.0.explain_hypothetical(sql, indexes).await?)
+    }
     async fn live(&self) -> Result<LiveState> {
         self.0.live().await.map(|read| culprit_core::facts::postgres::bind_sessions(self.0.engine(), read))
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.run(sql, limit).await
     }
-
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.preview(sql, limit).await
     }
-
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.0.execute(sql, limit).await
     }

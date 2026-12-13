@@ -144,7 +144,7 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
     struct WrongOwner(culprit_model::Engine);
 
     #[async_trait::async_trait]
-    impl Provider for WrongOwner {
+    impl culprit_core::ProviderReads for WrongOwner {
         fn engine(&self) -> culprit_model::Engine {
             self.0
         }
@@ -158,6 +158,10 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
         ) -> Result<culprit_core::SnapshotAcquisition> {
             panic!("foreign provider was opened")
         }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for WrongOwner {
         async fn explain(
             &self,
             _: &str,

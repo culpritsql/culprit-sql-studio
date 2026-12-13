@@ -10,31 +10,29 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 struct NoEditorCatalog;
 
 #[async_trait]
-impl Provider for NoEditorCatalog {
+impl culprit_core::ProviderReads for NoEditorCatalog {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::POSTGRES)).unwrap()
     }
-
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        None
-    }
-
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("refusal precedes a probe")
     }
-
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!("refusal precedes a scan")
     }
+}
 
+#[async_trait]
+impl Provider for NoEditorCatalog {
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        None
+    }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!("refusal precedes an explain")
     }
-
     async fn live(&self) -> Result<LiveState> {
         unreachable!("refusal precedes sampling")
     }
-
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!("the plugin declined catalog queries")
     }

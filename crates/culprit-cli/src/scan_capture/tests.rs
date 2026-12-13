@@ -80,7 +80,7 @@ impl Drop for PendingSnapshot {
 
 struct ScanProvider(Arc<AtomicUsize>, Option<Arc<PendingScan>>, Option<&'static str>);
 #[async_trait::async_trait]
-impl Provider for ScanProvider {
+impl culprit_core::ProviderReads for ScanProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -108,6 +108,10 @@ impl Provider for ScanProvider {
         snapshot.identity.as_mut().unwrap().incarnation = self.2.map(str::to_owned);
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
+}
+
+#[async_trait::async_trait]
+impl Provider for ScanProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         panic!("no application execution")
     }

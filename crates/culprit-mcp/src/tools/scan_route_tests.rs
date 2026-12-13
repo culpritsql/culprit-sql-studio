@@ -50,11 +50,10 @@ struct PausedScan {
 }
 
 #[async_trait::async_trait]
-impl Provider for PausedScan {
+impl culprit_core::ProviderReads for PausedScan {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
     }
-
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.probe.reads.fetch_add(1, Ordering::SeqCst);
         self.probe.entered.notify_one();
@@ -64,19 +63,19 @@ impl Provider for PausedScan {
         }
         culprit_core::SnapshotAcquisition::from_snapshot((*self.snapshot).clone())
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("scan does not probe")
     }
+}
 
+#[async_trait::async_trait]
+impl Provider for PausedScan {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!("scan does not explain")
     }
-
     async fn live(&self) -> Result<LiveState> {
         unreachable!("scan does not read live state")
     }
-
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!("scan does not run queries")
     }

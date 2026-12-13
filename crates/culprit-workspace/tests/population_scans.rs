@@ -44,7 +44,7 @@ impl Drop for NativeProvider {
     }
 }
 #[async_trait]
-impl Provider for NativeProvider {
+impl culprit_core::ProviderReads for NativeProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.0.owner
     }
@@ -99,6 +99,10 @@ impl Provider for NativeProvider {
         self.0.events.fetch_add(1, Ordering::SeqCst);
         Ok(vec![])
     }
+}
+
+#[async_trait]
+impl Provider for NativeProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         panic!("no application SQL is executed")
     }

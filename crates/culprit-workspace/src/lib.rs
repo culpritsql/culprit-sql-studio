@@ -815,7 +815,7 @@ pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_model::Roster> 
 #[cfg(test)]
 mod tests;
 
-fn ensure_source_quiet(provider: &dyn culprit_core::Provider) -> culprit_model::error::Result<()> {
+fn ensure_source_quiet(provider: &dyn culprit_core::ProviderReads) -> culprit_model::error::Result<()> {
     if provider.source_shutdown() == culprit_protocol::SourceShutdown::Unconfirmed {
         return Err(culprit_model::error_detail::CollectionStop::CancellationUnconfirmed.error());
     }

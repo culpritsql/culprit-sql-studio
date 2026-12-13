@@ -87,29 +87,12 @@ pub trait TelemetryProvider: Send + Sync {
     }
 }
 
-/// One database engine. Implementations open their own connections from the configuration they were built with.
-/// Interactive futures must release their sessions when dropped. Native work must observe an
-/// [`crate::limits::OperationGuard`] handle; result collectors use [`crate::limits::ResultBudget`] and drain
-/// completion/errors even after display retention stops.
+/// Database facts and the engine that owns them. A read consumer cannot execute a statement,
+/// start a telemetry source or signal a session. Implementations must settle all owned native work
+/// and report uncertain shutdown before a subsequent observation.
 #[async_trait]
-pub trait Provider: Send + Sync {
+pub trait ProviderReads: Send + Sync {
     fn engine(&self) -> culprit_model::Engine;
-
-    /// Background telemetry reader for this provider when implemented; `None` for interactive-only embedders.
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        None
-    }
-
-    /// Require background telemetry support on this provider, failing closed with `Unsupported` when absent.
-    fn telemetry(&self) -> Result<&dyn TelemetryProvider> {
-        self.as_telemetry()
-            .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
-    }
-
-    /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        crate::native_spec(self.engine()).editor_catalog_queries()
-    }
 
     /// Native work across this provider's sessions must be settled before another observation starts.
     /// Implementations that retain workers override this state; an uncertain cancellation must never be hidden in
@@ -136,66 +119,6 @@ pub trait Provider: Send + Sync {
     /// Implementations share one total native budget and settle every source before returning success.
     async fn acquire_populations(&self, connection: &str, options: &SnapshotOptions) -> Result<PopulationAcquisition> {
         Ok(PopulationAcquisition::single(self.acquire(connection, options).await?))
-    }
-
-    /// The plan of `sql`. A plan carries its facts (`Plan::facts`, each step's `PlanNode::facts`): the inputs every
-    /// check and insight reads. A provider for an engine Culprit parses hands the engine's native plan text to
-    /// `culprit_plans::parse_plan`; one for another engine fills the facts in, leaving unknown what it doesn't
-    /// know. The plan's display properties are for reading and stand in for no fact.
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan>;
-
-    /// The estimated plan of a statement someone else's session recorded (a query from a scan, a session's current
-    /// statement), never run. Unlike [`Provider::explain`], whoever asks didn't write its text, so an engine whose
-    /// planner runs the code a statement reaches may resolve the native identity to the login's own copy or refuse.
-    /// The source ID is opaque; each provider owns its native identity and trust checks. Unscoped log input carries
-    /// no native identity. Everyone else plans the supplied SQL as `explain` would.
-    async fn explain_recorded(&self, statement: RecordedStatement<'_>) -> Result<Plan> {
-        self.explain(statement.sql(), ExplainMode::Estimated).await
-    }
-
-    /// Estimated plan of `sql` with one or more virtual indexes (`CREATE INDEX ...`) registered only in this session's
-    /// planner memory (PostgreSQL/YSQL `hypopg`). Never creates a real index or modifies the database.
-    async fn explain_hypothetical(&self, _sql: &str, _indexes: &[String]) -> Result<Plan> {
-        Err(Error::new(
-            ErrorCode::Unsupported,
-            message!("provider.virtual_index.unsupported", engine = self.engine().label()),
-        )
-        .with_hint(message!("provider.virtual_index.hint")))
-    }
-
-    async fn live(&self) -> Result<LiveState>;
-
-    /// The live reply and, when established by that read, the database identity of its native session.
-    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
-        Ok((self.live().await?, None))
-    }
-
-    /// Return up to `limit` rows. For `run` and [`preview`](Self::preview), built-in providers require SQL
-    /// classified as a single read before acquiring a session or sending a request. SQL Server wraps the read in a
-    /// transaction it rolls back. PostgreSQL, YugabyteDB and MySQL use read-only transactions. ClickHouse sets
-    /// `readonly=1`. SQLite opens the file read-only and enables `query_only`.
-    /// See [`crate::sql::reads_only`] for the limits of classification around user-defined functions.
-    /// The caller owns environment and confirmation rules.
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet>;
-
-    /// A table preview: the same read-only guarantees, with a short server-side execution budget. Built-in drivers
-    /// apply PREVIEW_TIMEOUT and cancel native work. External providers opt in by implementing a bounded path.
-    async fn preview(&self, _sql: &str, _limit: usize) -> Result<ResultSet> {
-        Err(Error::new(ErrorCode::Unsupported, message!("provider.preview.unsupported"))
-            .with_hint(message!("provider.preview.hint")))
-    }
-
-    /// Run a statement that changes data (or that Culprit can't prove only reads) in a read-write session and commit it.
-    /// Callers have already asked for confirmation where the environment requires it.
-    async fn execute(&self, _sql: &str, _limit: usize) -> Result<ResultSet> {
-        Err(culprit_model::engine_access::EngineAccess::admitted(self.engine()).refused(culprit_model::Ability::Writes))
-    }
-
-    /// The statements the server itself would run for `sql`, classified without running anything; `None` when the
-    /// engine (or this login) can't tell. Confirms Culprit's own classifier with the server's parser before a read or
-    /// a measured run, so a lexing difference can't hide a second statement.
-    async fn statement_types(&self, _sql: &str) -> Result<Option<Vec<ServerStatement>>> {
-        Ok(None)
     }
 
     /// Read the requested object, index and lock mode only while a session is blocked.
@@ -269,6 +192,103 @@ pub trait Provider: Send + Sync {
         ))
     }
 
+    /// Changes the database timestamps itself since `since` (UTC, ISO 8601): tables, procedures and views created or
+    /// altered, settings changed at runtime, the configuration reloaded. Catalog views only; safe on production. Changes
+    /// the engine doesn't date are found by comparing Culprit's scans instead.
+    async fn recorded_changes_in(
+        &self,
+        _since: &str,
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> Result<Vec<crate::events::ChangeEvent>> {
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            message!("provider.recorded_changes.unsupported", engine = engine.profile().label()),
+        ))
+    }
+}
+
+/// One database engine. Implementations open their own connections from the configuration they were built with.
+/// Interactive futures must release their sessions when dropped. Native work must observe an
+/// [`crate::limits::OperationGuard`] handle; result collectors use [`crate::limits::ResultBudget`] and drain
+/// completion/errors even after display retention stops.
+#[async_trait]
+pub trait Provider: ProviderReads {
+    /// Background telemetry reader for this provider when implemented; `None` for interactive-only embedders.
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        None
+    }
+
+    /// Require background telemetry support on this provider, failing closed with `Unsupported` when absent.
+    fn telemetry(&self) -> Result<&dyn TelemetryProvider> {
+        self.as_telemetry()
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
+    }
+
+    /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        crate::native_spec(self.engine()).editor_catalog_queries()
+    }
+
+    /// The plan of `sql`. A plan carries its facts (`Plan::facts`, each step's `PlanNode::facts`): the inputs every
+    /// check and insight reads. A provider for an engine Culprit parses hands the engine's native plan text to
+    /// `culprit_plans::parse_plan`; one for another engine fills the facts in, leaving unknown what it doesn't
+    /// know. The plan's display properties are for reading and stand in for no fact.
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan>;
+
+    /// The estimated plan of a statement someone else's session recorded (a query from a scan, a session's current
+    /// statement), never run. Unlike [`Provider::explain`], whoever asks didn't write its text, so an engine whose
+    /// planner runs the code a statement reaches may resolve the native identity to the login's own copy or refuse.
+    /// The source ID is opaque; each provider owns its native identity and trust checks. Unscoped log input carries
+    /// no native identity. Everyone else plans the supplied SQL as `explain` would.
+    async fn explain_recorded(&self, statement: RecordedStatement<'_>) -> Result<Plan> {
+        self.explain(statement.sql(), ExplainMode::Estimated).await
+    }
+
+    /// Estimated plan of `sql` with one or more virtual indexes (`CREATE INDEX ...`) registered only in this session's
+    /// planner memory (PostgreSQL/YSQL `hypopg`). Never creates a real index or modifies the database.
+    async fn explain_hypothetical(&self, _sql: &str, _indexes: &[String]) -> Result<Plan> {
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            message!("provider.virtual_index.unsupported", engine = self.engine().label()),
+        )
+        .with_hint(message!("provider.virtual_index.hint")))
+    }
+
+    async fn live(&self) -> Result<LiveState>;
+
+    /// The live reply and, when established by that read, the database identity of its native session.
+    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
+        Ok((self.live().await?, None))
+    }
+
+    /// Return up to `limit` rows. For `run` and [`preview`](Self::preview), built-in providers require SQL
+    /// classified as a single read before acquiring a session or sending a request. SQL Server wraps the read in a
+    /// transaction it rolls back. PostgreSQL, YugabyteDB and MySQL use read-only transactions. ClickHouse sets
+    /// `readonly=1`. SQLite opens the file read-only and enables `query_only`.
+    /// See [`crate::sql::reads_only`] for the limits of classification around user-defined functions.
+    /// The caller owns environment and confirmation rules.
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet>;
+
+    /// A table preview: the same read-only guarantees, with a short server-side execution budget. Built-in drivers
+    /// apply PREVIEW_TIMEOUT and cancel native work. External providers opt in by implementing a bounded path.
+    async fn preview(&self, _sql: &str, _limit: usize) -> Result<ResultSet> {
+        Err(Error::new(ErrorCode::Unsupported, message!("provider.preview.unsupported"))
+            .with_hint(message!("provider.preview.hint")))
+    }
+
+    /// Run a statement that changes data (or that Culprit can't prove only reads) in a read-write session and commit it.
+    /// Callers have already asked for confirmation where the environment requires it.
+    async fn execute(&self, _sql: &str, _limit: usize) -> Result<ResultSet> {
+        Err(culprit_model::engine_access::EngineAccess::admitted(self.engine()).refused(culprit_model::Ability::Writes))
+    }
+
+    /// The statements the server itself would run for `sql`, classified without running anything; `None` when the
+    /// engine (or this login) can't tell. Confirms Culprit's own classifier with the server's parser before a read or
+    /// a measured run, so a lexing difference can't hide a second statement.
+    async fn statement_types(&self, _sql: &str) -> Result<Option<Vec<ServerStatement>>> {
+        Ok(None)
+    }
+
     /// What `interrupt_session` supports on this engine: the engine's own (`Profile::session_actions`) unless this
     /// provider can do less.
     fn session_actions(&self) -> Vec<SessionAction> {
@@ -286,20 +306,6 @@ pub trait Provider: Send + Sync {
         Err(Error::new(
             ErrorCode::Unsupported,
             message!("provider.interrupt_session.unsupported", engine = self.engine().label()),
-        ))
-    }
-
-    /// Changes the database timestamps itself since `since` (UTC, ISO 8601): tables, procedures and views created or
-    /// altered, settings changed at runtime, the configuration reloaded. Catalog views only; safe on production. Changes
-    /// the engine doesn't date are found by comparing Culprit's scans instead.
-    async fn recorded_changes_in(
-        &self,
-        _since: &str,
-        engine: culprit_model::engine_access::EngineAccess,
-    ) -> Result<Vec<crate::events::ChangeEvent>> {
-        Err(Error::new(
-            ErrorCode::Unsupported,
-            message!("provider.recorded_changes.unsupported", engine = engine.profile().label()),
         ))
     }
 }

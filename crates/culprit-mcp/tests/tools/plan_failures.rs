@@ -825,7 +825,7 @@ async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audi
 struct DeadlockDocument;
 
 #[async_trait]
-impl Provider for DeadlockDocument {
+impl culprit_core::ProviderReads for DeadlockDocument {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -833,15 +833,6 @@ impl Provider for DeadlockDocument {
         unreachable!("the fixture only reads a deadlock document")
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
-        unreachable!("the fixture only reads a deadlock document")
-    }
-    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-        unreachable!("the fixture only reads a deadlock document")
-    }
-    async fn live(&self) -> Result<LiveState> {
-        unreachable!("the fixture only reads a deadlock document")
-    }
-    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!("the fixture only reads a deadlock document")
     }
     async fn deadlocks_in(
@@ -854,6 +845,19 @@ impl Provider for DeadlockDocument {
             deadlocks: culprit_mssql_portable::plan::deadlocks::parse_deadlock_xml(MALFORMED_DEADLOCK, "fixture")?,
             ..Default::default()
         })
+    }
+}
+
+#[async_trait]
+impl Provider for DeadlockDocument {
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        unreachable!("the fixture only reads a deadlock document")
+    }
+    async fn live(&self) -> Result<LiveState> {
+        unreachable!("the fixture only reads a deadlock document")
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        unreachable!("the fixture only reads a deadlock document")
     }
 }
 

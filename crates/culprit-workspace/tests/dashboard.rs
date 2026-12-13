@@ -26,7 +26,7 @@ struct Reader {
 }
 
 #[async_trait]
-impl Provider for Reader {
+impl culprit_core::ProviderReads for Reader {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -36,15 +36,19 @@ impl Provider for Reader {
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("a live refresh must not scan"))
     }
+    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+        Ok(self.locks.clone())
+    }
+}
+
+#[async_trait]
+impl Provider for Reader {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("not needed"))
     }
     async fn live(&self) -> Result<LiveState> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.response.clone()
-    }
-    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
-        Ok(self.locks.clone())
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("not needed"))

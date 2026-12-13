@@ -22,38 +22,22 @@ struct PlanSource {
 }
 
 #[async_trait]
-impl Provider for PlanSource {
+impl culprit_core::ProviderReads for PlanSource {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.first.engine)).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("unexpected probe"))
     }
-
     async fn acquire(&self, connection: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         culprit_core::SnapshotAcquisition::from_snapshot(postgres_snapshot(connection, &self.first))
     }
-
-    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
-        Ok(self.first.clone())
-    }
-
     async fn query_progress(&self, session: &str, _: bool) -> Result<QueryProgress> {
         let mut reply = QueryProgress::unobserved(session, self.engine().id(), "2026-10-10T00:00:00Z".into());
         reply.running = Some(true);
         reply.plan = Some(self.first.clone());
         Ok(reply)
     }
-
-    async fn live(&self) -> Result<LiveState> {
-        Err(Error::invalid("unexpected live call"))
-    }
-
-    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
-        Err(Error::invalid("unexpected execution"))
-    }
-
     async fn period_stats(
         &self,
         baseline: &Period,
@@ -83,7 +67,6 @@ impl Provider for PlanSource {
             ..Default::default()
         }))
     }
-
     async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
         assert_eq!(query, "42");
         match plan {
@@ -91,6 +74,19 @@ impl Provider for PlanSource {
             "102" => Ok(self.second.clone()),
             other => panic!("unexpected plan {other}"),
         }
+    }
+}
+
+#[async_trait]
+impl Provider for PlanSource {
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        Ok(self.first.clone())
+    }
+    async fn live(&self) -> Result<LiveState> {
+        Err(Error::invalid("unexpected live call"))
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        Err(Error::invalid("unexpected execution"))
     }
 }
 

@@ -14,19 +14,23 @@ use std::sync::{
 struct Writer(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
-impl Provider for Writer {
+impl culprit_core::ProviderReads for Writer {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap()
-    }
-    async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(ResultSet { columns: vec![], rows: vec![], truncated: false, elapsed_ms: 0.0, messages: vec![] })
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("Unexpected probe"))
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(Error::invalid("Unexpected snapshot"))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Writer {
+    async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(ResultSet { columns: vec![], rows: vec![], truncated: false, elapsed_ms: 0.0, messages: vec![] })
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("Unexpected explain"))

@@ -92,10 +92,7 @@ impl culprit_core::TelemetryProvider for FixtureProvider {
     }
 }
 #[async_trait]
-impl Provider for FixtureProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
+impl culprit_core::ProviderReads for FixtureProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster()
             .require(&(self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)))
@@ -131,6 +128,32 @@ impl Provider for FixtureProvider {
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(unused())
+    }
+    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
+        Ok(self.0.plan.lock().unwrap().clone())
+    }
+    async fn query_progress(&self, _: &str, _: bool) -> Result<culprit_core::QueryProgress> {
+        self.0.progress.lock().unwrap().clone().ok_or_else(unused)
+    }
+    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+        Ok(culprit_core::WaitSample {
+            engine: self.0.wait_engine.lock().unwrap().clone().ok_or_else(unused)?,
+            taken_at: "2026-01-01T00:00:00Z".into(),
+            seconds: f64::from(seconds),
+            method: String::new(),
+            total_ms: 0.0,
+            categories: Vec::new(),
+            signals: Vec::new(),
+            active_sessions: None,
+            notes: Vec::new(),
+        })
+    }
+}
+
+#[async_trait]
+impl Provider for FixtureProvider {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         self.0.explains.fetch_add(1, Ordering::Relaxed);
@@ -174,26 +197,6 @@ impl Provider for FixtureProvider {
             });
         }
         Err(unused())
-    }
-    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
-        Ok(self.0.plan.lock().unwrap().clone())
-    }
-    async fn query_progress(&self, _: &str, _: bool) -> Result<culprit_core::QueryProgress> {
-        self.0.progress.lock().unwrap().clone().ok_or_else(unused)
-    }
-
-    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
-        Ok(culprit_core::WaitSample {
-            engine: self.0.wait_engine.lock().unwrap().clone().ok_or_else(unused)?,
-            taken_at: "2026-01-01T00:00:00Z".into(),
-            seconds: f64::from(seconds),
-            method: String::new(),
-            total_ms: 0.0,
-            categories: Vec::new(),
-            signals: Vec::new(),
-            active_sessions: None,
-            notes: Vec::new(),
-        })
     }
 }
 

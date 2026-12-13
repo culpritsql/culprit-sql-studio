@@ -163,10 +163,7 @@ impl culprit_core::TelemetryProvider for ProviderProbe {
     }
 }
 #[async_trait::async_trait]
-impl Provider for ProviderProbe {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
-        Some(self)
-    }
+impl culprit_core::ProviderReads for ProviderProbe {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -175,6 +172,13 @@ impl Provider for ProviderProbe {
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         Err(unused())
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for ProviderProbe {
+    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+        Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(unused())

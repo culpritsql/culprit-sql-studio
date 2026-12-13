@@ -68,24 +68,27 @@ async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() 
 mod native_failures;
 
 #[async_trait]
-impl Provider for Replay {
+impl culprit_core::ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.report.snapshot.server.clone())
     }
-
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         culprit_core::SnapshotAcquisition::from_snapshot(self.report.snapshot.clone())
     }
+    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
+        Ok(None)
+    }
+}
 
+#[async_trait]
+impl Provider for Replay {
     async fn explain(&self, _: &str, mode: ExplainMode) -> Result<Plan> {
         assert_eq!(mode, ExplainMode::Estimated, "agents only ever get estimated plans");
         Ok(self.report.snapshot.workload.as_ref().unwrap().queries.iter().find_map(|q| q.plan.clone()).unwrap())
     }
-
     async fn live(&self) -> Result<LiveState> {
         Ok(LiveState {
             activity_census: None,
@@ -100,7 +103,6 @@ impl Provider for Replay {
             blocking: None,
         })
     }
-
     async fn run(&self, sql: &str, _: usize) -> Result<ResultSet> {
         Ok(ResultSet {
             columns: vec!["batch".into()],
@@ -110,13 +112,8 @@ impl Provider for Replay {
             messages: vec![],
         })
     }
-
     async fn explain_hypothetical(&self, sql: &str, _: &[String]) -> Result<Plan> {
         self.explain(sql, ExplainMode::Estimated).await
-    }
-
-    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
-        Ok(None)
     }
 }
 
