@@ -133,17 +133,21 @@ fn statement_grant_detail(plan: &Plan) -> Option<Message> {
     let requested =
         facts.memory_requested_kb.and_then(culprit_model::plan::nonnegative).filter(|value| *value > 0.0)?;
     let granted = facts.memory_granted_kb.and_then(culprit_model::plan::nonnegative)?;
-    let message = match granted.total_cmp(&requested) {
-        std::cmp::Ordering::Less => catalog_key!("insight.spill.tempdb.grant.below"),
-        std::cmp::Ordering::Equal => catalog_key!("insight.spill.tempdb.grant.equal"),
-        std::cmp::Ordering::Greater => catalog_key!("insight.spill.tempdb.grant.above"),
-    };
+    let comparison = granted.total_cmp(&requested);
     let requested = MessageValue::Bytes(culprit_model::plan::nonnegative(requested * 1024.0)?);
     let granted = MessageValue::Bytes(culprit_model::plan::nonnegative(granted * 1024.0)?);
-    Some(Message::paragraph(vec![
-        Message::catalog(message, &[("requested", requested), ("granted", granted)]),
-        message!("insight.spill.tempdb.grant.scope"),
-    ]))
+    let detail = match comparison {
+        std::cmp::Ordering::Less => {
+            message!("insight.spill.tempdb.grant.below", requested = requested, granted = granted)
+        }
+        std::cmp::Ordering::Equal => {
+            message!("insight.spill.tempdb.grant.equal", requested = requested, granted = granted)
+        }
+        std::cmp::Ordering::Greater => {
+            message!("insight.spill.tempdb.grant.above", requested = requested, granted = granted)
+        }
+    };
+    Some(Message::paragraph(vec![detail, message!("insight.spill.tempdb.grant.scope")]))
 }
 
 pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {

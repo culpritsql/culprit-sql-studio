@@ -4198,6 +4198,12 @@ class TestWorkspaceBoundaries(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    @staticmethod
+    def write_execution_violation(path, violation):
+        # Keep the real wait-sample admission path intact so the engine check sees the mutation.
+        original = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/execution.rs").read_text()
+        path.write_text(f"{original}\n{violation}\n")
+
     def test_presentation_code_and_native_dependencies_cannot_return_to_front_doors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -4913,7 +4919,10 @@ class SemanticBoundaryTests(unittest.TestCase):
                 root = Path(temporary)
                 path = root / file
                 path.parent.mkdir(parents=True)
-                path.write_text(line)
+                if file == "crates/culprit-workspace/src/execution.rs":
+                    self.write_execution_violation(path, line)
+                else:
+                    path.write_text(line)
                 # Exercise the branch matcher after the ceiling check.
                 with patch.dict(BOUNDARIES.ENGINE_REFERENCE_CEILINGS, {"culprit-workspace": 1}), \
                         self.assertRaisesRegex(RuntimeError, expected):
@@ -5449,7 +5458,7 @@ class SemanticBoundaryTests(unittest.TestCase):
 
             exec_rs = root / "crates/culprit-workspace/src/execution.rs"
             exec_rs.parent.mkdir(parents=True)
-            exec_rs.write_text("fn bad(e: Engine) -> bool { e == Engine::Mssql }\n")
+            self.write_execution_violation(exec_rs, "fn bad(e: Engine) -> bool { e == Engine::Mssql }")
             with self.assertRaisesRegex(RuntimeError, r"culprit-workspace: 1 Engine:: reference \(ratchet ceiling 0\)"):
                 BOUNDARIES.verify_semantic_boundaries(root)
             exec_rs.unlink()
