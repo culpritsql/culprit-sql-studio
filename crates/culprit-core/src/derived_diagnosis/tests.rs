@@ -18,6 +18,8 @@ use crate::{
     events::{EventKind, EventSource},
 };
 
+mod incident_wording;
+
 fn capture(id: &str) -> DiagnosticCaptureRef {
     DiagnosticCaptureRef {
         capture: CaptureIdentity {

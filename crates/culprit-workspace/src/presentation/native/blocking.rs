@@ -16,7 +16,7 @@ pub fn blocking(report: &BlockingReport) -> String {
                 state: Some(report.source_state),
                 reason: report.source_reason.as_deref(),
             },
-            limitations: &[],
+            limitations: &[] as &[String],
         },
         |text| {
             line(

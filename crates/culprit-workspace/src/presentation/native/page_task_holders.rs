@@ -13,7 +13,7 @@ pub fn page_task_holders(report: &PageTaskHolderReport) -> String {
             title: &report.title,
             summary: &report.summary,
             source: SourceQualification::Single { state: report.source_state, reason: report.source_reason.as_deref() },
-            limitations: &[],
+            limitations: &[] as &[String],
         },
         |text| {
             line(text, &t!("evidence.cli.page_holders.original_page", record = &report.original_page.record_id));

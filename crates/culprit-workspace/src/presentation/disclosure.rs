@@ -28,7 +28,7 @@ use culprit_model::{NativeQueryIdentity, SensitiveKind};
 use crate::presentation::findings::{self, FixSql};
 use crate::presentation::mask::{
     IdentityMasker, mask_activity_key, mask_finding_id_str, mask_localized_text, mask_native_identity,
-    project_generic_section, project_jobs_section, project_section_header,
+    project_generic_section, project_jobs_section, project_report_text, project_section_header,
 };
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
@@ -149,9 +149,11 @@ fn project_query_store_statement(
 fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let TaskSpaceReport { source_state: _, source_reason, title, summary, limitations, entries } = report;
     mask_opt_string(source_reason, policy);
-    mask_string(title, policy);
-    mask_string(summary, policy);
-    mask_strings(limitations, policy);
+    *title = project_report_text(title, policy, masker);
+    *summary = project_report_text(summary, policy, masker);
+    for limitation in limitations {
+        *limitation = project_report_text(limitation, policy, masker);
+    }
     for entry in entries {
         let TaskSpaceExplanation {
             observation_key,
@@ -174,10 +176,10 @@ fn project_task_space(report: &mut TaskSpaceReport, policy: SqlDisclosure, maske
             project_definition(statement, policy);
             *client = None;
         }
-        mask_string(title, policy);
-        mask_string(explanation, policy);
-        mask_string(investigation, policy);
-        mask_string(verify, policy);
+        *title = project_report_text(title, policy, masker);
+        *explanation = project_report_text(explanation, policy, masker);
+        *investigation = project_report_text(investigation, policy, masker);
+        *verify = project_report_text(verify, policy, masker);
     }
 }
 
@@ -187,7 +189,9 @@ fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker
     mask_opt_string(source_reason, policy);
     mask_string(title, policy);
     mask_string(summary, policy);
-    mask_strings(limitations, policy);
+    for limitation in limitations {
+        *limitation = project_report_text(limitation, policy, masker);
+    }
     // Recorded incidents and requests carry non-optional DiagnosticEvidenceRef (manifest_sha256,
     // source_scope_id, native_key) alongside raw SQL and ActivityClient PII; withdraw them whole.
     *recorded_incident = None;
@@ -227,9 +231,9 @@ fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker
             mask_opt_string(command, policy);
         }
         mask_string(title, policy);
-        mask_string(explanation, policy);
-        mask_string(investigation, policy);
-        mask_string(verify, policy);
+        *explanation = project_report_text(explanation, policy, masker);
+        *investigation = project_report_text(investigation, policy, masker);
+        *verify = project_report_text(verify, policy, masker);
     }
 }
 
@@ -247,7 +251,9 @@ fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosu
     mask_opt_string(source_reason, policy);
     mask_string(title, policy);
     mask_string(summary, policy);
-    mask_strings(limitations, policy);
+    for limitation in limitations {
+        *limitation = project_report_text(limitation, policy, masker);
+    }
     *definition_read = None;
     *comparison = None;
     for entry in entries {
@@ -268,10 +274,10 @@ fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosu
             *value = masker.mask_if(policy, SensitiveKind::NativeQualifierValue, value);
         }
         mask_string(title, policy);
-        mask_string(explanation, policy);
+        *explanation = project_report_text(explanation, policy, masker);
         project_metrics(metrics, policy);
-        mask_string(investigation, policy);
-        mask_string(verify, policy);
+        *investigation = project_report_text(investigation, policy, masker);
+        *verify = project_report_text(verify, policy, masker);
         if let Some(statement) = statement {
             project_query_store_statement(statement, policy, masker);
         }

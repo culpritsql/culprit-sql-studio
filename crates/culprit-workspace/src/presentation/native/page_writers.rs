@@ -11,7 +11,7 @@ pub fn page_wait_writers(report: &PageWaitWriterReport) -> String {
             title: &report.title,
             summary: &report.summary,
             source: SourceQualification::Single { state: report.source_state, reason: reason.as_deref() },
-            limitations: &[],
+            limitations: &[] as &[String],
         },
         |text| {
             line(text, &t!("evidence.cli.page_holders.original_page", record = &report.original_page.record_id));

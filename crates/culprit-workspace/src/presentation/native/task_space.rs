@@ -11,7 +11,7 @@ pub fn task_space(report: &TaskSpaceReport) -> String {
             limitations: &report.limitations,
         },
         report.entries.iter().map(|entry| {
-            let mut fields = vec![entry.explanation.clone()];
+            let mut fields = vec![entry.explanation.to_string()];
             if let Some(request) = &entry.current_request {
                 fields.push(t!("view.task_space.current_request.title"));
                 fields.push(t!(
@@ -25,8 +25,8 @@ pub fn task_space(report: &TaskSpaceReport) -> String {
                     fields.push(request_labels::client(request.client.as_ref()));
                 }
             }
-            fields.push(entry.investigation.clone());
-            fields.push(entry.verify.clone());
+            fields.push(entry.investigation.to_string());
+            fields.push(entry.verify.to_string());
             (entry.title.as_str(), fields)
         }),
     )

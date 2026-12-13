@@ -49,22 +49,14 @@ pub(super) fn captured_with(
         Some(policy) => policy.opaque(&report.title).to_owned(),
         None => report.title.clone(),
     };
-    let summary_text = match redacted {
-        Some(policy) => policy.opaque(&report.summary).to_owned(),
-        None => report.summary.clone(),
+    let project = |value: &culprit_model::i18n::ReportText| match redacted {
+        Some(policy) => crate::presentation::mask::project_report_text(value, policy, masker),
+        None => value.clone(),
     };
-    let limitations = match redacted {
-        Some(policy) => report.limitations.iter().map(|line| policy.opaque(line).to_owned()).collect::<Vec<_>>(),
-        None => report.limitations.clone(),
-    };
-    let investigation = match redacted {
-        Some(policy) => policy.opaque(&report.investigation).to_owned(),
-        None => report.investigation.clone(),
-    };
-    let verify = match redacted {
-        Some(policy) => policy.opaque(&report.verify).to_owned(),
-        None => report.verify.clone(),
-    };
+    let summary_text = project(&report.summary);
+    let limitations = report.limitations.iter().map(project).collect::<Vec<_>>();
+    let investigation = project(&report.investigation);
+    let verify = project(&report.verify);
     let source_reason = match redacted {
         Some(policy) => report.source_reason.as_deref().map(|reason| policy.opaque(reason).to_owned()),
         None => report.source_reason.clone(),
