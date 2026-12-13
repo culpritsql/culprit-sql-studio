@@ -55,14 +55,32 @@ const probeCounts = (page: Page) => page.evaluate(() => {
   return { tests, saves, aborted };
 });
 
-test("a name-triggered parse refusal aborts a pending Connect probe before its late success can save", async ({ page }) => {
+async function holdConnect(page: Page) {
   await installConnectionProbe(page, true);
   await startNewConnection(page);
-  await page.evaluate(() => { (window as ProbeWindow).admissionProbe.parseRefused = true; });
-  await page.locator(".new-conn").getByRole("textbox", { name: "Name", exact: true }).fill("reparse-orders");
   await page.getByRole("button", { name: "Connect and scan", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => !!(window as ProbeWindow).admissionProbe.release)).toBe(true);
+  expect(await probeCounts(page)).toEqual({ tests: 1, saves: 0, aborted: false });
+}
+
+test("renaming a connection cancels the pending Connect probe before its late success can save", async ({ page }) => {
+  await holdConnect(page);
+  const name = page.locator(".new-conn").getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("renamed-orders");
+  await expect.poll(() => probeCounts(page)).toEqual({ tests: 1, saves: 0, aborted: true });
+  await page.evaluate(() => (window as ProbeWindow).admissionProbe.release?.());
+  await expect(name).toHaveValue("renamed-orders");
+  await expect(page.getByRole("button", { name: "Connect and scan", exact: true })).toBeEnabled();
+  expect(await probeCounts(page)).toEqual({ tests: 1, saves: 0, aborted: true });
+});
+
+test("replacing the connection string aborts Connect before the new parse can refuse the engine", async ({ page }) => {
+  await holdConnect(page);
+  await page.evaluate(() => { (window as ProbeWindow).admissionProbe.parseRefused = true; });
+  await page.getByLabel("Connection string", { exact: true }).fill("postgres://reader:password@db.example.test/other");
   await expect.poll(() => page.evaluate(() => !!(window as ProbeWindow).admissionProbe.releaseParse)).toBe(true);
-  await expect.poll(async () => (await probeCounts(page)).tests).toBe(1);
+  await expect(page.getByRole("button", { name: "Connect and scan", exact: true })).toHaveCount(0);
+  expect(await probeCounts(page)).toEqual({ tests: 1, saves: 0, aborted: true });
   await page.evaluate(() => (window as ProbeWindow).admissionProbe.releaseParse?.());
   await expect(page.locator(".new-conn")).toContainText(refusal);
   await expect(page.getByRole("button", { name: "Connect and scan", exact: true })).toHaveCount(0);
