@@ -308,6 +308,14 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
+    fn wait_signals(&self, point: &crate::telemetry::ActivityObservation) -> crate::telemetry::NativeWaitSignals {
+        use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal as Signal, NativeWaitSignals};
+        NativeWaitSignals {
+            request: Signal::request(point).map(DiagnosticSignal::Mssql),
+            resources: Signal::pages(point).map(DiagnosticSignal::Mssql).collect(),
+        }
+    }
+
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
         &culprit_mssql::wait_policy::RULES
     }

@@ -7,6 +7,7 @@
 //! 6. Shared tempdb PFS/GAM/SGAM vs application index leaf keeping the waiter in its application database.
 //! 7. Resolved contention before enrichment/publication and cross-provider wait boundaries (PG, MySQL, Yugabyte).
 
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
@@ -237,11 +238,11 @@ async fn synthesize_writers(
     .await;
     let writers_ref = reference(&writers_cap, 0);
 
-    let signal = DiagnosticSignal::PageWait {
+    let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
         key: focus_clone.waiter.participant.original.key.clone(),
         statement_identity: Some(focus_clone.waiter.participant.statement_identity.clone()),
         resource: focus_clone.waiter.resource.clone(),
-    };
+    });
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),
         signal,
@@ -404,11 +405,11 @@ async fn synthesize_focused_page(
 
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),
-        DiagnosticSignal::PageWait {
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
             key: focus.participant.original.key.clone(),
             statement_identity: Some(focus.participant.statement_identity.clone()),
             resource: focus.resource.clone(),
-        },
+        }),
         original_at,
         waiter_ref.clone(),
     )
@@ -524,14 +525,14 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
     .await;
     let holders_ref = reference(&holders_cap, 0);
 
-    let signal = DiagnosticSignal::PageTaskWait {
+    let signal = DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
         key: focus_clone.participant.original.key.clone(),
         statement_identity: focus_clone.participant.statement_identity.clone(),
         parent: Box::new(parent_ref.clone()),
         page: Box::new(page_ref.clone()),
         task: Box::new(focus_clone.task.clone()),
         database_writable: focus_clone.participant.database_writable.unwrap(),
-    };
+    });
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),
         signal,
@@ -770,11 +771,11 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         let writers_ref = reference(&writers_cap, 0);
         let mut ep = DiagnosticEpisode::start(
             act_cap.source().diagnostic_scope().unwrap(),
-            DiagnosticSignal::PageWait {
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
                 key: focus_clone.waiter.participant.original.key.clone(),
                 statement_identity: Some(focus_clone.waiter.participant.statement_identity.clone()),
                 resource: focus_clone.waiter.resource.clone(),
-            },
+            }),
             focus_clone.waiter.participant.original_observed_at.clone(),
             waiter_ref,
         )

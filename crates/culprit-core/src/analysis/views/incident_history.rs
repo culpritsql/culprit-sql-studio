@@ -1,5 +1,7 @@
 //! Immutable revisions are history, not a reconstruction of the live controller's working set.
 
+use crate::telemetry::MssqlDiagnosticSignal;
+use crate::telemetry::PostgresDiagnosticSignal;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{
     ActivityCondition, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, NativeRecordIdentity,
@@ -367,18 +369,22 @@ fn link(label: Message, reference: &DiagnosticEvidenceRef, availability: &Messag
 fn question_label(signal: &DiagnosticSignal) -> Message {
     let kind = match signal {
         DiagnosticSignal::OriginalObservation { condition, .. } => return condition.investigation_label(),
-        DiagnosticSignal::WorkerStarvation { .. } => return message!("view.worker_starvation.question"),
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation { .. }) => {
+            return message!("view.worker_starvation.question");
+        }
         DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => "long-running",
         DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. } => "blocked",
         DiagnosticSignal::Activity { condition: ActivityCondition::IdleBlocker, .. } => "idle-blocker",
         DiagnosticSignal::LockWait { .. } => "lock",
-        DiagnosticSignal::RequestMemory { .. } => "memory",
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }) => "memory",
         DiagnosticSignal::ClientResultOutput { .. } => return message!("view.output_grant_retention.title"),
-        DiagnosticSignal::CompilationAdmission { .. } => "compilation",
-        DiagnosticSignal::LogRateGovernance { .. } => "log",
-        DiagnosticSignal::TransactionMetadataWait { .. } => return message!("view.transaction_metadata.title"),
-        DiagnosticSignal::PageWait { .. } => "page",
-        DiagnosticSignal::PageTaskWait { .. } => "task-page",
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }) => "compilation",
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }) => "log",
+        DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. }) => {
+            return message!("view.transaction_metadata.title");
+        }
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }) => "page",
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }) => "task-page",
     };
     message!("view.incident_history.condition", kind = MessageValue::keyword(kind))
 }

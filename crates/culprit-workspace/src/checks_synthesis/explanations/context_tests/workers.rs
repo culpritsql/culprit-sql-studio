@@ -1,5 +1,6 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::task_space::TaskRequestState;
 use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 
@@ -49,10 +50,10 @@ async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpiso
         let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!() };
         DiagnosticEpisode::start(
             original.source().diagnostic_scope().unwrap(),
-            DiagnosticSignal::WorkerStarvation {
+            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
-            },
+            }),
             original.source().observation.activity().unwrap().at.clone(),
             reference,
         )

@@ -21,8 +21,9 @@ use culprit_model::{
     valid_digest,
 };
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
-use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, capture::ActivityRequestSelector};
-use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
+use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
+pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
     collector_fleet::ActivityPolicy,
@@ -326,7 +327,7 @@ impl DiagnosticRecoveryProof {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_source)]
+#[engine_owners(validate = Self::validate_admission_source)]
 pub enum DiagnosticSignal {
     /// One authenticated source observation. It is not a request identity or an attribution authority.
     OriginalObservation {
@@ -342,64 +343,23 @@ pub enum DiagnosticSignal {
     LockWait {
         key: ActivityKey,
     },
-    RequestMemory {
-        key: ActivityKey,
-        statement_identity: Option<NativeIdentity>,
-    },
-    CompilationAdmission {
-        key: ActivityKey,
-        statement_identity: Option<NativeIdentity>,
-    },
-    WorkerStarvation {
-        key: ActivityKey,
-        statement_identity: Option<NativeIdentity>,
-    },
-    /// An affected native request, not proof that this query caused the service's log-rate limit.
-    LogRateGovernance {
-        key: ActivityKey,
-        statement_identity: Option<NativeIdentity>,
-    },
     ClientResultOutput {
         key: ActivityKey,
         statement_identity: Option<NativeIdentity>,
     },
-    TransactionMetadataWait {
-        key: ActivityKey,
-        statement_identity: Option<NativeIdentity>,
-        mechanism: TransactionMetadataWait,
-    },
-    PageWait {
-        key: ActivityKey,
-        statement_identity: Option<NativeIdentity>,
-        resource: culprit_model::wait_resources::ObservedWaitResource,
-    },
-    /// One actual retained parallel-task wait. Its page receipt, not a reused task address, identifies the point.
-    PageTaskWait {
-        key: ActivityKey,
-        statement_identity: NativeIdentity,
-        parent: Box<DiagnosticEvidenceRef>,
-        page: Box<DiagnosticEvidenceRef>,
-        task: Box<MssqlPageTaskWait>,
-        database_writable: bool,
-    },
+    #[serde(untagged)]
+    Mssql(MssqlDiagnosticSignal),
+    #[serde(untagged)]
+    Postgres(PostgresDiagnosticSignal),
 }
-impl DiagnosticSignal {
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        match self {
-            Self::RequestMemory { .. }
-            | Self::CompilationAdmission { .. }
-            | Self::WorkerStarvation { .. }
-            | Self::LogRateGovernance { .. }
-            | Self::PageWait { .. }
-            | Self::PageTaskWait { .. } => Some(crate::engines::admission_ids::MSSQL),
-            Self::TransactionMetadataWait { .. } => Some(crate::engines::admission_ids::POSTGRES),
-            Self::OriginalObservation { .. }
-            | Self::Activity { .. }
-            | Self::LockWait { .. }
-            | Self::ClientResultOutput { .. } => None,
-        }
-    }
+/// Keep the request observation ahead of independent page receipts when a lock is also present.
+#[derive(Default)]
+pub struct NativeWaitSignals {
+    pub request: Option<DiagnosticSignal>,
+    pub resources: Vec<DiagnosticSignal>,
+}
 
+impl DiagnosticSignal {
     fn validate_admission_source(
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
@@ -418,32 +378,20 @@ impl DiagnosticSignal {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.activity_key().is_none_or(ActivityKey::is_valid)
-            && match self {
-                Self::OriginalObservation { condition, native_key } => condition.accepts_identity(native_key),
-                Self::Activity { policy, .. } => policy.validate().is_ok(),
-                Self::LockWait { key } => key.request.is_some(),
-                Self::RequestMemory { key, statement_identity }
-                | Self::LogRateGovernance { key, statement_identity }
-                | Self::ClientResultOutput { key, statement_identity }
-                | Self::TransactionMetadataWait { key, statement_identity, .. }
-                | Self::CompilationAdmission { key, statement_identity }
-                | Self::WorkerStarvation { key, statement_identity } => {
-                    key.request.is_some() && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
-                }
-                Self::PageTaskWait { .. } => self.is_valid_task_wait(),
-                Self::PageWait { key, statement_identity, resource } => {
-                    key.request.is_some()
-                        && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
-                        && resource.is_valid()
-                        && matches!(
-                            resource.kind,
-                            culprit_model::wait_resources::WaitResourceKind::MemoryPage
-                                | culprit_model::wait_resources::WaitResourceKind::PageIo
-                        )
-                }
+        match self {
+            Self::OriginalObservation { condition, native_key } => condition.accepts_identity(native_key),
+            Self::Activity { key, policy, .. } => key.is_valid() && policy.validate().is_ok(),
+            Self::LockWait { key } => key.is_valid() && key.request.is_some(),
+            Self::ClientResultOutput { key, statement_identity } => {
+                key.is_valid()
+                    && key.request.is_some()
+                    && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
             }
+            Self::Mssql(signal) => signal.is_valid(),
+            Self::Postgres(signal) => signal.is_valid(),
+        }
     }
+
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
@@ -481,21 +429,14 @@ impl DiagnosticSignal {
     pub fn activity_key(&self) -> Option<&ActivityKey> {
         match self {
             Self::OriginalObservation { .. } => None,
-            Self::Activity { key, .. }
-            | Self::LockWait { key }
-            | Self::PageWait { key, .. }
-            | Self::PageTaskWait { key, .. }
-            | Self::RequestMemory { key, .. }
-            | Self::LogRateGovernance { key, .. }
-            | Self::ClientResultOutput { key, .. }
-            | Self::TransactionMetadataWait { key, .. }
-            | Self::CompilationAdmission { key, .. }
-            | Self::WorkerStarvation { key, .. } => Some(key),
+            Self::Activity { key, .. } | Self::LockWait { key } | Self::ClientResultOutput { key, .. } => Some(key),
+            Self::Mssql(signal) => Some(signal.activity_key()),
+            Self::Postgres(signal) => Some(signal.activity_key()),
         }
     }
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
         match self {
-            Self::PageTaskWait { page, .. } => page.as_ref() == reference,
+            Self::Mssql(MssqlDiagnosticSignal::PageTaskWait { page, .. }) => page.as_ref() == reference,
             Self::OriginalObservation { condition, native_key } => {
                 condition.accepts_identity(&reference.native_key)
                     && (condition.groups_originals() || native_key == &reference.native_key)

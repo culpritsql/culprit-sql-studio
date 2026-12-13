@@ -3,6 +3,7 @@ use super::{
     SourceReadQuestion, TransactionMetadataContinuation,
 };
 use crate::telemetry::CapturedActivity;
+use crate::telemetry::PostgresDiagnosticSignal;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{ActivityRequestFocus, TelemetryRecord};
 use culprit_model::i18n::Message;
@@ -107,12 +108,16 @@ impl PostgresPrerequisite {
     pub(in crate::telemetry::source_read) fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         match (&episode.signal, self, &episode.report) {
             (
-                DiagnosticSignal::TransactionMetadataWait { .. },
+                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. }),
                 Self::ObservedTransactionMetadataContinuation { continuation },
                 None,
             ) => continuation.matches_episode(episode),
             (
-                DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism },
+                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait {
+                    key,
+                    statement_identity: Some(statement),
+                    mechanism,
+                }),
                 Self::ObservedTransactionMetadataWait { key: expected, statement_identity, mechanism: expected_kind },
                 None,
             ) => key == expected && statement == statement_identity && mechanism == expected_kind,

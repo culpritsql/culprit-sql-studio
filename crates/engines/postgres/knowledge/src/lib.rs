@@ -22,6 +22,7 @@ pub mod checkpoint_pressure;
 pub mod checks;
 pub mod commit_evidence;
 pub mod dead_rows;
+pub mod diagnostic_signal;
 pub mod facts;
 pub mod json_columns;
 pub mod maintenance;

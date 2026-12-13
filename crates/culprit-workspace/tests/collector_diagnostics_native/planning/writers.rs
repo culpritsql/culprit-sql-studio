@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::{coverage::StateSourceCoverage, wait_resources::WaitResourceKind};
@@ -39,8 +40,11 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
         harness.outbox.diagnostic_input(&native.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     let TelemetryRecord::Activity(row) = &original.rows[0].row.record else { panic!() };
     let checkpoint = harness.checkpoint().await;
-    let episode =
-        checkpoint.episodes.iter().find(|episode| matches!(episode.signal, DiagnosticSignal::PageWait { .. })).unwrap();
+    let episode = checkpoint
+        .episodes
+        .iter()
+        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })))
+        .unwrap();
     let PageWaitFocusPlan::Ready(focus) =
         episode.plan_page_wait_focus(&original.source, row, &original.rows[0].reference).unwrap()
     else {
@@ -144,7 +148,7 @@ fn writer_recipe(input: &DiagnosticInput, measured: bool) -> RecipeDescriptor {
         .unwrap()
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::PageWait { .. }))
+        .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })))
         .unwrap()
         .scope
         .clone()
@@ -169,7 +173,7 @@ async fn writer_eligibility_uses_the_same_native_page_contract_before_explaining
             .checkpoint
             .episodes
             .iter()
-            .find(|episode| matches!(episode.signal, DiagnosticSignal::PageWait { .. }))
+            .find(|episode| matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })))
             .unwrap();
         assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Deferred);
         assert_eq!(episode.issue.as_ref(), Some(&expected));

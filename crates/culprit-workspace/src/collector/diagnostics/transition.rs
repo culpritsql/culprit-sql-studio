@@ -1,6 +1,7 @@
 //! Admission decisions append revisions through the existing offline CAS owner, without replaying a baseline.
 
 use super::*;
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_model::locate_error;
 use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
@@ -102,22 +103,25 @@ async fn update_analysis(
     if !episode.analysis.needs_work() && event.is_none() && !source_read {
         return Ok(());
     }
-    let task_question = if let DiagnosticSignal::PageTaskWait { parent: expected, page, .. } = &episode.signal {
-        if expected.as_ref() != parent {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
-        let (source, native) = outbox.diagnostic_evidence(page).await?;
-        let Some(point) = native.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    let task_question =
+        if let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent: expected, page, .. }) =
+            &episode.signal
+        {
+            if expected.as_ref() != parent {
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            }
+            let (source, native) = outbox.diagnostic_evidence(page).await?;
+            let Some(point) = native.record.operational().and_then(|row| row.body.page_wait()) else {
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            };
+            let plan = plan_page_task_holder_focus(&source, point, page, &input.activity_frame()?)?;
+            match plan {
+                DiagnosticFocusPlan::Ready(focus) => Some(focus),
+                _ => return Err(locate_error!(DeliveryProblem::Integrity.error())),
+            }
+        } else {
+            None
         };
-        let plan = plan_page_task_holder_focus(&source, point, page, &input.activity_frame()?)?;
-        match plan {
-            DiagnosticFocusPlan::Ready(focus) => Some(focus),
-            _ => return Err(locate_error!(DeliveryProblem::Integrity.error())),
-        }
-    } else {
-        None
-    };
     let matches_parent = match &event {
         Some(event) => event.matches_episode(episode) && event.intent.matches_parent_record(&input.source, &row.row),
         None if let Some(DiagnosticFocus::RecordedExecution { focus }) = question => {

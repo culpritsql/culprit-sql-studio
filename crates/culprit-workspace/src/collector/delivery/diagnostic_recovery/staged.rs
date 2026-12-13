@@ -2,6 +2,7 @@
 
 use super::*;
 use culprit_core::evidence::{NativeRange, RangeManifest};
+use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_model::{error_detail::DeliveryProblem, locate_error, plan::digest};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 
@@ -161,7 +162,7 @@ impl<'a> StagedDiagnostics<'a> {
         for episode in
             references.diagnostic_revisions.iter().map(|revision| &revision.episode).chain(&checkpoint.episodes)
         {
-            if matches!(episode.signal, DiagnosticSignal::PageTaskWait { .. })
+            if matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
                 && authenticated_tasks.insert(episode.id.clone())
             {
                 task_holders::authenticate_episode(store, &manifest.contract, episode).await?;

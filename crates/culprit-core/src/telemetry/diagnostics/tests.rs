@@ -5,6 +5,7 @@ use super::{
     SourceState, TelemetryStream, diagnostic_baseline_can_resolve, digest,
 };
 use crate::telemetry::ActivityWaitFocusResult;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityWait, SnapshotDataset, StateSnapshotDescription};
@@ -42,14 +43,14 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
 }
 fn page_signal(reference: &DiagnosticEvidenceRef, resource: &str) -> DiagnosticSignal {
     let NativeRecordIdentity::Activity(key) = &reference.native_key else { panic!() };
-    DiagnosticSignal::PageWait {
+    DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait {
         key: key.clone(),
         statement_identity: None,
         resource: culprit_model::wait_resources::ObservedWaitResource {
             kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
             native: NativeIdentity::new(resource),
         },
-    }
+    })
 }
 fn episode() -> DiagnosticEpisode {
     DiagnosticEpisode::start(
@@ -278,7 +279,10 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
         native: NativeIdentity::new("5:1:42"),
     };
     let token = NativeIdentity::new("exact-native-token");
-    let DiagnosticSignal::PageWait { statement_identity, .. } = &mut episode.signal else { panic!() };
+    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { statement_identity, .. }) = &mut episode.signal
+    else {
+        panic!()
+    };
     *statement_identity = Some(token.clone());
     episode.id = episode.expected_id().unwrap();
     original.statement_identity = Some(token.clone());

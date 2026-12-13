@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticSignal, ExportedRecord, PostgresAnswer,
     PostgresPrerequisite, Result, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
+use crate::telemetry::PostgresDiagnosticSignal;
 use crate::telemetry::source_read::{ObservationOrdinal, invalid};
 use crate::telemetry::{
     ActivityRequestFocus, SourceReadAnswer, SourceReadExecutionScope, SourceReadStageState, SourceReadStages,
@@ -53,7 +54,7 @@ impl TransactionMetadataContinuation {
     }
     pub(in crate::telemetry::source_read) fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         episode.matches_recorded_request_origin(&self.request)
-            && matches!(&episode.signal, DiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism }
+            && matches!(&episode.signal, DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { key, statement_identity: Some(statement), mechanism })
                 if key == &self.request.original.key && statement == &self.request.statement_identity && *mechanism == self.mechanism)
             && self.follows_first(&episode.source_reads)
     }

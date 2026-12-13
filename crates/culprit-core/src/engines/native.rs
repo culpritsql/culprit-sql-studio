@@ -231,6 +231,10 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules;
 
+    fn wait_signals(&self, _point: &crate::telemetry::ActivityObservation) -> crate::telemetry::NativeWaitSignals {
+        crate::telemetry::NativeWaitSignals::default()
+    }
+
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy;
 
     fn operational_dashboard(&self) -> OperationalDashboard {

@@ -5,6 +5,7 @@ use super::{
     TelemetryRecord, digest,
 };
 use crate::telemetry::DiagnosticFocusPlan;
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
@@ -111,7 +112,10 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-sealed-manifest"), &row, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(
         source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::CompilationAdmission { key: actor.key, statement_identity: actor.statement_identity },
+        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission {
+            key: actor.key,
+            statement_identity: actor.statement_identity,
+        }),
         context.observed_until.clone(),
         basis.clone(),
     )

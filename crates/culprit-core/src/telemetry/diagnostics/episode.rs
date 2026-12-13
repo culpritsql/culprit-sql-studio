@@ -4,6 +4,7 @@ use super::{
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds,
     PageWaitWriterFocus, Result, SourceReadStages, SourceState, digest_value, invalid, valid_digest,
 };
+use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{identity::activity_receipt_scope_id, source_read::MAX_SOURCE_READ_STAGES};
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
@@ -57,23 +58,23 @@ impl DiagnosticEpisode {
                         (DiagnosticSignal::OriginalObservation { .. }, DiagnosticReport::OriginalObservation { .. })
                             | (DiagnosticSignal::LockWait { .. }, DiagnosticReport::Blocking { .. })
                             | (
-                                DiagnosticSignal::PageWait { .. },
+                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }),
                                 DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })
                             )
                             | (
-                                DiagnosticSignal::PageWait { .. },
+                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }),
                                 DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { .. })
                             )
                             | (
-                                DiagnosticSignal::PageTaskWait { .. },
+                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }),
                                 DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { .. })
                             )
                             | (
-                                DiagnosticSignal::RequestMemory { .. },
+                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }),
                                 DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { .. })
                             )
                             | (
-                                DiagnosticSignal::CompilationAdmission { .. },
+                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }),
                                 DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { .. })
                             )
                             | (
@@ -173,7 +174,7 @@ impl DiagnosticEpisode {
     pub fn matches_page_wait_focus(&self, focus: &ActivityWaitFocus) -> bool {
         self.is_valid()
             && focus.is_valid()
-            && matches!(&self.signal, DiagnosticSignal::PageWait { key, statement_identity, resource }
+            && matches!(&self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { key, statement_identity, resource })
                 if *key == focus.participant().original.key
                     && statement_identity.as_ref() == Some(&focus.participant().statement_identity)
                     && *resource == focus.resource)
@@ -225,13 +226,13 @@ impl DiagnosticEpisode {
     pub fn matches_request_memory_focus(&self, focus: &ActivityRequestFocus) -> bool {
         self.matches_request_origin(focus)
             && focus.is_request_memory_focus()
-            && matches!(&self.signal, DiagnosticSignal::RequestMemory { key, statement_identity }
+            && matches!(&self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { key, statement_identity })
                 if *key == focus.original.key && statement_identity.as_ref() == Some(&focus.statement_identity))
     }
     pub fn matches_compilation_admission_focus(&self, focus: &ActivityRequestFocus) -> bool {
         self.matches_request_origin(focus)
             && focus.is_compilation_admission_focus()
-            && matches!(&self.signal, DiagnosticSignal::CompilationAdmission { key, statement_identity }
+            && matches!(&self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { key, statement_identity })
                 if *key == focus.original.key && statement_identity.as_ref() == Some(&focus.statement_identity))
     }
     pub(in crate::telemetry) fn matches_request_origin(&self, focus: &ActivityRequestFocus) -> bool {

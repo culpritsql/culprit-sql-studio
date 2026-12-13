@@ -1,6 +1,7 @@
 //! The actual controller, scheduler, canonical Outbox and verifier operate over controlled originals.
 //! This proves lifecycle ownership, not a native metadata wait or production cost qualification.
 
+use culprit_core::telemetry::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 
 use super::*;
@@ -55,7 +56,12 @@ async fn episode(runtime: &Runtime) -> DiagnosticEpisode {
         .checkpoints
         .into_iter()
         .flat_map(|checkpoint| checkpoint.episodes)
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+            )
+        })
         .unwrap()
 }
 async fn consume(runtime: &mut Runtime) {

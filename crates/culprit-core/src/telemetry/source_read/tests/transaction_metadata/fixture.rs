@@ -4,6 +4,7 @@ use super::{
     TransactionMetadataAnswer, cache, digest, slru,
 };
 use crate::telemetry::NativeDataset;
+use crate::telemetry::PostgresDiagnosticSignal;
 use crate::telemetry::{
     ActivityObservation, ActivityWait, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow,
     DiagnosticCheckpoint, DiagnosticSignal, ExportedRecord, PostgresTransactionMetadata, SnapshotDataset,
@@ -205,7 +206,12 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         .checkpoint
         .episodes
         .iter()
-        .position(|episode| matches!(episode.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
+        .position(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+            )
+        })
         .unwrap();
     let episode = &update.checkpoint.episodes[index];
     let focus = episode
@@ -267,7 +273,12 @@ pub(super) fn recorded(
         .checkpoint
         .episodes
         .iter()
-        .find(|episode| matches!(episode.signal, DiagnosticSignal::TransactionMetadataWait { .. }))
+        .find(|episode| {
+            matches!(
+                episode.signal,
+                DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. })
+            )
+        })
         .unwrap()
         .id
         .clone();
