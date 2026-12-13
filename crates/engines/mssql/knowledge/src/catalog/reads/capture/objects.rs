@@ -1,0 +1,21 @@
+use super::CatalogRecipe;
+use crate::catalog::capture::{CatalogRead, CatalogRow};
+use crate::row::NativeRow;
+use crate::session::SqlServerSession;
+use culprit_model::Result;
+use culprit_protocol::CollectionBudget;
+pub struct Objects;
+#[async_trait::async_trait]
+impl CatalogRecipe for Objects {
+    type Layout = ();
+    const READ: CatalogRead = CatalogRead::Objects;
+    async fn layout<R: SqlServerSession>(&self, _reader: &mut R, _budget: &CollectionBudget) -> Result<()> {
+        Ok(())
+    }
+    fn query(&self, _: &()) -> String {
+        crate::catalog::sql::objects(false)
+    }
+    fn decode(&self, row: &NativeRow, _: &()) -> Result<CatalogRow> {
+        Ok(CatalogRow::Object(Box::new(crate::catalog::objects::MssqlCatalogObject::decode(row)?)))
+    }
+}

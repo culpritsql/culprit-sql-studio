@@ -1,9 +1,11 @@
 //! Pure driver tests for `CatalogReader`: SQL construction, physical decoding, database scope, errors, cancel and close.
 use super::*;
-use crate::telemetry::streamed::catalog::{CatalogReader, CatalogRecipe};
-use crate::telemetry::{columns::Columns, index_operations::IndexOperations, tables::Tables};
+use crate::telemetry::streamed::catalog::CatalogReader;
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::catalog::capture::{CatalogRead, CatalogRow};
+use culprit_mssql_knowledge::catalog::reads::capture::{
+    CatalogRecipe, columns::Columns, index_operations::IndexOperations, tables::Tables,
+};
 use culprit_read::NativePagedCapture;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
@@ -182,4 +184,21 @@ async fn cancelling_a_paused_catalog_stream_keeps_close_owned_on_the_same_reader
     assert_eq!(paused.io.starts, 1);
     assert_eq!(paused.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(paused.io.native.closed, 1);
+}
+
+#[tokio::test]
+async fn failed_catalog_retry_retires_the_original_layout_and_database_owner() {
+    let mut replies = azure_replies(CatalogRead::Columns);
+    replies.truncate(4);
+    replies.push(Err(ReadError::Stopped(CollectionStop::TimedOut)));
+    let mut source = reader(Columns, FakeRead::new(replies), vec![], false, CollectionBudget::default());
+    source.describe().await.unwrap();
+    let error = source.describe().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    let attempts = source.query_count();
+    assert!(source.begin().await.is_err());
+    assert!(source.recheck().await.is_err());
+    assert_eq!(source.io.starts, 0);
+    assert_eq!(source.query_count(), attempts);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
