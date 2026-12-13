@@ -158,8 +158,7 @@ SaveWarehouseConnection.ts
 SessionActionRequest.ts
 SessionActionRoute.ts
 SessionNativeContext.ts
-SettingDefaultSource.ts SettingNature.ts
-SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
+SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
 SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
