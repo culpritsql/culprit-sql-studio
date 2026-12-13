@@ -34,7 +34,7 @@ fn observation(data: MssqlCdcData, position: u32) -> crate::Observation {
         )))),
     )
 }
-fn original() -> (CollectionDescription, Vec<crate::Observation>) {
+pub(super) fn original() -> (CollectionDescription, Vec<crate::Observation>) {
     let status = MssqlCdcStatus {
         native_major: 16,
         native_edition: 3,
