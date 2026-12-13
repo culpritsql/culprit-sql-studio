@@ -634,19 +634,16 @@ impl Reports<'_> {
         }
         let current = analyze((current, current_engine))?;
         let source = resolve_report(&current, self.roster)?;
-        let view = DigestView::redacted(&source)?;
-        let advice = digest_advice(&source, engine, plans)?;
+        let view = digest_view(&source)?;
         let digest = if let Some(mut baseline) = previous_digest {
             digest_publication::resolve_prior_ids(&mut baseline, &current, view.snapshot(), masker.as_ref())?;
-            let mut digest = view.since(&baseline, top, top_queries, engine, advice)?;
+            let mut digest = view.since(&baseline, top, top_queries, engine, plans)?;
             digest_baseline::publish_fixed(&mut digest, self.roster);
             digest
         } else {
-            let previous = previous
-                .as_ref()
-                .map(|report| DigestView::redacted(&resolve_report(report, self.roster)?))
-                .transpose()?;
-            view.digest(previous.as_ref(), top, top_queries, engine, advice)?
+            let previous =
+                previous.as_ref().map(|report| digest_view(&resolve_report(report, self.roster)?)).transpose()?;
+            view.digest(previous.as_ref(), top, top_queries, engine, plans)?
         };
         let digest = with_details_in(&source, &view, digest, masker.as_ref(), previous.as_ref())?;
         Ok((digest, current_engine))
@@ -822,16 +819,10 @@ pub(crate) fn no_saved_report(name: &str) -> Error {
     Error::not_found(t!("engine.no_saved_report", name = name)).with_hint(t!("engine.scan_first", name = name))
 }
 
-/// The advisor selects candidates on the original evidence. Its private finding links
-/// survive this projection until each row receives its final scoped selector.
-fn digest_advice(
-    report: &ResolvedReport<'_>,
-    engine: EngineAccess,
-    plans: CheckPlans<'_>,
-) -> Result<culprit_core::IndexAdvice> {
-    let mut advice = culprit_core::analysis::index_advice_in(report.wire(), engine, plans)?;
-    crate::presentation::disclosure::digest_advice(&mut advice, report.snapshot())?;
-    Ok(advice)
+/// Preserve private join keys through comparison and issue the public selectors
+/// only after the advisory rows, top queries and finding details have been joined.
+pub(crate) fn digest_view<'a>(source: &ResolvedReport<'a>) -> Result<DigestView<'a>> {
+    DigestView::for_publication(source, crate::presentation::disclosure::project_advice_messages)
 }
 
 /// Render the selected original findings with the same disclosure policy as an export.

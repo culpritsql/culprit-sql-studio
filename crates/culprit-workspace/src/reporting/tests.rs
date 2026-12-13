@@ -29,10 +29,9 @@ fn fixture_digest(report: &Report, previous: Option<&Report>, top: usize, top_qu
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
     let source = resolve_report(report, roster).unwrap();
-    let view = DigestView::redacted(&source).unwrap();
-    let prior = previous.map(|p| DigestView::redacted(&resolve_report(p, roster).unwrap()).unwrap());
-    let advice = digest_advice(&source, engine, plans).unwrap();
-    let digest = view.digest(prior.as_ref(), top, top_queries, engine, advice).unwrap();
+    let view = digest_view(&source).unwrap();
+    let prior = previous.map(|p| digest_view(&resolve_report(p, roster).unwrap()).unwrap());
+    let digest = view.digest(prior.as_ref(), top, top_queries, engine, plans).unwrap();
     with_details_in(&source, &view, digest, None, previous).unwrap()
 }
 
@@ -553,9 +552,8 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let (owner, roster) = fixture_scope(&report.snapshot);
     let (engine, plans) = scope(owner, roster);
     let source = resolve_report(&report, roster).unwrap();
-    let view = DigestView::redacted(&source).unwrap();
-    let advice = digest_advice(&source, engine, plans).unwrap();
-    let expected = view.since(&prior_digest, top, top_queries, engine, advice).unwrap();
+    let view = digest_view(&source).unwrap();
+    let expected = view.since(&prior_digest, top, top_queries, engine, plans).unwrap();
     let expected = with_details_in(&source, &view, expected, None, None).unwrap();
     let actual = service
         .digest(crate::DigestOptions {

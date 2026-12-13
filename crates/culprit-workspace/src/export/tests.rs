@@ -1,6 +1,6 @@
 use culprit_model::plan::export::ExportOptions;
 fn shared_report(report: &Report) -> culprit_core::analysis::DigestView<'_> {
-    culprit_core::analysis::DigestView::redacted(&crate::fixture_admission::admit_report(report)).unwrap()
+    crate::reporting::digest_view(&crate::fixture_admission::admit_report(report)).unwrap()
 }
 
 fn shareable(report: &Report, finding: &Finding) -> Finding {

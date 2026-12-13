@@ -41,8 +41,7 @@ pub fn digest_in(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<Digest> {
-    let advice = crate::analysis::index_advice_in(report, engine, plans)?;
-    DigestView::original(report).digest(previous.map(DigestView::original).as_ref(), top, top_queries, engine, advice)
+    DigestView::original(report).digest(previous.map(DigestView::original).as_ref(), top, top_queries, engine, plans)
 }
 
 pub fn digest_since_in(
@@ -53,8 +52,7 @@ pub fn digest_since_in(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<Digest> {
-    let advice = crate::analysis::index_advice_in(report, engine, plans)?;
-    DigestView::original(report).since(previous, top, top_queries, engine, advice)
+    DigestView::original(report).since(previous, top, top_queries, engine, plans)
 }
 
 /// Decision evidence and display fields for the same scan. Redaction never changes
@@ -64,6 +62,7 @@ pub struct DigestView<'a> {
     snapshot: Cow<'a, crate::SnapshotDraft>,
     findings: Cow<'a, [Finding]>,
     headline: Cow<'a, str>,
+    project_advice_messages: fn(&mut crate::IndexAdvice),
 }
 
 impl<'a> DigestView<'a> {
@@ -73,12 +72,16 @@ impl<'a> DigestView<'a> {
             snapshot: Cow::Borrowed(&report.snapshot),
             findings: Cow::Borrowed(&report.findings),
             headline: Cow::Borrowed(&report.summary.headline),
+            project_advice_messages: |_| {},
         }
     }
 
     /// Keep private join keys until the publisher can issue scoped public IDs.
     /// The intermediate view is deliberately not serializable.
-    pub fn redacted(source: &crate::ResolvedReport<'a>) -> culprit_model::error::Result<Self> {
+    pub fn for_publication(
+        source: &crate::ResolvedReport<'a>,
+        project_advice_messages: fn(&mut crate::IndexAdvice),
+    ) -> culprit_model::error::Result<Self> {
         let report = source.wire();
         let snapshot = crate::redact::redact_snapshot_in(source.snapshot())?;
         let findings = report
@@ -102,6 +105,7 @@ impl<'a> DigestView<'a> {
             snapshot: Cow::Owned(snapshot),
             findings: Cow::Owned(findings),
             headline: Cow::Owned(headline),
+            project_advice_messages,
         })
     }
 
@@ -123,7 +127,7 @@ impl<'a> DigestView<'a> {
         top: usize,
         top_queries: usize,
         engine: EngineAccess,
-        advice: crate::IndexAdvice,
+        plans: CheckPlans<'_>,
     ) -> culprit_model::error::Result<Digest> {
         let baseline = previous
             .filter(|p| p.report.snapshot.report_comparison(&self.report.snapshot).allows_comparison())
@@ -132,7 +136,7 @@ impl<'a> DigestView<'a> {
                     p.inputs().filter(|f| !f.inactive).map(|f| map_finding(portable::finding_item(&f, None))).collect();
                 (culprit_model::identity::ScanReference::of(&p.report.snapshot), findings)
             });
-        build(self, baseline, top, top_queries, engine, advice)
+        build(self, baseline, top, top_queries, engine, plans)
     }
 
     pub fn since(
@@ -141,7 +145,7 @@ impl<'a> DigestView<'a> {
         top: usize,
         top_queries: usize,
         engine: EngineAccess,
-        advice: crate::IndexAdvice,
+        plans: CheckPlans<'_>,
     ) -> culprit_model::error::Result<Digest> {
         // An imported digest can only carry the published identity.
         let baseline = previous.comparison(self.snapshot()).allows_comparison().then(|| {
@@ -154,7 +158,7 @@ impl<'a> DigestView<'a> {
                 previous.findings.clone(),
             )
         });
-        build(self, baseline, top, top_queries, engine, advice)
+        build(self, baseline, top, top_queries, engine, plans)
     }
 }
 
@@ -194,9 +198,11 @@ fn build(
     top: usize,
     top_queries: usize,
     engine: EngineAccess,
-    advice: crate::IndexAdvice,
+    plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<Digest> {
     let report = view.report;
+    let mut advice = crate::analysis::index_advice_in(report, engine, plans)?;
+    (view.project_advice_messages)(&mut advice);
     let finding_inputs: Vec<_> = view.inputs().collect();
     let active_inputs: Vec<&DigestFindingInput<'_, PlanBaseline>> =
         finding_inputs.iter().filter(|f| f.is_actionable()).collect();
@@ -1329,7 +1335,7 @@ mod tests {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
         assert_eq!(crate::analysis::portable::application_query_positions(*source.snapshot()), [1, 3]);
-        let view = super::DigestView::redacted(&source).unwrap();
+        let view = super::DigestView::for_publication(&source, |_| {}).unwrap();
         let top = super::heaviest_queries(&view, &[], 4, source.snapshot().engine().spec()).unwrap();
         assert_eq!(top.len(), 2);
         for position in [1, 3] {

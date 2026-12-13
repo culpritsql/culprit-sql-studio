@@ -6,7 +6,7 @@ use super::{advice_query_previews, project_advice_relation, sanitize_relation_id
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_str};
 use culprit_core::{CandidateSource, CleanupKind, TableAdviceKind};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::{error::Result, t};
+use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, error::Result, t};
 use std::collections::BTreeMap;
 
 fn candidate_reason(source: CandidateSource) -> String {
@@ -35,31 +35,64 @@ fn table_reason(kind: TableAdviceKind) -> String {
     }
 }
 
+/// Replace explanations while the source and cleanup kind are still typed.
+/// The digest adds native recommendations before the common identifier and SQL pass.
+pub(crate) fn project_advice_messages(advice: &mut culprit_core::IndexAdvice) {
+    if !advice.counters.is_empty() {
+        advice.counters = t!("engine.reporting.index.window");
+    }
+    for candidate in &mut advice.candidates {
+        candidate.reason = candidate_reason(candidate.source);
+    }
+    for cleanup in &mut advice.cleanups {
+        cleanup.reason = cleanup_reason(cleanup.kind);
+    }
+    for table in &mut advice.tables {
+        table.reason = table_reason(table.kind);
+    }
+    if !advice.notes.is_empty() {
+        advice.notes = vec![t!("engine.reporting.index.note")];
+    }
+}
+
+/// Project both the ordinary advisor and any engine-native recommendations exactly once.
+pub(crate) fn digest_advice(advice: &mut culprit_core::DigestIndexAdvice, policy: SqlDisclosure) -> Result<()> {
+    let project = |table: &mut String, sql: &mut Option<SuggestedSql>| -> Result<()> {
+        *sql = sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?;
+        *table = if let Some((schema, name)) = table.split_once('.') {
+            let (mut schema, mut name) = (schema.to_owned(), name.to_owned());
+            project_advice_relation(&mut schema, &mut name, policy);
+            format!("{schema}.{name}")
+        } else {
+            policy.object_name(table).unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
+        };
+        Ok(())
+    };
+    let identifier = |value: &mut String| {
+        *value = sanitize_relation_identifier(value, policy.grammar(), 1, 1);
+    };
+    for create in &mut advice.create {
+        project(&mut create.table, &mut create.sql)?;
+        for column in create.keys.iter_mut().chain(&mut create.include) {
+            identifier(column);
+        }
+    }
+    for drop in &mut advice.drop {
+        project(&mut drop.table, &mut drop.sql)?;
+        identifier(&mut drop.index);
+        for column in drop.keys.iter_mut().chain(&mut drop.other) {
+            identifier(column);
+        }
+    }
+    Ok(())
+}
+
 pub fn index_advice(
     advice: &mut culprit_core::IndexAdvice,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     known_findings: Option<&BTreeMap<String, String>>,
     roster: &culprit_model::Roster,
-) -> Result<()> {
-    project_index_advice(advice, policy, roster, |id, policy| {
-        *id = mask_finding_id_str(id, policy, masker, known_findings);
-    })
-}
-
-/// The digest publisher translates IDs for all linked rows after composition.
-pub(crate) fn digest_advice(
-    advice: &mut culprit_core::IndexAdvice,
-    source: &culprit_core::ResolvedSnapshot<'_>,
-) -> Result<()> {
-    project_index_advice(advice, SqlDisclosure::redacted(source.engine()), source.roster(), |_, _| {})
-}
-
-fn project_index_advice(
-    advice: &mut culprit_core::IndexAdvice,
-    policy: SqlDisclosure,
-    roster: &culprit_model::Roster,
-    project_id: impl Fn(&mut String, SqlDisclosure),
 ) -> Result<()> {
     let engine =
         advice.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
@@ -69,9 +102,18 @@ fn project_index_advice(
     if policy.allows_original() {
         return Ok(());
     }
+    project_advice_messages(advice);
     let grammar = owner.grammar();
-    let culprit_core::IndexAdvice { connection: _, engine: _, taken_at, counters, candidates, cleanups, tables, notes } =
-        advice;
+    let culprit_core::IndexAdvice {
+        connection: _,
+        engine: _,
+        taken_at,
+        counters: _,
+        candidates,
+        cleanups,
+        tables,
+        notes: _,
+    } = advice;
     withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
         *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
@@ -82,17 +124,14 @@ fn project_index_advice(
         }
     };
 
-    if !counters.is_empty() {
-        *counters = t!("engine.reporting.index.window");
-    }
     for candidate in candidates {
         let culprit_core::IndexCandidate {
             schema,
             table,
             keys,
             include,
-            source,
-            reason,
+            source: _,
+            reason: _,
             sql,
             filter,
             widens,
@@ -115,7 +154,6 @@ fn project_index_advice(
             sanitize_ident(col);
         }
         sanitize_opt_ident(widens);
-        *reason = candidate_reason(*source);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         *filter = filter.as_deref().map(|text| policy.expression(text).into_owned());
         if write_cost.is_some() {
@@ -137,12 +175,12 @@ fn project_index_advice(
             *verify = vec![t!("view.advisor.plan_scan.verify_compare")];
         }
         if let Some(finding_id) = finding_id {
-            project_id(finding_id, policy);
+            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
     for cleanup in cleanups {
         let culprit_core::IndexCleanup {
-            kind,
+            kind: _,
             schema,
             table,
             index,
@@ -152,7 +190,7 @@ fn project_index_advice(
             size_bytes: _,
             reads: _,
             writes: _,
-            reason,
+            reason: _,
             sql,
             caveats,
             finding_id,
@@ -166,21 +204,20 @@ fn project_index_advice(
         for key in other_keys {
             sanitize_ident(key);
         }
-        *reason = cleanup_reason(*kind);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         if !caveats.is_empty() {
             *caveats = vec![t!("engine.reporting.index.check_dependencies")];
         }
         if let Some(finding_id) = finding_id {
-            project_id(finding_id, policy);
+            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
     }
     for table in tables {
         let culprit_core::TableAdvice {
-            kind,
+            kind: _,
             schema,
             table,
-            reason,
+            reason: _,
             rows: _,
             indexes: _,
             writes_per_day: _,
@@ -192,14 +229,10 @@ fn project_index_advice(
             finding_id,
         } = table;
         project_advice_relation(schema, table, policy);
-        *reason = table_reason(*kind);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         if let Some(finding_id) = finding_id {
-            project_id(finding_id, policy);
+            *finding_id = mask_finding_id_str(finding_id, policy, masker, known_findings);
         }
-    }
-    if !notes.is_empty() {
-        *notes = vec![t!("engine.reporting.index.note")];
     }
     Ok(())
 }
