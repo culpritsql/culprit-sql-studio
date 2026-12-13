@@ -118,23 +118,16 @@ impl<'a> ReportSelection<'a> {
 
     /// Trusted local callers may use either the original ID or the one a redacted export printed.
     pub fn finding_index(&self, id: &str) -> Option<usize> {
-        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
-        self.finding_index_with_masker(id, true, masker)
+        self.select_finding(id, true)
     }
 
-    /// Select the finding whose published id is `id`. Publication is always redacted, so a raw database id does not match.
+    /// Select only the ID that publication of this replay would issue.
     pub fn finding_index_as_published(&self, id: &str) -> Option<usize> {
-        let masker = crate::presentation::mask::IdentityMasker::from_snapshot(&self.0.snapshot);
-        self.finding_index_with_masker(id, false, masker)
+        self.select_finding(id, false)
     }
 
-    pub fn finding_index_with_masker(
-        &self,
-        id: &str,
-        allows_original: bool,
-        masker: crate::presentation::mask::IdentityMasker<'_>,
-    ) -> Option<usize> {
-        let masker = masker.with_findings(&self.0.findings);
+    fn select_finding(&self, id: &str, allows_original: bool) -> Option<usize> {
+        let masker = IdentityMasker::for_report(self.0);
         crate::presentation::mask::unique_finding_match(&self.0.findings, id, allows_original, &masker)
             .map(|(index, _)| index)
     }

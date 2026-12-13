@@ -308,6 +308,35 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
 }
 
 #[tokio::test]
+async fn copied_report_cannot_issue_or_resolve_the_saved_owners_finding_links() {
+    let (f, finding, _) = unbound_fix_fixture("detached-finding-links");
+    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let server = server(&f, Options::default());
+    let owner = f.ws.agent_read(FIX_CONNECTION).unwrap();
+    let public_id = expected_plugin_finding_id(&owner.identity_masker().unwrap(), finding.id.as_str());
+    let args = json!({"connection": FIX_CONNECTION, "id": &public_id});
+    let owned = success(&server, "finding", args.clone()).await;
+    assert_eq!(owned["id"], public_id);
+
+    // Keep the content and file location identical. The copy has no saved-route provenance.
+    let directory = f.ws.reports().directory(FIX_CONNECTION).unwrap();
+    let saved = reports::latest(&directory, None).unwrap().unwrap();
+    reports::save(&directory, &saved).unwrap();
+    let list = success(&server, "findings", json!({"connection": FIX_CONNECTION, "limit": 100})).await;
+    let detached_id = format!("finding:{}", culprit_model::REDACTED_PLACEHOLDER);
+    assert!(list["findings"].as_array().unwrap().iter().any(|entry| entry["id"] == detached_id));
+    assert!(!list.to_string().contains(&public_id));
+    let (failed, error) = call(&server, "finding", args).await;
+    assert!(failed, "{error}");
+    let detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &detached_id})).await;
+    assert_eq!(detail["id"], detached_id);
+    let export =
+        success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": &detached_id})).await;
+    assert!(export["markdown"].as_str().unwrap().contains(&detached_id));
+    assert!(!export.to_string().contains(&public_id));
+}
+
+#[tokio::test]
 async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     let (f, finding, check) = unbound_fix_fixture("unbound-dashboard-fix");
     let server = server(&f, Options::default());
