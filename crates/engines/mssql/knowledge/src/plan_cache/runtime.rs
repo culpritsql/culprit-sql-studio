@@ -8,7 +8,6 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub mod population;
 pub mod spills_report;
 
 fn valid_counter(value: &str) -> bool {

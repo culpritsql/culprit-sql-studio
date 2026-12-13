@@ -135,7 +135,7 @@ pub struct IncidentStatement {
 
 pub struct QueryHistory<'a, D: HistoryDomain> {
     input: HistoryInput<'a, D>,
-    populations: PopulationIndex<'a, D::Row, D::Pages>,
+    populations: PopulationIndex<'a, <D as EvidenceDomain>::Row, D::Pages>,
     queries: BTreeMap<&'a str, (usize, &'a QueryDefinition)>,
     plans: BTreeMap<&'a str, &'a PlanDefinition>,
     measurements: Measurements<'a>,
