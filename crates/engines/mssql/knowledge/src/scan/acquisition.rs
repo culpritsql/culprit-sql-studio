@@ -207,11 +207,11 @@ impl<S: ScanSessions> SnapshotRead<'_, '_, S> {
 
         let mut base = super::database_fields(
             taken_at.format("%Y%m%dT%H%M%SZ").to_string(),
-            connection.to_owned(),
+            self.request.connection.to_owned(),
             self.request.environment,
             UtcInstant::parse(&taken_at.format("%Y-%m-%dT%H:%M:%SZ").to_string())?,
             self.request.elapsed_ms(),
-            probe::server_info(probe, have, missing, self.request.engine.clone()),
+            probe::server_info(probe, have, missing, self.request.engine),
         );
         base.notes = notes;
         base.sources = sources;
