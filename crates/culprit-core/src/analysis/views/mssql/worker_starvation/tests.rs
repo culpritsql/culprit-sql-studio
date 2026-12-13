@@ -1,4 +1,4 @@
-use super::{WorkerStarvationEvidence, limitations};
+use super::{MAX_PRESENTED_WORKER_ACTORS, WorkerStarvationEvidence, owner};
 use culprit_model::t;
 #[test]
 fn unknown_scheduler_unassigned_wait_and_partial_actor_context_are_independent_qualifications() {
@@ -17,7 +17,8 @@ fn unknown_scheduler_unassigned_wait_and_partial_actor_context_are_independent_q
         unverified_worker_bindings: 0,
     };
     assert!(evidence.is_valid());
-    let reasons: Vec<_> = limitations(&evidence).iter().map(|message| message.render()).collect();
+    let reasons: Vec<_> =
+        owner::limitations(&evidence, MAX_PRESENTED_WORKER_ACTORS).iter().map(|message| message.render()).collect();
     for reason in [
         t!("view.worker_starvation.scope"),
         t!("view.worker_starvation.units"),

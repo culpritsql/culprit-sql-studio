@@ -2,7 +2,6 @@
 
 use crate::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
-use culprit_model::i18n::Message;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::workers::report::{self as owner, WorkerStarvationReport};
 
@@ -24,14 +23,6 @@ pub fn explain(answer: &WorkerStarvationAnswer, point: &MssqlWorkerStarvationPoi
         answer.evidence.clone(),
         MAX_PRESENTED_WORKER_ACTORS,
     ))
-}
-
-pub fn summary(answer: &WorkerStarvationAnswer) -> Message {
-    owner::summary(&answer.evidence)
-}
-
-pub fn limitations(evidence: &WorkerStarvationEvidence) -> Vec<Message> {
-    owner::limitations(evidence, MAX_PRESENTED_WORKER_ACTORS)
 }
 
 #[cfg(test)]

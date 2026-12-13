@@ -1,11 +1,9 @@
 //! Word the shared native evidence; no source access, runtime substitution or harmful-reuse verdict.
+use super::super::{CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable};
 use super::digits;
 use culprit_model::i18n::Message;
 use culprit_model::plan::facts::RelationalInputKind;
 use culprit_model::{i18n::MessageValue, message};
-use culprit_mssql::request_work::execution_profile::{
-    CurrentExecutionProfileEvidence, ExecutionInputRows, ExecutionInputRowsUnavailable,
-};
 
 pub(super) fn mechanism_messages(evidence: &CurrentExecutionProfileEvidence) -> Vec<Message> {
     let mut lines = Vec::new();
