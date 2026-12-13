@@ -3,7 +3,7 @@ use crate::capture_fixtures::investigations::InvestigationFixture;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use culprit_model::{
     ComponentVersion,
-    error::{Error, ErrorCode, Result},
+    error::{ErrorCode, Result},
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
@@ -12,6 +12,7 @@ use culprit_protocol::DiagnosticEvidenceRef;
 fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {
     #[cfg(feature = "collector")]
     {
+        use culprit_model::error::Error;
         registration
             .with_native_qualification_issuer(
                 Arc::new(|_, _| Err(Error::internal("structural verification must not open a qualification source"))),
