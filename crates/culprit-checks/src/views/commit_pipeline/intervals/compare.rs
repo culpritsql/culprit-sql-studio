@@ -1,6 +1,6 @@
 //! Unique source-capture brackets precede exact native population matching; no older agreeable fallback.
+use super::super::{compatible_owner, invalid};
 use super::{CommitPipelineReport, Frame, MAX_COMMIT_PIPELINE_FACTS, Result, frame_gap, gap, instant, values};
-use crate::analysis::views::commit_pipeline::{compatible_owner, invalid};
 use culprit_model::coverage::SourceState;
 use culprit_model::locate_error;
 use culprit_model::measurement::MeasurementScope;
@@ -9,9 +9,9 @@ use culprit_protocol::reports::commit_pipeline::CommitPipelineInterval;
 use culprit_protocol::reports::commit_pipeline::CommitPipelineIntervalIssue as Issue;
 use culprit_protocol::reports::commit_pipeline::CommitPipelineIntervalScope;
 use culprit_protocol::{CollectionTarget, SourcePartition};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-pub(super) fn append(frames: &[Frame<'_>], report: &mut CommitPipelineReport) -> Result<()> {
+pub(super) fn append(frames: &[Frame<'_>], report: &mut CommitPipelineReport<impl Sized>) -> Result<()> {
     let at = instant(&report.observed_at).ok_or_else(|| locate_error!(invalid()))?;
     if frames.iter().any(|frame| {
         instant(frame.observed_from).is_some_and(|from| from < at)
@@ -47,14 +47,14 @@ pub(super) fn append(frames: &[Frame<'_>], report: &mut CommitPipelineReport) ->
         frame_gap(report, Some(first), Some(last), Issue::AmbiguousEndpoint);
         return Ok(());
     }
-    if first.original.original == last.original.original
+    if first.capture == last.capture
         || ObservationBounds::new(first.observed_until, last.observed_from).is_none()
         || instant(first.observed_until) >= instant(last.observed_until)
     {
         gap(report, None, None, None, Issue::ObservationOrder);
         return Ok(());
     }
-    if !first.original.read_complete || !last.original.read_complete {
+    if !first.read_complete || !last.read_complete {
         frame_gap(report, Some(first), Some(last), Issue::IncompleteRead);
         return Ok(());
     }
@@ -73,26 +73,23 @@ pub(super) fn append(frames: &[Frame<'_>], report: &mut CommitPipelineReport) ->
         frame_gap(report, Some(first), Some(last), Issue::NativeOwnerChanged);
         return Ok(());
     }
-    let mut identities = BTreeSet::new();
-    for point in first.points.iter().chain(&last.points).filter(|point| !point.values.is_empty()) {
-        identities.insert(point.set.identity.key()?);
+    // Resolve each native identity once. Keep empty points to detect a changed or duplicated
+    // counter set on the opposite endpoint, even if its native meanings are no longer recognized.
+    let mut pairs = BTreeMap::<_, [Vec<_>; 2]>::new();
+    for (side, frame) in [first, last].into_iter().enumerate() {
+        for point in &frame.points {
+            pairs.entry(point.set.identity.key()?).or_default()[side].push(point);
+        }
     }
-    for identity in identities {
+    for [a, b] in pairs.into_values() {
+        if a.iter().chain(&b).all(|point| point.values.is_empty()) {
+            continue;
+        }
         if report.intervals.len() == MAX_COMMIT_PIPELINE_FACTS {
             gap(report, None, None, None, Issue::PresentationLimited);
             report.facts_limited = true;
             break;
         }
-        let a = first
-            .points
-            .iter()
-            .filter(|point| point.set.identity.key().is_ok_and(|key| key == identity))
-            .collect::<Vec<_>>();
-        let b = last
-            .points
-            .iter()
-            .filter(|point| point.set.identity.key().is_ok_and(|key| key == identity))
-            .collect::<Vec<_>>();
         let ([a], [b]) = (a.as_slice(), b.as_slice()) else {
             gap(
                 report,
@@ -116,7 +113,7 @@ pub(super) fn append(frames: &[Frame<'_>], report: &mut CommitPipelineReport) ->
         report.intervals.push(CommitPipelineInterval {
             before: a.reference.clone(),
             after: b.reference.clone(),
-            native_source: first.native_source.into(),
+            native_source: first.coverage.source.clone(),
             identity: a.set.identity.clone(),
             measurement_scope: a.set.scope,
             scope_basis,
@@ -135,7 +132,7 @@ fn scope(
     last: &Frame<'_>,
     a: MeasurementScope,
     b: MeasurementScope,
-    report: &mut CommitPipelineReport,
+    report: &mut CommitPipelineReport<impl Sized>,
 ) -> Option<CommitPipelineIntervalScope> {
     // The selected pair's contexts were admitted before any counter identity was matched.
     let first_context = first.context.as_ref()?;

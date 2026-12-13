@@ -1,8 +1,5 @@
-//! Render typed stages/observations once. Advice stays conditional; values do not drive logic through prose.
-use super::{
-    CommitPipelineContextBinding, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport,
-    CommitPipelineStage, MAX_COMMIT_PIPELINE_FACTS,
-};
+//! Render the typed stage, observed facts and interval evidence without reinterpreting native payloads.
+use super::{CommitPipelineContextBinding, CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS};
 use culprit_model::{
     coverage::SourceState,
     format, key,
@@ -12,6 +9,9 @@ use culprit_model::{
 use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
+};
+use culprit_protocol::reports::commit_pipeline::{
+    CommitPipelineCounter, CommitPipelineIncrease, CommitPipelineOriginal, CommitPipelineStage,
 };
 
 pub(super) fn summary(stage: Option<CommitPipelineStage>, qualified: bool) -> ReportText {
@@ -29,7 +29,20 @@ pub(super) fn investigation(stage: Option<CommitPipelineStage>) -> ReportText {
         .unwrap_or_else(|| ReportText::from(message!("view.commit_pipeline.action.unknown")))
 }
 
-pub(super) fn render(report: &mut CommitPipelineReport) {
+/// Only meaningful presentation inputs cross the native fact boundary.
+pub enum FactSummary<'a> {
+    Counters(&'a [CommitPipelineCounter]),
+    FileIo,
+    Allocation,
+    ConfiguredRates,
+    Engine(Option<ReportText>),
+    Replica(&'a ReportText),
+}
+
+pub fn render<Fact>(
+    report: &mut CommitPipelineReport<Fact>,
+    describe: fn(&Fact) -> (&CommitPipelineOriginal, FactSummary<'_>),
+) {
     report.mechanism = report.stage.map(|stage| ReportText::from(Message::catalog(mechanism_key(stage), &[])));
     report.limitations = vec![
         ReportText::from(message!("view.commit_pipeline.limit.point")),
@@ -57,27 +70,19 @@ pub(super) fn render(report: &mut CommitPipelineReport) {
     if report.facts.is_empty() {
         report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.context")));
     }
-    if report.facts.iter().any(|fact| {
-        !fact.original().read_complete
-            || !fact.original().complete_source_scope
-            || matches!(fact.original().source_state, SourceState::Partial | SourceState::Unavailable)
-    }) {
-        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.partial")));
-    }
-    if report.facts.iter().any(|fact| matches!(fact, CommitPipelineFact::FileIo { .. })) {
-        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.io")));
-    }
-    if report.facts.iter().any(|fact| matches!(fact, CommitPipelineFact::Replica { .. })) {
-        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.replica")));
-    }
-    if report.facts.iter().any(|fact| matches!(fact, CommitPipelineFact::ConfiguredRates { .. })) {
-        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.configuration")));
-    }
+    let mut partial = false;
+    let mut file_io = false;
+    let mut replica = false;
+    let mut configuration = false;
     let mut summaries = Vec::new();
     let mut limited = report.facts_limited;
     for fact in &report.facts {
-        match fact {
-            CommitPipelineFact::Counters { values, .. } => {
+        let (original, summary) = describe(fact);
+        partial |= !original.read_complete
+            || !original.complete_source_scope
+            || matches!(original.source_state, SourceState::Partial | SourceState::Unavailable);
+        match summary {
+            FactSummary::Counters(values) => {
                 append(
                     &mut summaries,
                     &mut limited,
@@ -87,33 +92,50 @@ pub(super) fn render(report: &mut CommitPipelineReport) {
                     append(&mut summaries, &mut limited, counter_summary(&counter.sample));
                 }
             }
-            CommitPipelineFact::FileIo { .. } => {
+            FactSummary::FileIo => {
+                file_io = true;
                 append(&mut summaries, &mut limited, ReportText::from(message!("view.commit_pipeline.context.file_io")))
             }
-            CommitPipelineFact::Allocation { .. } => append(
+            FactSummary::Allocation => append(
                 &mut summaries,
                 &mut limited,
                 ReportText::from(message!("view.commit_pipeline.context.allocation")),
             ),
-            CommitPipelineFact::ConfiguredRates { .. } => append(
-                &mut summaries,
-                &mut limited,
-                ReportText::from(message!("view.commit_pipeline.context.configuration")),
-            ),
-            CommitPipelineFact::Engine { fact, .. } => {
-                if let Some(summary) = fact.commit_context_summary() {
+            FactSummary::ConfiguredRates => {
+                configuration = true;
+                append(
+                    &mut summaries,
+                    &mut limited,
+                    ReportText::from(message!("view.commit_pipeline.context.configuration")),
+                );
+            }
+            FactSummary::Engine(description) => {
+                if let Some(summary) = description {
                     append(&mut summaries, &mut limited, summary);
                 }
             }
-            CommitPipelineFact::Replica { entry, .. } => {
+            FactSummary::Replica(explanation) => {
+                replica = true;
                 append(
                     &mut summaries,
                     &mut limited,
                     ReportText::from(message!("view.commit_pipeline.context.replica")),
                 );
-                append(&mut summaries, &mut limited, entry.explanation.clone());
+                append(&mut summaries, &mut limited, explanation.clone());
             }
         }
+    }
+    if partial {
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.partial")));
+    }
+    if file_io {
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.io")));
+    }
+    if replica {
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.replica")));
+    }
+    if configuration {
+        report.limitations.push(ReportText::from(message!("view.commit_pipeline.limit.configuration")));
     }
     for increase in &report.increases {
         append(

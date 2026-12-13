@@ -5,6 +5,10 @@ use culprit_model::native_counters::{CounterNature, NativeCounterSample, NativeC
 use culprit_model::{i18n::ReportText, message};
 use culprit_protocol::reports::commit_pipeline::{CommitPipelineCounterKind as Kind, CommitPipelineStage as Stage};
 
+pub fn is_log_space(point: &crate::resources::space::OperationalSpace) -> bool {
+    point.population == crate::resources::space::StoragePopulation::DatabaseTransactionLog
+}
+
 pub fn is_log_io(kind: FileKind) -> bool {
     kind == FileKind::Log
 }
