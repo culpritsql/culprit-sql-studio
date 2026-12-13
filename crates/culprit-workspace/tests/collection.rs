@@ -3,8 +3,7 @@ use async_trait::async_trait;
 use culprit_core::{
     LiveState, Provider,
     telemetry::{
-        CollectionDescription, CollectionRead, CollectionRequest, NativePlanIdentityExt, NativeQueryIdentityExt,
-        PlanDefinition, QueryDefinition, RuntimeMeasurement, TelemetryRecord, TelemetrySource,
+        CollectionDescription, CollectionRead, CollectionRequest, RuntimeMeasurement, TelemetryRecord, TelemetrySource,
     },
 };
 use culprit_model::{
@@ -28,6 +27,7 @@ use culprit_model::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceWorkState;
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{CollectionBudget, CollectionStatus, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{NewConnection, Workspace};

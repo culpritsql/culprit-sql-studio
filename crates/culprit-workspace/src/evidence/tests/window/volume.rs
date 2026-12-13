@@ -5,6 +5,7 @@ use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, DeliveryProblem},
 };
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, PublishedResourceRequest, PublishedResourceWindow, TelemetryStream,
     WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,

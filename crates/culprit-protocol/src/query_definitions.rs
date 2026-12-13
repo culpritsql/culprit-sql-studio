@@ -1,0 +1,168 @@
+//! Stable native definition namespaces and their exact, source-bound statement links.
+//! Availability and sharing policy may change the body, never the identity of a definition.
+
+use culprit_model::{
+    Result,
+    error_detail::CollectionStop,
+    identity::{NativePlanIdentity, NativeQueryIdentity, native_properties_valid},
+    plan::DefinitionPayload,
+    runtime_measurement::StatementReferences,
+    valid_digest,
+    workload::StatementOrigin,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[cfg(test)]
+mod variant_tests;
+
+/// The source owns its focus and epoch. It must reject unqualified partitions
+/// before deriving an identity, even when the expected row is unavailable.
+pub trait DefinitionSource {
+    fn scoped_definition(&self, domain: &'static str, identity: &impl Serialize) -> Result<String>;
+}
+
+pub trait NativeDefinitionIdentity {
+    fn definition_id(&self, source: &impl DefinitionSource) -> Result<String>;
+}
+
+impl NativeDefinitionIdentity for NativeQueryIdentity {
+    fn definition_id(&self, source: &impl DefinitionSource) -> Result<String> {
+        source.scoped_definition("query-definition-v2", self)
+    }
+}
+
+impl NativeDefinitionIdentity for NativePlanIdentity {
+    fn definition_id(&self, source: &impl DefinitionSource) -> Result<String> {
+        source.scoped_definition("plan-definition-v2", self)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct QueryDefinition {
+    pub id: String,
+    pub origin: StatementOrigin,
+    pub monitoring_template_id: Option<String>,
+    pub identity: NativeQueryIdentity,
+    /// Native child/dispatcher relationship observed with this exact query definition. No parent runtime is implied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub variant_family: Option<culprit_model::workload::QueryVariantFamily>,
+    /// Native context settings are opaque source facts, independent of localized labels.
+    pub context: std::collections::BTreeMap<String, String>,
+    pub context_available: bool,
+    pub source_text_bytes: Option<String>,
+    pub sql: DefinitionPayload,
+}
+
+impl QueryDefinition {
+    /// Exact native definition namespace only. Payload availability and wrapper hashes cannot repair a foreign ID.
+    pub fn matches_source(&self, source: &impl DefinitionSource) -> Result<bool> {
+        Ok(self.id == self.identity.definition_id(source)?)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        valid_digest(&self.id)
+            && self.identity.is_valid()
+            && self.variant_family.as_ref().is_none_or(|family| family.is_valid() && family.variant == self.identity)
+            && self.monitoring_template_id.as_deref().is_none_or(valid_digest)
+            && (self.monitoring_template_id.is_none() || self.origin == StatementOrigin::CulpritMonitoring)
+            && self.sql.is_valid()
+            && self.context.len() <= 32
+            && self.context.iter().all(|(name, value)| name.len() <= 64 && value.len() <= 128)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct PlanDefinition {
+    pub id: String,
+    pub identity: NativePlanIdentity,
+    /// Absent when this native cache does not share a definition namespace with statement statistics.
+    pub query_definition_id: Option<String>,
+    pub engine_version: Option<String>,
+    pub native_properties: std::collections::BTreeMap<String, String>,
+    pub source_text_bytes: Option<String>,
+    pub plan: DefinitionPayload,
+}
+
+impl PlanDefinition {
+    pub fn is_valid(&self) -> bool {
+        valid_digest(&self.id)
+            && self.query_definition_id.as_deref().is_none_or(valid_digest)
+            && self.identity.is_valid()
+            && self.plan.is_valid()
+            && self.engine_version.as_ref().is_none_or(|version| !version.is_empty() && version.len() <= 128)
+            && native_properties_valid(&self.native_properties)
+    }
+}
+
+pub trait StatementReferencesExt {
+    fn bind_query_definition<'a>(
+        &self,
+        source: &impl DefinitionSource,
+        definition: Option<&'a QueryDefinition>,
+    ) -> Result<Option<&'a QueryDefinition>>;
+    fn bind_plan_definition<'a>(
+        &self,
+        source: &impl DefinitionSource,
+        definition: Option<&'a PlanDefinition>,
+    ) -> Result<Option<&'a PlanDefinition>>;
+}
+
+impl StatementReferencesExt for StatementReferences {
+    /// One pure source-scoped definition binding, reused by workload joins and archive detail links.
+    /// A numerically equal identifier in another incarnation/namespace is never a fallback.
+    fn bind_query_definition<'a>(
+        &self,
+        source: &impl DefinitionSource,
+        definition: Option<&'a QueryDefinition>,
+    ) -> Result<Option<&'a QueryDefinition>> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let Some(reference) = &self.query else { return Ok(None) };
+        let Some(id) = &reference.definition_id else { return Ok(None) };
+        let identity = NativeQueryIdentity {
+            query_id: reference.native.id.clone(),
+            qualifiers: reference.native.qualifiers.clone(),
+        };
+        if identity.definition_id(source)? != *id
+            || definition.is_some_and(|value| value.id != *id || value.identity != identity)
+        {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(definition)
+    }
+    fn bind_plan_definition<'a>(
+        &self,
+        source: &impl DefinitionSource,
+        definition: Option<&'a PlanDefinition>,
+    ) -> Result<Option<&'a PlanDefinition>> {
+        self.bind_query_definition(source, None)?;
+        let Some(query) = &self.query else { return Ok(None) };
+        let Some(query_id) = &query.definition_id else { return Ok(None) };
+        let Some(reference) = &self.plan else { return Ok(None) };
+        let Some(id) = &reference.definition_id else { return Ok(None) };
+        let identity = NativePlanIdentity {
+            plan_id: reference.native.id.clone(),
+            qualifiers: reference.native.qualifiers.clone(),
+            query: NativeQueryIdentity {
+                query_id: query.native.id.clone(),
+                qualifiers: query.native.qualifiers.clone(),
+            },
+        };
+        if identity.definition_id(source)? != *id
+            || definition.is_some_and(|value| {
+                value.id != *id
+                    || value.identity != identity
+                    || value.query_definition_id.as_ref().is_some_and(|parent| parent != query_id)
+            })
+        {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        // An independent cache entry is retained context, not this runtime's definition namespace.
+        Ok(definition.filter(|value| value.query_definition_id.as_ref() == Some(query_id)))
+    }
+}

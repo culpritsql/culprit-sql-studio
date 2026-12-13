@@ -10,6 +10,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::CollectionTarget;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
 fn one(analysis: &CollectedQueryAnalysis) -> &QueryStat {
     let workload =

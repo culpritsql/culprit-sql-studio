@@ -11,17 +11,21 @@ use culprit_model::{
         CollectedAnalysisLimit as Limit, CollectedAnalysisLimitation as Limitation, CollectedQueryInput,
         CollectedQueryPopulation, runtime::CapturedTotals,
     },
-    identity::{NativePlanIdentity, NativeQueryIdentity},
+    identity::NativePlanIdentity,
     locate_error,
     native_counters::exact_count,
     plan::{DefinitionPayload, NativePlanFacts, PlanWire},
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
     waits::WaitStat,
-    workload::{PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, QueryVariantFamily, StatementOrigin, Workload},
+    workload::{PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, StatementOrigin, Workload},
 };
-use culprit_protocol::{ExportedRecord, TelemetryStream};
+use culprit_protocol::{
+    ExportedRecord, TelemetryStream,
+    query_definitions::{PlanDefinition, QueryDefinition},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod index;
 mod query;
 
 /// A present but empty counter does not establish a measured variant.
@@ -41,24 +45,21 @@ pub(super) fn plan_history<P>(source: &str, plan_id: Option<&str>) -> Option<Pla
     })
 }
 
-/// Only fields used by the projection are borrowed from the resolved definition.
 #[derive(Clone, Copy)]
-pub struct Statement<'a> {
-    pub identity: &'a NativeQueryIdentity,
-    pub origin: StatementOrigin,
-    pub sql: &'a DefinitionPayload,
-    pub variant_family: Option<&'a QueryVariantFamily>,
-}
-
-#[derive(Clone, Copy)]
-pub struct Plan<'a> {
+pub(super) struct Plan<'a> {
     pub identity: &'a NativePlanIdentity,
     pub id: &'a str,
     pub payload: &'a DefinitionPayload,
 }
 
-pub struct BoundDefinitions<'a> {
-    pub query: Option<Statement<'a>>,
+impl<'a> From<&'a PlanDefinition> for Plan<'a> {
+    fn from(definition: &'a PlanDefinition) -> Self {
+        Self { id: &definition.id, identity: &definition.identity, payload: &definition.plan }
+    }
+}
+
+pub(super) struct BoundDefinitions<'a> {
+    pub query: Option<&'a QueryDefinition>,
     pub plan: Option<Plan<'a>>,
 }
 
@@ -67,15 +68,28 @@ type RemoteSummary<Row, Pages, R> = fn(&[RuntimeRow<'_, Row, Pages>], &mut Vec<L
 
 struct NativeGroup<'a, Row, Pages> {
     rows: Vec<RuntimeRow<'a, Row, Pages>>,
-    query: Statement<'a>,
+    query: &'a QueryDefinition,
     plan: Option<Plan<'a>>,
     references: StatementReferences,
 }
 
 type Groups<'a, Row, Pages> = BTreeMap<String, BTreeMap<String, NativeGroup<'a, Row, Pages>>>;
 
+impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
+    /// Each population is built from this capture's index. Only the admitted plan
+    /// parser and the native page metric projection belong to the host.
+    pub fn prepare<F: NativePlanFacts, C, R, W: From<WaitStat>>(
+        &self,
+        parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
+        remote: RemoteSummary<D::Row, D::Pages, R>,
+    ) -> impl Iterator<Item = Result<Population<PlanWire<F>, C, R, W>>> {
+        self.populations()
+            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, remote))
+    }
+}
+
 impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
-    pub fn prepare<D, F, C, R, W>(
+    fn prepare<D, F, C, R, W>(
         &self,
         capture: &dyn OriginalProjection<D>,
         resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,

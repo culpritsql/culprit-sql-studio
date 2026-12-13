@@ -12,6 +12,7 @@ use culprit_model::{
 use culprit_model::{DatabaseIdentity, DatabaseLocation, t};
 use culprit_mssql::query_store::compilation::report::CompilationReport;
 use culprit_mssql_portable::reports::compilation::{QueryStoreDefinitionNamespace, QueryStoreStatementBinding};
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryHistoryDescription, QueryHistoryPopulationBinding,
     SourcePartition, TelemetryStream,

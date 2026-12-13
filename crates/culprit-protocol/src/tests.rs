@@ -403,6 +403,8 @@ fn export_protocol_declarations() {
     PagedSnapshotDescription::<()>::export(&config).unwrap();
     StateSnapshotDescription::<()>::export(&config).unwrap();
     TelemetryCollection::<()>::export(&config).unwrap();
+    query_definitions::QueryDefinition::export(&config).unwrap();
+    query_definitions::PlanDefinition::export(&config).unwrap();
     QueryHistoryDescription::export(&config).unwrap();
     QueryHistoryPopulationBinding::export(&config).unwrap();
     QueryHistoryPopulationBindingEntry::export(&config).unwrap();

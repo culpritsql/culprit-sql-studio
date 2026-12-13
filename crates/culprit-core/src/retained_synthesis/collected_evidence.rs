@@ -1,8 +1,9 @@
 //! A verified historical query capture can feed the existing pure checks without a database provider or credentials.
 
 use crate::evidence::EvidenceCapture;
-use crate::evidence::NativeProjection;
+use crate::evidence::{NativeProjection, NativeRange};
 use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, source_id};
+use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_evidence::original_projection::{OriginalProjection, coverage::RetainedCoverage};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::{
@@ -13,6 +14,7 @@ use culprit_model::{
     plan::{JsonSizeError, json_size},
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
+use culprit_mssql::query_store::page_server_reads::PageServerReadSummary;
 
 pub mod catalog_findings;
 pub mod catalogs;
@@ -21,7 +23,6 @@ pub mod native_operations;
 mod operational;
 pub mod settings;
 pub mod statement_counters;
-mod validation;
 pub use catalog_findings::{
     CatalogProvenance, RetainedCatalogAnalysis, analyze_catalog_originals_in, record_provenance,
     supports_catalog_findings,
@@ -57,7 +58,7 @@ pub fn analyze_with_limit_in(
 ) -> Result<CollectedQueryAnalysis> {
     culprit_evidence::original_projection::references::validate_capture(capture)?;
     let original = capture.verified_original()?;
-    let (database, _) = validation::capture(&original)?;
+    let input = HistoryInput::<NativeRange>::require(&original)?;
     let mut analysis = CollectedQueryAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         requested_population: population.cloned(),
@@ -65,9 +66,7 @@ pub fn analyze_with_limit_in(
     };
     let retained = json_size(&analysis, limit).map_err(output_size_error)?;
     analysis.analyses = analyze_original_with_limit(
-        &original,
-        database,
-        population,
+        &input.index(population)?,
         limit - retained,
         &AnalysisPolicy {
             analysis_key: capture.range_id(),
@@ -88,7 +87,7 @@ pub fn analyze_original_with_catalogs_in(
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, roster, &mut |_| Ok(()))
+    analyze_original_for_findings(capture, analysis_key, pipeline, catalogs, roster, &mut |_| Ok(()))
 }
 
 /// Inspect each admitted report before its snapshot is projected away.
@@ -100,22 +99,20 @@ pub fn analyze_original_for_findings(
     roster: &Roster,
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, roster, inspect)
+    let history = HistoryInput::<NativeRange>::require(capture)?.index(None)?;
+    analyze_history(&history, analysis_key, pipeline, catalogs, roster, inspect)
 }
 
-fn analyze_original_with_catalogs_impl(
-    capture: &dyn OriginalProjection<NativeProjection>,
+pub(super) fn analyze_history(
+    history: &QueryHistory<'_, NativeRange>,
     analysis_key: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    let (database, _) = validation::capture(capture)?;
     analyze_original_with_limit(
-        capture,
-        database,
-        None,
+        history,
         MAX_RETAINED_ANALYSIS_BYTES - 2,
         &AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs },
         roster,
@@ -146,23 +143,19 @@ pub fn settings_snapshot_in(
     Ok(snapshot)
 }
 fn analyze_original_with_limit(
-    capture: &dyn OriginalProjection<NativeProjection>,
-    database: &culprit_model::identity::DatabaseIdentity,
-    population: Option<&culprit_model::identity::NativeIdentity>,
+    history: &QueryHistory<'_, NativeRange>,
     limit: usize,
     policy: &AnalysisPolicy<'_>,
     roster: &Roster,
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    let selected = history::index(capture, population)?;
-    let definitions = validation::Definitions::new(capture)?;
+    let capture = history.original();
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let mut results = Vec::new();
     let mut retained = 0usize;
-    for rows in selected.populations() {
-        let prepared = history::prepare(capture, &definitions, rows, engine)?;
-        let result = finish_population(capture, database, prepared, policy, engine, inspect)?;
+    for prepared in history.prepare(|text| engine.parse(text), PageServerReadSummary::retained) {
+        let result = finish_population(capture, history.database(), prepared?, policy, engine, inspect)?;
         let comma = usize::from(!results.is_empty());
         let remaining = limit
             .checked_sub(retained)
@@ -333,14 +326,6 @@ pub fn apply_executable_fix_policy(
 
 pub(super) fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
-}
-
-/// Reuse the same exact native definition join for a developer-facing original query.
-pub fn original_query<'a>(
-    capture: &'a dyn OriginalProjection<NativeProjection>,
-    references: &culprit_model::runtime_measurement::StatementReferences,
-) -> Result<Option<&'a crate::telemetry::QueryDefinition>> {
-    Ok(validation::Definitions::new(capture)?.join(references)?.query)
 }
 
 struct AnalysisPolicy<'a> {

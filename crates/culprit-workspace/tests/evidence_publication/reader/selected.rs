@@ -18,6 +18,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     plan::digest,
 };
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 use serde_json::{Map, Value};
 use std::sync::{

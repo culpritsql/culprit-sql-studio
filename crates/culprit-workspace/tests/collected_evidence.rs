@@ -11,6 +11,7 @@ use culprit_model::{
     time::{SourceContinuity, TelemetryInterval, canonical_time},
     workload::StatementOrigin,
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{QueryHistoryDescription, QueryHistoryPopulationBinding, TelemetryStream};
 
 fn analyze_capture(

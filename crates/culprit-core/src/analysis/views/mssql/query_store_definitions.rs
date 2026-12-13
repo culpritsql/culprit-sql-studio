@@ -10,6 +10,7 @@ use culprit_mssql::query_store::{
     definitions::binding::{DefinitionIndex, DefinitionRow, StatementScope},
     identity::{query_store_query_identity_is_complete, runtime_query_reference},
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
 pub struct QueryStoreDefinitionRecord<'a> {

@@ -1,7 +1,7 @@
 //! Plan definitions are analyzed inside their authenticated capture, without live metadata or counter joins.
 use super::super::{
-    CollectionDescription, DeliveryProblem, EvidenceCapture, NativePlanIdentityExt, NativeRetainedPlan,
-    ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset, SourceObservation, invalid,
+    CollectionDescription, DeliveryProblem, EvidenceCapture, NativeRetainedPlan, ObjectDefinitionFact,
+    ObjectDefinitionRecord, Result, SnapshotDataset, SourceObservation, invalid,
 };
 use crate::engines::PlanView;
 use crate::retained_synthesis::retained_access::RetainedAccess;
@@ -22,6 +22,7 @@ use culprit_model::{
 use culprit_mssql::synthesis::cached_plans::{CachedPlanPayloadKind, payload_unavailable_explanation};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use std::collections::BTreeSet;
 
 pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedCachedPlanAnalysis> {

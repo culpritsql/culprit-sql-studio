@@ -4,6 +4,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
 use culprit_mssql_portable::capture::MssqlDataset;
 

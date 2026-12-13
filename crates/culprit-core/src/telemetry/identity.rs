@@ -348,10 +348,9 @@ impl TelemetryRecord {
 mod tests {
     use super::{CaptureIdentity, CollectionDescription, ExportedRecord, TelemetryRecord, canonical_time};
     use crate::telemetry::DatabaseIdentityExt;
-    use crate::telemetry::definitions::NativePlanIdentityExt;
-    use crate::telemetry::definitions::NativeQueryIdentityExt;
     use culprit_model::identity::DatabaseIdentity;
     use culprit_model::time::ObservationBounds;
+    use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
     #[test]
     fn positive_duration_uses_strict_instants_without_rejecting_point_observations() {

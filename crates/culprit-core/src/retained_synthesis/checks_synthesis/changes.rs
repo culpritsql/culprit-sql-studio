@@ -2,8 +2,9 @@
 use super::{
     DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, SettingNature, TelemetryRecord,
 };
-use crate::evidence::NativeProjection;
+use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::collected_evidence::catalogs;
+use culprit_evidence::original_projection::references::verified_range;
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
@@ -18,7 +19,7 @@ pub(super) fn select<'a>(
 ) -> Result<ComparisonPlan<'a, NativeProjection>> {
     let selected = Selection::select(selection, catalogs::selection::policy(engine))?;
     for endpoint in selected.endpoints() {
-        crate::retained_synthesis::original_projection::verified_range(endpoint)?;
+        verified_range::<NativeRange>(endpoint)?;
     }
     Ok(selected.compare(|original| configurations(original, engine.id())))
 }

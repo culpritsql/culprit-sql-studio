@@ -1,6 +1,7 @@
 //! Bind admitted PostgreSQL stream headers and their original rows to the host's records.
 
 use culprit_postgres_knowledge::retention::RetentionCoverage;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
 use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
@@ -109,13 +110,8 @@ fn bind_row(
         }
         PageRow::StatementDefinition(identity, original) => {
             let source = "pg_stat_statements";
-            let definition = QueryDefinition::from_family_statement(
-                identity.clone(),
-                original.clone(),
-                description,
-                header.max_sql_bytes,
-                header.owner.grammar(),
-            )?;
+            let definition =
+                original.clone().bind(identity.clone(), description, header.max_sql_bytes, header.owner.grammar())?;
             if header.execution.is_some() && definition.id != definition.identity.definition_id(description)? {
                 return Err(CollectionStop::InvalidPage.error());
             }

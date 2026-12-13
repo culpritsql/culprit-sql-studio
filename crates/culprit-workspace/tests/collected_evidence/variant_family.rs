@@ -6,6 +6,7 @@ use culprit_model::{
     identity::{NativePlanIdentity, NativeQueryIdentity},
     runtime_measurement::{NativeDefinitionReference, RuntimeMetricKey},
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 
 fn history(with_family: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {

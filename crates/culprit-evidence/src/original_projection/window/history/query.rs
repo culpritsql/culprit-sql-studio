@@ -77,7 +77,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
         .sort_by(|left, right| right.total_time_ms.total_cmp(&left.total_time_ms).then_with(|| left.id.cmp(&right.id)));
     let (plan_id, plan) = captured.map(|(_, id, plan)| (Some(id), plan)).unwrap_or_default();
     let history = super::plan_history(source, plan_id.as_deref());
-    let DefinitionPayload::Available { text, .. } = first.query.sql else { return Err(locate_error!(invalid())) };
+    let DefinitionPayload::Available { text, .. } = &first.query.sql else { return Err(locate_error!(invalid())) };
     let temporary_work = runtime_temporary_space(fragments.iter().map(|(_, row)| *row), source);
     if temporary_work.is_none()
         && fragments.iter().any(|(_, row)| row.metric(&RuntimeMetricKey::TemporaryStorage).is_some())
@@ -122,7 +122,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
         rows_affected: None,
         plan_id,
         plan_history: history,
-        variant_family: first.query.variant_family.cloned(),
+        variant_family: first.query.variant_family.clone(),
         requests: None,
         resolved_write_target: None,
     }))

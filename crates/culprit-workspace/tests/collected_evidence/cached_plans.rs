@@ -20,6 +20,7 @@ use culprit_model::{
 };
 use culprit_mssql::plan_cache::definitions::MssqlCachedPayload;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 

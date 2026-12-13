@@ -5,6 +5,7 @@ use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_model::plan::DefinitionPayload;
 use culprit_mssql::query_store::identity::{query_store_database_namespace, query_store_query_identity_is_complete};
+use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, TelemetryStream};
 use culprit_workspace::collected_resources;
 #[tokio::test]

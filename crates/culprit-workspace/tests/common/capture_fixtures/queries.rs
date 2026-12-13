@@ -1,8 +1,5 @@
 //! One native query closure exercises both warehouse readers without provider-specific reconstruction.
-use super::{
-    CollectionDescription, NativePlanIdentityExt, NativeQueryIdentityExt, PlanDefinition, QueryDefinition,
-    RuntimeMeasurement, SourceObservation, TelemetryRecord,
-};
+use super::{CollectionDescription, RuntimeMeasurement, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::fixture;
 use culprit_model::{
     identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
@@ -15,6 +12,7 @@ use culprit_model::{
     waits::WaitClass,
     workload::StatementOrigin,
 };
+use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
     CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding,
     wait_semantics::{NativeWaitMeaning, QueryWaitSemantics, WaitCaptureCoverage, WaitCaptureState, WaitDisposition},
