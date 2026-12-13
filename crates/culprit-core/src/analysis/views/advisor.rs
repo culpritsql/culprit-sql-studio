@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crate::{Report, SnapshotDraft as Snapshot};
+use crate::SnapshotDraft as Snapshot;
 use culprit_checks::views::advisor::{
     self as portable, Advisor, CandidateSources, EngineBuiltCandidateInput, EngineBuiltGroup, ForeignKeyCandidateInput,
     PlanScanCandidateInput, tables::TableActivity,
@@ -21,50 +21,50 @@ use crate::analysis::support::*;
 fn engine_built<'a>(
     s: &'a Snapshot,
     profile: &Profile,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> Vec<
     EngineBuiltGroup<'a, culprit_portable_roster::BuiltinPlan, crate::QueryCosts, crate::PlanVariant, crate::WaitStat>,
 > {
     let hints = app_queries_with_profile(s, profile).filter_map(|q| {
-        let plan = check_query_plan(q, plans)?.wire().portable();
+        let plan = check_query_plan(q, Some(plans))?.wire().portable();
         Some((q, plan))
     });
     portable::group_engine_built(&s.server, profile.grammar(), &s.tables, hints)
 }
 
 struct AdvisorScope<'a> {
-    report: &'a Report,
-    snapshot: &'a Snapshot,
+    report: &'a crate::Report,
+    source: crate::ResolvedSnapshot<'a>,
+    plans: culprit_model::engine_access::CheckPlans<'a>,
     catalog: IndexCatalogRows<'a>,
     ids: HashSet<&'a FindingId>,
-    profile: &'a Profile,
-    engine: EngineAccess,
 }
 
 impl<'a> AdvisorScope<'a> {
-    fn new(report: &'a Report, profile: &'a Profile, engine: EngineAccess) -> Self {
-        let ids = report.findings.iter().map(|f| &f.id).collect();
+    fn new(admitted: &crate::ResolvedReport<'a>, plans: culprit_model::engine_access::CheckPlans<'a>) -> Self {
+        let report = admitted.wire();
+        let source = *admitted.snapshot();
         Self {
             report,
-            snapshot: &report.snapshot,
-            catalog: IndexCatalogRows::from_snapshot(&report.snapshot),
-            ids,
-            profile,
-            engine,
+            source,
+            plans,
+            catalog: IndexCatalogRows::from_snapshot(source.wire()),
+            ids: report.findings.iter().map(|finding| &finding.id).collect(),
         }
     }
 
     fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<culprit_model::SuggestedSql> {
-        let online = if supports_online_index_in(self.snapshot, self.profile) {
+        let profile = self.source.engine().spec();
+        let online = if supports_online_index_in(self.source.wire(), profile) {
             culprit_model::dialect::grammar::Online::Yes
         } else {
             culprit_model::dialect::grammar::Online::No
         };
-        self.catalog.target(schema, table).create_index(self.profile, online, keys, &[], None).map(Into::into)
+        self.catalog.target(schema, table).create_index(profile, online, keys, &[], None).map(Into::into)
     }
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<String> {
-        crate::analysis::indexes::write_cost_in(self.snapshot, self.engine, schema, table)
+        crate::analysis::indexes::write_cost_in(self.source.wire(), self.source.access(), schema, table)
     }
 
     fn link(&self, id: Option<FindingId>) -> Option<String> {
@@ -73,31 +73,27 @@ impl<'a> AdvisorScope<'a> {
     }
 }
 
-pub fn index_advice_in(
-    report: &Report,
-    engine: EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> culprit_model::error::Result<IndexAdvice> {
-    engine.require_owner(report.snapshot.server.engine.clone())?;
-    Ok(index_advice_with(report, engine.profile(), engine, plans))
+pub fn index_advice_in(report: &crate::ResolvedReport<'_>) -> IndexAdvice {
+    index_advice_with(report, report.snapshot().plans())
 }
 
-fn index_advice_with(
-    report: &Report,
-    profile: &Profile,
-    engine: EngineAccess,
+pub(super) fn index_advice_with(
+    report: &crate::ResolvedReport<'_>,
     plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> IndexAdvice {
-    let s = &report.snapshot;
+    let scope = &AdvisorScope::new(report, plans);
+    let report = scope.report;
+    let s = scope.source.wire();
+    let engine = scope.source.access();
+    let profile = engine.profile();
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
         return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
-    let scope = AdvisorScope::new(report, profile, engine);
     let candidates = CandidateSources {
-        optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(s, engine, plans, &scope.ids),
-        scans: collect_plan_scan_inputs(&scope, Some(plans)),
-        engine_built: collect_engine_built_inputs(&scope, Some(plans)),
-        foreign_keys: collect_foreign_key_inputs(&scope, Some(plans)),
+        optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(scope.source, scope.plans, &scope.ids),
+        scans: collect_plan_scan_inputs(scope),
+        engine_built: collect_engine_built_inputs(scope),
+        foreign_keys: collect_foreign_key_inputs(scope),
     };
     let catalog = diagnosis::catalog_review(s, profile);
     let tables = s
@@ -127,7 +123,7 @@ fn index_advice_with(
         sources: &s.sources,
         reading: diagnosis::counter_reading(s, engine),
         counters_may_be_reset: crate::analysis::support::counters_may_be_reset_in(s, profile),
-        rewrite_query_ids: rewrite_query_ids(s, engine, plans),
+        rewrite_query_ids: rewrite_query_ids(s, engine, scope.plans),
     }
     .compose(
         candidates,
@@ -145,13 +141,10 @@ fn index_advice_with(
     )
 }
 
-fn collect_plan_scan_inputs(
-    scope: &AdvisorScope<'_>,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Vec<PlanScanCandidateInput> {
-    let s = scope.snapshot;
+fn collect_plan_scan_inputs(scope: &AdvisorScope<'_>) -> Vec<PlanScanCandidateInput> {
+    let s = scope.source.wire();
     let report = scope.report;
-    crate::analysis::indexes::scan_groups_in(s, scope.engine, plans)
+    crate::analysis::indexes::scan_groups_in(s, scope.source.access(), Some(scope.plans))
         .into_iter()
         .filter_map(|g| {
             let group_queries = diagnosis::native_queries(s, g.positions())?;
@@ -172,7 +165,7 @@ fn collect_plan_scan_inputs(
             };
             let disabled = crate::analysis::indexes::disabled_leading_index(s, &g).map(|(_, index)| index);
             let sql = match disabled {
-                Some(i) => crate::analysis::indexes::widen_fix_in(s, scope.engine, i, &[]).sql,
+                Some(i) => crate::analysis::indexes::widen_fix_in(scope.source, i, &[]).sql,
                 None => scope.create_index(&g.schema, &g.table, &g.keys),
             };
             let row_basis = g.row_basis(s.table(&g.schema, &g.table).and_then(|table| table.rows));
@@ -202,13 +195,10 @@ fn collect_plan_scan_inputs(
         .collect()
 }
 
-fn collect_engine_built_inputs(
-    scope: &AdvisorScope<'_>,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Vec<EngineBuiltCandidateInput> {
-    let s = scope.snapshot;
+fn collect_engine_built_inputs(scope: &AdvisorScope<'_>) -> Vec<EngineBuiltCandidateInput> {
+    let s = scope.source.wire();
     let links = portable::engine_built_finding_links(&scope.report.findings);
-    engine_built(s, scope.profile, plans)
+    engine_built(s, scope.source.engine().spec(), scope.plans)
         .into_iter()
         .filter(|g| {
             !g.keys.is_empty()
@@ -238,20 +228,16 @@ fn collect_engine_built_inputs(
         .collect()
 }
 
-fn collect_foreign_key_inputs(
-    scope: &AdvisorScope<'_>,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Vec<ForeignKeyCandidateInput> {
-    let s = scope.snapshot;
+fn collect_foreign_key_inputs(scope: &AdvisorScope<'_>) -> Vec<ForeignKeyCandidateInput> {
+    let s = scope.source.wire();
     culprit_check_kit::index_findings::enforced_foreign_keys(&s.foreign_keys, &s.constraints)
         .filter_map(|fk| {
             let rows = scope.catalog.rows(&fk.schema, &fk.table).unwrap_or(0.0);
             if rows < crate::analysis::indexes::FK_OWN_FINDING_ROWS || crate::analysis::indexes::fk_is_indexed(s, fk) {
                 return None;
             }
-            let through_key = plans.map_or_else(Vec::new, |plans| {
-                crate::analysis::indexes::through_foreign_key_in(s, fk, scope.engine, plans)
-            });
+            let through_key =
+                crate::analysis::indexes::through_foreign_key_in(s, fk, scope.source.access(), scope.plans);
             let statement = |read: &culprit_checks::indexes::foreign_keys::KeyRead| {
                 s.queries().get(read.position).map(|q| portable::advice_query(s.workload.as_ref(), q))
             };
@@ -264,7 +250,11 @@ fn collect_foreign_key_inputs(
                 rows,
                 slowed,
                 through_key: through_key.iter().filter_map(statement).collect(),
-                parent_never_deletes_note: crate::analysis::indexes::parent_never_deletes_in(s, fk, scope.engine),
+                parent_never_deletes_note: crate::analysis::indexes::parent_never_deletes_in(
+                    s,
+                    fk,
+                    scope.source.access(),
+                ),
                 sql: scope.create_index(&fk.schema, &fk.table, &fk.columns),
                 writes_per_day: writes_per_day(s, &fk.schema, &fk.table),
                 write_cost: scope.write_cost(&fk.schema, &fk.table),
@@ -344,9 +334,14 @@ mod tests {
         let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());
         let plans = crate::CheckEngines::Admitted(&roster).plans();
         assert!(crate::analysis::evidence::index_catalog_in(s, access).is_none());
-        let refused = index_advice_in(&r, access, plans).unwrap();
+        // Stored report admission is strict. Exercise the same advisor after admission
+        // with a plan reader that can only resolve the root engine.
+        assert!(crate::ResolvedReport::resolve(&r, &roster).is_err());
+        let all = culprit_portable_roster::builtin_roster();
+        let admitted = crate::ResolvedReport::resolve(&r, &all).unwrap();
+        let refused = super::index_advice_with(&admitted, plans);
         r.snapshot.workload.as_mut().unwrap().queries[0].plan = None;
-        let absent = index_advice_in(&r, access, plans).unwrap();
+        let absent = index_advice_in(&crate::ResolvedReport::resolve(&r, &roster).unwrap());
         assert!(!absent.cleanups.is_empty() || !absent.candidates.is_empty());
         assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(absent).unwrap());
     }
@@ -383,7 +378,8 @@ mod tests {
         assert!(!uses("SELECT count(*) FROM order_items i WHERE i.quantity = (SELECT max(o.total) FROM orders o)"));
     }
 
-    use super::{EngineAccess, HashSet, Report, engine_built, index_advice_in};
+    use super::{EngineAccess, HashSet, engine_built, index_advice_in};
+    use crate::Report;
     use culprit_model::reports::advice::{CandidateSource, IndexCandidate};
 
     fn report(name: &str) -> Report {
@@ -401,13 +397,7 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                crate::analysis::index_advice_in(
-                    report,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
-                )
-                .unwrap()
+                crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
             };
             let ids: HashSet<&str> = r.findings.iter().map(|f| f.id.as_str()).collect();
             for c in &advice.candidates {
@@ -449,13 +439,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         let first = before.candidates.first().expect("a candidate").clone();
         // Missing current catalog ownership excludes table-only advice before candidate lifecycle pruning.
@@ -466,13 +450,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         assert!(after.candidates.iter().all(|c| !(c.schema == first.schema && c.table == first.table)));
         assert!(after.tables.iter().all(|table| !(table.schema == first.schema && table.table == first.table)));
@@ -483,13 +461,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         let with_finding =
             advice.candidates.iter().find(|c| c.finding_id.is_some()).expect("a linked candidate").clone();
@@ -501,13 +473,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         assert!(after.candidates.iter().all(|c| c.finding_id.as_deref() != Some(id.as_str())));
     }
@@ -515,8 +481,7 @@ mod tests {
     fn advice_for(report: &Report) -> culprit_model::reports::advice::IndexAdvice {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        index_advice_in(report, EngineAccess::admitted(owner), crate::CheckEngines::Admitted(&roster).plans()).unwrap()
+        index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
     }
 
     #[test]
@@ -656,6 +621,19 @@ mod tests {
         assert_eq!(rebuilt.keys, ["shipped_at", "created_at"]);
         assert_eq!(rebuilt.include, ["customer_id", "total"]);
         assert_eq!(rebuilt.finding_id.as_deref(), Some("missing-index:shop.orders(shipped_at)"));
+
+        // The same evidence still warrants an index candidate. Altering the
+        // existing definition requires the selected engine's policy.
+        let roster = culprit_portable_roster::builtin_roster();
+        let no_policies = culprit_check_kit::engine_policy::AnalysisPolicies::default();
+        let source = crate::ResolvedReport::resolve(&report, &roster).unwrap().with_policies(&no_policies);
+        let custom = index_advice_in(&source);
+        let candidate = custom
+            .candidates
+            .iter()
+            .find(|row| row.finding_id == rebuilt.finding_id)
+            .expect("the optimizer request remains present");
+        assert!(candidate.widens.is_none());
     }
 
     #[test]
@@ -677,17 +655,14 @@ mod tests {
 
     #[test]
     fn advisor_resolves_qualified_engine_built_tables_structured_filters_and_yugabyte_invalid_indexes() {
-        let mut r = report("pg-demo.report.json");
-        r.snapshot.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
-        r.snapshot.server.product = "YugabyteDB 2.20.1.0".into();
+        let mut r = report("yugabyte-demo.report.json");
         r.snapshot.taken_at = "2026-10-25T12:00:00Z".into();
-        r.snapshot.sources.push(culprit_model::coverage::SourceOutcome {
-            source: culprit_model::SourceId::parse(crate::source_id::DOCDB_INDEX_USAGE)
-                .expect("a valid source identifier"),
-            state: culprit_model::coverage::SourceState::Collected,
-            reason: None,
-        });
-        let mut invalid = r.snapshot.indexes[0].clone();
+        let source =
+            r.snapshot.sources.iter_mut().find(|source| source.source == crate::source_id::DOCDB_INDEX_USAGE).unwrap();
+        source.state = culprit_model::coverage::SourceState::Collected;
+        source.reason = None;
+        let mut invalid =
+            r.snapshot.indexes.iter().find(|index| index.table == "orders" && !index.is_primary_key).unwrap().clone();
         invalid.schema = "public".into();
         invalid.table = "orders".into();
         invalid.name = "idx_orders_unfinished_build".into();
@@ -706,13 +681,7 @@ mod tests {
             let report: &crate::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         assert!(
             advice.cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
@@ -749,7 +718,7 @@ mod tests {
         assert!(plans.plan_view(&plan).unwrap().is_some());
         ambiguous.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
         assert!(
-            engine_built(&ambiguous, owner.spec(), Some(plans)).is_empty(),
+            engine_built(&ambiguous, owner.spec(), plans).is_empty(),
             "ambiguous unqualified table names across schemas must not guess the first schema"
         );
         // Qualifying the object selects the exact schema.
@@ -757,7 +726,7 @@ mod tests {
             plan.root.names.relation.as_mut().unwrap().schema = Some(culprit_model::SqlIdent::new("archive").unwrap())
         });
         ambiguous.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-        let resolved = engine_built(&ambiguous, owner.spec(), Some(plans));
+        let resolved = engine_built(&ambiguous, owner.spec(), plans);
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].schema, "archive");
         let mut foreign = ambiguous.clone();
@@ -768,11 +737,11 @@ mod tests {
                     Some(culprit_model::SqlIdent::new("other_database").unwrap());
             },
         );
-        assert!(engine_built(&foreign, owner.spec(), Some(plans)).is_empty());
+        assert!(engine_built(&foreign, owner.spec(), plans).is_empty());
         let mut duplicate =
             ambiguous.tables.iter().find(|t| t.name == "orders" && t.schema == "archive").unwrap().clone();
         duplicate.rows = Some(1.0);
         ambiguous.tables.push(duplicate);
-        assert!(engine_built(&ambiguous, owner.spec(), Some(plans)).is_empty());
+        assert!(engine_built(&ambiguous, owner.spec(), plans).is_empty());
     }
 }

@@ -483,13 +483,9 @@ fn every_failed_schema_source_blocks_advice_that_needs_a_complete_catalog() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::index_advice_in(
-                    report,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 )
-                .unwrap()
             }
             .candidates
             .iter()
@@ -548,13 +544,7 @@ fn unknown_docdb_sharding_cannot_prove_that_a_foreign_key_lacks_an_index() {
             let report: &culprit_core::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         }
         .candidates
         .iter()
@@ -575,14 +565,11 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
         let report: &culprit_core::Report = &before;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             None,
             100,
             0,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
@@ -605,14 +592,11 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
             let report: &culprit_core::Report = &after;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_in(
-                report,
-                Some(&before),
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
+                Some(&culprit_core::ResolvedReport::resolve(&before, &roster).unwrap()),
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -622,14 +606,11 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
             let report: &culprit_core::Report = &after;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_since_in(
-                report,
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 &previous,
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -656,14 +637,11 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
         let report: &culprit_core::Report = &before;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             None,
             100,
             0,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
@@ -700,14 +678,11 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::digest_in(
-                    report,
-                    Some(&before),
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
+                    Some(&culprit_core::ResolvedReport::resolve(&before, &roster).unwrap()),
                     100,
                     0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -718,14 +693,11 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::digest_since_in(
-                    report,
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                     &previous,
                     100,
                     0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -750,14 +722,11 @@ fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
         let report: &culprit_core::Report = &before;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             None,
             100,
             0,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
@@ -779,14 +748,11 @@ fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
             let report: &culprit_core::Report = &after;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_since_in(
-                report,
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 &previous,
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -826,14 +792,11 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
         let report: &culprit_core::Report = &before;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             None,
             100,
             0,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
@@ -853,14 +816,11 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
             let report: &culprit_core::Report = &after;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_since_in(
-                report,
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 &previous,
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -886,14 +846,11 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
             let report: &culprit_core::Report = &after;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_since_in(
-                report,
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 &previous,
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -1348,14 +1305,11 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
             let report: &culprit_core::Report = &before;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_in(
-                report,
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 None,
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         };
@@ -1381,14 +1335,11 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::digest_since_in(
-                    report,
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                     &previous,
                     100,
                     0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -1449,14 +1400,11 @@ fn zero_waits_verify_only_the_category_actually_measured() {
             let report: &culprit_core::Report = &before;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_in(
-                report,
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 None,
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         };
@@ -1491,14 +1439,11 @@ fn zero_waits_verify_only_the_category_actually_measured() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_core::analysis::digest_since_in(
-                    report,
+                    &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                     &previous,
                     100,
                     0,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    culprit_core::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
             }
@@ -1555,14 +1500,11 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
         let report: &culprit_core::Report = &before;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::digest_in(
-            report,
+            &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
             None,
             100,
             0,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
     };
@@ -1606,14 +1548,11 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
             let report: &culprit_core::Report = &after;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_since_in(
-                report,
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 &previous,
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }
@@ -1635,14 +1574,11 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
             let report: &culprit_core::Report = &after;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::digest_since_in(
-                report,
+                &culprit_core::ResolvedReport::resolve(report, &roster).unwrap(),
                 &previous,
                 100,
                 0,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }

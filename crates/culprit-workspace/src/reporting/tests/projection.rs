@@ -158,8 +158,7 @@ fn native_advice_appended_after_ranking_masks_identifiers_and_preserves_links() 
     let source = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     let admitted = resolve_report(&source, roster).unwrap();
     let view = digest_view(&admitted).unwrap();
-    let (engine, plans) = scope(owner, roster);
-    let mut digest = view.digest(None, 100, 5, engine, plans).unwrap();
+    let mut digest = view.digest(None, 100, 5).unwrap();
     let selected = digest.findings.first().unwrap().id.clone();
     let unsafe_name = || format!("column = N'{MARKER}'");
     let sql = || Some(SuggestedSql::user_statement(format!("SELECT N'{PRIVATE_FIX}'")));

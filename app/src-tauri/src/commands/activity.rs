@@ -157,7 +157,7 @@ mod tests {
         .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
-        let dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
+        let dashboard = culprit_workspace::dashboard_report_in(&admitted);
         let census = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/session-census.native.json"

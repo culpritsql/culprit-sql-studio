@@ -1,6 +1,6 @@
 //! Bind the owner-selected remainder to the same native catalog row that proved it.
 
-use super::{Candidate, EngineAccess, IndexStat, Snapshot, create_filtered_index_sql_in, widen_fix_in};
+use super::{Candidate, IndexStat, Snapshot, create_filtered_index_sql_in, widen_fix_in};
 use culprit_model::{SuggestedSql, workload::QueryStat};
 use culprit_mssql::optimizer_index_check::{FilteredIndex, Remainder, SelectedIndex};
 
@@ -32,15 +32,15 @@ pub(crate) fn parameterized_filter<'a, P, C, V, W>(
 }
 
 pub(crate) fn remainder_sql(
-    snapshot: &Snapshot,
-    access: EngineAccess,
+    source: crate::ResolvedSnapshot<'_>,
     filter: &FilteredIndex<'_>,
     remainder: &Remainder,
 ) -> Option<SuggestedSql> {
+    let snapshot = source.wire();
     let index = snapshot.indexes.get(filter.index.row)?;
     match remainder {
         Remainder::Nothing => None,
-        Remainder::Include(columns) => widen_fix_in(snapshot, access, index, columns).sql,
+        Remainder::Include(columns) => widen_fix_in(source, index, columns).sql,
         Remainder::Index { keys, include } => create_filtered_index_sql_in(
             snapshot,
             &index.schema,
@@ -48,7 +48,7 @@ pub(crate) fn remainder_sql(
             keys,
             include,
             index.filter.as_deref()?,
-            access.profile(),
+            source.engine().spec(),
         )
         .map(Into::into),
     }

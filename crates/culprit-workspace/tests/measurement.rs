@@ -203,12 +203,12 @@ fn verification_and_digest_do_not_call_another_database_a_fix() {
     );
     assert!(verification.findings.iter().all(|f| f.status == VerifyStatus::Unknown));
     assert!(verification.new_findings.is_empty());
-    let access = culprit_model::engine_access::EngineAccess::admitted(engine);
-    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-    let baseline = culprit_core::analysis::digest_in(&before, None, 5, 5, access, plans).unwrap();
-    let digest = culprit_core::analysis::digest_since_in(&after, &baseline, 5, 5, access, plans).unwrap();
+    let before = culprit_core::ResolvedReport::resolve(&before, &roster).unwrap();
+    let after = culprit_core::ResolvedReport::resolve(&after, &roster).unwrap();
+    let baseline = culprit_core::analysis::digest_in(&before, None, 5, 5).unwrap();
+    let digest = culprit_core::analysis::digest_since_in(&after, &baseline, 5, 5).unwrap();
     assert!(digest.since.is_none());
-    assert!(culprit_core::analysis::digest_in(&after, Some(&before), 5, 5, access, plans).unwrap().since.is_none());
+    assert!(culprit_core::analysis::digest_in(&after, Some(&before), 5, 5).unwrap().since.is_none());
 }
 
 #[test]
@@ -336,9 +336,8 @@ fn public_comparisons_reject_a_scan_whose_identity_names_another_database() {
         Some(culprit_model::EngineRefusal::InvalidSource)
     );
     let report = culprit_core::analysis::analyze_admitted(before, &[], &roster, engine).unwrap();
-    let access = culprit_model::engine_access::EngineAccess::admitted(engine);
-    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-    let digest = culprit_core::analysis::digest_in(&report, None, 5, 5, access, plans).unwrap();
+    let report = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+    let digest = culprit_core::analysis::digest_in(&report, None, 5, 5).unwrap();
     assert!(!after.digest_comparison(&digest).allows_comparison());
 }
 

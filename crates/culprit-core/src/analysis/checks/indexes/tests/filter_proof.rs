@@ -1,9 +1,9 @@
 use crate::analysis::indexes::catalog;
 use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::index_remedy::IndexShape;
-use culprit_model::engine_access::EngineAccess;
 
-fn uses_filtered_index(snapshot: &Snapshot, query: &QueryStat, engine: EngineAccess) -> bool {
+fn uses_filtered_index(source: crate::ResolvedSnapshot<'_>, query: &QueryStat) -> bool {
+    let snapshot = source.wire();
     let index = &snapshot.indexes[0];
     let shape = IndexShape {
         schema: &index.schema,
@@ -12,14 +12,7 @@ fn uses_filtered_index(snapshot: &Snapshot, query: &QueryStat, engine: EngineAcc
         inequality: &[],
         include: &[],
     };
-    let choice = catalog::fix(
-        snapshot,
-        shape,
-        snapshot.workload.as_ref(),
-        &[query],
-        engine,
-        crate::engines::builtin_analysis_policies(),
-    );
+    let choice = catalog::fix(source, shape, snapshot.workload.as_ref(), &[query]);
     choice.widens.as_deref() == Some(index.name.as_str())
 }
 
@@ -45,19 +38,19 @@ fn check_original_and_retained(fixture: &str, cases: &[(&str, bool)]) {
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let engine = EngineAccess::admitted(admitted.engine());
     let shared = crate::redact::redact_snapshot_in(&admitted).unwrap();
+    let disclosed = crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap();
     let facts = shared.indexes[0].filter_facts.as_ref().expect("retain the decision before hiding values");
 
     for (position, &(sql, expected)) in cases.iter().enumerate() {
         let query = &snapshot.queries()[position];
-        assert_eq!(uses_filtered_index(&snapshot, query, engine), expected, "original {sql}");
+        assert_eq!(uses_filtered_index(admitted, query), expected, "original {sql}");
         assert_eq!(facts.matching_queries.contains(&query.id), expected, "captured {sql}");
         let mut hidden = shared.queries()[position].clone();
-        assert_eq!(uses_filtered_index(&shared, &hidden, engine), expected, "shared {sql}");
+        assert_eq!(uses_filtered_index(disclosed, &hidden), expected, "shared {sql}");
         // A later display value cannot add a positive match or erase a recorded one.
         hidden.text = format!("SELECT * FROM orders WHERE archived = {}", u8::from(expected));
-        assert_eq!(uses_filtered_index(&shared, &hidden, engine), expected, "retained {sql}");
+        assert_eq!(uses_filtered_index(disclosed, &hidden), expected, "retained {sql}");
     }
 }
 

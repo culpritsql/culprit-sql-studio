@@ -128,47 +128,43 @@ pub(crate) fn bind_filtered<'a>(
     source: crate::ResolvedSnapshot<'a>,
     base: &'a culprit_model::SnapshotBase,
 ) -> portable::FilteredCheck<'a, impl portable::Measurements<'a>> {
-    let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    portable::FilteredCheck::bind(base, PreparedFilter { snapshot, access, plans }, declared_id())
+    portable::FilteredCheck::bind(base, PreparedFilter { source }, declared_id())
 }
 
 struct PreparedFilter<'a> {
-    snapshot: &'a Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'a>,
+    source: crate::ResolvedSnapshot<'a>,
 }
 
 impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
     fn groups(&self) -> Vec<ScanGroup<'a>> {
-        scan_groups_in(self.snapshot, self.access, Some(self.plans))
+        scan_groups_in(self.source.wire(), self.source.access(), Some(self.source.plans()))
     }
 
     fn impact(&self, group: &ScanGroup<'_>) -> Option<portable::QueryImpact> {
-        let queries = diagnosis::native_queries(self.snapshot, group.positions())?;
-        let impact = query_impact(self.snapshot, &queries)?;
+        let queries = diagnosis::native_queries(self.source.wire(), group.positions())?;
+        let impact = query_impact(self.source.wire(), &queries)?;
         Some(portable::QueryImpact { share: impact.share, per_day_ms: impact.per_day_ms })
     }
 
     fn severity(&self, group: &ScanGroup<'_>, time_ms: f64, share: f64) -> Severity {
-        diagnosis::native_queries(self.snapshot, group.positions())
-            .map_or(Severity::Low, |queries| severity_for_time_of(self.snapshot, &queries, time_ms, share))
+        diagnosis::native_queries(self.source.wire(), group.positions())
+            .map_or(Severity::Low, |queries| severity_for_time_of(self.source.wire(), &queries, time_ms, share))
     }
 
     fn history(&self, position: usize) -> bool {
-        self.snapshot
+        self.source
+            .wire()
             .queries()
             .get(position)
-            .is_some_and(|query| crate::analysis::query_is_history(self.snapshot, query))
+            .is_some_and(|query| crate::analysis::query_is_history(self.source.wire(), query))
     }
 
     fn disabled(&self, group: &ScanGroup<'_>) -> Option<usize> {
-        disabled_leading_index(self.snapshot, group).map(|(position, _)| position)
+        disabled_leading_index(self.source.wire(), group).map(|(position, _)| position)
     }
 
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<culprit_model::i18n::Message> {
-        large_includes_in(self.snapshot, self.access.id(), schema, table, include)
+        large_includes_in(self.source.wire(), self.source.access().id(), schema, table, include)
             .map(|note| note.message(schema, table))
     }
 
@@ -179,9 +175,9 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
         keys: &[String],
         include: &[String],
     ) -> Option<culprit_model::AdviceSql> {
-        let profile = self.access.profile();
-        let target = IndexCatalogRows::from_snapshot(self.snapshot).target(schema, table);
-        let online = if supports_online_index_in(self.snapshot, profile) {
+        let profile = self.source.access().profile();
+        let target = IndexCatalogRows::from_snapshot(self.source.wire()).target(schema, table);
+        let online = if supports_online_index_in(self.source.wire(), profile) {
             culprit_model::dialect::grammar::Online::Yes
         } else {
             culprit_model::dialect::grammar::Online::No
@@ -190,18 +186,19 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
     }
 
     fn restore(&self, position: usize, include: &[String]) -> Fix {
-        self.snapshot.indexes.get(position).map_or_else(
+        self.source.wire().indexes.get(position).map_or_else(
             || Fix { summary: t!("view.plan_advice.index.definitions_unavailable"), sql: None, cost: None },
-            |index| widen_fix_in(self.snapshot, self.access, index, include),
+            |index| widen_fix_in(self.source, index, include),
         )
     }
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
-        index_write_cost(self.snapshot, self.access, schema, table)
+        index_write_cost(self.source.wire(), self.source.access(), schema, table)
     }
 
     fn engine_cost(&self) -> Option<culprit_model::i18n::Message> {
-        self.access
+        self.source
+            .access()
             .profile()
             .requires_sharding_for_index_catalog()
             .then(|| culprit_model::message!("common.new_index.ysql_cost"))

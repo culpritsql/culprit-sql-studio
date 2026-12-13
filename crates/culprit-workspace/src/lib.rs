@@ -754,17 +754,13 @@ pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_model::Roster) 
 }
 
 /// The dashboard of an admitted report, without a live read.
-pub fn dashboard_report_in(
-    report: &culprit_core::ResolvedReport<'_>,
-) -> Result<culprit_model::reports::dashboard::Dashboard> {
-    let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
-    culprit_core::analysis::dashboard_with_policies(report.wire(), engine, plans, report.policies())
+pub fn dashboard_report_in(report: &culprit_core::ResolvedReport<'_>) -> culprit_model::reports::dashboard::Dashboard {
+    culprit_core::analysis::dashboard_in(report)
 }
 
 /// Index advice for a report that has already been checked.
-pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> Result<IndexAdvice> {
-    let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
-    culprit_core::analysis::index_advice_in(report.wire(), engine, plans)
+pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> IndexAdvice {
+    culprit_core::analysis::index_advice_in(report)
 }
 
 /// Lint SQL against a snapshot whose engine was admitted by the caller.

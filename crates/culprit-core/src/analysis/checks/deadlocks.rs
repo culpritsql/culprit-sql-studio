@@ -189,13 +189,7 @@ mod tests {
                             &report.snapshot.server.engine,
                         ))
                         .unwrap();
-                        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                        crate::analysis::dashboard_in(
-                            report,
-                            culprit_model::engine_access::EngineAccess::admitted(owner),
-                            crate::CheckEngines::Admitted(&roster).plans(),
-                        )
-                        .unwrap()
+                        crate::analysis::dashboard_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
                     };
                     let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
                     assert_eq!(tile.status, TileStatus::Unavailable);
@@ -207,14 +201,11 @@ mod tests {
                             &report.snapshot.server.engine,
                         ))
                         .unwrap();
-                        let owner = roster.require(&report.snapshot.server.engine).unwrap();
                         crate::analysis::digest_in(
-                            report,
+                            &crate::ResolvedReport::resolve(report, &roster).unwrap(),
                             None,
                             5,
                             5,
-                            culprit_model::engine_access::EngineAccess::admitted(owner),
-                            crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
                     }
@@ -257,16 +248,8 @@ mod tests {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                             .unwrap();
-                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                    crate::analysis::digest_in(
-                        report,
-                        None,
-                        5,
-                        5,
-                        culprit_model::engine_access::EngineAccess::admitted(owner),
-                        crate::CheckEngines::Admitted(&roster).plans(),
-                    )
-                    .unwrap()
+                    crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 5, 5)
+                        .unwrap()
                 }
                 .deadlocks
                 .unwrap()
@@ -278,13 +261,7 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                crate::analysis::dashboard_in(
-                    report,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
-                )
-                .unwrap()
+                crate::analysis::dashboard_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
             };
             let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
             assert_ne!(tile.status, TileStatus::Unavailable);
@@ -309,13 +286,7 @@ mod tests {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                             .unwrap();
-                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                    crate::analysis::dashboard_in(
-                        report,
-                        culprit_model::engine_access::EngineAccess::admitted(owner),
-                        crate::CheckEngines::Admitted(&roster).plans(),
-                    )
-                    .unwrap()
+                    crate::analysis::dashboard_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
                 };
                 let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
                 assert_eq!(tile.status, TileStatus::Unavailable);
@@ -325,16 +296,8 @@ mod tests {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                             .unwrap();
-                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                    crate::analysis::digest_in(
-                        report,
-                        None,
-                        5,
-                        5,
-                        culprit_model::engine_access::EngineAccess::admitted(owner),
-                        crate::CheckEngines::Admitted(&roster).plans(),
-                    )
-                    .unwrap()
+                    crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 5, 5)
+                        .unwrap()
                 }
                 .deadlocks
                 .unwrap();
@@ -355,13 +318,7 @@ mod tests {
             let report: &crate::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::dashboard_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::dashboard_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
         assert_eq!(tile.status, TileStatus::Good);
@@ -372,16 +329,8 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
-                let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                crate::analysis::digest_in(
-                    report,
-                    None,
-                    5,
-                    5,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                    crate::CheckEngines::Admitted(&roster).plans(),
-                )
-                .unwrap()
+                crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 5, 5)
+                    .unwrap()
             }
             .deadlocks
             .unwrap()

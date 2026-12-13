@@ -172,12 +172,11 @@ impl NativeEngineSpec for Mssql {
 
     fn optimizer_candidates(
         &self,
-        snapshot: &crate::SnapshotDraft,
-        engine: culprit_model::engine_access::EngineAccess,
+        source: crate::ResolvedSnapshot<'_>,
         plans: culprit_model::engine_access::CheckPlans<'_>,
         findings: &std::collections::HashSet<&culprit_model::FindingId>,
     ) -> Vec<culprit_model::reports::advice::IndexCandidate> {
-        crate::analysis::checks::mssql::missing_index::advisor::candidates(snapshot, engine, plans, findings)
+        crate::analysis::checks::mssql::missing_index::advisor::candidates(source, plans, findings)
     }
 
     fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {

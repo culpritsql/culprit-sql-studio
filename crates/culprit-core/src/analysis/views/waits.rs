@@ -280,13 +280,7 @@ mod tests {
             let report: &crate::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::dashboard_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::dashboard_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Waits).unwrap();
         assert_eq!(tile.status, TileStatus::Info);

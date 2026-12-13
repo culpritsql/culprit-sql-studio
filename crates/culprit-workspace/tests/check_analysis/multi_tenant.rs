@@ -221,13 +221,7 @@ fn an_index_added_this_week_is_not_unused_yet() {
             let report: &culprit_core::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         }
         .cleanups
         .iter()
@@ -376,13 +370,7 @@ fn document_columns_stay_out_of_suggested_includes() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let c = advice.candidates.iter().find(|c| c.table == "ticket_events" && c.keys == ["zz_channel"]).unwrap();
     assert_eq!(c.include, ["zz_note"]);
@@ -400,25 +388,13 @@ fn a_foreign_key_index_does_not_claim_the_database_time_of_queries_that_name_the
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let dashboard = {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let measured: f64 = advice
         .candidates
@@ -604,13 +580,7 @@ fn most_foreign_keys_without_an_index_are_reported_as_a_habit() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::index_advice_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert!(
         advice.notes.iter().any(|n| n.starts_with("4 more foreign keys") && n.contains(&f.title)),

@@ -167,7 +167,7 @@ pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Res
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
     let report = load(ws, &connection, None)?;
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    let advice = culprit_workspace::index_advice_in(&admitted)?;
+    let advice = culprit_workspace::index_advice_in(&admitted);
     out.index_advice(&advice, &report)?;
     Ok(0)
 }

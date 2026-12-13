@@ -92,13 +92,7 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
             let report: &culprit_core::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::index_advice_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         }
         .candidates
         .iter()
@@ -131,13 +125,7 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
     assert_eq!(tile.status, TileStatus::Unavailable);
@@ -159,13 +147,7 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert!(dashboard.tile(TileKey::Deadlocks).unwrap().takeaway.contains("didn't read"));
 }
@@ -457,13 +439,7 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let tile = d.tile(TileKey::Health).unwrap();
     assert_eq!(tile.status, TileStatus::Watch);
@@ -510,13 +486,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Health).unwrap();
     assert_eq!(tile.status, TileStatus::Info);
@@ -533,13 +503,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     assert_eq!(dashboard.tiles.iter().find(|t| t.key == TileKey::Health).unwrap().status, TileStatus::Unavailable);
 }
@@ -578,13 +542,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
     assert_eq!(tile.status, TileStatus::Info);
@@ -602,13 +560,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
     assert_eq!(tile.status, TileStatus::Info);
@@ -631,13 +583,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-        let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_core::analysis::dashboard_in(
-            report,
-            culprit_model::engine_access::EngineAccess::admitted(owner),
-            culprit_core::CheckEngines::Admitted(&roster).plans(),
-        )
-        .unwrap()
+        culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
     assert_eq!(tile.status, TileStatus::Unavailable);
@@ -708,13 +654,7 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
             let report: &culprit_core::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_core::analysis::dashboard_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
         }
         .tile(TileKey::Failures)
         .unwrap()

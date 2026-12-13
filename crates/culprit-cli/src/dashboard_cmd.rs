@@ -53,7 +53,7 @@ pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::C
 fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
     let report = ws.reports().analyze_file(path)?;
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    let mut dashboard = culprit_workspace::dashboard_report_in(&admitted)?;
+    let mut dashboard = culprit_workspace::dashboard_report_in(&admitted);
     let engine = admitted.snapshot().engine();
     let policy = SqlDisclosure::redacted(engine);
     // Detached input cannot select a workspace key by claiming a connection name.

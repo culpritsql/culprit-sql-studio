@@ -31,12 +31,11 @@ fn fixture_digest(
     top: usize,
     top_queries: usize,
 ) -> culprit_model::reports::digest::Digest {
-    let (owner, roster) = fixture_scope(&report.snapshot);
-    let (engine, plans) = scope(owner, roster);
+    let (_, roster) = fixture_scope(&report.snapshot);
     let source = resolve_report(report, roster).unwrap();
     let view = digest_view(&source).unwrap();
     let prior = previous.map(|p| digest_view(&resolve_report(p, roster).unwrap()).unwrap());
-    let digest = view.digest(prior.as_ref(), top, top_queries, engine, plans).unwrap();
+    let digest = view.digest(prior.as_ref(), top, top_queries).unwrap();
     with_details_in(&source, &view, digest, previous).unwrap()
 }
 
@@ -374,7 +373,7 @@ fn detached_views_do_not_depend_on_other_admitted_engines() {
         let report = crate::reading::open_in(&path, roster).unwrap();
         let admitted = resolve_report(&report, roster).unwrap();
         serde_json::to_vec(&serde_json::json!({
-            "dashboard": crate::dashboard_report_in(&admitted).unwrap(),
+            "dashboard": crate::dashboard_report_in(&admitted),
             "waits": admitted.snapshot().waits(),
             "drift": crate::drift_reports_in(&report, &report, roster).unwrap(),
             "text": crate::reading::text_in(&admitted).unwrap(),
@@ -554,11 +553,10 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let mut input = detached_digest_input(&path);
     input.snapshot.escalations_before = None;
     let report = fixture_source(input);
-    let (owner, roster) = fixture_scope(&report.snapshot);
-    let (engine, plans) = scope(owner, roster);
+    let (_, roster) = fixture_scope(&report.snapshot);
     let source = resolve_report(&report, roster).unwrap();
     let view = digest_view(&source).unwrap();
-    let expected = view.since(&prior_digest, top, top_queries, engine, plans).unwrap();
+    let expected = view.since(&prior_digest, top, top_queries).unwrap();
     let expected = with_details_in(&source, &view, expected, None).unwrap();
     let actual = service
         .digest(crate::DigestOptions {

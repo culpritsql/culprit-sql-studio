@@ -586,7 +586,6 @@ impl Reports<'_> {
             ResolvedSnapshot::check_structure(&previous.snapshot).map_err(admission_error)?;
         }
         let (mut current, current_engine) = rebase_digest_input(&current_path, current, self.roster)?;
-        let (engine, plans) = scope(current_engine, self.roster);
         let unbased = current.snapshot.escalations_before.is_none();
         if let Some(previous) = &previous_digest {
             self.roster.admit_value(previous).map_err(|error| {
@@ -643,13 +642,13 @@ impl Reports<'_> {
         let view = digest_view(&source)?;
         let digest = if let Some(mut baseline) = previous_digest {
             digest_publication::resolve_prior_ids(&mut baseline, &current, view.snapshot())?;
-            let mut digest = view.since(&baseline, top, top_queries, engine, plans)?;
+            let mut digest = view.since(&baseline, top, top_queries)?;
             digest_baseline::publish_fixed(&mut digest, self.roster);
             digest
         } else {
             let previous =
                 previous.as_ref().map(|report| digest_view(&resolve_report(report, self.roster)?)).transpose()?;
-            view.digest(previous.as_ref(), top, top_queries, engine, plans)?
+            view.digest(previous.as_ref(), top, top_queries)?
         };
         let digest = with_details_in(&source, &view, digest, previous.as_ref())?;
         Ok((digest, current_engine))
@@ -658,10 +657,14 @@ impl Reports<'_> {
     /// Run the advisor against the selected saved scan. Exact display selections include query previews.
     pub fn index_advice(&self, name: &str, target: ReportTarget<'_>) -> Result<IndexAdvice> {
         let report = self.selected(name, target)?.ok_or_else(|| no_saved_report(name))?;
-        let (engine, plans) = self.view_scope(&report)?;
-        let mut advice = culprit_core::analysis::index_advice_in(&report, engine, plans)?;
+        let admitted = resolve_report(&report, self.roster)?;
+        let mut advice = crate::index_advice_in(&admitted);
         if matches!(target, ReportTarget::Exact(_)) {
-            crate::presentation::disclosure::advice_query_previews(&mut advice, engine.grammar(), |text| text.into());
+            crate::presentation::disclosure::advice_query_previews(
+                &mut advice,
+                admitted.snapshot().engine().grammar(),
+                |text| text.into(),
+            );
         }
         Ok(advice)
     }
@@ -672,8 +675,7 @@ impl Reports<'_> {
         let input: analysis::Input = report.into();
         let engine = self.roster.require(&input.snapshot.server.engine)?;
         let report = analysis::admitted(input, self.checks, self.roster, engine)?;
-        let (engine, plans) = scope(engine, self.roster);
-        culprit_core::analysis::index_advice_in(&report, engine, plans)
+        Ok(crate::index_advice_in(&resolve_report(&report, self.roster)?))
     }
 
     /// Open exactly this connection's saved scan or return the selection error.

@@ -675,13 +675,7 @@ mod tests {
             let report: &crate::Report = &report;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            crate::analysis::index_advice_in(
-                report,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-                crate::CheckEngines::Admitted(&roster).plans(),
-            )
-            .unwrap()
+            crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
         };
         let c = advice.candidates.iter().find(|c| c.table == "orders").unwrap();
         assert_eq!(c.table_rows, Some(2_000_000.0));
