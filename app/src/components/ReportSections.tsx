@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import type { GenericSection } from "../gen/GenericSection";
 import type { JobEntryRow } from "../gen/JobEntryRow";
 import type { JobsSection } from "../gen/JobsSection";
 import type { Report } from "../gen/Report";
+import type { ReportSection } from "../gen/ReportSection";
 import type { SectionCell } from "../gen/SectionCell";
 import type { SectionEntry } from "../gen/SectionEntry";
 import type { SectionHeader } from "../gen/SectionHeader";
@@ -15,18 +16,20 @@ import { ObservationList } from "./ObservationList";
 const SECTION_TEXT_LIMIT = 1024;
 
 export function ReportSections({ report }: { report: Report }) {
-  return <>{report.sections.map((section) => {
-    const key = `${report.snapshot.id}:${section.header.id}`;
-    switch (section.kind) {
-      case "generic":
-        return <GenericSectionView key={key} section={section} />;
-      case "jobs":
-        return <JobsSectionView key={key} section={section} />;
-      case "shared":
-      case "native":
-        return null;
-    }
-  })}</>;
+  return <>{report.sections.map((section) => renderSection(report.snapshot.id, section))}</>;
+}
+
+function renderSection(scanId: string, section: ReportSection): ReactElement | null {
+  const key = `${scanId}:${section.header.id}`;
+  switch (section.kind) {
+    case "generic":
+      return <GenericSectionView key={key} section={section} />;
+    case "jobs":
+      return <JobsSectionView key={key} section={section} />;
+    case "shared":
+    case "native":
+      return null;
+  }
 }
 
 export function GenericSectionView({ section }: { section: GenericSection }) {

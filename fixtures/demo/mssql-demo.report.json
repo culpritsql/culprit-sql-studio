@@ -462,7 +462,6 @@
       "title": "Actual plans without re-running queries"
     }
   ],
-  "change_capture": {},
   "findings": [
     {
       "actionability": "needs-attention",
@@ -2492,8 +2491,6 @@
       ]
     }
   ],
-  "index_configuration": [],
-  "indexed_views": [],
   "locked": [
     {
       "check": {
@@ -2517,7 +2514,6 @@
       ]
     }
   ],
-  "performance_counters": [],
   "provenance": {
     "analyzer": {
       "component": "culprit-checks",
@@ -3147,6 +3143,7 @@
       "tables": []
     }
   ],
+  "sections": [],
   "snapshot": {
     "columns": [
       {
@@ -3799,7 +3796,7 @@
         "table": "ticket_events"
       }
     ],
-    "format": 71,
+    "format": 72,
     "histograms": null,
     "id": "20261011T121347.162Z",
     "identity": {
@@ -12947,7 +12944,6 @@
       "windowed": true
     }
   },
-  "source_acquisitions": [],
   "summary": {
     "by_category": [
       {

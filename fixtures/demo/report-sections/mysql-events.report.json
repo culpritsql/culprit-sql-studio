@@ -1,66 +1,65 @@
 {
   "assessments": [],
-  "change_capture": {},
   "findings": [],
-  "index_configuration": [],
-  "indexed_views": [],
-  "job_section": {
-    "header": {
-      "id": "jobs",
-      "limitations": [],
-      "observed_rows": 1,
-      "provenance": {
-        "database": {
-          "database": "shop",
-          "engine": "mysql",
-          "incarnation": null,
-          "location": {
-            "host": "scheduler.example",
-            "instance": null,
-            "kind": "server",
-            "port": 33306
-          }
-        },
-        "engine": "mysql",
-        "scan_id": "20261011T120002.000Z",
-        "taken_at": "2026-10-11T12:00:02Z"
-      },
-      "sources": [
-        {
-          "source": "mysql-scheduled-events",
-          "state": "collected"
-        }
-      ],
-      "status": "collected",
-      "title": {
-        "text": "Scheduled events"
-      },
-      "unavailable_reasons": []
-    },
-    "rows": [
-      {
-        "entry": {
-          "explanation": {
-            "text": "The event is recorded as enabled. This does not establish that it ran or succeeded."
-          },
-          "investigation": [],
-          "title": {
-            "text": "Recorded event"
-          },
-          "values": [],
-          "verification": []
-        },
-        "job_id": null,
-        "metrics": [],
-        "observation_key": "original-event",
-        "occurred_at": null,
-        "source": "mysql-scheduled-events",
-        "state": null
-      }
-    ]
-  },
   "locked": [],
-  "performance_counters": [],
+  "sections": [
+    {
+      "header": {
+        "id": "jobs",
+        "limitations": [],
+        "observed_rows": 1,
+        "provenance": {
+          "database": {
+            "database": "shop",
+            "engine": "mysql",
+            "incarnation": null,
+            "location": {
+              "host": "scheduler.example",
+              "instance": null,
+              "kind": "server",
+              "port": 33306
+            }
+          },
+          "engine": "mysql",
+          "scan_id": "20261011T120002.000Z",
+          "taken_at": "2026-10-11T12:00:02Z"
+        },
+        "sources": [
+          {
+            "source": "mysql-scheduled-events",
+            "state": "collected"
+          }
+        ],
+        "status": "collected",
+        "title": {
+          "text": "Scheduled events"
+        },
+        "unavailable_reasons": []
+      },
+      "kind": "jobs",
+      "rows": [
+        {
+          "entry": {
+            "explanation": {
+              "text": "The event is recorded as enabled. This does not establish that it ran or succeeded."
+            },
+            "investigation": [],
+            "title": {
+              "text": "Recorded event"
+            },
+            "values": [],
+            "verification": []
+          },
+          "job_id": null,
+          "metrics": [],
+          "observation_key": "original-event",
+          "occurred_at": null,
+          "source": "mysql-scheduled-events",
+          "state": null
+        }
+      ]
+    }
+  ],
   "snapshot": {
     "columns": [],
     "connection": "mysql-section-fixture",
@@ -72,7 +71,7 @@
     "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [],
-    "format": 71,
+    "format": 72,
     "histograms": null,
     "id": "20261011T120002.000Z",
     "identity": {
@@ -124,7 +123,6 @@
     "waits": [],
     "workload": null
   },
-  "source_acquisitions": [],
   "summary": {
     "by_category": [],
     "by_severity": [],

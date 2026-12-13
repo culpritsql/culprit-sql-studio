@@ -282,7 +282,6 @@
       "title": "Replicas that fall behind"
     }
   ],
-  "change_capture": {},
   "findings": [
     {
       "actionability": "needs-attention",
@@ -1501,8 +1500,6 @@
       ]
     }
   ],
-  "index_configuration": [],
-  "indexed_views": [],
   "locked": [
     {
       "check": {
@@ -1526,7 +1523,6 @@
       ]
     }
   ],
-  "performance_counters": [],
   "provenance": {
     "analyzer": {
       "component": "culprit-checks",
@@ -1863,6 +1859,7 @@
       "tables": []
     }
   ],
+  "sections": [],
   "snapshot": {
     "columns": [
       {
@@ -2153,7 +2150,7 @@
         "table": "orders"
       }
     ],
-    "format": 71,
+    "format": 72,
     "histograms": [
       {
         "buckets": 4.0,
@@ -8303,7 +8300,6 @@
       "windowed": false
     }
   },
-  "source_acquisitions": [],
   "summary": {
     "by_category": [
       {

@@ -91,7 +91,6 @@
       "title": "Storage that's slow to read or write"
     }
   ],
-  "change_capture": {},
   "findings": [
     {
       "actionability": "needs-attention",
@@ -497,10 +496,7 @@
       ]
     }
   ],
-  "index_configuration": [],
-  "indexed_views": [],
   "locked": [],
-  "performance_counters": [],
   "provenance": {
     "analyzer": {
       "component": "culprit-checks",
@@ -703,6 +699,7 @@
       "tables": []
     }
   ],
+  "sections": [],
   "snapshot": {
     "columns": [
       {
@@ -925,7 +922,7 @@
         "table": "orders"
       }
     ],
-    "format": 71,
+    "format": 72,
     "histograms": null,
     "id": "20261016T210115.862Z",
     "identity": {
@@ -2636,7 +2633,6 @@
       "windowed": true
     }
   },
-  "source_acquisitions": [],
   "summary": {
     "by_category": [
       {
