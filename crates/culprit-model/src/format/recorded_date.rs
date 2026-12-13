@@ -2,13 +2,14 @@
 //! inputs keep their original text role and pass through the normal disclosure policy.
 use super::MONTHS;
 use crate::{
+    TextSpec,
     i18n::{Message, MessageValue},
     message,
 };
 use chrono::{DateTime, Datelike, Timelike, Utc};
 
 fn day(at: DateTime<Utc>, with_year: bool) -> Message {
-    let month = Message::catalog(MONTHS[at.month0() as usize], &[]);
+    let month = TextSpec { key: MONTHS[at.month0() as usize], args: &[] }.to_message();
     let day = MessageValue::Digits(at.day().to_string());
     if with_year {
         message!(
