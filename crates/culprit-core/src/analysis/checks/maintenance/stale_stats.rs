@@ -139,8 +139,9 @@ fn heavy_reads(
     table: &str,
 ) -> bool {
     crate::analysis::support::check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).any(
-        |(q, plan)| {
-            !crate::analysis::support::check_monitoring_query(q, plan)
+        |row| {
+            let q = row.query;
+            !crate::analysis::support::check_monitoring_query(q, row.plan)
                 && first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "select")
                 && query_impact(snapshot, &[q]).is_some_and(|i| {
                     i.share >= crate::analysis::queries::MIN_SHARE

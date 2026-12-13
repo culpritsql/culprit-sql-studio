@@ -43,10 +43,9 @@ fn read_candidates(
     row_versioning: bool,
 ) -> Vec<(usize, Option<owner::KeepsLocks>)> {
     check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans))
-        .filter(|(query, plan)| !check_monitoring_query(query, *plan) && is_read(query))
-        .filter_map(|(query, plan)| {
-            let position = snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
-            let plan = plan.map(|plan| plan.wire());
+        .filter(|row| !check_monitoring_query(row.query, row.plan) && is_read(row.query))
+        .map(|row| {
+            let plan = row.plan.map(|plan| plan.wire());
             let lookup = plan.is_some_and(|plan| {
                 plan.nodes().into_iter().any(|node| {
                     node.kind == culprit_model::plan::NodeKind::Lookup
@@ -55,11 +54,11 @@ fn read_candidates(
             });
             let hint = ["holdlock", "updlock", "xlock", "repeatableread", "serializable"]
                 .iter()
-                .any(|hint| mentions_word(&query.text, hint));
-            Some((
-                position,
+                .any(|hint| mentions_word(&row.query.text, hint));
+            (
+                row.position,
                 owner::keeps_row_locks(hint, lookup, plan.and_then(|plan| plan.raw.as_deref()), row_versioning),
-            ))
+            )
         })
         .collect()
 }

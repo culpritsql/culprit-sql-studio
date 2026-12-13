@@ -12,6 +12,13 @@ pub(crate) fn table_target(snapshot: &Snapshot, schema: &str, table: &str) -> Ta
     TableTarget::new(&snapshot.server.database, schema, table, unambiguous)
 }
 
+/// A table match keeps its position in the original workload even when earlier queries were filtered.
+pub(crate) struct TableQuery<'a> {
+    pub position: usize,
+    pub query: &'a QueryStat,
+    pub plan: Option<PlanInput<'a>>,
+}
+
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     snapshot: &'a Snapshot,
@@ -19,11 +26,11 @@ pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     table: &str,
     grammar: &'g GrammarProfile,
     plans: Option<CheckPlans<'p>>,
-) -> impl Iterator<Item = (&'a QueryStat, Option<PlanInput<'a>>)> + use<'a, 'g, 'p> {
+) -> impl Iterator<Item = TableQuery<'a>> + use<'a, 'g, 'p> {
     let target = table_target(snapshot, schema, table);
-    snapshot.queries().iter().filter_map(move |q| {
-        let plan = check_query_plan(q, plans);
-        target.touched_by(q, plan.map(PlanInput::wire), grammar).then_some((q, plan))
+    snapshot.queries().iter().enumerate().filter_map(move |(position, query)| {
+        let plan = check_query_plan(query, plans);
+        target.touched_by(query, plan.map(PlanInput::wire), grammar).then_some(TableQuery { position, query, plan })
     })
 }
 

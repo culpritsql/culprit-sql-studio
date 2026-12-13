@@ -39,14 +39,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::Sn
         .filter(|(_, table)| table.lob_bytes.is_some())
         .map(|(position, table)| {
             let queries = check_queries_touching(snapshot, &table.schema, &table.name, grammar, Some(plans))
-                .filter(|(query, plan)| !check_monitoring_query(query, *plan))
-                .filter_map(|(query, _)| {
-                    snapshot
-                        .queries()
-                        .iter()
-                        .position(|row| std::ptr::eq(row, query))
-                        .map(|position| StatementLink { position, writes: writes_rows(&query.text) })
-                })
+                .filter(|row| !check_monitoring_query(row.query, row.plan))
+                .map(|row| StatementLink { position: row.position, writes: writes_rows(&row.query.text) })
                 .collect();
             (position, queries)
         })

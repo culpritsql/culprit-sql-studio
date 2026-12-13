@@ -69,11 +69,6 @@ impl<'a> PairedMeasurements<'a> {
         self.snapshot.queries().get(index)
     }
 
-    fn portable_query(&self, query: &crate::QueryStat) -> Option<&'a PortableQuery> {
-        let index = self.snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
-        self.base.fields().workload.as_ref()?.queries.get(index)
-    }
-
     fn native_index(&self, index: &PortableIndex) -> Option<&'a crate::IndexStat> {
         let position = self.base.fields().indexes.iter().position(|row| std::ptr::eq(row, index))?;
         self.snapshot.indexes.get(position)
@@ -129,13 +124,13 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
             self.access.grammar(),
             Some(self.plans),
         )
-        .filter(|(query, plan)| {
-            plan.is_none_or(|plan| plan.wire().engine == self.access.id())
-                && !support::check_monitoring_query(query, *plan)
-                && !culprit_model::sql::is_session_statement(&query.text)
+        .filter(|row| {
+            row.plan.is_none_or(|plan| plan.wire().engine == self.access.id())
+                && !support::check_monitoring_query(row.query, row.plan)
+                && !culprit_model::sql::is_session_statement(&row.query.text)
         })
-        .map(|(query, _)| query)
-        .filter(|query| {
+        .filter(|row| {
+            let query = row.query;
             index.columns.iter().all(|column| {
                 culprit_check_kit::index_filter::compared_to(
                     self.access.grammar(),
@@ -146,7 +141,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
                 )
             })
         })
-        .filter_map(|query| self.portable_query(query))
+        .filter_map(|row| self.base.queries().get(row.position))
         .collect::<Vec<_>>();
         queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
         queries

@@ -330,9 +330,9 @@ fn through_foreign_key_for<'a>(
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<&'a QueryStat> {
     crate::analysis::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
-        .filter(|(q, _)| culprit_check_kit::index_findings::uses_foreign_key_in(grammar, &q.text, fk))
-        .filter(|(q, plan)| plan.is_none() || plan_reads_whole_for(snapshot, q, *plan, &fk.table, &fk.columns))
-        .map(|(q, _)| q)
+        .filter(|row| culprit_check_kit::index_findings::uses_foreign_key_in(grammar, &row.query.text, fk))
+        .filter(|row| row.plan.is_none() || plan_reads_whole_for(snapshot, row.query, row.plan, &fk.table, &fk.columns))
+        .map(|row| row.query)
         .collect()
 }
 

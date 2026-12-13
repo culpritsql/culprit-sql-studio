@@ -105,12 +105,12 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
     fn touching(&self, table: &PortableTable) -> Vec<portable::QueryTouch<'a>> {
         let grammar = self.access.grammar();
         check_queries_touching(self.snapshot, &table.schema, &table.name, grammar, Some(self.plans))
-            .filter(|(query, plan)| !check_monitoring_query(query, *plan))
-            .filter_map(|(query, plan)| {
-                let position = self.snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
+            .filter(|row| !check_monitoring_query(row.query, row.plan))
+            .filter_map(|row| {
+                let query = row.query;
                 Some(portable::QueryTouch {
-                    query: self.base.queries().get(position)?,
-                    plan: plan.map(|plan| plan.wire().portable()),
+                    query: self.base.queries().get(row.position)?,
+                    plan: row.plan.map(|plan| plan.wire().portable()),
                     has_where: mentions_word(&query.text, "where"),
                     single_table: culprit_model::sql::tables_in_for_grammar(&query.text, grammar).len() == 1,
                 })
