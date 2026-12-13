@@ -112,7 +112,7 @@ impl DerivedDiagnosisDescription {
         current: &DiagnosticEvidenceRef,
     ) -> bool {
         previous.capture != current.capture
-            && self.inputs.get(usize::from(previous_input)).is_some_and(|input| input.capture == previous.capture_ref())
-            && self.inputs.get(usize::from(current_input)).is_some_and(|input| input.capture == current.capture_ref())
+            && self.inputs.get(usize::from(previous_input)).is_some_and(|input| previous.belongs_to(&input.capture))
+            && self.inputs.get(usize::from(current_input)).is_some_and(|input| current.belongs_to(&input.capture))
     }
 }

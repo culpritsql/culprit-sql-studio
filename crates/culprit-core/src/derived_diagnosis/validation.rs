@@ -47,12 +47,6 @@ fn sql_payload(payload: &DefinitionPayload) -> bool {
             DefinitionPayload::Unavailable { .. } => true,
         }
 }
-fn revision_number(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 20
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u64>().is_ok_and(|revision| revision > 0 && revision.to_string() == value)
-}
 impl DerivedCaller {
     pub fn is_valid(&self) -> bool {
         self.evidence.is_valid()
@@ -147,28 +141,7 @@ impl DerivedIncident {
     }
     pub fn is_valid(&self) -> bool {
         public_context(&self.analysis_id, &self.database, &self.display)
-            && self.revision_reference.is_valid()
-            && self.revision_reference.native_key
-                == (NativeRecordIdentity::Operational {
-                    source: DIAGNOSTICS_SOURCE.into(),
-                    key: self.entry.revision_id.clone(),
-                })
-            && self.entry.controller_version > 0
-            && valid_digest(&self.entry.episode_id)
-            && valid_digest(&self.entry.revision_id)
-            && valid_digest(&self.entry.target_id)
-            && valid_digest(&self.entry.scope_id)
-            && revision_number(&self.entry.revision)
-            && match self.entry.previous_revision.as_deref() {
-                None => self.entry.revision == "1",
-                Some(previous) => {
-                    revision_number(previous)
-                        && previous.parse::<u64>().ok().and_then(|number| number.checked_add(1))
-                            == self.entry.revision.parse::<u64>().ok()
-                }
-            }
-            && utc(&self.entry.recorded_at)
-            && self.entry.original.as_ref().is_none_or(|reference| *reference == self.revision_reference)
+            && self.entry.matches_revision(&self.revision_reference, DIAGNOSTICS_SOURCE)
             && prose(&self.victim_summary)
             && prose(&self.developer_action)
             && prose(&self.verification)

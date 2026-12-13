@@ -1,6 +1,6 @@
 //! Immutable revisions sort by controller, episode and exact revision number.
 //! The caller supplies the authenticated body together with its original receipt.
-use super::MAX_INCIDENT_HISTORY_REVISIONS;
+use super::{MAX_INCIDENT_HISTORY_REVISIONS, revision_number};
 use crate::MAX_DIAGNOSTIC_EPISODES;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeMap;
@@ -23,8 +23,7 @@ pub fn ordered<'a, T: PartialEq + 'a>(
     let mut revisions = BTreeMap::new();
     for row in selected {
         let Revision { controller, episode, number, value } = row?;
-        let number =
-            number.parse::<u64>().ok().filter(|n| *n != 0).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let number = revision_number(number).ok_or_else(|| DeliveryProblem::Integrity.error())?;
         if let Some(previous) = revisions.insert((controller, episode, number), value)
             && previous != value
         {

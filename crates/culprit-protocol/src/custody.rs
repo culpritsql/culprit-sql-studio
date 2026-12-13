@@ -442,6 +442,13 @@ impl DiagnosticEvidenceRef {
         Row::validate_canonical(self, source, record)
     }
 
+    /// Compare the full identity without allocating a fresh copy for each candidate capture.
+    pub fn belongs_to(&self, capture: &DiagnosticCaptureRef) -> bool {
+        self.capture == capture.capture
+            && self.manifest_sha256 == capture.manifest_sha256
+            && self.source_scope_id == capture.source_scope_id
+    }
+
     pub fn capture_ref(&self) -> DiagnosticCaptureRef {
         DiagnosticCaptureRef {
             capture: self.capture.clone(),

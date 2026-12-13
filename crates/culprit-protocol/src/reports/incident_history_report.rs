@@ -1,9 +1,9 @@
 //! Read-only selected revision history. These display values never authorize source work or session actions.
 use crate::{
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    collector_fleet::DiagnosticAnalysisIssue,
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, NativeRecordIdentity,
+    collector_fleet::DiagnosticAnalysisIssue, derived_diagnosis::valid_derived_utc,
 };
-use culprit_model::{MeasurementScope, SourceState, i18n::ReportText};
+use culprit_model::{MeasurementScope, SourceState, i18n::ReportText, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,6 +31,17 @@ pub struct IncidentHistoryEvidence {
     pub reference: Option<DiagnosticEvidenceRef>,
     /// A reference is retained; its underlying payload was not reopened by this history read.
     pub availability: ReportText,
+}
+
+impl IncidentHistoryEvidence {
+    /// An older capture may be named without a row, even when it was not reopened.
+    /// A row receipt always belongs to the exact capture named by this link.
+    pub fn is_valid(&self) -> bool {
+        match &self.reference {
+            Some(row) => row.belongs_to(&self.capture) && row.is_valid(),
+            None => self.capture.is_valid(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -68,6 +79,40 @@ pub struct IncidentHistoryEntry {
     pub reasons: Vec<ReportText>,
     /// Historical guidance only; no executable session action or fresh-source authority is carried here.
     pub next_step: ReportText,
+}
+
+fn revision_number(value: &str) -> Option<u64> {
+    if !matches!(value.as_bytes().first(), Some(b'1'..=b'9')) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+impl IncidentHistoryEntry {
+    /// The compact record must refer to the issued controller revision. The original
+    /// capture reader remains responsible for authenticating the underlying bodies.
+    pub fn matches_revision(&self, reference: &DiagnosticEvidenceRef, source: &str) -> bool {
+        reference.is_valid()
+            && matches!(&reference.native_key, NativeRecordIdentity::Operational { source: owner, key }
+                if owner == source && key == &self.revision_id)
+            && self.controller_version > 0
+            && valid_digest(&self.episode_id)
+            && valid_digest(&self.revision_id)
+            && valid_digest(&self.target_id)
+            && valid_digest(&self.scope_id)
+            && self.has_valid_predecessor()
+            && valid_derived_utc(&self.recorded_at)
+            && self.original.as_ref().is_none_or(|original| original == reference)
+            && self.evidence.iter().all(IncidentHistoryEvidence::is_valid)
+    }
+
+    fn has_valid_predecessor(&self) -> bool {
+        let Some(current) = revision_number(&self.revision) else { return false };
+        match &self.previous_revision {
+            None => current == 1,
+            Some(previous) => revision_number(previous) == Some(current - 1),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]

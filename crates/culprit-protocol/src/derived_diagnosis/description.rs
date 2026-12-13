@@ -111,6 +111,6 @@ impl DerivedDiagnosisDescription {
     }
     /// Structural capture membership only. The verified input/resolver owns exact row ordinal/digest authentication.
     pub fn contains_capture_for(&self, reference: &DiagnosticEvidenceRef) -> bool {
-        self.inputs.iter().any(|input| input.capture == reference.capture_ref())
+        self.inputs.iter().any(|input| reference.belongs_to(&input.capture))
     }
 }
