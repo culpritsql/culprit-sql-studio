@@ -214,6 +214,33 @@ fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_phy
     }
 }
 #[test]
+fn disclosure_masks_a_scheduler_identity_in_both_saved_arguments_and_rendered_words() {
+    use culprit_model::message;
+
+    let report = report();
+    let snapshot = resolved(&report);
+    let admitted = crate::resolve_report(&report, snapshot.roster()).unwrap();
+    let mut output = json!({});
+    ReportSections::retained(&admitted)
+        .unwrap()
+        .projected(SqlDisclosure::redacted(snapshot.engine()), &IdentityMasker::unstamped())
+        .write_json(&mut output, Some(JOB_ENTRY_LIMIT));
+    let rows: Vec<JobEntryRow> = serde_json::from_value(output["job_section"]["rows"].clone()).unwrap();
+    let failed = rows.iter().find(|row| row.source.as_str() == TIMESCALE_JOB_RUNS_SOURCE).unwrap();
+    let job = failed.job_id.as_deref().unwrap();
+    assert_eq!(job, culprit_model::REDACTED_PLACEHOLDER);
+    let expected = message!("view.jobs.run.failed_title", job = job);
+    assert_eq!(failed.entry.title.source(), Some(&expected));
+    assert_eq!(failed.entry.title.text(), expected.render());
+    assert!(!serde_json::to_string(&failed.entry.title).unwrap().contains("1000"));
+    assert!(failed.entry.explanation.source().unwrap().matches_rendering(failed.entry.explanation.text()));
+
+    let original = culprit_core::analysis::jobs::published_section(snapshot).unwrap().unwrap();
+    let run = original.rows.iter().find(|row| row.source.as_str() == TIMESCALE_JOB_RUNS_SOURCE).unwrap();
+    assert_eq!(run.entry.title.source(), Some(&message!("view.jobs.run.failed_title", job = "1000")));
+}
+
+#[test]
 fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     let mut report = report();
     let mut expected = json!({});
