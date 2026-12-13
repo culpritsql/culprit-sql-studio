@@ -1,8 +1,5 @@
 //! Bind original memory-clerk observations to the owner's pure memory-clerk interpretation.
-use crate::{
-    SnapshotDraft as Snapshot,
-    telemetry::{CapturedOperationalRead, pool_accepts_operational},
-};
+use crate::{SnapshotDraft as Snapshot, telemetry::CapturedOperationalRead};
 use culprit_model::{Result, locate_error};
 use culprit_model::{
     coverage::{SourceOutcome, StateSourceCoverage},
@@ -72,8 +69,11 @@ pub fn explain_source(
     }
     let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(owner::invalid()))?;
     if !snapshot.sources.contains(coverage)
-        || pool
-            .is_some_and(|authority| observations.iter().any(|row| !pool_accepts_operational(authority, snapshot, row)))
+        || pool.is_some_and(|authority| {
+            authority
+                .operational_population(snapshot)
+                .is_none_or(|population| observations.iter().any(|&row| !population.accepts(row)))
+        })
     {
         return Err(locate_error!(owner::invalid()));
     }

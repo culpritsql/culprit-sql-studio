@@ -7,8 +7,6 @@ use culprit_mssql::resources::pool::{is_mssql_pool_shared_target, requires_pool_
 use culprit_protocol::CollectionStop;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 mod native;
-pub use native::MssqlPoolOperationalRead;
-pub(crate) use native::pool_accepts_operational;
 
 use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
 pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Option<&MssqlPoolCurrentAuthority>> {

@@ -121,7 +121,7 @@ impl MssqlCaptureFact for MssqlFact {
     fn accepts_retained_operational_row(&self, snapshot: &StateSnapshotDescription, row: &crate::Observation) -> bool {
         match self {
             Self::MssqlPoolCurrentScope { authority } if authority.native.is_some() => {
-                pool_accepts_operational(authority, snapshot, row)
+                authority.operational_population(snapshot).is_some_and(|population| population.accepts(row))
             }
             _ => true,
         }
@@ -140,7 +140,9 @@ impl MssqlCaptureFact for MssqlFact {
             )),
             Self::MssqlPoolCurrentScope { authority } => {
                 if authority.native.is_some() {
-                    Ok(Some(pool_accepts_operational(authority, snapshot, row)))
+                    Ok(Some(
+                        authority.operational_population(snapshot).is_some_and(|population| population.accepts(row)),
+                    ))
                 } else {
                     Ok(Some(false))
                 }

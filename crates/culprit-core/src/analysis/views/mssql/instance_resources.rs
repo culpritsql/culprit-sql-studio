@@ -44,7 +44,10 @@ pub fn explain_source<'a>(
     }
     let pool = mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
     let mut report = if let Some(authority) = pool {
-        if !MssqlPoolOperationalRead::accepts(authority, header, rows.iter().copied(), read_complete) {
+        if !authority
+            .operational_population(header)
+            .is_some_and(|population| population.accepts_read(rows.iter().copied(), read_complete))
+        {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         owner::pool_operational(source.snapshot_read_context()?, header.coverage_state()?, read_complete)

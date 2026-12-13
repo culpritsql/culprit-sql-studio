@@ -387,8 +387,8 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
         export_roundtrip(&original, "pool-native-scripted", row.clone());
     }
     let observations = operational_rows(&rows);
-    assert!(MssqlPoolOperationalRead { source: original.clone(), observations: observations.clone() }.is_valid());
     let native = original.observation.snapshot().unwrap();
+    assert!(authority.operational_population(native).unwrap().accepts_read(&observations, true));
     let perf =
         native.sources.iter().find(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
     let perfs = observations.iter().filter(|row| row.source == perf.source).collect::<Vec<_>>();

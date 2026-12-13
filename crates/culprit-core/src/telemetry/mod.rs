@@ -81,13 +81,13 @@ pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
     CachedRuntimeRead, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot, CompilerWaiterObservation,
     ExecutionGrantObservation, HyperscaleLogComponentRead, MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder,
-    MssqlPageTaskHolderPoint, MssqlPoolOperationalRead, MssqlWorkerRequest, MssqlWorkerStarvationPoint,
-    PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate,
-    PageWaitWriterFocus, PageWaitWriterObservation, RecordedChangeCaptureHistories, RequestMemorySnapshot,
-    StatementGrantSnapshot, WaitCounterSnapshot, backup_history_context, cdc_from_capture, cdc_from_original,
-    cdc_header_is_valid, change_feed_from_capture, change_feed_from_original, columnstore_point_fits_source,
-    columnstore_rowgroup_context, compilation_baseline_from_observations, compilation_baseline_from_snapshot,
-    compilation_counter_point, configured_log_rate_read, execution_profile_fits_source, full_text_population_context,
+    MssqlPageTaskHolderPoint, MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus,
+    PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus,
+    PageWaitWriterObservation, RecordedChangeCaptureHistories, RequestMemorySnapshot, StatementGrantSnapshot,
+    WaitCounterSnapshot, backup_history_context, cdc_from_capture, cdc_from_original, cdc_header_is_valid,
+    change_feed_from_capture, change_feed_from_original, columnstore_point_fits_source, columnstore_rowgroup_context,
+    compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
+    configured_log_rate_read, execution_profile_fits_source, full_text_population_context,
     full_text_populations_from_capture, full_text_populations_from_original, mssql_pool_current_authority,
     page_wait_fits_source, request_memory_acquisition_context, retained_suspect_pages, suspect_page_context,
     suspect_page_observation, suspect_page_sample, table_memory_context, table_memory_from_capture,
@@ -95,9 +95,9 @@ pub use mssql::{
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
-    database_properties_point_fits_source, instance_resource_point_fits_source, pool_accepts_operational,
-    qualified_backup_original, qualified_columnstore_original, request_grant_fits_source,
-    retained_suspect_pages_from_captured, selected_suspect_pages_description,
+    database_properties_point_fits_source, instance_resource_point_fits_source, qualified_backup_original,
+    qualified_columnstore_original, request_grant_fits_source, retained_suspect_pages_from_captured,
+    selected_suspect_pages_description,
 };
 pub use mssql::{
     cdc_point_fits_source, change_feed_point_fits_source, database_properties_read, full_text_point_fits_source,
