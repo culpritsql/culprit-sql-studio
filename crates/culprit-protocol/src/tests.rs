@@ -410,6 +410,8 @@ fn export_protocol_declarations() {
     Sample::<()>::export(&config).unwrap();
     ObservationFrame::export(&config).unwrap();
     DiagnosticInputIneligibility::export(&config).unwrap();
+    DiagnosticInputQualification::<()>::export(&config).unwrap();
+    reports::retained_failure_report::RetainedFailureReport::<()>::export(&config).unwrap();
     DiagnosticLifecycle::export(&config).unwrap();
     query_progress::StatementEstimate::export(&config).unwrap();
     query_progress::QueryProgress::<(), (), ()>::export(&config).unwrap();

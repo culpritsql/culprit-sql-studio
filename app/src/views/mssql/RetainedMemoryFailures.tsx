@@ -1,5 +1,6 @@
 import type { RetainedFailureExplanation } from "../../gen/RetainedFailureExplanation";
 import type { MemoryFailureJsonDocument } from "../../gen/MemoryFailureJsonDocument";
+import type { DiagnosticSourceKind } from "../../gen/DiagnosticSourceKind";
 import type { RetainedFailureReport } from "../../gen/RetainedFailureReport";
 import type { MemoryFailureSnapshot } from "../../gen/MemoryFailureSnapshot";
 import type { MssqlOutOfMemoryObservation } from "../../gen/MssqlOutOfMemoryObservation";
@@ -10,7 +11,7 @@ import { key, t } from "../../lib/i18n";
 import { ObservationList, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
 
 /** The backend explains the source's classifications. The UI preserves native values and independently read bounds. */
-export function RetainedMemoryFailures({ evidence, report }: { evidence: MemoryFailureSnapshot; report: RetainedFailureReport }) {
+export function RetainedMemoryFailures({ evidence, report }: { evidence: MemoryFailureSnapshot; report: RetainedFailureReport<DiagnosticSourceKind> }) {
   const observations = new Map(evidence.observations.map((record) => [record.position, record]));
   return <ObservationList source={evidence.source} time={t("ui.memory_failures.read_between", { from: evidence.observed_from, until: evidence.observed_until })} report={report} scope={memoryScope(evidence.scope)} renderEntry={(entry) => {
     const record = observations.get(entry.position);

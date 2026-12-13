@@ -136,7 +136,7 @@ impl<'a> Buffer<'a> {
                 crate::analysis::native_failures::explain(&evidence, Some(&outcome))?
             }
         };
-        report.qualify_incident_input(source);
+        report.qualify_incident_input(crate::telemetry::diagnostic_original_input_qualification(Some(source)));
         Ok(report)
     }
 }

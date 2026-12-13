@@ -1,5 +1,6 @@
 import type { EngineFact } from "../gen/EngineFact";
 import type { ImportedEventDeadlock } from "../gen/ImportedEventDeadlock";
+import type { DiagnosticSourceKind } from "../gen/DiagnosticSourceKind";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { SourceOutcome } from "../gen/SourceOutcome";
 import { SOURCE_IDS } from "../lib/health-sources";
@@ -27,7 +28,7 @@ export function RetainedNativeFailures({
 }: {
   evidence: NativeFailureViewEvidence;
   matchRow: (position: number) => NativeFailureRowPresentation | null;
-  report: RetainedFailureReport;
+  report: RetainedFailureReport<DiagnosticSourceKind>;
   importedDeadlocks?: ImportedEventDeadlock[];
 }) {
   return <ObservationList collapseEntries source={evidence.source} time={t("ui.memory_failures.read_between", { from: evidence.observed_from, until: evidence.observed_until })} report={report} scope={t(evidence.resource?.kind === "instance" ? "ui.memory_failures.scope.server" : "ui.memory_failures.scope.unqualified")} renderEntry={(entry) => {

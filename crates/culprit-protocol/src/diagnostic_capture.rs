@@ -40,6 +40,49 @@ impl DiagnosticAnalysisStatus {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api=culprit_model)]
+pub enum DiagnosticInputQualification<Source> {
+    Qualified { source: Source },
+    Ineligible { reason: DiagnosticInputIneligibility },
+}
+impl<Source> DiagnosticInputQualification<Source> {
+    pub fn source(self) -> Option<Source> {
+        match self {
+            Self::Qualified { source } => Some(source),
+            Self::Ineligible { .. } => None,
+        }
+    }
+    pub fn explanation(&self) -> String {
+        match self {
+            Self::Qualified { .. } => culprit_model::t!("view.incident_input.qualified"),
+            Self::Ineligible { reason } => match reason {
+                DiagnosticInputIneligibility::OriginalSourceUnavailable => {
+                    culprit_model::t!("view.incident_input.original_unavailable")
+                }
+                DiagnosticInputIneligibility::SharedOwnershipUnavailable => {
+                    culprit_model::t!("view.incident_input.shared_unavailable")
+                }
+                DiagnosticInputIneligibility::SharedOwnerMismatch => {
+                    culprit_model::t!("view.incident_input.shared_mismatch")
+                }
+                DiagnosticInputIneligibility::NativeEpochUnavailable => {
+                    culprit_model::t!("view.incident_input.epoch_unavailable")
+                }
+                DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable => {
+                    culprit_model::t!("view.incident_input.read_owner_unavailable")
+                }
+                DiagnosticInputIneligibility::HistoricalNamespaceUnavailable => {
+                    culprit_model::t!("view.incident_input.history_namespace_unavailable")
+                }
+                DiagnosticInputIneligibility::UnsupportedSource => culprit_model::t!("view.incident_input.unsupported"),
+                DiagnosticInputIneligibility::InvalidSource => culprit_model::t!("view.incident_input.invalid"),
+            },
+        }
+    }
+}
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
