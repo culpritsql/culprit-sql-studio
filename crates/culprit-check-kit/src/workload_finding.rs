@@ -124,17 +124,23 @@ pub struct QueryImpact {
     pub per_day_ms: Option<f64>,
 }
 
+/// Use the same share for grading, per-statement costs and the report headline.
+/// Cumulative statements use complete scan periods when present. Cached plans
+/// with different start times have their shares weighted by the source.
+fn measured_share<P, C, V, W>(workload: &Workload<P, C, V, W>, queries: &[&QueryStat<P, C, V, W>]) -> Option<f64> {
+    if queries.is_empty() {
+        return None;
+    }
+    let share: f64 = queries.iter().map(|q| workload.statement_share(q)).sum();
+    Some(share.min(1.0))
+}
+
 pub fn query_impact<P, C, V, W>(
     workload: &Workload<P, C, V, W>,
     queries: &[&QueryStat<P, C, V, W>],
 ) -> Option<QueryImpact> {
-    if queries.is_empty() {
-        return None;
-    }
+    let share = measured_share(workload, queries)?;
     let total_ms: f64 = queries.iter().map(|q| q.total_time_ms).sum();
-    // Each statement's share as every surface states it (`Workload::statement_share`): over Culprit's scans where they
-    // measured it, otherwise weighed as the source allows (a plan cached for a month against one compiled an hour ago).
-    let share: f64 = queries.iter().map(|q| workload.statement_share(q)).sum();
     let per_day_ms = if queries.iter().any(|q| workload.scans_of(q).is_some()) {
         // What the scans measured a day, beside the others' a day over the window.
         let days: Vec<f64> = queries.iter().filter_map(|q| workload.statement_time_per_day(q)).collect();
@@ -144,7 +150,7 @@ pub fn query_impact<P, C, V, W>(
         // rate it never ran at.
         workload.per_day_measured(total_ms).filter(|_| queries.iter().any(|q| workload.runs_per_day_of(q).is_some()))
     };
-    Some(QueryImpact { share: share.min(1.0), per_day_ms })
+    Some(QueryImpact { share, per_day_ms })
 }
 
 /// Rate of a portion of measured statement totals without extrapolating short bursts.
@@ -475,21 +481,27 @@ pub fn index_work_is_material<P, C, V, W>(
         || current.iter().any(|q| q.executions > 0.0 && w.statement_mean_ms(q) >= MATERIAL_MS)
 }
 
-/// Absolute query cost and its period on the same basis as the share. Mixed scan intervals cannot honestly be
-/// added into a single measured total; in that case retain the individual evidence rather than inventing a period.
-pub fn query_cost_context<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
-    queries: &[&QueryStat<P, C, V, W>],
-) -> Option<String> {
-    query_cost_message(workload, queries).map(|message| message.render())
+/// A share can be established even when mixed scan periods or cached plans of
+/// different ages prevent quoting a single total and period beside it.
+pub struct QueryCost {
+    pub share: f64,
+    pub amount: Option<Message>,
 }
 
-pub fn query_cost_message<P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
+pub fn query_cost<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
     queries: &[&QueryStat<P, C, V, W>],
+) -> Option<QueryCost> {
+    let share = measured_share(workload, queries)?;
+    let amount = cost_amount(workload, queries, share);
+    Some(QueryCost { share, amount })
+}
+
+fn cost_amount<P, C, V, W>(
+    w: &Workload<P, C, V, W>,
+    queries: &[&QueryStat<P, C, V, W>],
+    share: f64,
 ) -> Option<Message> {
-    let w = workload?;
-    let impact = query_impact(w, queries)?;
     // What the time is of: all database time, or only the runs the slow query log kept.
     let of = if slow_log_only(Some(w)) { "slow_log" } else { "database" };
     let said = |time: f64, span: Message| {
@@ -498,15 +510,11 @@ pub fn query_cost_message<P, C, V, W>(
             time = MessageValue::Duration(time),
             of = MessageValue::keyword(of),
             span = span,
-            share = MessageValue::Percent(impact.share)
+            share = MessageValue::Percent(share)
         )
     };
-    if queries.iter().any(|q| w.scans_of(q).is_some()) {
-        if queries.len() != 1 {
-            return None;
-        }
-        let scans = w.scans_of(queries[0])?;
-        Some(said(scans.time_ms, scans.phrase_message()))
+    if let Some(scans) = queries.iter().find_map(|q| w.scans_of(q)) {
+        (queries.len() == 1).then(|| said(scans.time_ms, scans.phrase_message()))
     } else {
         // Plan-cache shares can weight entries with different ages. Their raw totals are not an amount over one
         // common interval, so keep their existing per-entry evidence rather than manufacture a matching total.

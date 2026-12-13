@@ -1,7 +1,7 @@
 //! The same actionable findings lead the report and the dashboard. Count each named
 //! statement once even when several checks found work on it.
 
-use culprit_check_kit::workload_finding::query_cost_message;
+use culprit_check_kit::workload_finding::query_cost;
 use culprit_model::{
     Severity,
     finding::{Category, Finding},
@@ -86,24 +86,13 @@ impl TopImpact {
             return Self::default();
         }
         let queries: Vec<_> = workload.queries.iter().filter(|q| ids.contains(q.id.as_str())).collect();
-        if queries.is_empty() {
-            return Self::default();
-        }
-        // A measured statement uses its own scan period. Otherwise this headline
-        // counts the statement's recorded time against the whole workload window.
-        let share: f64 = queries
-            .iter()
-            .map(|q| {
-                if workload.scans_of(q).is_some() {
-                    workload.statement_share(q)
-                } else {
-                    workload.share(q.total_time_ms)
-                }
-            })
-            .sum();
-        let cost = query_cost_message(Some(workload), &queries);
-        let scans = longest_scan_span(workload, queries).map(|span| span.phrase_message());
-        Self { share: Some(share.min(1.0)), cost, scans }
+        let Some(cost) = query_cost(workload, &queries) else { return Self::default() };
+        let scans = if cost.amount.is_none() {
+            longest_scan_span(workload, queries).map(|span| span.phrase_message())
+        } else {
+            None
+        };
+        Self { share: Some(cost.share), cost: cost.amount, scans }
     }
 }
 
