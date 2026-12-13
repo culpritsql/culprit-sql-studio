@@ -1,19 +1,17 @@
 //! Read-only database-local CDC statistics. Native errors are retained without their private message text.
-use crate::change_capture::{local_time, native_id, native_lsn};
-use crate::{
-    local_source::Context,
-    read::{
-        NativeRead, Parameter, ReadError, integer, invalid_data, optional_boolean, optional_counter, optional_integer,
-        optional_text, text,
-    },
-    value::Rec,
-};
-use culprit_model::{Result, time::canonical_time};
-use culprit_mssql_knowledge::operations::cdc::*;
+use crate::local_source::Context;
+use crate::operations::cdc::*;
+use crate::operations::reads::change_capture::{local_time, native_id, native_lsn};
+use crate::row::NativeRow;
+use crate::row::{integer, invalid_data, optional_boolean, optional_counter, optional_integer, optional_text, text};
+use crate::session::{ReadError, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::Result;
+use culprit_model::time::canonical_time;
 use culprit_protocol::{CollectionStop, NativeReadContext};
-mod sql;
+pub mod sql;
 
-pub(crate) type Point = crate::change_capture::TimedChange<MssqlCdcData>;
+pub type Point = crate::operations::reads::change_capture::TimedChange<MssqlCdcData>;
 impl Point {
     pub fn bind(self, context: &NativeReadContext, position: u32) -> MssqlCdcObservation {
         MssqlCdcObservation {
@@ -27,10 +25,10 @@ impl Point {
     }
 }
 
-pub(crate) async fn status(reader: &mut impl NativeRead, context: &Context) -> Result<Point> {
+pub async fn status(reader: &mut impl SqlServerSession, context: &Context) -> Result<Point> {
     let permission = MssqlCdcPermission::for_major(context.activity.major);
     let rows = reader
-        .query(&sql::status(), vec![Parameter::Text(permission.native_name().into())], 2)
+        .query(&sql::status(), vec![SqlParameter::Text(permission.native_name().into())], 2)
         .await
         .map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
@@ -43,14 +41,14 @@ pub(crate) async fn status(reader: &mut impl NativeRead, context: &Context) -> R
             enabled: optional_boolean(row, "enabled")?,
             permission,
             has_permission: optional_boolean(row, "has_permission")?,
-            scan_layout_available: crate::read::boolean(row, "scan_layout")?,
-            error_layout_available: crate::read::boolean(row, "error_layout")?,
+            scan_layout_available: crate::row::boolean(row, "scan_layout")?,
+            error_layout_available: crate::row::boolean(row, "error_layout")?,
         }),
     )
 }
-pub(crate) async fn scans(reader: &mut impl NativeRead, database_id: u32, limit: usize) -> Result<Vec<Point>> {
+pub async fn scans(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Vec<Point>> {
     let rows = reader
-        .query(sql::SCANS, vec![Parameter::Integer(limit as i64 + 1)], limit + 1)
+        .query(sql::SCANS, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
         .await
         .map_err(ReadError::into_error)?;
     rows.iter()
@@ -80,9 +78,9 @@ pub(crate) async fn scans(reader: &mut impl NativeRead, database_id: u32, limit:
         })
         .collect()
 }
-pub(crate) async fn errors(reader: &mut impl NativeRead, database_id: u32, limit: usize) -> Result<Vec<Point>> {
+pub async fn errors(reader: &mut impl SqlServerSession, database_id: u32, limit: usize) -> Result<Vec<Point>> {
     let rows = reader
-        .query(sql::ERRORS, vec![Parameter::Integer(limit as i64 + 1)], limit + 1)
+        .query(sql::ERRORS, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
         .await
         .map_err(ReadError::into_error)?;
     rows.iter()
@@ -107,7 +105,7 @@ pub(crate) async fn errors(reader: &mut impl NativeRead, database_id: u32, limit
         })
         .collect()
 }
-fn point(row: &Rec, database_id: u32, data: MssqlCdcData) -> Result<Point> {
+fn point(row: &NativeRow, database_id: u32, data: MssqlCdcData) -> Result<Point> {
     let native_database_id = native_id(row, "database_id")?;
     if !data.is_valid() {
         return Err(invalid_data());
@@ -117,6 +115,3 @@ fn point(row: &Rec, database_id: u32, data: MssqlCdcData) -> Result<Point> {
     }
     Ok(Point { database_id, observed_at: canonical_time(&text(row, "observed_at")?)?, data })
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

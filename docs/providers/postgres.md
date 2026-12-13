@@ -96,14 +96,14 @@ Catalog and statistics readers inspect tables, partitions, columns, constraints,
 
 ### Connection safety and wire bounds
 
-Every scan, probe, plan capture and collector poll shares one owned PostgreSQL wire reader with strict guardrails:
+A normal PostgreSQL scan opens up to four sessions at once. The primary session probes the server and reads the workload, including its plans. Catalog data, server statistics and memory can each use a separate session in parallel. The scan waits for those groups to finish before reading job history. All groups share one 60-second deadline and an allowance of 512 queries, including session setup.
 
-| Guardrail | Limit |
+| Operation | Session and result limits |
 |---|---|
-| Session posture | `SET default_transaction_read_only = on`, catalog-only `search_path`, `lock_timeout = '2s'`, parallel workers disabled for catalog queries |
-| Statement timeouts | `20s` for scan/collector reads; `10s` for interactive enrichments |
-| Result caps | `10,000` rows and `8 MiB` payload per query; `512` batches and `60s` ceiling across a full parallel snapshot |
-| Cancellation fencing | Interrupted sessions are drained to `ReadyForQuery` or retired without automatic retry; unconfirmed shutdowns fence subsequent background polls |
+| Normal scan | Read-only sessions use a catalog search path, a 2-second lock timeout and a 20-second statement timeout. A standard result retains up to 10,000 rows and 8 MiB of data. |
+| Interactive observation | The interactive session uses a 10-second statement timeout. |
+| Background telemetry | Each capture uses its recipe’s query, byte and time limits. It disables parallel workers for its session. |
+| Cancellation | The driver retires an interrupted session. It drains the response to `ReadyForQuery` or marks shutdown as unconfirmed, which blocks subsequent background polls. |
 
 ### Background telemetry (`culprit collect`)
 

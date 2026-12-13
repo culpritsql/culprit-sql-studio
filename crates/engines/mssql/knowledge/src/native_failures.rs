@@ -1,5 +1,7 @@
 //! What a retained event establishes about a request.
 
+#[cfg(feature = "plan-codecs")]
+pub mod reads;
 use culprit_model::{i18n::ReportText, message};
 pub mod extended_events;
 

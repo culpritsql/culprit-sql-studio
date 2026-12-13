@@ -119,7 +119,7 @@ impl<R: NativeRead> NativeFrozenCapture for RowgroupReader<R> {
         .map_err(ReadError::into_error)?;
         let limit = self.limit;
         let points = native::read(&mut self.io, &self.target, selected.index_type, limit).await?;
-        let (until, _) = native_clock::clock(&mut self.io).await?;
+        let (until, _) = native_clock(&mut self.io).await?;
         let context = acquire_context(&before, until)?;
         let witness = ColumnstoreWitness::bind(
             version(&before),

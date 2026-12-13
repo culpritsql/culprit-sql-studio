@@ -110,7 +110,7 @@ impl<R: NativeRead> CounterReader<R> {
     }
     async fn clock(&mut self) -> Result<String> {
         self.check_transport()?;
-        let clock = native_clock::clock(&mut self.io).await;
+        let clock = native_clock(&mut self.io).await;
         self.settled(clock).map(|(at, _)| at)
     }
     async fn owner(&mut self) -> Result<Identity> {

@@ -58,7 +58,7 @@ pub fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-pub(super) use super::native_clock::clock;
+pub(super) use culprit_mssql_knowledge::session::clock;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
@@ -150,7 +150,7 @@ impl<R: NativeRead> OperationalReader<R> {
     }
     async fn clock(&mut self, owner: &subject::Identity) -> Result<(String, bool)> {
         self.check_transport(owner)?;
-        let result = native_clock::clock(&mut self.io).await;
+        let result = native_clock(&mut self.io).await;
         if let Err(changed) = self.check_transport(owner) {
             return Err(result.err().unwrap_or(changed));
         }

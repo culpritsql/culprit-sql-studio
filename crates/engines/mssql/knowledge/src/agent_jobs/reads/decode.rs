@@ -1,13 +1,13 @@
 //! Native scalar decoding only; commands/messages and historical-to-current definition joins are omitted.
 use super::*;
-use crate::read::{boolean, optional_counter, optional_signed_integer, signed_integer};
-use culprit_model::time::canonical_time;
-use culprit_mssql_knowledge::agent_jobs::{
+use crate::agent_jobs::{
     AgentRow, MAX_SERVICES as MAX_MSSQL_AGENT_SERVICES, MssqlAgentContext, MssqlAgentContextBound, MssqlAgentHistory,
     MssqlAgentJob, MssqlAgentJobActivity, MssqlAgentService, MssqlAgentSession, MssqlAgentStep,
 };
+use crate::row::{boolean, optional_counter, optional_signed_integer, signed_integer};
+use culprit_model::time::canonical_time;
 
-pub(super) fn job(row: &Rec) -> Result<AgentRow> {
+pub(super) fn job(row: &NativeRow) -> Result<AgentRow> {
     let session = optional_counter(row, "activity_session_id")?;
     let activity = match session {
         Some(agent_session_id) => Some(MssqlAgentJobActivity {
@@ -54,7 +54,7 @@ pub(super) fn job(row: &Rec) -> Result<AgentRow> {
     };
     Ok(AgentRow::Job(point))
 }
-pub(super) fn step(row: &Rec) -> Result<AgentRow> {
+pub(super) fn step(row: &NativeRow) -> Result<AgentRow> {
     Ok(AgentRow::Step(MssqlAgentStep {
         observed_at: at(row)?,
         job_id: text(row, "job_id")?,
@@ -64,7 +64,7 @@ pub(super) fn step(row: &Rec) -> Result<AgentRow> {
         database_name: optional_text(row, "database_name")?,
     }))
 }
-pub(super) fn history(row: &Rec) -> Result<AgentRow> {
+pub(super) fn history(row: &NativeRow) -> Result<AgentRow> {
     Ok(AgentRow::History(MssqlAgentHistory {
         observed_at: at(row)?,
         job_id: text(row, "job_id")?,
@@ -81,7 +81,7 @@ pub(super) fn history(row: &Rec) -> Result<AgentRow> {
         reported_server: optional_text(row, "server")?,
     }))
 }
-pub(super) fn context(rows: &[Rec], bound: MssqlAgentContextBound) -> Result<MssqlAgentContext> {
+pub(super) fn context(rows: &[NativeRow], bound: MssqlAgentContextBound) -> Result<MssqlAgentContext> {
     let first = rows.first().ok_or_else(invalid_data)?;
     if rows.len() > MAX_MSSQL_AGENT_SERVICES {
         return Err(CollectionStop::RowLimit.error());
@@ -117,7 +117,7 @@ pub(super) fn context(rows: &[Rec], bound: MssqlAgentContextBound) -> Result<Mss
     };
     point.is_valid().then_some(point).ok_or_else(invalid_data)
 }
-fn session(row: &Rec) -> Result<Option<MssqlAgentSession>> {
+fn session(row: &NativeRow) -> Result<Option<MssqlAgentSession>> {
     let id = optional_counter(row, "session_id")?;
     let started = optional_text(row, "agent_started_without_offset")?;
     match (id, started) {
@@ -128,12 +128,12 @@ fn session(row: &Rec) -> Result<Option<MssqlAgentSession>> {
         _ => Err(invalid_data()),
     }
 }
-fn count(row: &Rec, name: &str) -> Result<String> {
+fn count(row: &NativeRow, name: &str) -> Result<String> {
     i32::try_from(integer(row, name)?).map(|value| value.to_string()).map_err(|_| invalid_data())
 }
-fn at(row: &Rec) -> Result<culprit_model::UtcInstant> {
+fn at(row: &NativeRow) -> Result<culprit_model::UtcInstant> {
     culprit_model::UtcInstant::parse(&canonical_time(&text(row, "observed_at")?)?)
 }
-fn signed_code(row: &Rec, name: &str) -> Result<String> {
+fn signed_code(row: &NativeRow, name: &str) -> Result<String> {
     i32::try_from(signed_integer(row, name)?).map(|value| value.to_string()).map_err(|_| invalid_data())
 }

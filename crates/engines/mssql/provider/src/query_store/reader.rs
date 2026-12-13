@@ -217,11 +217,7 @@ impl<R: NativeRead> Reader<R> {
         self.read(&sql, parameters, MAX_RESULT_ROWS).await
     }
     pub(crate) async fn read(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> Result<Vec<Rec>> {
-        let rows = self.query_native(sql, parameters, limit + 1).await.map_err(ReadError::into_error)?;
-        if rows.len() > limit {
-            return Err(CollectionStop::RowLimit.error());
-        }
-        Ok(rows)
+        culprit_mssql_knowledge::session::bounded_rows(self, sql, parameters, limit).await
     }
     pub(crate) async fn window(&mut self, window_minutes: u32) -> Result<super::window_sql::FrozenWindow> {
         self.runtime_layout().await?;

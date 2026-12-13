@@ -94,7 +94,7 @@ impl<R: NativeRead> SettingsReader<R> {
     }
     async fn clock(&mut self, owner: &Identity) -> Result<String> {
         self.check_transport(owner)?;
-        let result = native_clock::clock(&mut self.io).await;
+        let result = native_clock(&mut self.io).await;
         self.settled(owner, result).map(|(at, _)| at)
     }
     fn admit_owner(&self, owner: &Identity) -> Result<()> {

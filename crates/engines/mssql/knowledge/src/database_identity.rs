@@ -94,6 +94,12 @@ impl DatabaseAuthority {
         Ok(context)
     }
 
+    /// Identity of a retained observation includes both the logical database and its physical incarnation.
+    pub fn history_identity(&self, host: &str, port: u16) -> Result<(DatabaseIdentity, String)> {
+        let incarnation = self.physical_incarnation().ok_or_else(invalid_data)?;
+        Ok((self.identity(host, port), incarnation.to_owned()))
+    }
+
     pub fn identity(&self, host: &str, port: u16) -> DatabaseIdentity {
         let mut identity = DatabaseIdentity::server(crate::ID, &self.database, host, port, None);
         identity.incarnation = self.incarnation.clone();

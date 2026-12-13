@@ -16,7 +16,7 @@ use crate::{
     PlanTemporaryTableUse, Severity, SqlIdent, Unit, UtcInstant,
 };
 
-pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
+fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
     crate::runtime_measurement::RuntimeMeasurement::<()>::export(&config)?;
     crate::runtime_measurement::NativeDefinitionReference::export(&config)?;
@@ -105,6 +105,7 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::error_detail::LexError::export(&config)?;
     crate::error_detail::OutboxProblem::export(&config)?;
     crate::error_detail::DeliveryProblem::export(&config)?;
+    crate::error_detail::CollectionStop::export(&config)?;
     crate::StoreKind::export(&config)?;
     crate::Comparison::export(&config)?;
     crate::ComparisonReason::export(&config)?;
