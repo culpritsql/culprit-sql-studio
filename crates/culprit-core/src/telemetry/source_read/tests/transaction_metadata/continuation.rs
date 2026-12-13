@@ -77,6 +77,11 @@ fn failed_continuation_enrollment_cannot_leave_an_orphan() {
     with_first.enroll(pending).unwrap();
     assert!(with_first.is_valid());
     assert_eq!(with_first.len(), 2);
+
+    // Restoration can prove the pair only after receiving both rows in either order.
+    let reversed = with_first.iter().rev().collect::<Vec<_>>();
+    let restored: SourceReadStages = serde_json::from_slice(&serde_json::to_vec(&reversed).unwrap()).unwrap();
+    assert_eq!(restored, with_first);
 }
 
 #[test]
