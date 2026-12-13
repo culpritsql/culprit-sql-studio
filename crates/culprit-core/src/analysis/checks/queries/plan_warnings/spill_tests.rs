@@ -61,9 +61,9 @@ fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
     .unwrap();
     let finding = spill(&snapshot);
     assert!(finding.title.contains("5.0 MB"));
-    assert_eq!(finding.summary, native.detail);
-    assert_eq!(finding.fix.as_ref().unwrap().summary, native.fix);
-    assert_eq!(finding.verify, [native.verify]);
+    assert_eq!(finding.summary, native.detail.as_str());
+    assert_eq!(finding.fix.as_ref().unwrap().summary, native.fix.as_str());
+    assert_eq!(finding.verify, [native.verify.as_str()]);
     assert!(finding.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(finding.queries[0].plan_node, Some(41));
     assert_eq!(plan.facts.memory_granted_kb, Some(512.0));
