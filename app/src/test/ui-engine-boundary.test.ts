@@ -57,3 +57,16 @@ test("owner-specific report imports count even when their names contain no engin
   expect(countSites(file, 'import type { JobsSection } from "../gen/JobsSection";')).toEqual({});
   expect(countSites(file, 'import type { JobEntryRow } from "../gen/JobEntryRow";')).toEqual({});
 });
+
+test("shared components cannot import or re-export view composition", () => {
+  const component = "app/src/components/Generic.tsx";
+  for (const source of [
+    'import { engineViews } from "../views/engine-registry";',
+    'export { Queries } from "../views/Queries";',
+    'const load = () => import("../views/ReportHealth");',
+  ]) {
+    expect(countSites(component, source)).toEqual({ d: 1 });
+    expect(countSites("app/src/views/Overview.tsx", source)).toEqual({});
+  }
+  expect(countSites(component, 'import type { Report } from "../gen/Report";')).toEqual({});
+});

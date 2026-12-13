@@ -92,62 +92,58 @@ export type NativeEngineViews = {
   resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "server" | "observations" | "sources">) => "available" | "unavailable" | null;
 };
 
-type EngineUi = Readonly<{
-  views: Readonly<NativeEngineViews>;
+/** A product controls branding and editor presentation. Only an engine can own native evidence panels. */
+type ProductUi = Readonly<{
   logo: string;
-  productLogos?: Readonly<Partial<Record<DatabaseProduct, string>>>;
-  editor: (languages: typeof import("@codemirror/lang-sql"), product?: string | null) => SQLDialect;
+  editor: (languages: typeof import("@codemirror/lang-sql")) => SQLDialect;
   fileSecurityNotice?: string;
 }>;
 
-/** MariaDB is a product of the MySQL provider and uses its own CodeMirror language. */
-export function isMariadb(engine: Engine, product?: string | null): boolean {
-  return databaseProduct(engine, product) === "mariadb";
-}
-
-// Vite resolves these assets in the browser. Node-side evidence fixtures can also import the registry.
+// Vite resolves these assets in the browser. Node-side evidence fixtures also import them.
 function asset(url: URL): string {
   return url.protocol === "file:" ? decodeURIComponent(url.pathname) : url.href;
 }
 
-const REGISTRY: Partial<Record<Engine, EngineUi>> = {
-  mssql: { views: mssqlViews, logo: asset(new URL("../../../assets/providers/mssql.svg", import.meta.url)), editor: (languages) => languages.MSSQL },
-  postgres: {
-    views: postgresViews, logo: asset(new URL("../../../assets/providers/postgres.svg", import.meta.url)), productLogos: { timescale: asset(new URL("../../../assets/providers/timescale.svg", import.meta.url)) }, editor: (languages) => languages.PostgreSQL,
-  },
-  mysql: {
-    views: mysqlViews, logo: asset(new URL("../../../assets/providers/mysql.svg", import.meta.url)), productLogos: { mariadb: asset(new URL("../../../assets/providers/mariadb.svg", import.meta.url)) },
-    editor: (languages, product) => isMariadb("mysql", product) ? languages.MariaSQL : languages.MySQL,
-  },
-  yugabyte: { views: yugabyteViews, logo: asset(new URL("../../../assets/providers/yugabyte.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
-  clickhouse: { views: clickhouseViews, logo: asset(new URL("../../../assets/providers/clickhouse.svg", import.meta.url)), editor: (languages) => languages.StandardSQL },
-  sqlite: { views: sqliteViews, logo: asset(new URL("../../../assets/providers/sqlite.svg", import.meta.url)), editor: (languages) => languages.SQLite, fileSecurityNotice: key("ui.connection_security.sqlite") },
+const PRODUCTS: Partial<Record<DatabaseProduct, ProductUi>> = {
+  mssql: { logo: asset(new URL("../../../assets/providers/mssql.svg", import.meta.url)), editor: (languages) => languages.MSSQL },
+  postgres: { logo: asset(new URL("../../../assets/providers/postgres.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
+  timescale: { logo: asset(new URL("../../../assets/providers/timescale.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
+  mysql: { logo: asset(new URL("../../../assets/providers/mysql.svg", import.meta.url)), editor: (languages) => languages.MySQL },
+  mariadb: { logo: asset(new URL("../../../assets/providers/mariadb.svg", import.meta.url)), editor: (languages) => languages.MariaSQL },
+  yugabyte: { logo: asset(new URL("../../../assets/providers/yugabyte.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
+  clickhouse: { logo: asset(new URL("../../../assets/providers/clickhouse.svg", import.meta.url)), editor: (languages) => languages.StandardSQL },
+  sqlite: { logo: asset(new URL("../../../assets/providers/sqlite.svg", import.meta.url)), editor: (languages) => languages.SQLite, fileSecurityNotice: key("ui.connection_security.sqlite") },
 };
+for (const presentation of Object.values(PRODUCTS)) Object.freeze(presentation);
 
-for (const registration of Object.values(REGISTRY)) {
-  Object.freeze(registration.views);
-  Object.freeze(registration.productLogos);
-  Object.freeze(registration);
+function presentation(engine: Engine, product: DatabaseProduct): ProductUi | undefined {
+  if (!admitEngine(engine)?.products.some(({ id }) => id === product)) return undefined;
+  return Object.hasOwn(PRODUCTS, product) ? PRODUCTS[product] : undefined;
 }
 
-function registeredUi(engine: Engine): EngineUi | undefined {
-  return Object.hasOwn(REGISTRY, engine) ? REGISTRY[engine] : undefined;
+export function productUi(engine: Engine, product?: string | null): ProductUi | undefined {
+  return presentation(engine, databaseProduct(engine, product));
 }
 
-export function engineUi(engine: Engine): EngineUi | undefined {
-  return admitEngine(engine) ? registeredUi(engine) : undefined;
+export function engineBadgeLogo(engine: Engine, product: DatabaseProduct): string | undefined {
+  return presentation(engine, product)?.logo;
 }
 
+const PANELS: Partial<Record<Engine, Readonly<NativeEngineViews>>> = {
+  mssql: mssqlViews,
+  postgres: postgresViews,
+  mysql: mysqlViews,
+  yugabyte: yugabyteViews,
+  clickhouse: clickhouseViews,
+  sqlite: sqliteViews,
+};
+for (const panels of Object.values(PANELS)) Object.freeze(panels);
 const EMPTY_VIEWS: Readonly<NativeEngineViews> = Object.freeze({});
 
 /** Admission supplies complete facts. An admitted engine can have no desktop panels. */
 export function engineViews(engine: Engine): Readonly<NativeEngineViews> | undefined {
-  return admitEngine(engine) ? registeredUi(engine)?.views ?? EMPTY_VIEWS : undefined;
-}
-
-export function engineBadgeLogo(engine: Engine, product: DatabaseProduct): string | undefined {
-  const ui = engineUi(engine);
-  return ui?.productLogos?.[product] ?? ui?.logo;
+  if (!admitEngine(engine)) return undefined;
+  return Object.hasOwn(PANELS, engine) ? PANELS[engine] : EMPTY_VIEWS;
 }
 
 /** A clipboard hint only. The admitted parser still decides whether the text is a plan. */

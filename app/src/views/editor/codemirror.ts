@@ -12,7 +12,7 @@ import type { Finding } from "../../gen/Finding";
 import type { Report } from "../../gen/Report";
 import { completionConfig } from "../../lib/completion";
 import { locateFindingSpan } from "../../lib/editor-sql";
-import { engineUi, engineViews } from "../engine-registry";
+import { engineViews, productUi } from "../engine-registry";
 
 /** Replace the lint marks with these findings' spans. */
 export const setLintEffect = StateEffect.define<{ source: string; findings: Finding[] }>();
@@ -61,7 +61,7 @@ function inMemberName(context: CompletionContext): boolean {
 
 /** The engine's SQL language and completions, or plain editing with bare catalog names. */
 export function sqlLanguage(engine: Engine, product: string | null | undefined, catalog: Catalog | null, report: Report | null): Extension {
-  const dialect = engineUi(engine)?.editor(languages, product);
+  const dialect = productUi(engine, product)?.editor(languages);
   if (!dialect) {
     // Without a language we cannot resolve aliases or quote names. Offer only observed bare table names.
     const names = new Set(catalog?.tables.map((table) => table.name).filter((name) => /^[a-z_]\w*$/i.test(name)));

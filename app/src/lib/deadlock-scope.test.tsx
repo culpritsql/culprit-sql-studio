@@ -7,7 +7,7 @@ import type { Report } from "../gen/Report";
 import type { Tile } from "../gen/Tile";
 import { partial } from "../test/fixtures";
 import { DeadlocksTile } from "../views/dashboard/Tiles";
-import { engineUi } from "../views/engine-registry";
+import { engineViews } from "../views/engine-registry";
 import { databaseDeadlockGraphCount, DeadlockScopeNotice, DeadlockUnavailableHistory } from "./deadlock-scope";
 import { t } from "./i18n";
 
@@ -23,9 +23,9 @@ function history(scope: MeasurementScope | null, graphs: Deadlock[] = []): Deadl
 }
 
 test("the count-only log guidance belongs to PostgreSQL and distinguishes off from unknown", () => {
-  const Panel = engineUi("postgres")?.views.CountedDeadlockDetails;
+  const Panel = engineViews("postgres")?.CountedDeadlockDetails;
   expect(Panel).toBeDefined();
-  expect(engineUi("mssql")?.views.CountedDeadlockDetails).toBeUndefined();
+  expect(engineViews("mssql")?.CountedDeadlockDetails).toBeUndefined();
   if (!Panel) throw new Error("Missing registered deadlock details");
   const evidence = { ...history("database"), counted: 2 };
   for (const logging of [true, false, undefined]) {

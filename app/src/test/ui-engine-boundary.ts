@@ -46,6 +46,7 @@ function siteClass(file: string, value: string, quoted: boolean, before: string,
   const lower = value.toLowerCase();
   const line = before + value + after;
   const modulePath = importPath || (quoted && /\bimport\s*\(\s*$/.test(before));
+  if (modulePath && file.startsWith("app/src/components/") && value.split("/").includes("views")) return "d";
   const property = /(?:\.|\[)\s*$/.test(before) || /^\s*:/.test(after);
   const planContext = /\b(?:plan|node|runtime|operator|facts|view)\b/i.test(before);
   if (property && (value === "sql_syntax" || value === "at_prefixed_compiled_parameters")) return "a";

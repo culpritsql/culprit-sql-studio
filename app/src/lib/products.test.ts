@@ -3,7 +3,8 @@ import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { Engine } from "../gen/Engine";
 import type { EngineFacts } from "../gen/EngineFacts";
 import engines from "../gen/engines.json";
-import { isMariadb } from "../views/engine-registry";
+import * as languages from "@codemirror/lang-sql";
+import { productUi } from "../views/engine-registry";
 import { databaseProduct, engineLabel, planEngineName, serverName } from "./engines";
 
 test("Product identity: every product, defaults, plan labels and provider boundaries", () => {
@@ -27,6 +28,6 @@ test("Product identity: every product, defaults, plan labels and provider bounda
   }
   check(databaseProduct("postgres", "MariaDB 11.8") === "postgres", "Product recognition must stay within its provider");
   check(databaseProduct("mysql", "TimescaleDB 2.31") === "mysql", "An extension cannot select another provider");
-  check(isMariadb("mysql", "MariaDB 11.8"), "MariaDB must retain product-specific advice");
-  check(!isMariadb("postgres", "MariaDB 11.8"), "MariaDB advice must not cross providers");
+  check(productUi("mysql", "MariaDB 11.8")?.editor(languages) === languages.MariaSQL, "MariaDB must retain its editor");
+  check(productUi("postgres", "MariaDB 11.8")?.editor(languages) === languages.PostgreSQL, "MariaDB dialect must not cross providers");
 });
