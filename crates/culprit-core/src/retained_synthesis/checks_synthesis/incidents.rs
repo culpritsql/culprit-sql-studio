@@ -15,6 +15,7 @@ use culprit_evidence::original_projection::{
     references::{ReferencedRows, resolve},
 };
 use culprit_model::locate_error;
+use culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages;
 use culprit_protocol::synthesis_output_budget::incident_queries::limit_details;
 
 pub(super) fn validate_contributing_originals(
@@ -160,7 +161,7 @@ pub(super) fn project(
         }
         let candidates = explanation.candidates;
         let culprits = explanation.culprits;
-        let messages = crate::DerivedIncidentMessages::for_entry(
+        let messages = DerivedIncidentMessages::for_entry(
             &entry,
             explanation.victim_summary,
             explanation.mechanism,

@@ -10,7 +10,6 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 mod messages;
 mod records;
-pub use messages::{DerivedIncidentMessages, IncidentEvidenceMessages};
 mod redaction;
 mod validation;
 use culprit_model::derived_diagnosis::valid_derived_label as label;

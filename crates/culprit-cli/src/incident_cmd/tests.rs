@@ -55,10 +55,9 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
     original.native_key =
         NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: entry.revision_id.clone() };
     entry.original = Some(original.clone());
-    let mut messages: culprit_core::DerivedIncidentMessages = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/incident-history.sample.messages.json"
-    )))
+    let mut messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages = serde_json::from_str(
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/incident-history.sample.messages.json")),
+    )
     .unwrap();
     messages.victim_summary = culprit_model::message!(
         "view.incident_history.revision",

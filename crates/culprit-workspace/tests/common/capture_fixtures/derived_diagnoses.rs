@@ -183,7 +183,7 @@ fn from_history(
     .unwrap()
     .entries
     .remove(0);
-    let messages = culprit_core::DerivedIncidentMessages::for_entry(
+    let messages = culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages::for_entry(
         &entry,
         None,
         None,
