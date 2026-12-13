@@ -834,6 +834,7 @@ mod tests {
     use super::*;
     use crate::reports::fixtures::ReportFixture;
     use culprit_core::{SignalScope, SignalUnit};
+    use culprit_model::i18n::ReportText;
 
     #[test]
     fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
