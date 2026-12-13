@@ -254,7 +254,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     BlockNode BlockingChain Blocking
     ActivityBlockingFocusResult
     FocusedRequestResult
-    SnapshotSelectionFocus SchedulerSnapshot
+    SnapshotSelectionFocus SchedulerSnapshot StatementEstimate
+    QueryProgress
     ReadableSecondaryRecoveryReport
     CollectionSelection SnapshotInput
     RecordedRead

@@ -106,7 +106,7 @@ ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
-QueryProgress.ts QueryRef.ts
+QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadableSecondaryRecoveryAnswer.ts

@@ -338,9 +338,9 @@ impl Out {
             let pct = progress.phase_percent.map(|p| format!(" · {}", format::percent(p))).unwrap_or_default();
             println!("{phase}{pct}");
         }
-        if let Some(pct) = progress.percent {
-            let basis = progress.percent_basis.as_deref().unwrap_or("");
-            println!("{} {}  {}", bar(pct, 24), format::percent(pct), self.paint(DIM, basis));
+        if let Some(estimate) = &progress.estimate {
+            let pct = estimate.fraction();
+            println!("{} {}  {}", bar(pct, 24), format::percent(pct), self.paint(DIM, &estimate.basis()));
         }
         if let Some(report) = &progress.current_work_report {
             println!("{}", culprit_workspace::presentation::native::current_request_work(report));

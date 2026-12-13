@@ -92,9 +92,16 @@ test("phase progress has its own caption and never becomes whole-statement compl
   expect(phase).not.toContain('data-progress-scope="statement"');
   expect(phase).not.toContain(t("ui.query_progress.basis_engine"));
 
-  const statement = renderToStaticMarkup(<QueryProgressMeters progress={progressObservation({ percent: 0 })} />);
+  const statement = renderToStaticMarkup(<QueryProgressMeters progress={progressObservation({ estimate: { kind: "command", fraction: 0, basis: "native" } })} />);
   expect(statement).toContain('data-progress-scope="statement"');
   expect(statement).toContain('aria-valuenow="0"');
+  expect(statement).toContain(t("ui.query_progress.basis_engine"));
+  expect(statement).toContain('title="native"');
+  const byRows = renderToStaticMarkup(<QueryProgressMeters progress={progressObservation({
+    estimate: { kind: "operator-rows", fraction: 0.125 },
+  })} />);
+  expect(byRows).toContain(t("ui.query_progress.basis_rows"));
+  expect(byRows).not.toContain(t("ui.query_progress.basis_engine"));
   for (const invalid of [null, Number.NaN, Infinity, -0.1, 1.01]) expect(progressFraction(invalid)).toBeNull();
   expect(progressFraction(1)).toBe(1);
 });

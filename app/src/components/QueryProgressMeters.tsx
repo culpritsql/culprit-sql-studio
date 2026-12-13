@@ -1,19 +1,20 @@
-import type { QueryProgress } from "../gen/QueryProgress";
+import type { QueryProgress } from "../lib/query-progress";
 import { percent } from "../lib/format";
 import { t } from "../lib/i18n";
 import { progressFraction } from "../lib/query-progress";
 
 /** The source chooses the scope; a maintenance phase can never fill the statement-progress field. */
 export function QueryProgressMeters({ progress }: { progress: QueryProgress }) {
-  const whole = progressFraction(progress.percent);
+  const estimate = progress.estimate;
+  const whole = progressFraction(estimate?.fraction ?? null);
   const phase = progressFraction(progress.phase_percent);
   if (whole == null && phase == null && !progress.phase) return null;
   return <div className="qp-progress">
     {progress.phase && <div className="qp-phase">{progress.phase}</div>}
     {phase != null && <ProgressMeter value={phase} scope="phase" caption={t("ui.query_progress.phase_only")} basis={progress.phase_percent_basis} />}
-    {whole != null && <ProgressMeter value={whole} scope="statement"
-      caption={progress.nodes.length > 0 ? t("ui.query_progress.basis_rows") : t("ui.query_progress.basis_engine")}
-      basis={progress.percent_basis} />}
+    {estimate && whole != null && <ProgressMeter value={whole} scope="statement"
+      caption={estimate.kind === "operator-rows" ? t("ui.query_progress.basis_rows") : t("ui.query_progress.basis_engine")}
+      basis={estimate.kind === "operator-rows" ? t("view.progress.weighted_rows") : estimate.basis} />}
   </div>;
 }
 

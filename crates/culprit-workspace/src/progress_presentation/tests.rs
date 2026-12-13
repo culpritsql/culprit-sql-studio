@@ -47,6 +47,24 @@ fn unavailable_idle_and_independent_session_points_cannot_supply_request_page_co
     assert!(output.page_server_reads.is_none() && output.page_server_reads_report.is_none());
 }
 
+#[test]
+fn a_running_request_cannot_publish_another_engines_page_counts_or_unverified_row_progress() {
+    use culprit_protocol::query_progress::StatementEstimate;
+    let mut input = QueryProgress::unobserved("42", engine_ids::MYSQL, "2020-01-01T12:00:01Z".into());
+    input.running = Some(true);
+    input.page_server_reads = Some("9007199254740993".into());
+    assert!(present(input.clone()).is_err());
+    input.page_server_reads = None;
+    input.estimate = Some(StatementEstimate::OperatorRows { fraction: 0.9 });
+    input.hot_node = Some(7);
+    let output = present(input.clone()).unwrap();
+    assert!(output.estimate.is_none() && output.hot_node.is_none());
+    for fraction in [-1.0, f64::NAN, 1.01] {
+        input.estimate = Some(StatementEstimate::Command { fraction, basis: "command".into() });
+        assert!(present(input.clone()).is_err());
+    }
+}
+
 fn session_point() -> SessionProgressContext {
     SessionProgressContext {
         source: "information_schema.PROCESSLIST".into(),
@@ -96,9 +114,9 @@ fn independent_session_data_never_inherits_request_authority_or_whole_statement_
     input.nodes.push(stale_node());
     assert!(present(input.clone()).is_err());
     input.nodes.clear();
-    input.percent = Some(0.5);
+    input.estimate = Some(culprit_protocol::query_progress::StatementEstimate::OperatorRows { fraction: 0.5 });
     assert!(present(input.clone()).is_err());
-    input.percent = None;
+    input.estimate = None;
     input.session_context.as_mut().unwrap().database = "another-db".into();
     assert!(present(input).is_err());
 }

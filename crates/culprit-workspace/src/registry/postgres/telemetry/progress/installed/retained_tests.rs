@@ -210,5 +210,5 @@ async fn postgres_11_live_capture_uses_one_compatible_clock_projection_and_only_
     let progress = project("42", captured);
     assert_eq!(progress.phase.as_deref(), Some("VACUUM: scanning heap"));
     assert_eq!(progress.phase_percent, Some(0.2));
-    assert_eq!(progress.percent, None, "one phase never establishes whole-command completion");
+    assert_eq!(progress.estimate, None, "one phase never establishes whole-command completion");
 }

@@ -2,7 +2,7 @@ import { Check, Flame, Pause, Play, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { NodeProgress } from "../gen/NodeProgress";
 import type { PlanNode } from "../gen/PlanNode";
-import type { QueryProgress } from "../gen/QueryProgress";
+import type { QueryProgress } from "../lib/query-progress";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { count, decimal, duration, percent, rowCount } from "../lib/format";
 import { engineFacts } from "../lib/engines";
