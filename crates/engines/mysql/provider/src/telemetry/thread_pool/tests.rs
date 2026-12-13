@@ -21,10 +21,10 @@ fn owner(mode: &str, groups: u32, visible: bool) -> Vec<Result<Vec<Rec>>> {
 fn group(id: u32) -> Rec {
     Rec::from_values(vec![
         ("group_id", id.into()),
-        ("active_threads", 1.into()),
-        ("standby_threads", 0.into()),
-        ("queue_length", 5.into()),
-        ("is_stalled", 1.into()),
+        ("active_threads", 1_u32.into()),
+        ("standby_threads", 0_u32.into()),
+        ("queue_length", 5_u32.into()),
+        ("is_stalled", 1_u32.into()),
     ])
 }
 fn reader(replies: Vec<Result<Vec<Rec>>>) -> Reader<Read> {

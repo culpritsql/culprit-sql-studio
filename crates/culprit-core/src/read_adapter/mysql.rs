@@ -265,30 +265,11 @@ pub fn mysql_read_subject(kind: ReadKind) -> crate::telemetry::RecipeSubject {
     }
 }
 
-/// Qualify both ends of a native capture. The driver owns its template signature and the host owns binding bytes.
-pub fn mysql_host_read_signature(driver: &str, installer: &'static str) -> String {
-    culprit_protocol::declared_read_fingerprint(
-        &[("mysql-native-reader", driver)],
-        &[],
-        [
-            installer,
-            include_str!("../read_adapter/paged.rs"),
-            include_str!("../read_adapter/frozen.rs"),
-            include_str!("../read_adapter/mysql.rs"),
-            include_str!("../read_adapter/snapshot.rs"),
-            include_str!("../read_adapter/profile.rs"),
-            include_str!("../telemetry/snapshot_acquisition.rs"),
-            include_str!("../telemetry/settings.rs"),
-            include_str!("../telemetry/settings/context.rs"),
-            include_str!("../telemetry/settings/mysql.rs"),
-        ],
-    )
-}
-
+/// Only grant built-in admission when this declaration's native statements can be fingerprinted.
 pub fn mysql_read_catalog(
     declarations: &[ReadDeclaration],
     component: culprit_model::ComponentVersion,
-    signature: &str,
+    signature: impl Fn(&ReadDeclaration) -> Result<String>,
 ) -> Vec<crate::telemetry::RecipeDescriptor> {
     use crate::telemetry::{BuiltinRecipeSafety, RecipeAdmission, RecipeDescriptor, RecipePurpose};
     declarations
@@ -302,7 +283,9 @@ pub fn mysql_read_catalog(
             };
             let selector = mysql_read_selector(declaration.kind);
             let budget = &declaration.budget;
-            let admission = if declaration.kind.profile(declaration.id) {
+            let admission = if declaration.kind.profile(declaration.id)
+                && let Ok(templates_sha256) = signature(declaration)
+            {
                 RecipeAdmission::BuiltinSafety(Box::new(BuiltinRecipeSafety {
                     id: format!("{id}.mysql84-mariadb118-safety"),
                     version: 1,
@@ -311,7 +294,7 @@ pub fn mysql_read_catalog(
                     purpose,
                     selector: selector.clone(),
                     component: component.clone(),
-                    templates_sha256: signature.into(),
+                    templates_sha256,
                     budget: budget.clone(),
                 }))
             } else {
@@ -342,11 +325,7 @@ pub fn mysql_catalog_verifies(
     expected: &crate::telemetry::BuiltinRecipeSafety,
     catalog: &[crate::telemetry::RecipeDescriptor],
 ) -> bool {
-    use crate::telemetry::RecipeAdmission;
-    catalog.iter().any(|recipe| {
-        expected.matches_recipe(recipe)
-            && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(selected) if selected.as_ref() == expected)
-    })
+    catalog.iter().any(|recipe| expected.matches_registered_recipe(recipe))
 }
 
 pub fn prepare_mysql_profile(

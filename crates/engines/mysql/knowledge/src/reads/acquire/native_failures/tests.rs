@@ -1,11 +1,17 @@
 use super::*;
+use crate::reads::native::error_log::context::tests as context_rows;
+#[cfg(test)]
 use crate::reads::native::error_log::{
-    context::tests::{self as context_rows, UUID},
+    context::tests::UUID,
     tests::{AT, row},
 };
+#[cfg(test)]
 use crate::reads::session::Value;
+#[cfg(test)]
 use crate::reads::testing::Read;
+#[cfg(test)]
 use culprit_model::SourceState;
+#[cfg(test)]
 use culprit_protocol::SourceShutdown;
 
 #[test]
@@ -56,6 +62,7 @@ pub fn frame(rows: Vec<crate::reads::session::Rec>) -> Vec<Result<Vec<crate::rea
     replies
 }
 
+#[cfg(test)]
 fn rows(count: usize) -> Vec<crate::reads::session::Rec> {
     (0..count).map(|_| row(AT, Value::UInt(55), Value::from("MY-010935"))).collect()
 }

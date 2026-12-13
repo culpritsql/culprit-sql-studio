@@ -15,6 +15,7 @@ use crate::{ID, activity, catalog, invalid, jobs, label, operations, workload};
 
 pub mod acquire;
 pub mod native;
+mod safety;
 pub mod session;
 pub mod sources;
 #[cfg(any(test, feature = "native-test-support"))]
