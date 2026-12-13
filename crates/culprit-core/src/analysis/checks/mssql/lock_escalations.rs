@@ -221,6 +221,53 @@ mod read_lock_tests {
     use crate::SnapshotDraft as Snapshot;
 
     #[test]
+    fn prefetch_must_belong_to_the_nested_loop_feeding_the_selected_lookup() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+                .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        queries.truncate(1);
+        queries[0].text = "SELECT id FROM shop.orders".into();
+        queries[0].plans.clear();
+        queries[0].plan_history = None;
+
+        for (flag, note, lookup, expected) in [
+            ("", r#"<!-- WithUnorderedPrefetch="1" -->"#, "orders", false),
+            (r#"WithUnorderedPrefetch="1""#, "", "customers", false),
+            (r#"WithOrderedPrefetch="false""#, "", "orders", false),
+            (r#"WithOrderedPrefetch="true""#, "", "orders", true),
+            (r#"WithUnorderedPrefetch="1""#, "", "orders", true),
+        ] {
+            let xml = format!(
+                r#"<ShowPlanXML><BatchSequence><Batch><Statements>
+                <StmtSimple StatementText="SELECT id FROM shop.orders" StatementSubTreeCost="1">
+                <QueryPlan>{note}<RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join">
+                    <NestedLoops {flag}>
+                        <RelOp NodeId="1" PhysicalOp="Index Seek"><IndexScan>
+                            <Object Schema="[shop]" Table="[orders]" Index="[ix_orders]"/>
+                        </IndexScan></RelOp>
+                        <RelOp NodeId="2" PhysicalOp="Clustered Index Seek"><IndexScan Lookup="1">
+                            <Object Schema="[shop]" Table="[{lookup}]" Index="[pk]"/>
+                        </IndexScan></RelOp>
+                    </NestedLoops>
+                </RelOp></QueryPlan></StmtSimple>
+            </Statements></Batch></BatchSequence></ShowPlanXML>"#
+            );
+            let plan = crate::analysis::mssql_plan_capture::parse(&xml).unwrap();
+            snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+            for versioned in [false, true] {
+                let rows =
+                    read_candidates(&snapshot, EngineAccess::admitted(owner), plans, "shop", "orders", versioned);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].1 == Some(KeepsLocks::Prefetch), expected && !versioned, "{flag} {note} {lookup}");
+            }
+        }
+    }
+
+    #[test]
     fn only_a_locking_hint_on_the_escalating_table_can_explain_held_read_locks() {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
