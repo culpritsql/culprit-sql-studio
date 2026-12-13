@@ -202,7 +202,7 @@ async fn actor<R: QueryRead>(
         Mode::Retained | Mode::CurrentWork => String::new(),
         Mode::Live => crate::maintenance_progress::live_current_sql_projection(budget.max_sql_bytes),
     };
-    let query = crate::family::activity::target_query(metadata.version >= 140_000, pid, "'client backend'", &extra);
+    let query = crate::reads::native::activity::actor_query(metadata.version, pid, &extra);
     let database_oid = metadata.database_oid_string();
     let frame = activity_point::acquire(&database_oid, budget.max_snapshot_rows as usize, |cap| async move {
         reader.query(&query, cap).await

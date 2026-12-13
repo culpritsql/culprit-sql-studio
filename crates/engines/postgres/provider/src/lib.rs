@@ -27,6 +27,7 @@ pub(crate) mod rows {
         quote_ident_for(&culprit_postgres_portable::PROFILE, name).unwrap_or_else(|_| "…".to_owned())
     }
 }
+pub mod safety;
 mod sessions;
 pub mod sources;
 pub use culprit_postgres_knowledge::native_failures::structured_logs;
