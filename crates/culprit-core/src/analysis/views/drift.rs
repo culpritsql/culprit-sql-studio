@@ -171,6 +171,21 @@ mod tests {
     use culprit_model::reports::drift::{DriftKind, DriftPresence};
 
     #[test]
+    fn a_foreign_table_kind_cannot_suppress_an_ordinary_unique_index() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+        let mut index = snapshot.indexes.iter().find(|index| index.name == "ix_orders_channel").unwrap().clone();
+        index.is_unique = true;
+        let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
+        let create = create_sql(&snapshot, &index, owner.spec()).expect("ordinary unique index");
+        for kind in ["hypertable", "timescale-unresolved"] {
+            let table = snapshot.tables.iter_mut().find(|t| t.schema == index.schema && t.name == index.table).unwrap();
+            table.kind = Some(kind.to_owned());
+            assert_eq!(create_sql(&snapshot, &index, owner.spec()).as_ref(), Some(&create));
+        }
+    }
+
+    #[test]
     fn unique_hypertable_index_requires_every_target_dimension() {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
