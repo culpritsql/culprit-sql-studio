@@ -1045,6 +1045,32 @@ async fn settings_interval(target: CollectionTarget, hour: u8, sequence: u64) ->
 }
 
 #[tokio::test]
+async fn a_matching_catalog_total_does_not_establish_the_declared_source_populations() {
+    let (source, rows) = captures::settings();
+    let capture = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        481,
+        "2020-01-01T10:00:00Z",
+        &[EvidenceFamily::SettingObservations],
+    )
+    .await;
+    let original = capture.verified_original().unwrap();
+    let mut input = BorrowedProjection::from_proof(&original);
+    assert!(catalogs::complete(&input));
+    let mut source = input.source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("snapshot") };
+    let [owner] = snapshot.sources.as_mut_slice() else { panic!("one declared settings source") };
+    assert_eq!(owner.records, 1);
+    // Keep every captured row and the valid aggregate. Only the source credited with that row changes.
+    *owner = StateSourceCoverage::collected(owner.source.clone(), 0);
+    snapshot.sources.push(StateSourceCoverage::collected("other_settings".into(), 1));
+    assert!(snapshot.is_valid());
+    input.source = &source;
+    assert!(!catalogs::complete(&input));
+}
+
+#[tokio::test]
 async fn settings_decline_ties_at_either_selected_endpoint_but_preserve_earlier_context_positions() {
     use crate::retained_synthesis::checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
     use culprit_evidence::original_projection::SelectedOriginals;
