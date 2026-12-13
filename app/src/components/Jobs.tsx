@@ -1,4 +1,4 @@
-import type { EngineFact } from "../gen/EngineFact";
+import type { JobsViewEvidence } from "../lib/scheduler";
 import type { JobExecution } from "../lib/report-events";
 import type { JobsReport } from "../gen/JobsReport";
 import { findingMetric } from "../lib/format";
@@ -7,20 +7,9 @@ import { observationRowsBySource } from "../lib/observation-rows";
 import type { ReactNode } from "react";
 import type { JobEntry } from "../gen/JobEntry";
 import type { JobExecutionTime } from "../gen/JobExecutionTime";
-import type { NativeReadContext } from "../gen/NativeReadContext";
-import type { Observation } from "../gen/Observation";
 import type { ObservationBody } from "../gen/ObservationBody";
-import type { StateSourceCoverage } from "../gen/StateSourceCoverage";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
-
-export type JobsViewEvidence = {
-  context: NativeReadContext;
-  read_complete: boolean;
-  sources: StateSourceCoverage[];
-  observations: Observation[];
-  fact: EngineFact;
-};
 
 export type JobsHeaderPresentation = {
   source: string;

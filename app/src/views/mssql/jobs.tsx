@@ -1,9 +1,8 @@
-import type { JobsViewEvidence } from "../../components/Jobs";
+import { type JobsViewEvidence, schedulerEvidence } from "../../lib/scheduler";
 import { NativeValue } from "../../components/NativeObservationFields";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { JobEntry } from "../../gen/JobEntry";
 import type { JobExecutionTime } from "../../gen/JobExecutionTime";
-import type { MssqlAgentJobsSnapshot } from "../../gen/MssqlAgentJobsSnapshot";
 import type { ObservationBody } from "../../gen/ObservationBody";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
@@ -16,19 +15,9 @@ const AGENT_JOB_SOURCES = [
   SOURCE_IDS.MSSQL_AGENT_CONTEXT,
 ] as const;
 
-function agentJobsView(data: { snapshot: MssqlAgentJobsSnapshot; read_complete: boolean }): JobsViewEvidence {
-  return {
-    context: data.snapshot.context,
-    read_complete: data.read_complete,
-    sources: data.snapshot.sources,
-    observations: data.snapshot.observations,
-    fact: { engine: "mssql", fact: { kind: "agent-jobs", data } },
-  };
-}
-
 export const jobs = Object.freeze<JobsReader>({
   fromFact: (fact: EngineFact) =>
-    fact.engine === "mssql" && fact.fact.kind === "agent-jobs" ? agentJobsView(fact.fact.data) : null,
+    fact.engine === "mssql" && fact.fact.kind === "agent-jobs" ? schedulerEvidence(fact, fact.fact.data) : null,
   header: (evidence: JobsViewEvidence) => {
     if (
       (evidence.fact.engine === "mssql" && evidence.fact.fact.kind === "agent-jobs")
