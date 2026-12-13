@@ -139,7 +139,7 @@ PageWaitWriterRequest.ts
 ParallelWorkerCounts.ts
 PerformanceCounterAvailability.ts PerformanceCounterEntry.ts
 PerformanceCounterReport.ts PlanBaseline.ts
-PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts PlanVariant.ts
+PlanDefinition.ts PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCleanupPin.ts
 PostgresCopyWorkObservation.ts
