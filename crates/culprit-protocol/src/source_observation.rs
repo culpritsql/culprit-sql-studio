@@ -18,6 +18,7 @@ mod binding;
 mod capture;
 mod publication;
 mod range;
+mod window;
 pub use binding::*;
 pub use publication::PublishedReadKeys;
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";

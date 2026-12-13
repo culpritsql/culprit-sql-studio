@@ -22,24 +22,6 @@ pub type WarehouseWindowReport = culprit_protocol::WarehouseWindowReport<
     WindowTelemetry,
 >;
 
-pub fn window_native_clock(source: &crate::telemetry::CollectionDescription) -> WindowNativeClock {
-    let (bounds, interval) = if let Some(history) = source.query_history() {
-        (Some((history.interval.from.as_str(), history.interval.until.as_str())), true)
-    } else if let crate::telemetry::SourceObservation::SampleHistory { header, .. } = &source.observation {
-        (Some((header.from(), header.until())), true)
-    } else if let Some(history) = source.observation.events() {
-        (Some((history.from.as_str(), history.until.as_str())), true)
-    } else if let Some(snapshot) = source.observation.snapshot() {
-        (Some((snapshot.observed_from.as_str(), snapshot.observed_until.as_str())), false)
-    } else if let Some(activity) = source.observation.activity() {
-        (Some((activity.observed_from.as_str(), activity.observed_until.as_str())), false)
-    } else {
-        (None, false)
-    };
-    let Some((from, until)) = bounds else { return WindowNativeClock::Unknown };
-    WindowNativeClock::from_bounds(from, until, interval)
-}
-
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
