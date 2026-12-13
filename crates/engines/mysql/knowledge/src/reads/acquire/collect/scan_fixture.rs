@@ -73,7 +73,17 @@ impl culprit_protocol::SettledSession for ScanReader {
     }
 }
 
-pub(super) struct Fixture;
+#[derive(Default)]
+pub(super) struct Fixture {
+    optional_closes: Option<Arc<AtomicUsize>>,
+}
+#[cfg(test)]
+impl Fixture {
+    pub(super) fn with_unconfirmed_followup(closes: Arc<AtomicUsize>) -> Arc<Self> {
+        Arc::new(Self { optional_closes: Some(closes) })
+    }
+}
+
 impl SessionHost for Fixture {
     type Reader = ScanReader;
 
@@ -92,16 +102,25 @@ impl SessionHost for Fixture {
     fn version(&self) -> Option<&str> {
         None
     }
+    fn source_shutdown(&self) -> SourceShutdown {
+        if self.optional_closes.as_ref().is_some_and(|count| count.load(Ordering::SeqCst) > 0) {
+            SourceShutdown::Unconfirmed
+        } else {
+            SourceShutdown::Quiescent
+        }
+    }
     fn application(self: &Arc<Self>, _: crate::reads::session::Scope) -> Self::Reader {
         panic!("the scripted scan owns its original connection")
     }
     fn bounded(self: &Arc<Self>, _: culprit_protocol::CollectionBudget) -> Self::Reader {
-        panic!("an unconfirmed scripted scan cannot start follow-up work")
+        let closes = self.optional_closes.as_ref().expect("this scan cannot start follow-up work").clone();
+        assert_eq!(closes.load(Ordering::SeqCst), 0, "the previous optional scan did not confirm shutdown");
+        ScanReader { shutdown: SourceShutdown::Unconfirmed, deny_waits: false, closes }
     }
 }
 
 pub(super) fn fixture_route() -> Arc<Fixture> {
-    Arc::new(Fixture)
+    Arc::new(Fixture::default())
 }
 
 pub async fn acquire_scan_fixture(

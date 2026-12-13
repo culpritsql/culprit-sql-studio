@@ -179,6 +179,9 @@ impl culprit_mysql_knowledge::reads::session::SessionHost for Connector {
     fn version(&self) -> Option<&str> {
         self.version()
     }
+    fn source_shutdown(&self) -> SourceShutdown {
+        Connector::source_shutdown(self)
+    }
     fn application(self: &Arc<Self>, scope: Scope) -> Self::Reader {
         Self::Reader::application(self.clone(), scope)
     }

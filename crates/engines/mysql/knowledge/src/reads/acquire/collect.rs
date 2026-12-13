@@ -241,38 +241,58 @@ async fn acquire_with_event_validation(
     let mut originals = readings.settle(&mut base, shutdown);
     originals.statement_work = statement_work;
     originals.wait_categories = wait_categories;
-    // Each optional read has its own bounds and custody. Uncertain ordinary shutdown prevents a new operation.
-    if shutdown == SourceShutdown::Quiescent {
-        let (failures, coverage) =
-            crate::reads::acquire::native_failures::collect(host.clone(), options.collect_native_failures, &probe)
-                .await;
-        originals.error_log = failures;
-        record_coverage(&mut base, coverage);
-        if options.collect_native_failures {
-            let (events, coverage) = crate::reads::acquire::events::collect(host.clone(), validate_event_wire).await;
-            originals.events = events;
-            record_coverage(&mut base, coverage);
-        }
-        let (memory, coverage) =
-            crate::reads::acquire::session_memory::collect(host.clone(), options.collect_session_memory, &probe).await;
-        originals.session_memory = memory;
-        record_coverage(&mut base, coverage);
-    } else {
-        let mut coverage = Coverage::default();
-        for (requested, source) in [
-            (options.collect_native_failures, &sources::NATIVE_FAILURES),
-            (options.collect_native_failures, &sources::SCHEDULED_EVENTS),
-            (options.collect_session_memory, &sources::SESSION_MEMORY),
-        ] {
-            if requested {
-                coverage.source_failed(source, &CollectionStop::CancellationUnconfirmed.error());
-            }
-        }
-        record_coverage(&mut base, coverage);
+    let mut additional = OptionalReads { host: host.as_ref(), base: &mut base, shutdown };
+    originals.error_log = additional
+        .read(
+            &sources::NATIVE_FAILURES,
+            options.collect_native_failures,
+            super::native_failures::collect(host.clone(), options.collect_native_failures, &probe),
+        )
+        .await;
+    if options.collect_native_failures {
+        originals.events = additional
+            .read(&sources::SCHEDULED_EVENTS, true, super::events::collect(host.clone(), validate_event_wire))
+            .await;
     }
+    originals.session_memory = additional
+        .read(
+            &sources::SESSION_MEMORY,
+            options.collect_session_memory,
+            super::session_memory::collect(host.clone(), options.collect_session_memory, &probe),
+        )
+        .await;
+    let shutdown = additional.shutdown;
     base.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     base.workload = workload;
     MysqlAcquisition::new(SnapshotBase::assemble(base, Coverage::default())?, originals, shutdown)
+}
+
+/// Keep the original shutdown result and latch any later uncertainty before polling another source.
+struct OptionalReads<'a, H> {
+    host: &'a H,
+    base: &'a mut SnapshotBaseFields,
+    shutdown: SourceShutdown,
+}
+impl<H: SessionHost> OptionalReads<'_, H> {
+    async fn read<T>(
+        &mut self,
+        source: &culprit_model::Source,
+        requested: bool,
+        acquire: impl std::future::Future<Output = (Option<T>, Coverage)>,
+    ) -> Option<T> {
+        if self.shutdown != SourceShutdown::Quiescent {
+            if requested {
+                let mut coverage = Coverage::default();
+                coverage.source_failed(source, &CollectionStop::CancellationUnconfirmed.error());
+                record_coverage(self.base, coverage);
+            }
+            return None;
+        }
+        let (snapshot, coverage) = acquire.await;
+        self.shutdown = self.host.source_shutdown();
+        record_coverage(self.base, coverage);
+        snapshot
+    }
 }
 
 pub fn record_coverage(base: &mut SnapshotBaseFields, coverage: Coverage) {
@@ -316,6 +336,39 @@ mod tests {
     use super::*;
 
     use super::scan_fixture::{ScanReader, fixture_route};
+
+    #[test]
+    fn an_unconfirmed_optional_session_fences_all_later_sources() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        crate::reads::testing::complete(async {
+            let closes = Arc::new(AtomicUsize::new(0));
+            let route = scan_fixture::Fixture::with_unconfirmed_followup(closes.clone());
+            let options = SnapshotOptions {
+                plans: 0,
+                collect_native_failures: true,
+                collect_session_memory: true,
+                ..Default::default()
+            };
+            let (base, originals, shutdown) = acquire_with_reader(
+                &route,
+                Environment::Local,
+                "example",
+                &options,
+                ScanReader { shutdown: SourceShutdown::Quiescent, deny_waits: false, closes: Arc::default() },
+            )
+            .await
+            .unwrap()
+            .into_parts();
+            assert_eq!(closes.load(Ordering::SeqCst), 1);
+            assert_eq!(shutdown, SourceShutdown::Unconfirmed);
+            assert!(originals.events.is_none() && originals.session_memory.is_none());
+            assert_eq!(base.source_outcome(sources::SCHEDULED_EVENTS.name).unwrap().state, SourceState::Unavailable);
+            assert_eq!(base.source_outcome(sources::SESSION_MEMORY.name).unwrap().state, SourceState::Unavailable);
+        });
+    }
 
     #[test]
     fn live_acquisition_keeps_exact_native_points_and_fences_uncertain_shutdown() {
