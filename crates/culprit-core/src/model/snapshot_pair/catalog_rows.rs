@@ -291,33 +291,3 @@ pub(super) fn join_resources(
 pub(super) fn matches_resource(row: &portable_resources::ResourceSample, native: &ResourceMeasurement) -> bool {
     composed_resource(row.clone(), Some(Box::new(native.clone()))).has_consistent_measurement()
 }
-
-pub(super) fn portable_count(row: crate::CountBaseline) -> portable_resources::CountBaseline {
-    portable_resources::CountBaseline {
-        taken_at: row.taken_at,
-        count: row.count,
-        restarted: row.restarted,
-        reference: row.reference,
-        measurement: row.measurement,
-    }
-}
-
-impl From<portable_resources::CountBaseline> for crate::CountBaseline {
-    fn from(row: portable_resources::CountBaseline) -> Self {
-        Self {
-            taken_at: row.taken_at,
-            count: row.count,
-            restarted: row.restarted,
-            reference: row.reference,
-            measurement: row.measurement,
-        }
-    }
-}
-
-pub(super) fn portable_size(row: crate::SizeBaseline) -> portable_resources::SizeBaseline {
-    portable_resources::SizeBaseline { taken_at: row.taken_at, tables: row.tables, reference: row.reference }
-}
-
-pub(super) fn composed_size(row: portable_resources::SizeBaseline) -> crate::SizeBaseline {
-    crate::SizeBaseline { taken_at: row.taken_at, tables: row.tables, reference: row.reference }
-}

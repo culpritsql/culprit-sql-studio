@@ -111,14 +111,6 @@ pub(super) type CoreRefineSnapshot<'a> = RefineSnapshot<
     crate::TableStat,
 >;
 
-fn portable_sizes_before(snapshot: &Snapshot) -> Option<culprit_model::resources::SizeBaseline> {
-    snapshot.sizes_before.as_ref().map(|baseline| culprit_model::resources::SizeBaseline {
-        taken_at: baseline.taken_at.clone(),
-        tables: baseline.tables.clone(),
-        reference: baseline.reference.clone(),
-    })
-}
-
 pub(super) fn core_snapshot<'a>(
     snapshot: &'a Snapshot,
     sizes_before: Option<&'a culprit_model::resources::SizeBaseline>,
@@ -188,7 +180,6 @@ pub(super) fn with_context<R>(
     ) -> R,
 ) -> R {
     let inputs = core_inputs(snapshot);
-    let sizes_before = portable_sizes_before(snapshot);
     let rebuild = |remaining_ids: &[String], finding_id: &culprit_model::FindingId| -> Option<Finding> {
         let w = snapshot.workload.as_ref()?;
         let remaining = remaining_ids.iter().filter_map(|id| w.query(id));
@@ -202,7 +193,7 @@ pub(super) fn with_context<R>(
             crate::analysis::queries::title_with_cost(snapshot, q, share, cost, engine, plans)
         };
     let cx = RefineContext {
-        snapshot: core_snapshot(snapshot, sizes_before.as_ref()),
+        snapshot: core_snapshot(snapshot, snapshot.sizes_before.as_ref()),
         profile,
         plans,
         inputs: &inputs,
