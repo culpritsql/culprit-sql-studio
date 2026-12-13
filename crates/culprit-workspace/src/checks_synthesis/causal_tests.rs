@@ -135,8 +135,8 @@ async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_
     };
     use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
     for (relationship, granted) in [
-        (GrantStatementRelationship::ObservedCurrentStatement, Some("1024")),
-        (GrantStatementRelationship::Unresolved, Some("1024")),
+        (GrantStatementRelationship::ObservedCurrentStatement, Some("9007199254740993")),
+        (GrantStatementRelationship::Unresolved, Some("9007199254740993")),
         (GrantStatementRelationship::ObservedCurrentStatement, Some("0")),
         (GrantStatementRelationship::ObservedCurrentStatement, None),
     ] {

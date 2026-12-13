@@ -91,11 +91,7 @@ impl<'a, Request> Participant<'a, Request> {
         if observation.state != ExecutionGrantState::Waiting || observation.queue.next_candidate != Some(true) {
             return None;
         }
-        if observation
-            .granted_kibibytes
-            .as_deref()
-            .is_some_and(|value| value.parse::<u64>().is_ok_and(|value| value > 0))
-        {
+        if observation.positive_granted_kibibytes().is_some() {
             return None;
         }
         let available = observation.resource_observation.as_ref()?.available_kibibytes.as_deref()?;
@@ -183,12 +179,7 @@ fn observed_mechanism<Request>(
     observation: &ExecutionGrantObservation<Request>,
     native_wait_type: &impl Fn(&Request) -> Option<&str>,
 ) -> Option<ReservationMechanism> {
-    if observation.state != ExecutionGrantState::Granted
-        || !observation
-            .granted_kibibytes
-            .as_deref()
-            .is_some_and(|value| value.parse::<u64>().is_ok_and(|granted| granted > 0))
-    {
+    if !observation.has_positive_reservation() {
         return None;
     }
     let native_wait = native_wait_type(observation.request.as_ref()?)?;
