@@ -1,6 +1,7 @@
 use super::*;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{ActivityPopulation, CollectionSubject, NativeReadContext, SourceShutdown};
 use std::sync::{
     Arc,

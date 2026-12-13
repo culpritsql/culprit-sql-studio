@@ -3,6 +3,7 @@
 use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
 
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::RecipePurpose;
 mod profiles;
 use super::builtin_safety;
 use culprit_core::telemetry::*;

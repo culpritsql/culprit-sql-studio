@@ -1,6 +1,7 @@
 //! One native file catalog owns declaration and selection. Availability still depends on the actual file.
 
 use culprit_core::telemetry::*;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_sqlite_provider::sources::{FileDataset, RECIPES};
 

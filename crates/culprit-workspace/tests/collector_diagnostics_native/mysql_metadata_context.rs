@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture_fixtures::mysql_metadata_context::metadata_lock_original;
 use culprit_core::telemetry::MysqlQuestion;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

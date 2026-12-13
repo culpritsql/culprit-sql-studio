@@ -168,7 +168,7 @@ QueryWaitFragmentReport.ts
 ReadPhaseAccounting.ts
 ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts ReadableSecondaryRecoveryReport.ts
 RecipeAdmission.ts RecipeCostReceipt.ts RecipeCostScope.ts RecipeDescriptor.ts
-RecipeExecutionAdmission.ts RecipePurpose.ts RecipeQualificationState.ts
+RecipeExecutionAdmission.ts RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecipeSubject.ts RecommendedIndex.ts
 RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLookup.ts
 RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts

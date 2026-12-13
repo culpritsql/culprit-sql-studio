@@ -158,7 +158,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
-    LocalResourceReadScope NativeSourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
+    LocalResourceReadScope NativeSourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipePurpose RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind

@@ -25,7 +25,7 @@ use culprit_mysql_knowledge::{
     digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
-    read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind, ReadPurpose},
+    read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind},
     reads::sources,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::{DiscoveredInstance, InstanceRead},
@@ -271,16 +271,13 @@ pub fn mysql_read_catalog(
     component: culprit_model::ComponentVersion,
     signature: impl Fn(&ReadDeclaration) -> Result<String>,
 ) -> Vec<crate::telemetry::RecipeDescriptor> {
-    use crate::telemetry::{BuiltinRecipeSafety, RecipeAdmission, RecipeDescriptor, RecipePurpose};
+    use crate::telemetry::{BuiltinRecipeSafety, RecipeAdmission, RecipeDescriptor};
     declarations
         .iter()
         .map(|declaration| {
             let id = declaration.id;
             let version = declaration.version;
-            let purpose = match declaration.purpose {
-                ReadPurpose::Baseline => RecipePurpose::Baseline,
-                ReadPurpose::Investigation => RecipePurpose::Investigation,
-            };
+            let purpose = declaration.purpose;
             let selector = mysql_read_selector(declaration.kind);
             let budget = &declaration.budget;
             let admission = if declaration.kind.profile(declaration.id)
@@ -316,7 +313,9 @@ pub fn mysql_read_catalog(
 pub fn mysql_profile_selectors(declarations: &[ReadDeclaration]) -> Vec<crate::telemetry::RecipeSelector> {
     declarations
         .iter()
-        .filter(|declaration| declaration.purpose == ReadPurpose::Baseline && declaration.kind.profile(declaration.id))
+        .filter(|declaration| {
+            declaration.purpose == culprit_protocol::RecipePurpose::Baseline && declaration.kind.profile(declaration.id)
+        })
         .map(|declaration| mysql_read_selector(declaration.kind))
         .collect()
 }

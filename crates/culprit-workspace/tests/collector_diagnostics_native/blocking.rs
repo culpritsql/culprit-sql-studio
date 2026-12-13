@@ -10,6 +10,7 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionBudget,
     CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS,

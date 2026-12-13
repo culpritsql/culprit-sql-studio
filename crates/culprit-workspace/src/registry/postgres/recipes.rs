@@ -17,6 +17,7 @@ use culprit_postgres_provider::{
         settings_budget, statement_budget,
     },
 };
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 #[derive(Clone, Copy)]

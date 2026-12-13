@@ -38,16 +38,10 @@ impl ReadKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ReadPurpose {
-    Baseline,
-    Investigation,
-}
-
 pub struct ReadDeclaration {
     pub id: &'static str,
     pub version: u32,
-    pub purpose: ReadPurpose,
+    pub purpose: culprit_protocol::RecipePurpose,
     pub kind: ReadKind,
     pub budget: CollectionBudget,
     pub clamp: fn(&CollectionBudget) -> CollectionBudget,

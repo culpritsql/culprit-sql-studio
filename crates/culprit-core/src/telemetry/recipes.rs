@@ -1,6 +1,6 @@
 //! Source providers own one registration catalog. Common scheduling never interprets engine identity as support.
 #[cfg(test)]
-export_bindings!(FocusedRecipeKind, RecipeSelector, RecipeSubject, RecipeAdmission, RecipePurpose, RecipeDescriptor,);
+export_bindings!(FocusedRecipeKind, RecipeSelector, RecipeSubject, RecipeAdmission, RecipeDescriptor,);
 
 use super::{
     BuiltinRecipeSafety, CollectionRequest, Deserialize, RecipeCostReceipt, Serialize, SourceReadQuestion, TS,
@@ -9,6 +9,7 @@ use super::{
 use crate::telemetry::valid_key;
 use culprit_model::identity::SharedResourceKind;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 pub const MAX_TELEMETRY_RECIPES: usize = 128;
@@ -140,14 +141,6 @@ impl RecipeAdmission {
             Self::Measured(receipt) => receipt.is_valid() && receipt.component == *component,
         }
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-pub enum RecipePurpose {
-    Baseline,
-    Investigation,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
