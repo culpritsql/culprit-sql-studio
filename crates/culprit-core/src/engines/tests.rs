@@ -1240,7 +1240,7 @@ fn sql_server_native_wait_classes_match_wait_semantics() {
         ("SOS_SCHEDULER_YIELD_IDLE", None),
         ("UNKNOWN_WAIT", None),
     ] {
-        assert_eq!(native.waits().rules.class(name), expected, "{name}");
+        assert_eq!(native.wait_rules().class(name), expected, "{name}");
     }
 }
 
@@ -1255,20 +1255,18 @@ fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
         ("wait/io/file/innodb/innodb_data_file", Some(WaitClass::Io), "IO"),
         ("other/redo", None, "Other"),
     ] {
-        assert_eq!(mysql.waits().rules.class(name), expected);
+        assert_eq!(mysql.wait_rules().class(name), expected);
         assert_eq!(mysql_wait_category(name), category);
     }
     assert_eq!(
         crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::POSTGRES)
-            .waits()
-            .rules
+            .wait_rules()
             .class("BufferPin: BufferPin"),
         Some(WaitClass::Latch)
     );
     assert_eq!(
         crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::POSTGRES)
-            .waits()
-            .rules
+            .wait_rules()
             .commit_stage("BufferPin: BufferPin"),
         None
     );

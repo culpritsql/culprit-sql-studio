@@ -93,7 +93,7 @@ fn explain_observations(
         display_workload: display.workload.as_ref(),
         uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
         is_monitoring: &crate::analysis::support::is_monitoring_text,
-        native_wait_mechanism: &|native_type| spec.waits().rules.mechanism(native_type),
+        native_wait_mechanism: &|native_type| spec.wait_rules().mechanism(native_type),
         query_handle: &crate::analysis::support::query_handle,
         pending_memory_grants,
         activity: activity(display, profile),
@@ -745,8 +745,7 @@ mod log_governance_tests {
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
                         .unwrap(),
                 )
-                .waits()
-                .rules
+                .wait_rules()
                 .mechanism(name),
             })
             .collect();
@@ -800,8 +799,7 @@ mod log_governance_tests {
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
                         .unwrap(),
                 )
-                .waits()
-                .rules
+                .wait_rules()
                 .mechanism("RBIO_RG_STORAGE"),
             }];
             let report = crate::analysis::views::waits::explain_in(

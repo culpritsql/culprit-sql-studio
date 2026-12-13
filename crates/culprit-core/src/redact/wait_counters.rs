@@ -27,7 +27,7 @@ pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &culprit_model::Pro
 }
 
 fn declared_native_type(engine: &culprit_model::EngineId, name: &str) -> bool {
-    crate::engines::native_spec_for_id(engine).waits().rules.mechanism(name).is_some()
+    crate::engines::native_spec_for_id(engine).wait_rules().mechanism(name).is_some()
 }
 
 pub(super) fn redact(

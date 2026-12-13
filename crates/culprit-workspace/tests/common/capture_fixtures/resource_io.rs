@@ -95,8 +95,7 @@ pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
                         .require(&culprit_portable_roster::engine_ids::MSSQL)
                         .unwrap(),
                 )
-                .waits()
-                .rules
+                .wait_rules()
                 .mechanism(name),
                 source: culprit_core::source_id::WAITS.into(),
                 wait_type: name.into(),

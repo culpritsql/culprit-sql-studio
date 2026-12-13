@@ -86,8 +86,7 @@ fn duplicate_canonical_source_and_wait_type_cannot_gain_identity_from_changed_sc
             "reset" => another.reset = ResetMarker::Generation("other".into()),
             _ => {
                 another.mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-                    .waits()
-                    .rules
+                    .wait_rules()
                     .mechanism("RBIO_RG_STORAGE")
             }
         }
@@ -132,8 +131,7 @@ fn foreign_headers_sources_and_native_mechanisms_fail_without_repair() {
     read.observations[0].wait_type = "RBIO_RG_STORAGE".into();
     assert!(!read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
     read.observations[0].mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
-        .waits()
-        .rules
+        .wait_rules()
         .mechanism("RBIO_RG_STORAGE");
     assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
     assert!(!read.is_valid_for(culprit_portable_roster::engine_ids::POSTGRES));

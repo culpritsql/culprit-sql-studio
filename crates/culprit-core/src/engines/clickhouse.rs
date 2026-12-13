@@ -83,6 +83,10 @@ impl NativeEngineSpec for ClickHouse {
         Some(reads::TERMINAL_HISTORY_WORDING)
     }
 
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_clickhouse_knowledge::wait_policy::RULES
+    }
+
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_clickhouse_knowledge::wait_policy::WAITS
     }

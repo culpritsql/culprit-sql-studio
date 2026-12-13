@@ -251,8 +251,7 @@ fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
         crate::native_spec(crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved())
-            .waits()
-            .rules
+            .wait_rules()
             .mechanism("ASYNC_NETWORK_IO"),
         Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
     );
@@ -261,7 +260,7 @@ fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
     {
         let access = crate::analysis::test_access(&engine);
         assert_eq!(
-            crate::native_spec(access.resolved()).waits().rules.mechanism("ASYNC_NETWORK_IO"),
+            crate::native_spec(access.resolved()).wait_rules().mechanism("ASYNC_NETWORK_IO"),
             None,
             "{engine:?}"
         );

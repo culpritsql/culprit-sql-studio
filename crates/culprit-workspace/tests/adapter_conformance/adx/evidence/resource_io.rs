@@ -56,8 +56,7 @@ async fn real_capture_seal_restart_commit_and_projection_readback_preserve_accou
                     culprit_core::native_spec(
                         culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
                     )
-                    .waits()
-                    .rules
+                    .wait_rules()
                     .mechanism(&point.wait_type)
                 );
             }
@@ -89,8 +88,7 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
                         &culprit_core::native_spec(
                             culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
                         )
-                        .waits()
-                        .rules
+                        .wait_rules()
                         .mechanism("RBIO_RG_REPLICA")
                     )
                     .unwrap()

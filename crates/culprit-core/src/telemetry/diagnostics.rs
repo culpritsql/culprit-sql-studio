@@ -414,7 +414,7 @@ impl DiagnosticSignal {
     }
 
     fn source_produces_client_output(id: &culprit_model::EngineId) -> bool {
-        crate::engines::native_spec_for_id(id).waits().rules.client_output.is_some()
+        crate::engines::native_spec_for_id(id).wait_rules().client_output.is_some()
     }
 
     pub fn is_valid(&self) -> bool {

@@ -3,14 +3,15 @@ use culprit_check_kit::recorded_waits::IntervalHistoryPolicy;
 use culprit_check_kit::wait_policy::{MissingWaitEvidence, WaitPolicy};
 use culprit_protocol::wait_semantics::WaitRules;
 
+pub static RULES: WaitRules = WaitRules {
+    client_output: None,
+    mechanism_for: |_| None,
+    class_for: crate::family::activity::wait_class,
+    commit_stage_for: |_| None,
+    commit_counter_for: |_, _, _| None,
+};
+
 pub static WAITS: WaitPolicy = WaitPolicy {
-    rules: WaitRules {
-        client_output: None,
-        mechanism_for: |_| None,
-        class_for: crate::family::activity::wait_class,
-        commit_stage_for: |_| None,
-        commit_counter_for: |_, _, _| None,
-    },
     missing: MissingWaitEvidence::Unavailable {
         explanation: culprit_model::key!("view.dashboard.waits.yugabyte"),
         source: Some(crate::scan_sources::ACTIVITY_HISTORY.name),
