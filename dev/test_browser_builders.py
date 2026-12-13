@@ -39,8 +39,12 @@ class BrowserBuildTests(unittest.TestCase):
         model = "MssqlPlanFacts"
         contract.write_text(f'export type {{ {model} as Facts }} from "../../../../../app/src/gen/{model}";')
         (owner / "Panel.tsx").write_text('import type { Facts } from "./types.js";')
+        spec = self.root / "dev/browser-inputs.toml"
+        spec.parent.mkdir()
+        spec.write_text('[viewer]\npackage = "packages/viewer/"\n')
+        modules = viewer.BrowserInputs(self.root).viewer_modules()
         with patch.multiple(viewer, SRC=source, BINDINGS=binding):
-            self.assertEqual(viewer.stage_sources(self.output), [model])
+            self.assertEqual(viewer.stage_sources(self.output, modules), [model])
             staged = self.output / "engines/mssql"
             self.assertEqual((staged / "Panel.tsx").read_text(), (owner / "Panel.tsx").read_text())
             self.assertEqual(
@@ -49,7 +53,7 @@ class BrowserBuildTests(unittest.TestCase):
             )
             contract.write_text(f'export type {{ {model} }} from "../../../app/src/gen/{model}";')
             with self.assertRaisesRegex(ValueError, "unexpected model export"):
-                viewer.stage_sources(self.output)
+                viewer.stage_sources(self.output, modules)
 
     def test_viewer_allows_nested_imports_only_when_the_target_ships(self):
         self.write("host.js", "export const host = 1;")

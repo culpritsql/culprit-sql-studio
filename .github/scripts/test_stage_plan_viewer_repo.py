@@ -144,6 +144,12 @@ class StagePlanViewerRepoTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "symlinked"):
             stage_repository(self.out, root=self.root, include_pkg=False)
 
+    def test_duplicate_source_for_a_single_output_is_refused(self) -> None:
+        source = self.root / "packages/culprit-plan-viewer/src/engines/fixture/ExtendedEventsViewer.ts"
+        source.write_text("export {};")
+        with self.assertRaisesRegex(RuntimeError, "ambiguous viewer module"):
+            stage_repository(self.out, root=self.root)
+
     def test_change_detection_ignores_build_report_metadata_churn(self) -> None:
         stage_repository(self.out, root=self.root, include_pkg=True, include_workflows=False)
         target = Path(self.temp.name) / "target"

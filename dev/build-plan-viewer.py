@@ -76,13 +76,14 @@ def model_exports(source: Path) -> list[tuple[str, str]]:
     return exports
 
 
-def stage_sources(destination: Path) -> list[str]:
+def stage_sources(destination: Path, modules: tuple[Path, ...]) -> list[str]:
     """Preserve engine-owned subdirectories and point all facades at one declaration closure."""
     roots: list[str] = []
-    for source in sorted(SRC.rglob("*.ts*")):
+    for relative in modules:
+        source = SRC / relative
         if source == SRC / "defaults.ts":
             continue
-        target = destination / source.relative_to(SRC)
+        target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         if source.name != "types.ts":
             shutil.copyfile(source, target)
@@ -96,9 +97,10 @@ def stage_sources(destination: Path) -> list[str]:
     return roots
 
 
-def collect_message_keys() -> list[str]:
+def collect_message_keys(modules: tuple[Path, ...]) -> list[str]:
     keys: set[str] = set()
-    for path in sorted(SRC.rglob("*.ts*")):
+    for relative in modules:
+        path = SRC / relative
         if path.name in ("defaults.ts", "types.ts"):
             continue
         for match in MESSAGE_KEY.finditer(path.read_text()):
@@ -226,11 +228,12 @@ def build() -> None:
     scratch_src.mkdir(parents=True)
     OUTPUT.mkdir(parents=True)
 
-    roots = stage_sources(scratch_src)
+    modules = INPUTS.viewer_modules()
+    roots = stage_sources(scratch_src, modules)
     models = declaration_closure(roots, OUTPUT / "models", BINDINGS)
     shutil.copytree(OUTPUT / "models", scratch_src / "models")
 
-    message_keys = collect_message_keys()
+    message_keys = collect_message_keys(modules)
     (scratch_src / "defaults.ts").write_text(render_standalone_defaults(message_keys))
 
     build_tsconfig = {
