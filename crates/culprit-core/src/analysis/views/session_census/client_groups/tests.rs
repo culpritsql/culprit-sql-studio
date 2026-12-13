@@ -1,8 +1,11 @@
 use super::{
-    ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityScopeBasis, MAX_PRESENTED_CLIENT_GROUPS,
-    MssqlSessionContext, NativeActivityIdentity, SessionLifecycle, SessionNativeContext, SourceObservation, t,
+    ActivityCensusRead, ActivityObservation, MAX_PRESENTED_CLIENT_GROUPS, MssqlSessionContext, SessionNativeContext,
+    SourceObservation, t,
 };
-use crate::{SessionCensusClientGroup, SourceState};
+use culprit_model::coverage::SourceState;
+use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, identity::SessionLifecycle};
+use culprit_protocol::activity::ActivityCounters;
+use culprit_protocol::reports::session_census_report::SessionCensusClientGroup;
 
 fn read() -> ActivityCensusRead {
     let mut read = super::super::tests::recorded();
@@ -51,7 +54,7 @@ fn request(mut row: ActivityObservation, id: &str) -> ActivityObservation {
 fn value<'a>(group: &'a SessionCensusClientGroup, key: &str) -> Option<&'a str> {
     group.fields.iter().find(|field| field.key == key).unwrap().value.as_deref()
 }
-fn report(read: &ActivityCensusRead) -> crate::SessionCensusReport {
+fn report(read: &ActivityCensusRead) -> culprit_protocol::reports::session_census_report::SessionCensusReport {
     super::super::explain(read).unwrap()
 }
 
@@ -78,7 +81,10 @@ fn mars_groups_sessions_once_and_keeps_measured_session_totals_separate_from_req
     assert_eq!(value(group, "session_age_ms"), Some("900000"));
     assert_eq!(group.key.database.native_id(), Some("7"));
     assert_eq!(group.key.database.name(), Some("original-session-db"));
-    assert!(matches!(group.key.database, crate::SessionClientDatabase::CurrentSession { .. }));
+    assert!(matches!(
+        group.key.database,
+        culprit_protocol::reports::session_census_report::SessionClientDatabase::CurrentSession { .. }
+    ));
     assert_eq!(analysis.entries.len(), 3);
     assert!(groups.limitations.contains(&t!("view.session_census.limit.client")));
     assert_eq!(

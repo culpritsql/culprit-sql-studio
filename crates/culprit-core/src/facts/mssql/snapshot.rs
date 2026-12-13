@@ -4,7 +4,8 @@ use super::MssqlFact;
 use crate::facts::EngineFact;
 use crate::operations::MemoryFailureSnapshot;
 use crate::telemetry::*;
-use crate::{MeasurementScope, Observation, ObservationBody, Result, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use culprit_model::{MeasurementScope, error::Result};
 
 fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {
@@ -67,7 +68,7 @@ pub fn indexed_views_mut(snapshot: &mut Snapshot) -> Option<&mut MssqlIndexedVie
 pub fn set_indexed_views(snapshot: &mut Snapshot, value: Option<Box<MssqlIndexedViewCatalog>>) {
     set_singleton(
         snapshot,
-        source_id::INDEXES,
+        culprit_model::coverage::sources::INDEXES,
         MeasurementScope::Database,
         |f| matches!(f, MssqlFact::IndexedViews(_)),
         value.map(MssqlFact::IndexedViews),
@@ -85,7 +86,7 @@ pub fn indexed_view_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRea
 
 pub fn push_indexed_view_original(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
     snapshot.observations.push(Observation::database(
-        source_id::INDEXES,
+        culprit_model::coverage::sources::INDEXES,
         ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(read))),
     ));
 }
@@ -117,7 +118,7 @@ pub fn index_configurations(snapshot: &Snapshot) -> Vec<RecordedOperationalRead>
 
 pub fn push_index_configuration(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
     snapshot.observations.push(Observation::database(
-        source_id::INDEXES,
+        culprit_model::coverage::sources::INDEXES,
         ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexConfiguration(read))),
     ));
 }
@@ -208,6 +209,28 @@ pub fn set_cached_runtime(snapshot: &mut Snapshot, value: Option<Box<CachedRunti
         |f| matches!(f, MssqlFact::CachedRuntime(_)),
         value.map(MssqlFact::CachedRuntime),
     );
+}
+
+pub(crate) fn memory_clerk_samples(
+    snapshot: &Snapshot,
+) -> impl Iterator<Item = &culprit_model::native_counters::NativeCounterSet> {
+    snapshot
+        .pressure
+        .as_ref()
+        .and_then(|pressure| pressure.native.resource_counters.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .filter(|sample| culprit_mssql::resources::memory_clerks::memory_clerk_candidate(sample))
+}
+
+/// A shared historical read cannot supplement a second memory-clerk population or
+/// turn a current database scan into evidence for that historical member.
+pub fn append_memory_clerks(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
+    if memory_clerks(snapshot).is_some() || memory_clerk_samples(snapshot).next().is_some() {
+        return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
+    }
+    set_memory_clerks(snapshot, Some(read));
+    Ok(())
 }
 
 pub fn memory_clerks(snapshot: &Snapshot) -> Option<&CapturedOperationalRead> {
@@ -772,7 +795,7 @@ pub fn query_wait_fragments(snapshot: &Snapshot) -> Option<&RecordedQueryHistory
 pub fn set_query_wait_fragments(snapshot: &mut Snapshot, value: Option<Box<RecordedQueryHistoryRead>>) {
     set_singleton(
         snapshot,
-        source_id::QUERY_WAITS,
+        culprit_model::coverage::sources::QUERY_WAITS,
         MeasurementScope::Database,
         |f| matches!(f, MssqlFact::QueryWaitFragments(_)),
         value.map(MssqlFact::QueryWaitFragments),

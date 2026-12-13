@@ -5,8 +5,8 @@ use std::io;
 use std::path::Path;
 
 /// Private files expose their path only through the local diagnostic channel.
-pub(crate) fn io_error(path: &Path, cause: io::Error) -> culprit_core::Error {
-    culprit_core::Error::file(culprit_core::ErrorCode::Internal, path, &cause)
+pub(crate) fn io_error(path: &Path, cause: io::Error) -> culprit_model::error::Error {
+    culprit_model::error::Error::file(culprit_model::error::ErrorCode::Internal, path, &cause)
 }
 
 /// Create `path` and any missing parents, each readable by the current user only (not just the last one: a parent
@@ -144,7 +144,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     match culprit_admission::durable_fs::replace_file(path, bytes) {
         Ok(replaced) => replaced.sync_parent(),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            Err(io::Error::new(io::ErrorKind::AlreadyExists, culprit_core::t!("engine.private_fs.no_unique_temp")))
+            Err(io::Error::new(io::ErrorKind::AlreadyExists, culprit_model::t!("engine.private_fs.no_unique_temp")))
         }
         Err(error) => Err(error),
     }
@@ -219,7 +219,7 @@ pub fn lock(path: &Path) -> io::Result<fs::File> {
                 std::thread::sleep(Duration::from_millis(5));
             }
             Err(fs::TryLockError::WouldBlock) => {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, culprit_core::t!("engine.private_fs.locked")));
+                return Err(io::Error::new(io::ErrorKind::TimedOut, culprit_model::t!("engine.private_fs.locked")));
             }
             Err(fs::TryLockError::Error(e)) => return Err(e),
         }
@@ -241,7 +241,7 @@ fn open_lock(path: &Path) -> io::Result<fs::File> {
     }
     let mut name = path
         .file_name()
-        .ok_or_else(|| io::Error::other(culprit_core::t!("engine.private_fs.no_file_name")))?
+        .ok_or_else(|| io::Error::other(culprit_model::t!("engine.private_fs.no_file_name")))?
         .to_os_string();
     name.push(".lock");
     culprit_admission::durable_fs::open_private_lock(&path.with_file_name(name))

@@ -1,15 +1,16 @@
-use crate::telemetry::{
-    CounterNature, CounterUnit, MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MeasurementValue, MssqlNativeField,
-    MssqlSchedulerPoint, NativeCounterSample, NativeCounterSet,
-};
+use crate::telemetry::{MSSQL_SCHEDULER_FIELDS, MSSQL_SCHEDULER_OBJECT, MssqlNativeField, MssqlSchedulerPoint};
 use crate::telemetry::{MssqlNativeFieldKind, MssqlNativeFieldValue};
 use culprit_model::NativeIdentity;
+use culprit_model::{
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
+};
 use std::collections::BTreeMap;
 
 fn sample() -> NativeCounterSet {
     let mut sample = NativeCounterSet {
         identity: NativeIdentity::new("0").qualified("native_object", MSSQL_SCHEDULER_OBJECT),
-        scope: crate::MeasurementScope::Server,
+        scope: culprit_model::MeasurementScope::Server,
         counters: vec![],
         properties: BTreeMap::new(),
         ratios: vec![],
@@ -32,8 +33,8 @@ fn sample() -> NativeCounterSet {
                 value: MeasurementValue::Integer("9007199254740993".into()),
                 unit,
                 nature,
-                scope: crate::MeasurementScope::Server,
-                reset: crate::ResetMarker::Unknown,
+                scope: culprit_model::MeasurementScope::Server,
+                reset: culprit_model::time::ResetMarker::Unknown,
                 native_object: MSSQL_SCHEDULER_OBJECT.into(),
                 native_name: field.name.into(),
                 native_instance: None,
@@ -57,7 +58,7 @@ fn native_scheduler_fields_preserve_exact_integer_values_and_do_not_create_reset
         MssqlNativeFieldValue::Observed("9007199254740993")
     ));
     assert!(matches!(point.field(field("is_idle")).unwrap(), MssqlNativeFieldValue::Observed("0")));
-    assert!(sample.counters.iter().all(|counter| counter.reset == crate::ResetMarker::Unknown));
+    assert!(sample.counters.iter().all(|counter| counter.reset == culprit_model::time::ResetMarker::Unknown));
     let bytes = serde_json::to_vec(&sample).unwrap();
     let restored = serde_json::from_slice(&bytes).unwrap();
     assert!(MssqlSchedulerPoint::from_sample(&restored).is_ok());
@@ -96,7 +97,7 @@ fn counter_units_nature_reset_native_object_and_exact_integer_semantics_are_not_
         match mutation {
             "unit" => counter.unit = CounterUnit::Milliseconds,
             "nature" => counter.nature = CounterNature::Cumulative,
-            "reset" => counter.reset = crate::ResetMarker::Generation("unproved".into()),
+            "reset" => counter.reset = culprit_model::time::ResetMarker::Generation("unproved".into()),
             "object" => counter.native_object = "another-native-view".into(),
             "name" => counter.native_name = "another-field".into(),
             "instance" => counter.native_instance = Some("another-owner".into()),
@@ -166,7 +167,7 @@ fn missing_conflicting_duplicate_or_unknown_field_representations_refuse_the_poi
                 sample.counters[0].key = "undocumented".into();
             }
             "foreign-scope" => {
-                sample.scope = crate::MeasurementScope::Database;
+                sample.scope = culprit_model::MeasurementScope::Database;
                 for counter in &mut sample.counters {
                     counter.scope = sample.scope;
                 }
@@ -237,7 +238,7 @@ fn diagnostic_properties_cannot_self_assert_enabled_instrumentation_or_become_a_
                     "spinlock_wait_count",
                     0,
                     CounterUnit::Count,
-                    crate::MeasurementScope::Server,
+                    culprit_model::MeasurementScope::Server,
                     MSSQL_SCHEDULER_OBJECT,
                     "spinlock_wait_count",
                 ));

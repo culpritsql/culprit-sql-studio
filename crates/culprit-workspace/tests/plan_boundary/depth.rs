@@ -1,6 +1,9 @@
-use culprit_core::engines::ids;
+use culprit_portable_roster::engine_ids as ids;
 
-use culprit_core::{PlanKind, PortablePlan, Result};
+use culprit_model::{
+    error::Result,
+    plan::{PlanKind, PortablePlan},
+};
 use culprit_plans::{PlanSource, read_plan_in};
 use serde_json::{Value, json};
 
@@ -17,7 +20,7 @@ fn verify_depth_under_small_stack(mut plan: Value, read: fn(&Value) -> Result<Po
                 Ok(_) => panic!("a programmatic plan with 128 containers was accepted"),
                 Err(error) => error,
             };
-            assert_eq!(error.message, culprit_core::t!("plans.parse.data"));
+            assert_eq!(error.message, culprit_model::t!("plans.parse.data"));
         })
         .unwrap()
         .join()

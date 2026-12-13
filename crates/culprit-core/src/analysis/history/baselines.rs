@@ -1,4 +1,4 @@
-//! One previous query-global compiler read, never a sum over runtime-population reports.
+//! Select bounded, earlier observations. Each source owner checks its own counter populations.
 use super::{ResolvedEngine, ScanHistory, Snapshot};
 use crate::{ContentionBaseline, EscalationBaseline, SizeBaseline, operations};
 use culprit_checks::history::baselines::{CounterWindow, MAX_COUNTER_READS, UnchangedCounters};
@@ -7,51 +7,33 @@ use std::borrow::Cow;
 
 const MAX_BASELINE_READS: usize = 32;
 
-pub fn apply_compilations(history: &impl ScanHistory, snapshot: &mut Snapshot, immediate: Option<&Snapshot>) {
-    if crate::facts::mssql::query_compilation(snapshot).is_none() {
-        return;
-    }
-    if let Some(previous) = immediate.filter(|previous| eligible_snapshot(previous, snapshot))
-        && let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(previous)
-    {
-        snapshot.compilations_before = Some(baseline);
-        return;
-    }
-    for summary in history
-        .overview_scans()
-        .into_iter()
-        .filter(|summary| summary.id != snapshot.id && predates(&summary.taken_at, &snapshot.taken_at))
+pub fn apply_native_baselines(history: &impl ScanHistory, snapshot: &mut Snapshot, immediate: Option<&Snapshot>) {
+    let id = snapshot.id.clone();
+    let taken_at = snapshot.taken_at.clone();
+    let earlier = |key: &str, time: &str| key != id && predates(time, &taken_at);
+    // Keep storage lazy even for a registered owner. A usable immediate scan avoids any directory lookup.
+    let saved = std::iter::once_with(|| history.overview_scans())
+        .flatten()
+        .filter(|summary| earlier(&summary.id, &summary.taken_at))
         .take(MAX_BASELINE_READS)
-    {
-        let Some(previous) = history.snapshot(&summary.id) else {
-            continue;
-        };
-        if !eligible_snapshot(&previous, snapshot) {
-            continue;
-        }
-        if let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(&previous) {
-            snapshot.compilations_before = Some(baseline);
-            return;
-        }
-    }
-    // A retained baseline survives pruning of its original report. Its native authority is rechecked by the view.
-}
-
-fn eligible_snapshot(previous: &Snapshot, current: &Snapshot) -> bool {
-    previous.id != current.id
-        && previous.options.as_ref().is_none_or(|options| options.workload_population.is_none())
-        && predates(&previous.taken_at, &current.taken_at)
+        .filter_map(|summary| history.snapshot(&summary.id))
+        .map(Cow::Owned);
+    let mut candidates = immediate.into_iter().map(Cow::Borrowed).chain(saved).filter(|previous| {
+        earlier(&previous.id, &previous.taken_at)
+            && previous.options.as_ref().is_none_or(|options| options.workload_population.is_none())
+    });
+    crate::engines::native_spec_for_id(&snapshot.server.engine).apply_native_baselines(snapshot, &mut candidates);
 }
 
 fn predates(before: &str, after: &str) -> bool {
-    crate::telemetry::canonical_time(before)
+    culprit_model::time::canonical_time(before)
         .ok()
-        .zip(crate::telemetry::canonical_time(after).ok())
+        .zip(culprit_model::time::canonical_time(after).ok())
         .is_some_and(|(before, after)| before < after)
 }
 
 /// Hours a growth baseline must be behind the scan: under that, a size difference is noise turned into a rate.
-const GROWTH_MIN_HOURS: f64 = crate::PER_DAY_MIN_HOURS;
+const GROWTH_MIN_HOURS: f64 = culprit_model::workload::PER_DAY_MIN_HOURS;
 /// Scans read, newest first, looking for one old enough of the same database.
 const GROWTH_CANDIDATES: usize = 5;
 
@@ -81,7 +63,7 @@ pub fn apply_operations(
     if !operations::has_baseline_inputs(snapshot) {
         return;
     }
-    let minutes = snapshot.options.as_ref().map_or(crate::MINUTES_PER_DAY, |o| o.window_in_minutes());
+    let minutes = snapshot.options.as_ref().map_or(culprit_model::window::MINUTES_PER_DAY, |o| o.window_in_minutes());
     let Some(window) = CounterWindow::new(&snapshot.taken_at, minutes) else { return };
     let immediate = immediate
         .filter(|p| p.id != snapshot.id && p.same_database(snapshot))

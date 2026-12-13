@@ -1,6 +1,7 @@
 use super::snapshot_report;
-use crate::{SnapshotDraft as Snapshot, SourceState};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::StateSourceCoverage;
+use culprit_model::coverage::SourceState;
 use culprit_mssql::catalog::database_properties::{
     DATABASE_PROPERTIES_SOURCE, DatabasePropertiesObservation, DatabasePropertiesRead, MssqlDatabaseReplicaRole,
     MssqlDatabaseReplicaRoleSource,
@@ -14,8 +15,14 @@ fn read() -> DatabasePropertiesRead {
     )))
     .unwrap();
     DatabasePropertiesRead {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "sample",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         context: ObservationReadContext::Collector {
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),

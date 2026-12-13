@@ -1,5 +1,5 @@
-use culprit_core::{format, t};
 use culprit_model::presentation::section::Section;
+use culprit_model::{format, t};
 use culprit_workspace::capture_fixtures::suspect_pages::{
     SuspectPageHistoryCase, suspect_page_history_section as report,
 };
@@ -27,7 +27,7 @@ fn human_original_history_preserves_counts_native_local_time_and_all_historical_
 fn native_database_labels_are_escaped_without_changing_the_original_report() {
     let mut report = report(SuspectPageHistoryCase::Active);
     let database = report.body.values.iter_mut().find(|value| value.key == "database").unwrap();
-    database.cell = culprit_core::SectionCell::Text { text: "shop\n\u{1b}[31m🧪".into() };
+    database.cell = culprit_model::SectionCell::Text { text: "shop\n\u{1b}[31m🧪".into() };
     let before = serde_json::to_value(&report).unwrap();
     let text = Section::Generic(&report).text();
     assert!(!text.contains("shop\n"));

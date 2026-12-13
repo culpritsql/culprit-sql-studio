@@ -34,8 +34,9 @@ mod tests {
     use super::*;
     use culprit_core::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
-        ProviderSetupAccounting, engine_ids,
+        ProviderSetupAccounting,
     };
+    use culprit_portable_roster::engine_ids;
     use culprit_protocol::SourceShutdown;
     #[test]
     fn cancellation_and_enrichment_report_their_own_coverage_gaps() {

@@ -1,8 +1,12 @@
 //! Independent controls: a snapshot's presence is not proof of retained bytes, and completed session
 //! allocation counters do not become current-task or version-retention evidence.
+
 use super::*;
+use culprit_core::TaskSpaceReport;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{CleanupMechanism, SourceState, TaskSpaceReport};
+use culprit_model::{cleanup_report::CleanupMechanism, coverage::SourceState};
+use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, error::Result};
+use culprit_protocol::CollectionStatus;
 
 async fn read_only_snapshot(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> Result<serde_json::Value> {
     check_cancellation(cancellation)?;
@@ -116,8 +120,8 @@ async fn ordinary_temp_allocation(
 fn assert_candidate_only(report: &CleanupReport) {
     let [entry] = report.entries.as_slice() else { panic!("one native snapshot candidate") };
     assert_eq!(entry.mechanisms, vec![CleanupMechanism::ConfirmedDatabaseTransaction]);
-    assert!(entry.explanation.contains(&culprit_core::t!("view.cleanup.transaction.context.snapshot_zero_log")));
-    assert!(entry.investigation.contains(&culprit_core::t!("view.cleanup.transaction.investigate_snapshot")));
+    assert!(entry.explanation.contains(&culprit_model::t!("view.cleanup.transaction.context.snapshot_zero_log")));
+    assert!(entry.investigation.contains(&culprit_model::t!("view.cleanup.transaction.investigate_snapshot")));
 }
 
 fn task_report(captured: &Captured, tasks: &[&TaskSpaceObservation]) -> Result<TaskSpaceReport> {
@@ -125,15 +129,15 @@ fn task_report(captured: &Captured, tasks: &[&TaskSpaceObservation]) -> Result<T
     let [coverage] = native.sources.as_slice() else { return Err(invalid_data()) };
     assert!(matches!(coverage.state, SourceState::Empty | SourceState::Partial | SourceState::Collected));
     let source = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };
     culprit_core::analysis::task_space::explain(
         tasks,
         Some(&source),
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL)?,
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL)?,
         ),
     )
 }

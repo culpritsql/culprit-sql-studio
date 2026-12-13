@@ -3,26 +3,36 @@ use super::{
     MssqlCachedDefinition, MssqlRelationalInputBinding, MssqlRelationalInputProof, MssqlRetainedPlanDefinition,
     SnapshotDataset, cached_plan_proofs_match, cached_relational_inputs_match, retained_relational_inputs_match,
 };
-use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use crate::telemetry::MssqlCurrentTypeSchemaStatus;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    CachedStatementContext, CachedStatementIdentity, DefinitionPayload, DeliveryProblem, ObjectDefinitionFact,
-    ObjectDefinitionRecord, PagedSnapshotDescription, PayloadUnavailable, SourceObservation, StateSnapshotDescription,
-    StatementOrigin, TelemetryRecord, digest,
+    CachedStatementContext, CachedStatementIdentity, ObjectDefinitionFact, ObjectDefinitionRecord,
+    PagedSnapshotDescription, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{MssqlCachedPayload, MssqlCurrentTypeSchema, MssqlModuleParameters};
 use culprit_model::SharedResourceKind;
+use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn source(dataset: SnapshotDataset) -> CollectionDescription {
     CollectionDescription {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "private-db", "private-endpoint", 1433, None)
-            .into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "private-db",
+            "private-endpoint",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("controlled-source"),
                 native: NativeIdentity::new("member-a"),
@@ -47,8 +57,8 @@ fn payload(raw: &str, redact: impl FnOnce(&str) -> DefinitionPayload) -> MssqlCa
         payload: redact(raw),
     }
 }
-fn cached(roster: &crate::Roster) -> MssqlCachedDefinition {
-    let owner = crate::test_support::engine(roster, &crate::engine_ids::MSSQL);
+fn cached(roster: &culprit_model::Roster) -> MssqlCachedDefinition {
+    let owner = crate::test_support::engine(roster, &culprit_portable_roster::engine_ids::MSSQL);
     let sql = "SELECT value FROM @Rows WHERE value=9264";
     MssqlCachedDefinition {
         context: CachedStatementContext {
@@ -206,8 +216,8 @@ fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_ow
 
 #[test]
 fn every_native_and_redacted_payload_header_and_original_module_is_bound_without_copying_private_text() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let mssql = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let mut original = cached(&culprit_portable_roster::builtin_roster());
     original.relational_input_proof =
@@ -244,8 +254,10 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
             "native-sql" => changed.statement.native_sha256 = Some(digest(b"another original native statement")),
             "native-plan" => changed.estimated_plan.native_sha256 = Some(digest(b"another original native plan")),
             "redacted-sql" => {
-                changed.statement.payload =
-                    crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT value FROM @Other", mssql.grammar())
+                changed.statement.payload = culprit_model::plan::DefinitionPayload::sql_with_grammar(
+                    "SELECT value FROM @Other",
+                    mssql.grammar(),
+                )
             }
             "redacted-plan" => {
                 changed.estimated_plan.payload = crate::telemetry::plan_in("<ShowPlanXML />", mssql.plan_policy())
@@ -311,7 +323,7 @@ fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_posi
     let wrong_dataset = self::source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
     let refused =
         crate::analysis::mssql_plan_capture::parse_retained_definition(&retained, &wrong_dataset).unwrap_err();
-    assert_eq!(refused.detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(refused.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     retained.statement_executions = Some("9007199254740994".into());
     assert!(
         retained_relational_inputs_match(&proof, &source, &retained),

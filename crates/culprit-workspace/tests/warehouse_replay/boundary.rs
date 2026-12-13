@@ -1,12 +1,13 @@
 use super::*;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
+use culprit_model::error::Result;
 
-use culprit_core::telemetry::CollectionStop;
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::recovery::RangeProof;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_warehouse::recovery_config::{RecoveryConfig, RecoveryOptions};
 use culprit_workspace::capture_fixtures::ReadOnlyFixture;
@@ -21,7 +22,7 @@ use std::{
 struct NoToken;
 #[async_trait::async_trait]
 impl BearerTokenProvider for NoToken {
-    async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
+    async fn bearer_token(&self, _: &str) -> Result<culprit_model::Secret> {
         panic!("the fake read stores never acquire a token")
     }
 }
@@ -176,7 +177,7 @@ impl AnalyticalReadStore for CancelFinalRows {
     }
     fn logical_values(
         &self,
-        stream: culprit_core::telemetry::TelemetryStream,
+        stream: culprit_protocol::TelemetryStream,
         row: &[serde_json::Value],
     ) -> Result<serde_json::Map<String, serde_json::Value>> {
         self.inner.logical_values(stream, row)
@@ -211,7 +212,7 @@ impl AnalyticalReadStore for CancelFinalRows {
         self.inner.publication_rows(range, byte_limit).await
     }
 }
-async fn cancel_completed_rows(fail_after_response: bool) -> culprit_core::Error {
+async fn cancel_completed_rows(fail_after_response: bool) -> culprit_model::error::Error {
     let (source, rows) = culprit_workspace::capture_fixtures::instance_resources::instance_resource_evidence(
         InstanceResourceCase::Exact,
     );

@@ -3,10 +3,9 @@ use super::{
     ActivityObservation, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus, CollectionDescription,
     CollectionStop, DiagnosticEvidenceRef, DiagnosticFocus, ObservationBounds, Result,
 };
-use crate::Error;
-use crate::telemetry::{
-    DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal,
-};
+use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal};
+use culprit_model::error::Error;
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 mod mssql;
 pub use mssql::{plan_page_task_holder_focus, plan_page_wait_writer_focus, supports_page_wait_writers};
 
@@ -32,7 +31,7 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
@@ -58,7 +57,7 @@ impl DiagnosticEpisode {
             .observation
             .activity()
             .filter(|snapshot| snapshot.is_valid())
-            .ok_or_else(|| crate::locate_error!(invalid()))?;
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
         let scope = DiagnosticScope::from_source(source)?;
         if self.signal.activity_key() != Some(&original.key)
@@ -66,7 +65,7 @@ impl DiagnosticEpisode {
             || !ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
                 .is_some_and(|bounds| bounds.contains(&native.at))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else { return Ok(None) };
         if !original.has_session_generation_authority_for_engine(&source.target.engine())
@@ -87,7 +86,7 @@ impl DiagnosticEpisode {
             statement_identity: statement.clone(),
         };
         if !focus.matches_parent(source, original, reference) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -102,7 +101,7 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
     ) -> Result<PageWaitFocusPlan> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let DiagnosticSignal::PageWait { key, statement_identity, resource } = &self.signal else {
             return Ok(PageWaitFocusPlan::NotRequired);
@@ -114,7 +113,7 @@ impl DiagnosticEpisode {
             .observation
             .activity()
             .filter(|snapshot| snapshot.is_valid())
-            .ok_or_else(|| crate::locate_error!(invalid()))?;
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
         let scope = DiagnosticScope::from_source(source)?;
         if *key != original.key
@@ -126,7 +125,7 @@ impl DiagnosticEpisode {
             || !ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
                 .is_some_and(|bounds| bounds.contains(&native.at))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else {
             return Ok(PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
@@ -155,7 +154,7 @@ impl DiagnosticEpisode {
             resource: resource.clone(),
         };
         if !focus.matches_parent(source, original, reference) || !self.matches_page_wait_focus(&focus) {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(PageWaitFocusPlan::Ready(Box::new(focus)))
     }

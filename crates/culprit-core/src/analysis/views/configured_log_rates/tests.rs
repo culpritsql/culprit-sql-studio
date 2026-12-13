@@ -1,10 +1,14 @@
 use super::{explain, explain_snapshot, t};
+use crate::ConfiguredLogRateScope;
 use crate::telemetry::*;
-use crate::{ConfiguredLogRateScope, SourceState};
 use culprit_model::DatabaseIdentity;
+use culprit_model::coverage::SourceState;
+use culprit_model::{coverage::StateSourceCoverage, time::canonical_time};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn read() -> ConfiguredLogRateRead {
-    let mut target = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+    let mut target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
     target.incarnation = Some("logical-guid".into());
     ConfiguredLogRateRead {
         context: NativeReadContext {
@@ -50,8 +54,11 @@ fn missing_archived_body_unavailable_and_null_values_never_become_healthy_zero()
     assert_eq!(report.observed_rows, 0);
     assert!(report.entries.is_empty());
     assert!(explain(&missing, true).is_err());
-    missing.source =
-        StateSourceCoverage::unavailable(CONFIGURED_LOG_RATES_SOURCE.into(), crate::ErrorCode::PermissionDenied, None);
+    missing.source = StateSourceCoverage::unavailable(
+        CONFIGURED_LOG_RATES_SOURCE.into(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
     let report = explain(&missing, true).unwrap();
     assert_eq!(report.source_state, SourceState::Unavailable);
     assert!(report.entries.is_empty());
@@ -88,12 +95,18 @@ fn outer_namespace_uses_shared_incarnation_comparison_and_keeps_unknown_display_
     snapshot.pressure.get_or_insert_with(Default::default).native.configured_log_rates =
         Some(Box::new(original.clone()));
     assert!(explain_snapshot(&snapshot).unwrap().is_some());
-    let mut alias = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "FIXTURE.INVALID.", 1433, None);
+    let mut alias =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "app", "FIXTURE.INVALID.", 1433, None);
     alias.incarnation = original.context.target.database().unwrap().incarnation.clone();
     snapshot.bind_identity(alias);
     assert!(explain_snapshot(&snapshot).unwrap().is_some(), "the shared identity policy normalizes endpoint spelling");
-    let mut another_endpoint =
-        DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "another-native-route.invalid", 1433, None);
+    let mut another_endpoint = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "app",
+        "another-native-route.invalid",
+        1433,
+        None,
+    );
     another_endpoint.incarnation = original.context.target.database().unwrap().incarnation.clone();
     snapshot.bind_identity(another_endpoint);
     assert!(explain_snapshot(&snapshot).is_err(), "a matching incarnation does not override a foreign endpoint");

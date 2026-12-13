@@ -1,12 +1,17 @@
 //! Exercise native failure, operational, processor-topology, and wait-counter captures through `MssqlBinding`.
+
 use super::{
     query_store::{azure_pressure_row, clock_row, database_properties_row, drain_stream},
     *,
 };
 use culprit_core::telemetry::WaitCounterBinding;
 use culprit_core::{
-    MeasurementScope, ObservationBody, ResetMarker, SourceState, engine_ids,
+    ObservationBody,
     facts::{EngineFact, MssqlFact},
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
 use culprit_model::{
     Counter, FileKind,
@@ -15,10 +20,15 @@ use culprit_model::{
     resources::{FileScope, FileSize, FileSizeLimit, IoAccounting},
     waits::WaitMechanism,
 };
+use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_mssql::{
     native_failures::extended_events::MssqlExtendedEventKind,
     operations::queues::QueueKind,
     resources::{processor::MssqlProcessCpuPoint, schedulers::MSSQL_SCHEDULER_FIELDS},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream, wait_semantics::WaitCounterObservation,
 };
 
 fn azure_identity_row() -> NativeRow {
@@ -466,7 +476,7 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
     for coverage in &snapshot.sources {
         if coverage.source == culprit_core::source_id::CONFIGURED_LOG_RATES {
             assert_eq!(coverage.state, SourceState::Unavailable);
-            assert_eq!(coverage.error_code, Some(culprit_core::ErrorCode::Unsupported));
+            assert_eq!(coverage.error_code, Some(culprit_model::error::ErrorCode::Unsupported));
         } else if coverage.source == culprit_core::source_id::SUSPECT_PAGES {
             assert_eq!(coverage.state, SourceState::NotApplicable);
         } else {
@@ -872,7 +882,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 
-    let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied");
+    let denied = culprit_model::error::Error::new(culprit_model::error::ErrorCode::PermissionDenied, "fixture denied");
     for (input, expected) in
         [(Ok(vec![]), SourceState::Empty), (Err(ScriptError::Source(denied)), SourceState::Unavailable)]
     {

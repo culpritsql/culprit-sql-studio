@@ -1,9 +1,12 @@
 use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
 use crate::analysis::views::jobs::{invalid, outcome};
 use crate::{
-    JobAcquisitionReference, JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity,
-    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection, JobExecutionStatus,
-    JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, telemetry::*,
+    JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection,
+    JobExecutionTime, JobsReport, telemetry::*,
+};
+use culprit_model::{
+    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus,
+    reports::jobs::{JobAcquisitionReference, JobExecutionPlacement, MAX_JOB_EXECUTION_ENTRIES},
 };
 use culprit_model::{Result, locate_error};
 
@@ -40,8 +43,8 @@ impl crate::analysis::views::jobs::NativeSchedule for MysqlEventsSnapshot {
         read_complete: bool,
         maximum: usize,
         executions: JobExecutionProjection,
-        engine: crate::EngineAccess,
-        roster: &crate::Roster,
+        engine: culprit_model::engine_access::EngineAccess,
+        roster: &culprit_model::Roster,
     ) -> Result<JobsReport> {
         mysql_events::explain(self, read_complete, maximum, executions, engine, roster)
     }

@@ -2,6 +2,8 @@ use super::*;
 use crate::capture_fixtures::queries::query_runtime_fragment_evidence;
 use crate::presentation::query_history::Fragment;
 use culprit_core::telemetry::*;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, t};
+use culprit_protocol::{ReferenceCoverage, TelemetryStream};
 fn report() -> QueryRuntimeFragmentReport {
     let (source, records) = query_runtime_fragment_evidence(true);
     let capture = CaptureIdentity {
@@ -60,7 +62,7 @@ fn human_runtime_output_preserves_exact_endpoints_unknown_mean_all_present_metri
 }
 #[test]
 fn withdrawn_runtime_originals_are_explicitly_unavailable_without_fake_zero_statistics() {
-    let report = culprit_core::analysis::query_runtime_fragments::unavailable(&culprit_core::message!(
+    let report = culprit_core::analysis::query_runtime_fragments::unavailable(&culprit_model::message!(
         "view.runtime_fragments.sharing_withheld"
     ));
     let text = runtime_fragments(&report);

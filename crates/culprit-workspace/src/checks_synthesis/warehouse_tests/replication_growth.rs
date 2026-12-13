@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::events::EventKind;
 
 fn galera_sample(
     case: crate::capture_fixtures::galera::GaleraCase,
@@ -85,7 +86,7 @@ async fn scheduled_replication_growth_uses_the_indexed_earlier_capture_without_s
         outbox::CompletedCaptureBudget,
         synthesis::{AutomaticSynthesis, SynthesisTurn},
     };
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     let automatic = AutomaticSynthesis::new(Arc::new(policy(false)), CompletedCaptureBudget::default()).unwrap();
     let (earlier, before) = galera_sample(crate::capture_fixtures::galera::GaleraCase::Queued, 1, 2);
     let mut fixture = Box::pin(LocalCaptureFixture::with_automatic_synthesis(earlier, before, &automatic)).await;
@@ -220,7 +221,7 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
     let restored: DiagnosticRevision = serde_json::from_slice(&payload).unwrap();
     let history = culprit_core::analysis::incident_history::explain(
         &[culprit_core::analysis::incident_history::HistoryRevision { revision: &restored, original: None }],
-        culprit_core::IncidentHistoryProvenance::ImportedArtifact,
+        culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::ImportedArtifact,
         false,
     )
     .unwrap();

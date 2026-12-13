@@ -1,6 +1,14 @@
 use super::*;
-use culprit_core::collected_analysis::{
-    CollectedQueryAnalysis, CollectedQueryAnalysisResult, CollectedQueryPopulation,
+use culprit_core::collected_analysis::{CollectedQueryAnalysis, CollectedQueryAnalysisResult};
+use culprit_model::derived_diagnosis::CollectedQueryPopulation;
+use culprit_model::{
+    derived_diagnosis::CollectedAnalysisLimit,
+    identity::{NativeIdentity, NativeQueryIdentity},
+    runtime_measurement::{MeasurementValue, NativeDefinitionReference, StatementReferences},
+    waits::WaitClass,
+};
+use culprit_protocol::{
+    QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, TelemetryStream,
 };
 use culprit_workspace::capture_fixtures::query_populations::query_population_evidence;
 use culprit_workspace::capture_fixtures::query_populations::query_population_evidence_cases;
@@ -109,13 +117,13 @@ async fn an_explicit_full_native_identity_selects_the_same_view_without_changing
         wrong_generation.qualifiers.insert("native-generation".into(), "different".into());
         assert_eq!(
             crate::collected_evidence::analyze_capture(&capture, Some(&wrong_generation)).unwrap_err().code,
-            culprit_core::ErrorCode::Unsupported
+            culprit_model::error::ErrorCode::Unsupported
         );
         assert_eq!(
             crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new(&population.id)))
                 .unwrap_err()
                 .code,
-            culprit_core::ErrorCode::Unsupported
+            culprit_model::error::ErrorCode::Unsupported
         );
     }
 }
@@ -152,7 +160,7 @@ async fn source_declared_empty_unknown_and_unpartitioned_populations_do_not_subs
                     )
                     .unwrap_err()
                     .code,
-                    culprit_core::ErrorCode::Unsupported
+                    culprit_model::error::ErrorCode::Unsupported
                 );
             }
             4 => {
@@ -328,7 +336,7 @@ async fn a_declared_empty_partitioned_catalog_keeps_one_explicit_unavailable_sec
         crate::collected_evidence::analyze_capture(&capture, Some(&NativeIdentity::new("any-native-id")))
             .unwrap_err()
             .code,
-        culprit_core::ErrorCode::Unsupported
+        culprit_model::error::ErrorCode::Unsupported
     );
     assert_eq!(fixture.recovery_object_reads(), opens, "pure analysis opens no native or recovery payload source");
 }
@@ -372,7 +380,7 @@ async fn the_maximum_declared_population_set_assigns_every_measurement_to_one_in
         ]
         .into_iter()
         .collect::<std::collections::BTreeMap<_, _>>();
-        populations.push(culprit_core::NativeRuntimePopulation {
+        populations.push(culprit_protocol::runtime_population::NativeRuntimePopulation {
             identity: identity.clone(),
             native_properties: Default::default(),
         });

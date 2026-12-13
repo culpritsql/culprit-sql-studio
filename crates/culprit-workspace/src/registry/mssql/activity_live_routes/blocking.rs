@@ -1,10 +1,21 @@
 //! Composed SQL Server focused blocking, metadata-lock queue and output-context tests routed through `MssqlBinding`.
+
 use super::*;
-use culprit_core::{
-    DatabaseIdentity, Error, ErrorCode,
-    blocking::{
-        MetadataQueueIssue, MetadataQueueStatus, OutputBlockingDependency, OutputBlockingStatus, output_blocking,
-    },
+use culprit_core::blocking::{OutputBlockingDependency, output_blocking};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle},
+    plan::digest,
+};
+use culprit_model::{
+    blocking::{MetadataQueueIssue, MetadataQueueStatus, OutputBlockingStatus},
+    error::{Error, ErrorCode},
+    identity::DatabaseIdentity,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
+    activity::BlockingClosureStatus,
 };
 use serde_json::json;
 

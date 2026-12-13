@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionStatus, SourceShutdown, TelemetryStream};
 use std::time::Duration;
 
 #[tokio::test]

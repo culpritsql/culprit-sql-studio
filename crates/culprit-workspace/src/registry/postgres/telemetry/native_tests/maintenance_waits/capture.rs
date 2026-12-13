@@ -1,6 +1,7 @@
 use super::super::retained_activity::Original;
 use super::*;
-use culprit_core::ConnectionSpec;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) async fn progress(

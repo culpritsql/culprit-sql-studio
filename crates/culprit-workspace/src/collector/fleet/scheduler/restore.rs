@@ -1,8 +1,10 @@
 //! Restore the exact configured periodic membership and bounded one-off working set without earning uncertain downtime.
+
 use super::checkpoint::{maximum_focus_delay, maximum_job_delay};
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_model::locate_error;
+use culprit_protocol::{CollectionBudget, SourceWorkState, collector_fleet::MAX_FLEET_TARGETS};
 use std::collections::BTreeSet;
 
 #[derive(Default)]

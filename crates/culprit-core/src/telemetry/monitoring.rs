@@ -1,11 +1,10 @@
 //! Standard enrollment is policy; only a selected registration and authenticated native evidence grant admission.
 use super::{
-    BuiltinRecipeSafety, CollectionBudget, CollectionRequest, CollectionSelection, CollectionStop, CollectionSubject,
-    CollectionTarget, NativeReadContext, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipePurpose, RecipeSelector, Result, SharedResourceKind, SourcePartition, valid_digest,
+    BuiltinRecipeSafety, CollectionRequest, CollectionSelection, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
+    RecipeDescriptor, RecipePurpose, RecipeSelector, Result,
 };
-
-pub use culprit_protocol::collector_fleet::MonitoringPolicy;
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, valid_digest};
+use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 /// A structural request for one approved source profile, independent of any episode or affected request.
 /// It is deliberately not serializable or constructible by deserializing configuration. The selected provider
@@ -37,7 +36,7 @@ impl SourceProfileAdmission {
             || qualification.purpose != RecipePurpose::Baseline
             || budget.intersection(&qualification.tested_budget) != budget
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Self {
             route_revision,
@@ -82,7 +81,7 @@ impl SourceProfileAdmission {
                 }
             }
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Self {
             route_revision,

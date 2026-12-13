@@ -1,6 +1,9 @@
 use super::*;
 use crate::capture_fixtures::output_blocking::{OutputBlockingCaseFixture as Case, output_blocking_fixture};
-use culprit_core::blocking::{OutputBlockingDependency, OutputBlockingStatus};
+use culprit_core::blocking::OutputBlockingDependency;
+use culprit_model::blocking::OutputBlockingStatus;
+use culprit_model::{coverage::StateSourceCoverage, t};
+use culprit_protocol::{DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticRevision) {
     let fixture = output_blocking_fixture(case);
     let basis = retained(fixture.original_source, vec![fixture.original.record], sequence).await;

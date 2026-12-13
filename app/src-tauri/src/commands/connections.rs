@@ -3,8 +3,8 @@ use super::localization::AppLang;
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
 use crate::requests;
-use culprit_core::Result;
-use culprit_core::Secret;
+use culprit_model::Secret;
+use culprit_model::error::Result;
 use culprit_workspace::SshConfig;
 use culprit_workspace::{
     ConnectionInfo, ConnectionSettings, ImportCandidate, ImportRequest, ImportSource, NewConnection, ParsedConnection,
@@ -44,7 +44,7 @@ pub(crate) fn parse_connection(
     ws: Ws<'_>,
     lang: AppLang<'_>,
     input: Secret,
-    engine: Option<culprit_core::EngineId>,
+    engine: Option<culprit_model::EngineId>,
     ssh: Option<bool>,
 ) -> Result<ParsedConnection> {
     lang.current().run(|| preview_connection(&ws, input.expose_secret(), engine, ssh.unwrap_or(false)))
@@ -53,7 +53,7 @@ pub(crate) fn parse_connection(
 fn preview_connection(
     ws: &culprit_workspace::Workspace,
     input: &str,
-    engine: Option<culprit_core::EngineId>,
+    engine: Option<culprit_model::EngineId>,
     ssh: bool,
 ) -> Result<ParsedConnection> {
     ws.connections().parse(input, engine, ssh)
@@ -224,6 +224,8 @@ impl ConnectionTests {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::Secret;
+
     use super::*;
 
     use culprit_portable_roster::builtin_roster;
@@ -254,7 +256,7 @@ mod tests {
         assert!(app.manage(crate::commands::localization::AppLanguage::default()));
         let excluded = Arc::new(Workspace::open_in(
             &home,
-            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()),
         ));
         assert!(app.manage(excluded));
         let error = connections(app.state(), app.state()).await.unwrap_err();
@@ -265,14 +267,15 @@ mod tests {
 
     #[tokio::test]
     async fn validate_password_target_refuses_missing_excluded_missing_driver_and_non_password_targets() {
-        use culprit_core::{AuthKind, EngineId, ErrorCode, Roster, engine_ids};
+        use culprit_model::{AuthKind, EngineId, Roster, error::ErrorCode};
+        use culprit_portable_roster::engine_ids;
         use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
 
         static NO_DRIVER_ID: EngineId = EngineId::from_static("fixture-desktop-pw-nodriver");
-        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+        static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
         let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
             let base = builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
-            Box::leak(Box::new(culprit_core::Profile {
+            Box::leak(Box::new(culprit_model::Profile {
                 id: &NO_DRIVER_ID,
                 debug_name: "FixtureDesktopPwNoDriver",
                 products: base.products,
@@ -312,7 +315,7 @@ mod tests {
                 NO_DRIVER_ID.clone(),
                 ProviderRegistration::new(
                     NO_DRIVER_ID.clone(),
-                    Arc::new(|_, _| Err(culprit_core::Error::internal("seeder factory"))),
+                    Arc::new(|_, _| Err(culprit_model::error::Error::internal("seeder factory"))),
                     ProviderConstructionPolicy::DeferredNativeWork,
                     vec![],
                 )
@@ -397,7 +400,8 @@ mod preview_tests {
     #[test]
     fn preview_checks_structure_and_admission_before_tls_wording() {
         let home = std::env::temp_dir();
-        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+        let roster =
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap());
         let ws = culprit_workspace::Workspace::open_in(&home, roster);
         for ssh in [false, true] {
             for malformed in ["postgres://", "postgres://fixture.invalid:bad/shop"] {
@@ -415,7 +419,7 @@ mod preview_tests {
             }
             let error =
                 preview_connection(&ws, "postgres://fixture.invalid/shop?sslmode=not-a-mode", None, ssh).err().unwrap();
-            let excluded = ws.roster().require(&culprit_core::engine_ids::POSTGRES).err().unwrap();
+            let excluded = ws.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).err().unwrap();
             assert_eq!(error.message, excluded.message);
             assert_eq!(error.hint, excluded.hint);
         }

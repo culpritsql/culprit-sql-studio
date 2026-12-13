@@ -1,7 +1,12 @@
 //! Atomic metadata and keychain lifecycle for one archive revision. Stored values contain no secret bytes.
+
 use super::*;
 use crate::private_fs;
-use culprit_core::telemetry::{digest, valid_digest};
+use culprit_model::{
+    error::{Error, Result},
+    error_detail::DeliveryProblem,
+};
+use culprit_model::{plan::digest, valid_digest};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -135,7 +140,7 @@ impl Storage {
         let _lock = private_fs::lock(&self.file).map_err(|_| invalid())?;
         let mut file = self.load()?;
         if file.connections.contains_key(&input.name) {
-            return Err(Error::invalid(culprit_core::t!("engine.store.exists", name = &input.name)));
+            return Err(Error::invalid(culprit_model::t!("engine.store.exists", name = &input.name)));
         }
         if file.connections.len() >= MAX_CONNECTIONS {
             return Err(capacity());
@@ -156,7 +161,7 @@ impl Storage {
             if let Some(account) = &stored.password_account
                 && secrets.delete(account).is_err()
             {
-                return Err(error.with_hint(culprit_core::t!("warehouse.connection.secret_rollback_failed")));
+                return Err(error.with_hint(culprit_model::t!("warehouse.connection.secret_rollback_failed")));
             }
             return Err(error);
         }
@@ -179,7 +184,7 @@ impl Storage {
             if let (Some(account), Some(password)) = (&stored.password_account, &password)
                 && secrets.set(account, password).is_err()
             {
-                return Err(error.with_hint(culprit_core::t!("warehouse.connection.secret_restore_failed")));
+                return Err(error.with_hint(culprit_model::t!("warehouse.connection.secret_restore_failed")));
             }
             return Err(error);
         }

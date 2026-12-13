@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::route::route_default;
-use crate::{AuthKind, ConnectionSpec, EngineId, ResolvedConnection, Result, cloud::aws::RDS_CA, engines::Profile};
+use crate::ResolvedConnection;
+use culprit_model::{AuthKind, EngineId, Profile, cloud::aws::RDS_CA, error::Result};
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::connection::{
     resolve_ca_option, resolve_explicit_raw_mode, resolve_flag_option, resolve_single_option, validate_declared_options,
 };

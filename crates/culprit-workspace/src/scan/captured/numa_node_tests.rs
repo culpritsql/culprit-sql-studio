@@ -9,11 +9,12 @@ use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
 };
-use culprit_core::{limits::OperationGuard, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::limits::OperationGuard;
 #[tokio::test]
 async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_withdraws_every_measured_survivor() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let (source, rows) = numa_node_evidence(NumaNodeCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
     let reader = OutboxCaptureReader::delivery(
@@ -72,6 +73,6 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     assert_eq!(culprit_core::facts::mssql::numa_nodes(&report.snapshot), raw);
     let report = report.sections.numa_nodes().unwrap();
-    assert_eq!(report[0].source_state, culprit_core::SourceState::Unavailable);
+    assert_eq!(report[0].source_state, culprit_model::coverage::SourceState::Unavailable);
     assert!(report[0].numa_nodes.as_ref().unwrap().context.is_none());
 }

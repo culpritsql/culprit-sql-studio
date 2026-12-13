@@ -6,8 +6,8 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::TableFullTex
         Ok(report) => report.map(Box::new),
         Err(error) => admit_explanation(
             snapshot,
-            crate::source_id::TABLES.into(),
-            crate::message!("view.table_full_text.invalid"),
+            culprit_model::coverage::sources::TABLES.into(),
+            culprit_model::message!("view.table_full_text.invalid"),
             Err(error),
         ),
     }

@@ -1,11 +1,11 @@
 //! Selected native records, not a complete execution count or a binding to today's job definition/SQL worker.
+
 use crate::{ChangeEvent, telemetry::*};
-// bridge(core-cut): removed by the Core re-export sweep
 use culprit_model::reports::jobs::valid_job_label as label;
-pub use culprit_model::reports::jobs::{
-    JobAcquisitionReference, JobExecutionAssessment, JobExecutionKind, JobExecutionPlacement,
-    JobExecutionSourceCoverage, MAX_JOB_EXECUTION_ENTRIES, MAX_JOB_EXECUTION_RECORDS, MAX_JOB_EXECUTION_SOURCES,
+use culprit_model::reports::jobs::{
+    JobAcquisitionReference, JobExecutionAssessment, JobExecutionKind, JobExecutionPlacement, MAX_JOB_EXECUTION_RECORDS,
 };
+use culprit_model::{error_detail::CollectionStop, plan::digest, time::canonical_time, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -14,7 +14,7 @@ const _: () = assert!(MAX_JOB_EXECUTION_RECORDS == MAX_MSSQL_AGENT_JOB_OBSERVATI
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum JobExecutionIdentity {
     MssqlAgentHistory {
@@ -48,7 +48,7 @@ pub enum JobExecutionIdentity {
     },
 }
 impl JobExecutionIdentity {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::MssqlAgentHistory { .. } | Self::MssqlAgentActive { .. } => {
                 Some(crate::engines::admission_ids::MSSQL)
@@ -119,7 +119,7 @@ impl JobExecutionIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct JobExecutionReference {
     pub acquisition: JobAcquisitionReference,
     pub source: String,
@@ -129,7 +129,7 @@ pub struct JobExecutionReference {
 impl JobExecutionReference {
     /// Deterministic recorded reference, never a globally unique execution or current authority.
     /// Positional/error records without a native run identity are kept off the UTC timeline.
-    pub fn key(&self) -> crate::Result<String> {
+    pub fn key(&self) -> culprit_model::error::Result<String> {
         if !self.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -152,11 +152,11 @@ impl JobExecutionReference {
             && self.native.is_valid()
     }
 }
-pub use culprit_model::{JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus};
+use culprit_model::{JobExecutionLabel, JobExecutionStatus};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum JobExecutionTime {
     Utc {
@@ -188,7 +188,7 @@ pub enum JobExecutionTime {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum JobExecutionDiagnostics {
     Mssql { sql_message_id: String, sql_severity: String, retries_attempted: String, native_status: i32 },
@@ -198,7 +198,7 @@ pub enum JobExecutionDiagnostics {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct JobExecution {
     pub reference: JobExecutionReference,
     pub status: JobExecutionStatus,
@@ -209,7 +209,7 @@ pub struct JobExecution {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct JobExecutionProjection {
     pub assessment: JobExecutionAssessment,
     pub entries: Vec<JobExecution>,
@@ -220,7 +220,7 @@ pub struct JobExecutionProjection {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct JobExecutionEvent {
     pub reference: JobExecutionReference,
     pub status: JobExecutionStatus,
@@ -236,7 +236,7 @@ impl JobExecutionTime {
         }
     }
 
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::MssqlAgentActive { .. } | Self::MssqlLocal { .. } => Some(crate::engines::admission_ids::MSSQL),
             Self::EventLocal { .. } => Some(crate::engines::admission_ids::MYSQL),
@@ -246,7 +246,7 @@ impl JobExecutionTime {
 }
 
 impl JobExecutionDiagnostics {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql { .. } => Some(crate::engines::admission_ids::MSSQL),
             Self::Postgres { .. } => Some(crate::engines::admission_ids::POSTGRES),

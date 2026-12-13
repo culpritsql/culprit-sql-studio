@@ -1,4 +1,5 @@
 //! Exact independently named read credentials. No database token/profile fallback or identity discovery.
+
 use super::*;
 use crate::{
     evidence::{EvidenceConfig, EvidenceStoreConfig},
@@ -8,7 +9,8 @@ use culprit_auth::{
     AccessKeyProvider, BearerTokenProvider, ConfiguredCredentials, CredentialProfile, CredentialResolver,
     DatabaseTokenProvider, PasswordCredential,
 };
-use culprit_core::Secret;
+use culprit_model::Secret;
+use culprit_model::error::{Error, ErrorCode, Result};
 use serde_json::json;
 
 type AudienceValidator = Arc<dyn Fn(&str) -> Result<()> + Send + Sync>;
@@ -96,7 +98,7 @@ impl CredentialResolver for Credentials {
         self.validate_password(profile)?;
         let reference = self.password_reference.as_ref().ok_or_else(invalid)?;
         let password = self.secrets.get(&reference.account)?.ok_or_else(|| {
-            Error::new(ErrorCode::AuthFailed, culprit_core::t!("warehouse.connection.password_unavailable"))
+            Error::new(ErrorCode::AuthFailed, culprit_model::t!("warehouse.connection.password_unavailable"))
         })?;
         Ok(PasswordCredential { username: reference.username.clone(), password })
     }

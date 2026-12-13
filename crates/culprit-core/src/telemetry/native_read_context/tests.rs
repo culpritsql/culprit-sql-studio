@@ -1,24 +1,29 @@
 use super::{CollectionDescription, CollectionTarget, NativeReadContext, SourceObservation};
-use crate::DatabaseIdentity;
-use crate::SourceState;
 use crate::telemetry::MssqlDataset;
-use crate::telemetry::QueryHistoryPopulationBindingEntry;
-use crate::telemetry::{
-    ActivityFrameEvidence, LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding,
-    SnapshotDataset, StateSnapshotDescription,
-};
+use crate::telemetry::{ActivityFrameEvidence, SnapshotDataset, StateSnapshotDescription};
+use culprit_model::coverage::SourceState;
+use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::SourcePartition;
+use culprit_protocol::{LocalResourceReadScope, NativeSourceReadScope, QueryHistoryPopulationBinding};
 
 pub(in crate::telemetry) fn read_context() -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "owned-db", "owned.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "owned-db",
+            "owned.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("owned-machine"),
                 native: NativeIdentity::new("owned-instance"),
@@ -114,7 +119,7 @@ fn invalid_targets_member_namespace_and_observation_clocks_cannot_qualify_a_read
     assert!(!invalid_target.has_qualified_local_owner());
     let mut wrong_engine = original.clone();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut wrong_engine.partition else { panic!() };
-    member.engine = crate::engine_ids::POSTGRES;
+    member.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(!wrong_engine.is_valid());
     for until in
         ["2020-01-01T11:59:59Z", "2020-01-01T12:00:01", "2020-02-30T12:00:01Z", "2020-01-01T12:00:01.0000000001Z"]

@@ -1,8 +1,11 @@
 use crate::{NewConnection, Workspace};
 use culprit_auth::{DatabaseCredential, DatabaseTokenProvider, DatabaseTokenRequest};
+use culprit_model::{
+    AuthKind, EngineId,
+    error::{Error, Result},
+};
 #[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{AuthKind, EngineId, Error, Result};
+use culprit_portable_roster::engine_ids;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -113,7 +116,7 @@ async fn an_injected_provider_for_another_authentication_mode_is_rejected_before
         })
         .unwrap();
     let error = workspace.connections().provider("fixture").await.err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert!(tokens.requests.lock().unwrap().is_empty());
 }
 
@@ -163,7 +166,7 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
                 crate::ProviderRegistration::new(
                     engine_ids::POSTGRES,
                     Arc::new(|spec, _context| {
-                        assert_eq!(spec.token.as_ref().map(culprit_core::Secret::expose_secret), Some("plugin-token"));
+                        assert_eq!(spec.token.as_ref().map(culprit_model::Secret::expose_secret), Some("plugin-token"));
                         assert_eq!(spec.user.as_deref(), Some("plugin-user"));
                         Err(Error::internal("owned provider boundary"))
                     }),
@@ -237,12 +240,12 @@ async fn registered_token_providers_freeze_auth_kind_and_refuse_non_token_kinds(
             .with_database_tokens(bad.clone())
             .err()
             .unwrap_or_else(|| panic!("with_database_tokens must refuse {invalid_kind}"));
-        assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
         let err = Workspace::open_in(dir.path(), Arc::new(culprit_portable_roster::builtin_roster()))
             .with_connection_tokens("primary", bad)
             .err()
             .unwrap_or_else(|| panic!("with_connection_tokens must refuse {invalid_kind}"));
-        assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
     }
 
     // 2. with_database_tokens freezes auth_kind at registration and never calls provider.auth_kind() again.
@@ -286,7 +289,7 @@ async fn registered_token_providers_freeze_auth_kind_and_refuse_non_token_kinds(
 
     // Flipped-to AWS_IAM is STILL refused because registered kind stays frozen at ENTRA.
     let err = ws.connections().provider("iam-conn").await.err().unwrap();
-    assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(db_tokens.token_calls.load(Ordering::SeqCst), 1);
     assert_eq!(db_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
 
@@ -333,7 +336,7 @@ async fn registered_token_providers_freeze_auth_kind_and_refuse_non_token_kinds(
         })
         .unwrap();
     let err = ws2.connections().provider("primary").await.err().unwrap();
-    assert_eq!(err.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(conn_tokens.token_calls.load(Ordering::SeqCst), 1);
     assert_eq!(conn_tokens.auth_kind_calls.load(Ordering::SeqCst), 1);
 }

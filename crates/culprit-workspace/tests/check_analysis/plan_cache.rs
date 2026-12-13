@@ -1,6 +1,7 @@
 //! The single-use plan finding's fix is something the reader can run where the server lives.
 
-use culprit_core::{PlanCacheUse, Platform, SnapshotDraft as Snapshot};
+use culprit_core::{PlanCacheUse, SnapshotDraft as Snapshot};
+use culprit_model::platform::Platform;
 
 fn snapshot(platform: Option<Platform>) -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -58,7 +59,7 @@ fn a_plan_cached_for_a_month_claims_what_it_costs_an_hour() {
     let w = s.workload.as_mut().unwrap();
     w.queries.truncate(2);
     w.source = "Plan cache".into();
-    w.kind = Some(culprit_core::WorkloadKind::PlanCache);
+    w.kind = Some(culprit_model::WorkloadKind::PlanCache);
     w.windowed = false;
     w.timeline = None;
     w.window_end = Some("2026-10-11T12:00:00Z".into());
@@ -108,7 +109,7 @@ fn a_family_fix_points_at_the_statement_it_quotes() {
         .expect("fixture");
     let mut s: Snapshot = serde_json::from_str(&text).expect("snapshot");
     let sample = "SELECT count(*) FROM (VALUES ($1),($2)) v(x) JOIN orders o ON o.id = v.x";
-    s.query_families = vec![culprit_core::QueryFamily {
+    s.query_families = vec![culprit_model::workload::QueryFamily {
         key: "f2f04171f37597d5793a740be1361d5c".into(),
         sample: sample.into(),
         variants: 6.0,

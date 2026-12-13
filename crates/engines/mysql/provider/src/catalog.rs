@@ -1,4 +1,5 @@
 //! Database catalog, usage counters, configuration and replication role. No plan capture or scan orchestration.
+use crate::rows::Value;
 use crate::{
     connect::Flavor,
     native::catalog::{self, Kind},
@@ -20,7 +21,6 @@ use culprit_mysql_knowledge::catalog::{
     innodb_dictionary_limited_query, innodb_index_pages_query, innodb_leaves_query, innodb_schema_path,
     legacy_replica_status_sql, replica_status_sql,
 };
-use mysql_async::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 

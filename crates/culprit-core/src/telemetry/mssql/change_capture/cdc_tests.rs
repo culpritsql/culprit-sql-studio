@@ -1,9 +1,7 @@
 use super::{CollectionDescription, NativeReadContext, Result, cdc_from_original, test_context};
-use crate::ResetMarker;
-use crate::{
-    t,
-    telemetry::{CollectionTarget, MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription},
-};
+use crate::telemetry::{MssqlDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::t;
+use culprit_model::time::ResetMarker;
 use culprit_model::{
     ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
 };
@@ -11,6 +9,7 @@ use culprit_mssql::operations::cdc::{
     CdcReport, MSSQL_CDC_ERRORS_SOURCE, MSSQL_CDC_SCANS_SOURCE, MSSQL_CDC_STATUS_SOURCE, MssqlCdcData, MssqlCdcError,
     MssqlCdcObservation, MssqlCdcPermission, MssqlCdcScanSession, MssqlCdcStatus,
 };
+use culprit_protocol::CollectionTarget;
 use culprit_protocol::SourcePartition;
 
 fn context() -> NativeReadContext {
@@ -238,11 +237,11 @@ fn wrong_engine_owner_scope_clock_database_and_invented_reset_are_refused() {
         match change {
             "engine" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = crate::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut point.context.partition else {

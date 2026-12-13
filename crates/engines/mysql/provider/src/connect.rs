@@ -169,6 +169,14 @@ pub struct Connector {
 }
 
 impl Connector {
+    pub(crate) fn target(&self) -> culprit_mysql_knowledge::reads::session::Target<'_> {
+        culprit_mysql_knowledge::reads::session::Target {
+            host: &self.host,
+            port: self.port,
+            database: self.database.as_deref(),
+        }
+    }
+
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn new(spec: &ConnectionSpec) -> Result<Connector> {
         Self::new_in(spec, crate::native_owner())

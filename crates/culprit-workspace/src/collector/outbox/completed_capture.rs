@@ -1,8 +1,17 @@
 //! One bounded canonical verification pass owns local lookup, file reads and provisional row retention.
+
 use super::{Files, OutboxDelivery, artifacts, problem, valid_id};
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorDetail, Result, limits::OperationHandle};
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    valid_digest,
+};
+use culprit_protocol::{
+    DiagnosticCaptureRef, OutboxCaptureState, ReferenceCoverage, SourceWorkState, TelemetryStream,
+    collector_fleet::DiagnosticAttemptReceipt,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
 

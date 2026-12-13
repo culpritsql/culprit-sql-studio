@@ -1,5 +1,5 @@
 //! Serialization formats recognized by the pure plan readers, independent of database drivers.
-use crate::t;
+use culprit_model::t;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

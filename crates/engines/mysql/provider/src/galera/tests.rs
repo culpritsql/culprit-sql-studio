@@ -1,11 +1,11 @@
 use super::*;
+use crate::rows::Value;
 use crate::{native::galera::tests as rows, read::test_support::Read};
 use culprit_protocol::{
     CollectionReadFields, CollectionTarget, NativeReadContext, SourcePartition, TelemetryStream,
     connection::ConnectionSpec,
 };
 use culprit_read::FrozenStream;
-use mysql_async::Value;
 
 fn reader() -> Reader<Read> {
     let mut replies = rows::frame();
@@ -78,7 +78,7 @@ async fn disabled_unknown_unsupported_and_denied_keep_original_configuration_wit
             for index in [1, 5, 8] {
                 reader.io.replies[index] = Ok(vec![crate::rows::Rec::from_values(vec![
                     ("server_uid", Value::from(rows::UID)),
-                    ("wsrep_on", if case == "disabled" { Value::from("OFF") } else { Value::NULL }),
+                    ("wsrep_on", if case == "disabled" { Value::from("OFF") } else { Value::Null }),
                     ("observed_at", Value::from("2026-11-13T10:00:00.123458Z")),
                 ])]);
             }

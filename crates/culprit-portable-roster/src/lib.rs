@@ -3,6 +3,7 @@
 use culprit_model::{EngineId, EngineRefusal, Roster, RosterBuildError};
 
 mod entries;
+pub use entries::engine_ids;
 use entries::{BUILTIN_PROFILES, COMPARISON_ORDER};
 
 #[cfg(test)]

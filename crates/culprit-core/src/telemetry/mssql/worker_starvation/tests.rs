@@ -8,11 +8,12 @@ use crate::telemetry::MssqlQuestion;
 use crate::telemetry::QueueSample;
 use crate::telemetry::{
     ExportedRecord, SharedResourceReadScope, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope,
-    SourceReadHeader, SourceReadQuestion, StateSnapshotDescription, TaskRequestCheck, TaskRequestState,
-    TelemetryRecord, digest,
+    SourceReadQuestion, StateSnapshotDescription, TaskRequestCheck, TaskRequestState, TelemetryRecord,
 };
+use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeActivityIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::SourceReadHeader;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 fn point() -> MssqlWorkerStarvationPoint {
     let context = crate::telemetry::native_read_context::tests::read_context();
@@ -196,7 +197,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(QueueSample {
             kind: QueueKind::WorkerTasks,
             count: "1".into(),
-            scope: crate::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             unattributed_count: "0".into(),
             longest_wait_ms: Some("100".into()),
             minimum_wait_ms: 100,

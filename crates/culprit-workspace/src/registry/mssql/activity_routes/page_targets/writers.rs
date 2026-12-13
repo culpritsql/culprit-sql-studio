@@ -1,8 +1,11 @@
 //! Composed writer binding and focused counter-role admission tests over `MssqlBinding`.
+
 use super::writer_focus;
 use crate::registry::mssql::MssqlBinding;
+use culprit_model::plan::digest;
 use culprit_mssql::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use {
     crate::capture_fixtures::page_writer::focused_role_matches,
     culprit_core::{

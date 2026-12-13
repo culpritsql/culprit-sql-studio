@@ -1,8 +1,6 @@
 //! SQL Server telemetry observations, catalog definitions, and operational snapshots.
-use super::{
-    ActivityRequestSelector, CollectionDescription, CollectionSelection, DiagnosticCaptureRef, NativeReadContext,
-    Result, SnapshotDataset,
-};
+use super::{ActivityRequestSelector, CollectionDescription, CollectionSelection, Result, SnapshotDataset};
+use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 
 #[cfg(test)]
 mod azure_replica_state;

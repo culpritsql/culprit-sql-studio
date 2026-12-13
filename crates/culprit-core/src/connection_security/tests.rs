@@ -1,5 +1,5 @@
 use super::{AuthKind, ConnectionSecurity, ConnectionSpec};
-use crate::{EngineId, Environment, Error, t};
+use culprit_model::{EngineId, Environment, error::Error, t};
 use std::collections::BTreeMap;
 
 fn spec(engine: EngineId) -> ConnectionSpec {
@@ -13,15 +13,16 @@ fn spec(engine: EngineId) -> ConnectionSpec {
 
 #[test]
 fn applying_settings_refuses_a_mismatched_admitted_engine_without_mutating_the_spec() {
-    let owner = culprit_portable_roster::builtin_roster().require(&crate::engine_ids::POSTGRES).unwrap();
-    let mut connection = spec(crate::engine_ids::MYSQL);
+    let owner =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+    let mut connection = spec(culprit_portable_roster::engine_ids::MYSQL);
     connection.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
     let expected = crate::ResolvedConnection::open(&connection, owner).err().unwrap();
     let before = connection.options.clone();
     let error = ConnectionSecurity::default().apply_in(&mut connection, owner).unwrap_err();
     assert_eq!((error.code, error.message), (expected.code, expected.message));
     assert_eq!(connection.options, before);
-    assert_eq!(connection.engine, Some(crate::engine_ids::MYSQL));
+    assert_eq!(connection.engine, Some(culprit_portable_roster::engine_ids::MYSQL));
 }
 
 #[test]
@@ -55,15 +56,22 @@ fn import_weaker_policy_compares_every_descriptor_mode_pair() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let expected: &[(&str, u8)] = match engine {
-            ref owner if *owner == crate::engine_ids::MSSQL => &[("false", 1), ("true", 4), ("strict", 4)],
-            ref owner if *owner == crate::engine_ids::POSTGRES || *owner == crate::engine_ids::YUGABYTE => {
+            ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => {
+                &[("false", 1), ("true", 4), ("strict", 4)]
+            }
+            ref owner
+                if *owner == culprit_portable_roster::engine_ids::POSTGRES
+                    || *owner == culprit_portable_roster::engine_ids::YUGABYTE =>
+            {
                 &[("disable", 0), ("prefer", 1), ("require", 2), ("verify-ca", 3), ("verify-full", 4)]
             }
-            ref owner if *owner == crate::engine_ids::MYSQL => {
+            ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => {
                 &[("DISABLED", 0), ("PREFERRED", 1), ("REQUIRED", 2), ("VERIFY_CA", 3), ("VERIFY_IDENTITY", 4)]
             }
-            ref owner if *owner == crate::engine_ids::CLICKHOUSE => &[("disable", 0), ("verify-full", 4)],
-            ref owner if *owner == crate::engine_ids::SQLITE => &[],
+            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => {
+                &[("disable", 0), ("verify-full", 4)]
+            }
+            ref owner if *owner == culprit_portable_roster::engine_ids::SQLITE => &[],
             _ => unreachable!("fixture owner outside the built-in roster"),
         };
         let Some(security) = fixture_owner.spec().connection_security() else {
@@ -86,7 +94,7 @@ fn import_weaker_policy_compares_every_descriptor_mode_pair() {
     }
 }
 
-fn sample_declared_non_security_option(profile: &crate::Profile) -> Option<(&'static str, &'static str)> {
+fn sample_declared_non_security_option(profile: &culprit_model::Profile) -> Option<(&'static str, &'static str)> {
     if let Some(&(_, canonical)) = profile.connection_options().first() {
         Some((canonical, "fixture-value"))
     } else if let Some(region) = profile.auth_option(culprit_model::auth_kind::AWS_REGION_OPTION) {
@@ -100,11 +108,11 @@ fn sample_declared_non_security_option(profile: &crate::Profile) -> Option<(&'st
 fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
     let roster = culprit_portable_roster::builtin_roster();
     let cases = [
-        (crate::engine_ids::MSSQL, "encrypt", "true", "trustServerCertificateCA"),
-        (crate::engine_ids::POSTGRES, "sslmode", "verify-full", "sslrootcert"),
-        (crate::engine_ids::YUGABYTE, "sslmode", "verify-full", "sslrootcert"),
-        (crate::engine_ids::MYSQL, "ssl-mode", "VERIFY_IDENTITY", "ssl-ca"),
-        (crate::engine_ids::CLICKHOUSE, "sslmode", "verify-full", "sslrootcert"),
+        (culprit_portable_roster::engine_ids::MSSQL, "encrypt", "true", "trustServerCertificateCA"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "sslmode", "verify-full", "sslrootcert"),
+        (culprit_portable_roster::engine_ids::YUGABYTE, "sslmode", "verify-full", "sslrootcert"),
+        (culprit_portable_roster::engine_ids::MYSQL, "ssl-mode", "VERIFY_IDENTITY", "ssl-ca"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "sslmode", "verify-full", "sslrootcert"),
     ];
     assert_eq!(
         roster
@@ -125,7 +133,7 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
         if let Some((extra_key, extra_val)) = extra {
             connection.options.insert(extra_key.into(), extra_val.into());
         }
-        let supports_hostname = engine == crate::engine_ids::MSSQL;
+        let supports_hostname = engine == culprit_portable_roster::engine_ids::MSSQL;
         {
             let owner = crate::test_support::engine(&roster, &connection.engine.clone().unwrap());
             ConnectionSecurity {
@@ -257,7 +265,7 @@ fn certificate_options_are_refused_in_every_mode_without_them() {
 #[test]
 fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut connection = spec(crate::engine_ids::MYSQL);
+    let mut connection = spec(culprit_portable_roster::engine_ids::MYSQL);
     connection.options.extend([
         ("sslmode".into(), "VERIFY_IDENTITY".into()),
         ("SSL-Mode".into(), "REQUIRED".into()),
@@ -267,7 +275,7 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
     let conflict = crate::test_support::connection(&roster, &connection)
         .connection_security()
         .expect_err("conflicting mode spellings must return a typed conflict");
-    assert_eq!(conflict.code, crate::ErrorCode::InvalidInput);
+    assert_eq!(conflict.code, culprit_model::error::ErrorCode::InvalidInput);
     let conflict_text = serde_json::to_string(&conflict).unwrap();
     assert!(conflict_text.contains("ssl-mode"), "conflict error must name ssl-mode: {conflict_text}");
     assert!(!conflict_text.contains("VERIFY_IDENTITY"), "conflict error must not leak value: {conflict_text}");
@@ -302,7 +310,7 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
     );
 
     // Same value under two spellings is not a conflict.
-    let mut agreeing = spec(crate::engine_ids::MYSQL);
+    let mut agreeing = spec(culprit_portable_roster::engine_ids::MYSQL);
     agreeing.options.extend([
         ("sslmode".into(), "VERIFY_IDENTITY".into()),
         ("SSL-Mode".into(), "verify-identity".into()),
@@ -328,7 +336,11 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
 #[test]
 fn token_authentication_refuses_a_downgrade_before_mutating_options() {
     let roster = culprit_portable_roster::builtin_roster();
-    for engine in [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL] {
+    for engine in [
+        culprit_portable_roster::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::MYSQL,
+    ] {
         let mut connection = spec(engine.clone());
         connection.auth = AuthKind::ENTRA;
         let original = connection.options.clone();
@@ -353,7 +365,7 @@ fn token_authentication_refuses_a_downgrade_before_mutating_options() {
 #[test]
 fn strict_sql_server_cannot_skip_certificate_verification() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut connection = spec(crate::engine_ids::MSSQL);
+    let mut connection = spec(culprit_portable_roster::engine_ids::MSSQL);
     assert!(
         {
             let owner = crate::test_support::engine(&roster, &connection.engine.clone().unwrap());
@@ -389,7 +401,7 @@ fn strict_sql_server_cannot_skip_certificate_verification() {
 #[test]
 fn unrecognized_saved_modes_remain_visible_and_can_be_repaired() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut connection = spec(crate::engine_ids::POSTGRES);
+    let mut connection = spec(culprit_portable_roster::engine_ids::POSTGRES);
     connection.options.insert("sslmode".into(), "unsupported".into());
     assert_eq!(
         crate::test_support::connection(&roster, &connection)
@@ -423,7 +435,7 @@ fn unrecognized_saved_modes_remain_visible_and_can_be_repaired() {
 #[test]
 fn file_connections_refuse_network_security_settings() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut connection = spec(crate::engine_ids::SQLITE);
+    let mut connection = spec(culprit_portable_roster::engine_ids::SQLITE);
     assert!(
         {
             let owner = crate::test_support::engine(&roster, &connection.engine.clone().unwrap());
@@ -444,7 +456,7 @@ fn file_connections_refuse_network_security_settings() {
 #[cfg(not(target_family = "wasm"))]
 fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut connection = spec(crate::engine_ids::MSSQL);
+    let mut connection = spec(culprit_portable_roster::engine_ids::MSSQL);
     for value in ["true", "YES", "1", "on"] {
         connection.options.insert("trustServerCertificate".into(), value.into());
         let admitted = crate::test_support::connection(&roster, &connection);
@@ -480,18 +492,26 @@ fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
     for value in ["mandatory", "strict", "unsupported", ""] {
         connection.options.insert("trustServerCertificate".into(), value.into());
         let admitted = crate::test_support::connection(&roster, &connection);
-        assert_eq!(admitted.connection_security().unwrap_err().code, crate::ErrorCode::InvalidInput, "{value}");
-        assert_eq!(admitted.validate_security().unwrap_err().code, crate::ErrorCode::InvalidInput, "{value}");
+        assert_eq!(
+            admitted.connection_security().unwrap_err().code,
+            culprit_model::error::ErrorCode::InvalidInput,
+            "{value}"
+        );
+        assert_eq!(
+            admitted.validate_security().unwrap_err().code,
+            culprit_model::error::ErrorCode::InvalidInput,
+            "{value}"
+        );
         assert_eq!(
             culprit_protocol::connection::resolve_flag_option(&connection, &["trustServerCertificate"])
                 .unwrap_err()
                 .code,
-            crate::ErrorCode::InvalidInput,
+            culprit_model::error::ErrorCode::InvalidInput,
             "{value}"
         );
         assert_eq!(
             super::ConnectionReview::from_preview_in(admitted, false, false).unwrap_err().code,
-            crate::ErrorCode::InvalidInput,
+            culprit_model::error::ErrorCode::InvalidInput,
             "{value}"
         );
     }
@@ -543,7 +563,10 @@ fn structured_ca_settings_are_refused_only_in_modes_that_ignore_the_file() {
                 assert_eq!(spec.option(&security.ca_option), Some("fixture-ca.pem"));
             } else {
                 let error = applied.unwrap_err();
-                assert_eq!(error.message, crate::t!("core.connection_security.unsupported_certificate_options"));
+                assert_eq!(
+                    error.message,
+                    culprit_model::t!("core.connection_security.unsupported_certificate_options")
+                );
                 assert!(spec.options.is_empty());
             }
         }
@@ -554,17 +577,17 @@ fn structured_ca_settings_are_refused_only_in_modes_that_ignore_the_file() {
 fn profile_declares_chain_verification_for_every_tls_mode() {
     let roster = culprit_portable_roster::builtin_roster();
     let profiles: [(EngineId, &[(&str, bool)]); 6] = [
-        (crate::engine_ids::MSSQL, &[("false", false), ("true", false), ("strict", false)]),
+        (culprit_portable_roster::engine_ids::MSSQL, &[("false", false), ("true", false), ("strict", false)]),
         (
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             &[("disable", false), ("prefer", false), ("require", false), ("verify-ca", true), ("verify-full", false)],
         ),
         (
-            crate::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::YUGABYTE,
             &[("disable", false), ("prefer", false), ("require", false), ("verify-ca", true), ("verify-full", false)],
         ),
         (
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             &[
                 ("DISABLED", false),
                 ("PREFERRED", false),
@@ -573,8 +596,8 @@ fn profile_declares_chain_verification_for_every_tls_mode() {
                 ("VERIFY_IDENTITY", false),
             ],
         ),
-        (crate::engine_ids::SQLITE, &[]),
-        (crate::engine_ids::CLICKHOUSE, &[("verify-full", false), ("disable", false)]),
+        (culprit_portable_roster::engine_ids::SQLITE, &[]),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, &[("verify-full", false), ("disable", false)]),
     ];
     assert_eq!(
         profiles.clone().map(|(engine, _)| engine).to_vec(),
@@ -597,7 +620,7 @@ fn admitted_tls_validation_preserves_saved_result() {
     let mut expected = std::iter::repeat_n(r#"Object {"Ok": Null}"#, 12);
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
-        for auth in [crate::AuthKind::PASSWORD, crate::AuthKind::ENTRA] {
+        for auth in [culprit_model::AuthKind::PASSWORD, culprit_model::AuthKind::ENTRA] {
             let route = ConnectionSpec { auth, ..spec(owner.id()) };
             let admitted = crate::test_support::connection(&roster, &route);
             let scoped = admitted.validate_security();
@@ -640,7 +663,13 @@ fn token_authentication_refuses_explicit_downgraded_raw_routes() {
                         owner.id(),
                         mode.value
                     ));
-                    assert_eq!(error.code, crate::ErrorCode::InvalidInput, "{:?} {auth:?} {}", owner.id(), mode.value);
+                    assert_eq!(
+                        error.code,
+                        culprit_model::error::ErrorCode::InvalidInput,
+                        "{:?} {auth:?} {}",
+                        owner.id(),
+                        mode.value
+                    );
                     assert_eq!(
                         error.message,
                         t!("core.connection_security.verified_required"),
@@ -658,24 +687,24 @@ fn token_authentication_refuses_explicit_downgraded_raw_routes() {
 #[cfg(not(target_family = "wasm"))]
 fn mysql_system_ca_and_conflicting_aliases_match_connector_in_validate_route() {
     let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&crate::engine_ids::MYSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let security = owner.spec().connection_security().unwrap();
     assert!(security.has_system_ca_selector());
     for selector in ["system", "SYSTEM", "System"] {
         assert!(security.is_system_ca(selector), "{selector}");
-        let mut verified = spec(crate::engine_ids::MYSQL);
+        let mut verified = spec(culprit_portable_roster::engine_ids::MYSQL);
         verified.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
         verified.options.insert("ssl-ca".into(), selector.into());
         assert!(crate::test_support::connection(&roster, &verified).validate_security().is_ok(), "{selector}");
 
         for mode in ["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA"] {
-            let mut weaker = spec(crate::engine_ids::MYSQL);
+            let mut weaker = spec(culprit_portable_roster::engine_ids::MYSQL);
             weaker.options.insert("ssl-mode".into(), mode.into());
             weaker.options.insert("ssl-ca".into(), selector.into());
             let error = crate::test_support::connection(&roster, &weaker)
                 .validate_security()
                 .expect_err(&format!("validate_route must refuse ssl-mode={mode}&ssl-ca={selector}"));
-            assert_eq!(error.code, crate::ErrorCode::InvalidInput, "{mode} {selector}");
+            assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput, "{mode} {selector}");
             assert_eq!(
                 error.message,
                 t!("core.connection_security.unsupported_certificate_options"),
@@ -687,18 +716,18 @@ fn mysql_system_ca_and_conflicting_aliases_match_connector_in_validate_route() {
     for (first, second) in
         [(("sslrootcert", "/test/a.pem"), ("ssl-ca", "/test/b.pem")), (("ssl-ca", "system"), ("ssl_ca", "/test/b.pem"))]
     {
-        let mut conflict = spec(crate::engine_ids::MYSQL);
+        let mut conflict = spec(culprit_portable_roster::engine_ids::MYSQL);
         conflict.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
         conflict.options.insert(first.0.into(), first.1.into());
         conflict.options.insert(second.0.into(), second.1.into());
         let error = crate::test_support::connection(&roster, &conflict)
             .validate_security()
             .expect_err(&format!("validate_route must refuse conflicting CA aliases {first:?} and {second:?}"));
-        assert_eq!(error.code, crate::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
     }
 
-    let mut agreed = spec(crate::engine_ids::MYSQL);
+    let mut agreed = spec(culprit_portable_roster::engine_ids::MYSQL);
     agreed.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
     agreed.options.insert("sslrootcert".into(), "system".into());
     agreed.options.insert("ssl-ca".into(), "SYSTEM".into());
@@ -722,7 +751,7 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
             vec![("HostNameInCertificate", "good.example"), ("hostNameInCertificate", "evil.example")],
         ),
     ] {
-        let mut s = spec(crate::engine_ids::MSSQL);
+        let mut s = spec(culprit_portable_roster::engine_ids::MSSQL);
         s.options.insert("encrypt".into(), "true".into());
         for (k, v) in entries {
             s.options.insert(k.into(), v.into());
@@ -730,11 +759,11 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
         let err = crate::test_support::connection(&roster, &s)
             .validate_security()
             .expect_err(&format!("MSSQL validate_security must refuse {label}"));
-        assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{label}");
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
     }
 
     // Agreeing case-variant trust/hostname/CA options on MSSQL succeed.
-    let mut mssql_ok = spec(crate::engine_ids::MSSQL);
+    let mut mssql_ok = spec(culprit_portable_roster::engine_ids::MSSQL);
     mssql_ok.options.insert("encrypt".into(), "true".into());
     mssql_ok.options.insert("TrustServerCertificate".into(), "false".into());
     mssql_ok.options.insert("trustServerCertificate".into(), "FALSE".into());
@@ -743,7 +772,11 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
     assert!(crate::test_support::connection(&roster, &mssql_ok).validate_security().is_ok());
 
     // 2. Declared mode and CA aliases on PostgreSQL, YugabyteDB, and ClickHouse: conflict refused, agreement accepted.
-    for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
+    for engine in [
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
+    ] {
         for (k1, k2) in [("sslmode", "ssl-mode"), ("sslmode", "ssl_mode"), ("ssl-mode", "ssl_mode")] {
             let mut conflict = spec(engine.clone());
             conflict.options.insert(k1.into(), "verify-full".into());
@@ -751,7 +784,7 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
             let err = crate::test_support::connection(&roster, &conflict)
                 .validate_security()
                 .expect_err(&format!("{engine} must refuse conflicting {k1}/{k2}"));
-            assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{engine} {k1}/{k2}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} {k1}/{k2}");
 
             let mut agreed = spec(engine.clone());
             agreed.options.insert(k1.into(), "verify-full".into());
@@ -770,7 +803,7 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
             let err = crate::test_support::connection(&roster, &conflict)
                 .validate_security()
                 .expect_err(&format!("{engine} must refuse conflicting CA aliases {k1}/{k2}"));
-            assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{engine} CA {k1}/{k2}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} CA {k1}/{k2}");
 
             let mut agreed = spec(engine.clone());
             agreed.options.insert("sslmode".into(), "verify-full".into());
@@ -784,17 +817,17 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
     }
 
     // 3. MySQL also covers sslca alongside sslrootcert/ssl-ca/ssl_ca.
-    let mut mysql_conflict = spec(crate::engine_ids::MYSQL);
+    let mut mysql_conflict = spec(culprit_portable_roster::engine_ids::MYSQL);
     mysql_conflict.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
     mysql_conflict.options.insert("sslrootcert".into(), "/test/a.pem".into());
     mysql_conflict.options.insert("sslca".into(), "/test/b.pem".into());
     assert_eq!(
         crate::test_support::connection(&roster, &mysql_conflict).validate_security().unwrap_err().code,
-        crate::ErrorCode::InvalidInput
+        culprit_model::error::ErrorCode::InvalidInput
     );
 
     // 4. describe_connection_security and ConnectionReview::from_preview_in return typed conflicts on disagreeing aliases.
-    let mut conflicting_pg = spec(crate::engine_ids::POSTGRES);
+    let mut conflicting_pg = spec(culprit_portable_roster::engine_ids::POSTGRES);
     conflicting_pg.options.insert("sslmode".into(), "verify-full".into());
     conflicting_pg.options.insert("ssl-mode".into(), "disable".into());
     conflicting_pg.options.insert("sslrootcert".into(), "/test/a.pem".into());
@@ -802,7 +835,7 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
     let described_err = crate::test_support::connection(&roster, &conflicting_pg)
         .connection_security()
         .expect_err("conflicting mode aliases must return a typed conflict");
-    assert_eq!(described_err.code, crate::ErrorCode::InvalidInput);
+    assert_eq!(described_err.code, culprit_model::error::ErrorCode::InvalidInput);
     let described_json = serde_json::to_string(&described_err).unwrap();
     assert!(described_json.contains("sslmode"), "{described_json}");
     assert!(!described_json.contains("verify-full") && !described_json.contains("disable"), "{described_json}");
@@ -813,13 +846,13 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
         false,
     )
     .expect_err("conflicting mode aliases must return a typed conflict in ConnectionReview");
-    assert_eq!(review_err.code, crate::ErrorCode::InvalidInput);
+    assert_eq!(review_err.code, culprit_model::error::ErrorCode::InvalidInput);
     let review_json = serde_json::to_string(&review_err).unwrap();
     assert!(review_json.contains("sslmode"), "{review_json}");
     assert!(!review_json.contains("verify-full") && !review_json.contains("disable"), "{review_json}");
 
     // Conflicting CA aliases alone also fail both describe and review, naming the option and hiding values.
-    let mut conflicting_ca = spec(crate::engine_ids::POSTGRES);
+    let mut conflicting_ca = spec(culprit_portable_roster::engine_ids::POSTGRES);
     conflicting_ca.options.insert("sslmode".into(), "verify-full".into());
     conflicting_ca.options.insert("sslrootcert".into(), "/CANARY_CA_1.pem".into());
     conflicting_ca.options.insert("sslca".into(), "/CANARY_CA_2.pem".into());
@@ -832,7 +865,7 @@ fn option_map_conflicts_invalid_booleans_and_declared_aliases_are_refused_across
         )
         .unwrap_err(),
     ] {
-        assert_eq!(err.code, crate::ErrorCode::InvalidInput);
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
         let serialized = serde_json::to_string(&err).unwrap();
         assert!(serialized.contains("sslrootcert"), "{serialized}");
         assert!(!serialized.contains("CANARY_CA_1") && !serialized.contains("CANARY_CA_2"), "{serialized}");
@@ -846,35 +879,35 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
 
     // 1. apply_in clears exact ASCII case-insensitive declared spellings and preserves declared non-security options,
     // while refusing foreign-engine or separator-mangled undeclared keys without mutating options.
-    let mut mssql = spec(crate::engine_ids::MSSQL);
+    let mut mssql = spec(culprit_portable_roster::engine_ids::MSSQL);
     mssql.options = BTreeMap::from([
         ("ENCRYPT".into(), "false".into()),
         ("TRUSTSERVERCERTIFICATECA".into(), "/old.pem".into()),
         ("applicationIntent".into(), "ReadOnly".into()),
     ]);
-    let mssql_owner = crate::test_support::engine(&roster, &crate::engine_ids::MSSQL);
+    let mssql_owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     ConnectionSecurity { mode: Some("true".into()), ..Default::default() }.apply_in(&mut mssql, mssql_owner).unwrap();
     assert_eq!(
         mssql.options,
         BTreeMap::from([("encrypt".into(), "true".into()), ("applicationIntent".into(), "ReadOnly".into())]),
     );
 
-    let mut mssql_foreign = spec(crate::engine_ids::MSSQL);
+    let mut mssql_foreign = spec(culprit_portable_roster::engine_ids::MSSQL);
     mssql_foreign.options = BTreeMap::from([("sslrootcert".into(), "/CANARY_FOREIGN_PG.pem".into())]);
     let err = ConnectionSecurity { mode: Some("true".into()), ..Default::default() }
         .apply_in(&mut mssql_foreign, mssql_owner)
         .expect_err("MSSQL apply_in must refuse foreign PostgreSQL key sslrootcert");
-    assert_eq!(err.code, crate::ErrorCode::InvalidInput);
+    assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
     let err_json = serde_json::to_string(&err).unwrap();
     assert!(err_json.contains("sslrootcert") && !err_json.contains("CANARY_FOREIGN_PG"), "{err_json}");
 
-    let mut pg = spec(crate::engine_ids::POSTGRES);
+    let mut pg = spec(culprit_portable_roster::engine_ids::POSTGRES);
     pg.options = BTreeMap::from([
         ("SSL-MODE".into(), "disable".into()),
         ("SSL_CA".into(), "/old.pem".into()),
         ("region".into(), "eu-west-1".into()),
     ]);
-    let pg_owner = crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES);
+    let pg_owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES);
     ConnectionSecurity { mode: Some("verify-full".into()), ..Default::default() }.apply_in(&mut pg, pg_owner).unwrap();
     assert_eq!(
         pg.options,
@@ -882,12 +915,12 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
     );
 
     for (bad_key, canary) in [("ssl--mode", "CANARY_MANGLED"), ("trustServerCertificateCA", "CANARY_FOREIGN_MS")] {
-        let mut pg_bad = spec(crate::engine_ids::POSTGRES);
+        let mut pg_bad = spec(culprit_portable_roster::engine_ids::POSTGRES);
         pg_bad.options = BTreeMap::from([(bad_key.into(), canary.into())]);
         let err = ConnectionSecurity { mode: Some("verify-full".into()), ..Default::default() }
             .apply_in(&mut pg_bad, pg_owner)
             .expect_err(&format!("PostgreSQL apply_in must refuse undeclared `{bad_key}`"));
-        assert_eq!(err.code, crate::ErrorCode::InvalidInput);
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
         let err_json = serde_json::to_string(&err).unwrap();
         assert!(err_json.contains(bad_key) && !err_json.contains(canary), "{err_json}");
     }
@@ -895,43 +928,43 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
     // 2. validate_security errors across all five network engines name the option and never echo option values.
     for (engine, options, expected_option, canaries) in [
         (
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             vec![("sslrootcert", "/CANARY_PG_A.pem"), ("ssl-ca", "/CANARY_PG_B.pem")],
             "sslrootcert",
             &["CANARY_PG_A", "CANARY_PG_B"][..],
         ),
         (
-            crate::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::YUGABYTE,
             vec![("sslrootcert", "/CANARY_YB_A.pem"), ("ssl_ca", "/CANARY_YB_B.pem")],
             "sslrootcert",
             &["CANARY_YB_A", "CANARY_YB_B"][..],
         ),
         (
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             vec![("ssl-ca", "/CANARY_MY_A.pem"), ("sslca", "/CANARY_MY_B.pem")],
             "ssl-ca",
             &["CANARY_MY_A", "CANARY_MY_B"][..],
         ),
         (
-            crate::engine_ids::CLICKHOUSE,
+            culprit_portable_roster::engine_ids::CLICKHOUSE,
             vec![("sslrootcert", "/CANARY_CH_A.pem"), ("ssl-ca", "/CANARY_CH_B.pem")],
             "sslrootcert",
             &["CANARY_CH_A", "CANARY_CH_B"][..],
         ),
         (
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             vec![("TrustServerCertificateCA", "/CANARY_MS_A.pem"), ("trustServerCertificateCA", "/CANARY_MS_B.pem")],
             "trustServerCertificateCA",
             &["CANARY_MS_A", "CANARY_MS_B"][..],
         ),
         (
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             vec![("TrustServerCertificate", "CANARY_BAD_BOOL")],
             "trustServerCertificate",
             &["CANARY_BAD_BOOL"][..],
         ),
         (
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             vec![("HostNameInCertificate", "CANARY_HOST_A"), ("hostNameInCertificate", "CANARY_HOST_B")],
             "hostNameInCertificate",
             &["CANARY_HOST_A", "CANARY_HOST_B"][..],
@@ -944,7 +977,7 @@ fn route_apply_uses_exact_declared_aliases_and_errors_name_option_without_leakin
         let err = crate::test_support::connection(&roster, &s)
             .validate_security()
             .expect_err(&format!("{engine} must refuse conflicting/invalid option `{expected_option}`"));
-        assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{engine} {expected_option}");
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} {expected_option}");
         let serialized = serde_json::to_string(&err).unwrap();
         assert!(
             serialized.contains(expected_option),
@@ -964,24 +997,24 @@ fn option_map_refuses_undeclared_foreign_and_ignored_driver_keys_across_all_engi
     // Structured option maps have NO ignored class: foreign security spellings, unhonoured security keys,
     // and even pasted-string-ignored driver keys are refused naming the key and never the value.
     for (engine, key, canary) in [
-        (crate::engine_ids::MSSQL, "sslrootcert", "CANARY_MS_FOREIGN_CA"),
-        (crate::engine_ids::MSSQL, "ColumnEncryptionSetting", "CANARY_MS_CE"),
-        (crate::engine_ids::MSSQL, "MultipleActiveResultSets", "CANARY_MS_MARS"),
-        (crate::engine_ids::POSTGRES, "trustServerCertificateCA", "CANARY_PG_FOREIGN_CA"),
-        (crate::engine_ids::POSTGRES, "sslcert", "CANARY_PG_CERT"),
-        (crate::engine_ids::POSTGRES, "channel_binding", "CANARY_PG_CB"),
-        (crate::engine_ids::POSTGRES, "application_name", "CANARY_PG_APP"),
-        (crate::engine_ids::YUGABYTE, "trustServerCertificate", "CANARY_YB_FOREIGN_TSC"),
-        (crate::engine_ids::YUGABYTE, "culprit_aggregate_freshness", "CANARY_YB_PG_OPT"),
-        (crate::engine_ids::YUGABYTE, "connect_timeout", "CANARY_YB_TIMEOUT"),
-        (crate::engine_ids::MYSQL, "encrypt", "CANARY_MY_FOREIGN_ENC"),
-        (crate::engine_ids::MYSQL, "useSSL", "CANARY_MY_USESSL"),
-        (crate::engine_ids::MYSQL, "connectTimeout", "CANARY_MY_TIMEOUT"),
-        (crate::engine_ids::CLICKHOUSE, "trustServerCertificateCA", "CANARY_CH_FOREIGN_CA"),
-        (crate::engine_ids::CLICKHOUSE, "sslcert", "CANARY_CH_CERT"),
-        (crate::engine_ids::CLICKHOUSE, "region", "CANARY_CH_REGION"),
-        (crate::engine_ids::CLICKHOUSE, "connect_timeout", "CANARY_CH_TIMEOUT"),
-        (crate::engine_ids::SQLITE, "sslmode", "CANARY_SQLITE_TLS"),
+        (culprit_portable_roster::engine_ids::MSSQL, "sslrootcert", "CANARY_MS_FOREIGN_CA"),
+        (culprit_portable_roster::engine_ids::MSSQL, "ColumnEncryptionSetting", "CANARY_MS_CE"),
+        (culprit_portable_roster::engine_ids::MSSQL, "MultipleActiveResultSets", "CANARY_MS_MARS"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "trustServerCertificateCA", "CANARY_PG_FOREIGN_CA"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "sslcert", "CANARY_PG_CERT"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "channel_binding", "CANARY_PG_CB"),
+        (culprit_portable_roster::engine_ids::POSTGRES, "application_name", "CANARY_PG_APP"),
+        (culprit_portable_roster::engine_ids::YUGABYTE, "trustServerCertificate", "CANARY_YB_FOREIGN_TSC"),
+        (culprit_portable_roster::engine_ids::YUGABYTE, "culprit_aggregate_freshness", "CANARY_YB_PG_OPT"),
+        (culprit_portable_roster::engine_ids::YUGABYTE, "connect_timeout", "CANARY_YB_TIMEOUT"),
+        (culprit_portable_roster::engine_ids::MYSQL, "encrypt", "CANARY_MY_FOREIGN_ENC"),
+        (culprit_portable_roster::engine_ids::MYSQL, "useSSL", "CANARY_MY_USESSL"),
+        (culprit_portable_roster::engine_ids::MYSQL, "connectTimeout", "CANARY_MY_TIMEOUT"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "trustServerCertificateCA", "CANARY_CH_FOREIGN_CA"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "sslcert", "CANARY_CH_CERT"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "region", "CANARY_CH_REGION"),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, "connect_timeout", "CANARY_CH_TIMEOUT"),
+        (culprit_portable_roster::engine_ids::SQLITE, "sslmode", "CANARY_SQLITE_TLS"),
     ] {
         let mut s = spec(engine.clone());
         s.options.insert(key.into(), canary.into());
@@ -1002,7 +1035,7 @@ fn option_map_refuses_undeclared_foreign_and_ignored_driver_keys_across_all_engi
                     .expect_err(&format!("{engine} ConnectionReview {key}")),
             ),
         ] {
-            assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{engine} {surface} {key}");
+            assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} {surface} {key}");
             let serialized = serde_json::to_string(&err).unwrap();
             assert!(serialized.contains(key), "{engine} {surface}: error must name `{key}`: {serialized}");
             assert!(!serialized.contains(canary), "{engine} {surface}: error must never echo `{canary}`: {serialized}");
@@ -1013,7 +1046,7 @@ fn option_map_refuses_undeclared_foreign_and_ignored_driver_keys_across_all_engi
         let apply_err = ConnectionSecurity::default()
             .apply_in(&mut mutable, owner)
             .expect_err(&format!("{engine} apply_in must refuse undeclared `{key}`"));
-        assert_eq!(apply_err.code, crate::ErrorCode::InvalidInput, "{engine} apply_in {key}");
+        assert_eq!(apply_err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} apply_in {key}");
         let serialized = serde_json::to_string(&apply_err).unwrap();
         assert!(serialized.contains(key), "{engine} apply_in: error must name `{key}`: {serialized}");
         assert!(!serialized.contains(canary), "{engine} apply_in: error must never echo `{canary}`: {serialized}");
@@ -1028,25 +1061,25 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
 
     // R43a-H5: single invalid boolean in describe_connection_security is a typed refusal (never Ok(false) or Ok(true)).
     for invalid in ["mandatory", "strict", "unsupported", "", "maybe", "2"] {
-        let mut s = spec(crate::engine_ids::MSSQL);
+        let mut s = spec(culprit_portable_roster::engine_ids::MSSQL);
         s.options.insert("trustServerCertificate".into(), invalid.into());
         let admitted = crate::test_support::connection(&roster, &s);
         let desc_err = admitted
             .connection_security()
             .expect_err(&format!("connection_security must refuse invalid trustServerCertificate={invalid:?}"));
-        assert_eq!(desc_err.code, crate::ErrorCode::InvalidInput, "describe {invalid:?}");
+        assert_eq!(desc_err.code, culprit_model::error::ErrorCode::InvalidInput, "describe {invalid:?}");
         let val_err = admitted
             .validate_security()
             .expect_err(&format!("validate_security must refuse invalid trustServerCertificate={invalid:?}"));
-        assert_eq!(val_err.code, crate::ErrorCode::InvalidInput, "validate {invalid:?}");
+        assert_eq!(val_err.code, culprit_model::error::ErrorCode::InvalidInput, "validate {invalid:?}");
         let rev_err = super::ConnectionReview::from_preview_in(admitted, false, false)
             .expect_err(&format!("ConnectionReview must refuse invalid trustServerCertificate={invalid:?}"));
-        assert_eq!(rev_err.code, crate::ErrorCode::InvalidInput, "review {invalid:?}");
+        assert_eq!(rev_err.code, culprit_model::error::ErrorCode::InvalidInput, "review {invalid:?}");
     }
 
     // R43a-H6: ConnectionReview uses raw_mode so weaker raw aliases never display as Default/non-weaker,
     // agreeing raw aliases never conflict, and unrecognized modes are refused.
-    let mut mysql_raw_weaker = spec(crate::engine_ids::MYSQL);
+    let mut mysql_raw_weaker = spec(culprit_portable_roster::engine_ids::MYSQL);
     mysql_raw_weaker.options.insert("ssl-mode".into(), "require".into());
     let review = super::ConnectionReview::from_preview_in(
         crate::test_support::connection(&roster, &mysql_raw_weaker),
@@ -1062,7 +1095,7 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
     );
 
     for raw_off in ["0", "no"] {
-        let mut mssql_raw_off = spec(crate::engine_ids::MSSQL);
+        let mut mssql_raw_off = spec(culprit_portable_roster::engine_ids::MSSQL);
         mssql_raw_off.options.insert("encrypt".into(), raw_off.into());
         let review = super::ConnectionReview::from_preview_in(
             crate::test_support::connection(&roster, &mssql_raw_off),
@@ -1079,7 +1112,7 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
     }
 
     // Agreeing raw spellings are NOT a conflict in ConnectionReview.
-    let mut mssql_agreeing = spec(crate::engine_ids::MSSQL);
+    let mut mssql_agreeing = spec(culprit_portable_roster::engine_ids::MSSQL);
     mssql_agreeing.options.insert("encrypt".into(), "0".into());
     mssql_agreeing.options.insert("Encrypt".into(), "false".into());
     let review = super::ConnectionReview::from_preview_in(
@@ -1090,7 +1123,7 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
     .expect("MSSQL agreeing raw aliases 0 and false must not conflict");
     assert!(review.weaker_than_default);
 
-    let mut mysql_agreeing = spec(crate::engine_ids::MYSQL);
+    let mut mysql_agreeing = spec(culprit_portable_roster::engine_ids::MYSQL);
     mysql_agreeing.options.insert("ssl-mode".into(), "require".into());
     mysql_agreeing.options.insert("sslmode".into(), "REQUIRED".into());
     let review = super::ConnectionReview::from_preview_in(
@@ -1102,38 +1135,38 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
     assert!(review.weaker_than_default);
 
     // Single unrecognized mode is refused in ConnectionReview (never falls back to Default).
-    let mut bogus_mode = spec(crate::engine_ids::POSTGRES);
+    let mut bogus_mode = spec(culprit_portable_roster::engine_ids::POSTGRES);
     bogus_mode.options.insert("sslmode".into(), "CANARY_BOGUS_MODE".into());
     let err =
         super::ConnectionReview::from_preview_in(crate::test_support::connection(&roster, &bogus_mode), false, false)
             .expect_err("unrecognized mode must be refused in ConnectionReview");
-    assert_eq!(err.code, crate::ErrorCode::InvalidInput);
+    assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput);
     assert!(!serde_json::to_string(&err).unwrap().contains("CANARY_BOGUS_MODE"));
 
     // R43a-M4 + R42b-H5: single empty, blank, and duplicate-empty mode/CA/hostname options are refused everywhere
     // (never silently falling back to default or Ok(None), and independent of BTreeMap key sort order).
     for (label, engine, entries) in [
-        ("pg-empty-mode", crate::engine_ids::POSTGRES, vec![("sslmode", "")]),
-        ("pg-blank-mode", crate::engine_ids::POSTGRES, vec![("sslmode", "   ")]),
-        ("pg-dup-empty-mode", crate::engine_ids::POSTGRES, vec![("sslmode", ""), ("ssl-mode", "")]),
-        ("pg-empty-ca", crate::engine_ids::POSTGRES, vec![("sslrootcert", "")]),
-        ("pg-blank-ca", crate::engine_ids::POSTGRES, vec![("sslrootcert", "   ")]),
-        ("pg-dup-empty-ca", crate::engine_ids::POSTGRES, vec![("sslrootcert", ""), ("sslca", "")]),
-        ("mysql-empty-mode", crate::engine_ids::MYSQL, vec![("ssl-mode", "")]),
-        ("mysql-dup-empty-ca", crate::engine_ids::MYSQL, vec![("ssl-ca", ""), ("ssl_ca", "")]),
-        ("ch-empty-mode", crate::engine_ids::CLICKHOUSE, vec![("sslmode", "   ")]),
-        ("ch-dup-empty-ca", crate::engine_ids::CLICKHOUSE, vec![("sslrootcert", ""), ("sslca", "")]),
-        ("mssql-empty-mode", crate::engine_ids::MSSQL, vec![("encrypt", "")]),
-        ("mssql-empty-ca", crate::engine_ids::MSSQL, vec![("trustServerCertificateCA", "")]),
-        ("mssql-empty-hostname", crate::engine_ids::MSSQL, vec![("hostNameInCertificate", "")]),
+        ("pg-empty-mode", culprit_portable_roster::engine_ids::POSTGRES, vec![("sslmode", "")]),
+        ("pg-blank-mode", culprit_portable_roster::engine_ids::POSTGRES, vec![("sslmode", "   ")]),
+        ("pg-dup-empty-mode", culprit_portable_roster::engine_ids::POSTGRES, vec![("sslmode", ""), ("ssl-mode", "")]),
+        ("pg-empty-ca", culprit_portable_roster::engine_ids::POSTGRES, vec![("sslrootcert", "")]),
+        ("pg-blank-ca", culprit_portable_roster::engine_ids::POSTGRES, vec![("sslrootcert", "   ")]),
+        ("pg-dup-empty-ca", culprit_portable_roster::engine_ids::POSTGRES, vec![("sslrootcert", ""), ("sslca", "")]),
+        ("mysql-empty-mode", culprit_portable_roster::engine_ids::MYSQL, vec![("ssl-mode", "")]),
+        ("mysql-dup-empty-ca", culprit_portable_roster::engine_ids::MYSQL, vec![("ssl-ca", ""), ("ssl_ca", "")]),
+        ("ch-empty-mode", culprit_portable_roster::engine_ids::CLICKHOUSE, vec![("sslmode", "   ")]),
+        ("ch-dup-empty-ca", culprit_portable_roster::engine_ids::CLICKHOUSE, vec![("sslrootcert", ""), ("sslca", "")]),
+        ("mssql-empty-mode", culprit_portable_roster::engine_ids::MSSQL, vec![("encrypt", "")]),
+        ("mssql-empty-ca", culprit_portable_roster::engine_ids::MSSQL, vec![("trustServerCertificateCA", "")]),
+        ("mssql-empty-hostname", culprit_portable_roster::engine_ids::MSSQL, vec![("hostNameInCertificate", "")]),
         (
             "mssql-blank-then-empty-hostname",
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             vec![("HostNameInCertificate", "   "), ("hostNameInCertificate", "")],
         ),
         (
             "mssql-empty-then-blank-hostname",
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             vec![("HostNameInCertificate", ""), ("hostNameInCertificate", "   ")],
         ),
     ] {
@@ -1144,29 +1177,29 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
         let admitted = crate::test_support::connection(&roster, &s);
         assert_eq!(
             admitted.validate_security().expect_err(&format!("{label}: validate_security must refuse")).code,
-            crate::ErrorCode::InvalidInput,
+            culprit_model::error::ErrorCode::InvalidInput,
             "{label} validate_security"
         );
         assert_eq!(
             admitted.connection_security().expect_err(&format!("{label}: connection_security must refuse")).code,
-            crate::ErrorCode::InvalidInput,
+            culprit_model::error::ErrorCode::InvalidInput,
             "{label} connection_security"
         );
         assert_eq!(
             super::ConnectionReview::from_preview_in(admitted, false, false)
                 .expect_err(&format!("{label}: ConnectionReview must refuse"))
                 .code,
-            crate::ErrorCode::InvalidInput,
+            culprit_model::error::ErrorCode::InvalidInput,
             "{label} ConnectionReview"
         );
     }
 
     // R42b-H6: foreign certificate-option guards fire both directly and through validate_security.
     for engine in [
-        crate::engine_ids::POSTGRES,
-        crate::engine_ids::YUGABYTE,
-        crate::engine_ids::MYSQL,
-        crate::engine_ids::CLICKHOUSE,
+        culprit_portable_roster::engine_ids::POSTGRES,
+        culprit_portable_roster::engine_ids::YUGABYTE,
+        culprit_portable_roster::engine_ids::MYSQL,
+        culprit_portable_roster::engine_ids::CLICKHOUSE,
     ] {
         let owner = crate::test_support::engine(&roster, &engine);
         let security = owner.spec().connection_security().unwrap();
@@ -1175,7 +1208,7 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
             culprit_protocol::connection::validate_certificate_options(&security, Some(default_mode), None, None, true)
                 .expect_err(&format!("{engine}: direct trust_override guard must fire"))
                 .code,
-            crate::ErrorCode::InvalidInput
+            culprit_model::error::ErrorCode::InvalidInput
         );
         assert_eq!(
             culprit_protocol::connection::validate_certificate_options(
@@ -1187,7 +1220,7 @@ fn describe_and_review_enforce_strict_booleans_raw_modes_and_refuse_empty_option
             )
             .expect_err(&format!("{engine}: direct hostname guard must fire"))
             .code,
-            crate::ErrorCode::InvalidInput
+            culprit_model::error::ErrorCode::InvalidInput
         );
     }
 }
@@ -1200,12 +1233,12 @@ fn auth_option_support_flags_duplicate_option_conflicts_safe_key_bounds_and_revi
     // R43b-H9: auth_option gates AWS_IAM options strictly on aws_iam_token_supported (never refusal keys),
     // and accepts_entra_selector is enabled ONLY on engines that declare ADO.NET Authentication= (SQL Server).
     for (engine, expected_aws_auth_opt, expected_entra_auth_opt, expected_selector) in [
-        (crate::engine_ids::MSSQL, false, true, true),
-        (crate::engine_ids::POSTGRES, true, true, false),
-        (crate::engine_ids::MYSQL, true, true, false),
-        (crate::engine_ids::YUGABYTE, false, false, false),
-        (crate::engine_ids::CLICKHOUSE, false, false, false),
-        (crate::engine_ids::SQLITE, false, false, false),
+        (culprit_portable_roster::engine_ids::MSSQL, false, true, true),
+        (culprit_portable_roster::engine_ids::POSTGRES, true, true, false),
+        (culprit_portable_roster::engine_ids::MYSQL, true, true, false),
+        (culprit_portable_roster::engine_ids::YUGABYTE, false, false, false),
+        (culprit_portable_roster::engine_ids::CLICKHOUSE, false, false, false),
+        (culprit_portable_roster::engine_ids::SQLITE, false, false, false),
     ] {
         let profile = crate::test_support::engine(&roster, &engine).spec();
         assert_eq!(
@@ -1230,33 +1263,39 @@ fn auth_option_support_flags_duplicate_option_conflicts_safe_key_bounds_and_revi
     for (label, engine, pairs, expected_key, canaries) in [
         (
             "pg-conflict-entra-tenant",
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             vec![("entra-tenant", "CANARY_CORP_TENANT"), ("ENTRA-TENANT", "CANARY_EVIL_TENANT")],
             "entra-tenant",
             vec!["CANARY_CORP_TENANT", "CANARY_EVIL_TENANT"],
         ),
         (
             "pg-conflict-region",
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             vec![("region", "us-east-1"), ("REGION", "eu-west-1")],
             "region",
             vec!["us-east-1", "eu-west-1"],
         ),
         (
             "mssql-conflict-intent",
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             vec![("applicationIntent", "ReadOnly"), ("application intent", "ReadWrite")],
             "applicationIntent",
             vec!["ReadOnly", "ReadWrite"],
         ),
         (
             "ch-conflict-endpoints",
-            crate::engine_ids::CLICKHOUSE,
+            culprit_portable_roster::engine_ids::CLICKHOUSE,
             vec![("culprit_endpoints", "CANARY_SITE_A"), ("culpritendpoints", "CANARY_SITE_B")],
             "culprit_endpoints",
             vec!["CANARY_SITE_A", "CANARY_SITE_B"],
         ),
-        ("pg-empty-entra-tenant", crate::engine_ids::POSTGRES, vec![("entra-tenant", "   ")], "entra-tenant", vec![]),
+        (
+            "pg-empty-entra-tenant",
+            culprit_portable_roster::engine_ids::POSTGRES,
+            vec![("entra-tenant", "   ")],
+            "entra-tenant",
+            vec![],
+        ),
     ] {
         let mut s = spec(engine.clone());
         for (k, v) in pairs {
@@ -1265,7 +1304,7 @@ fn auth_option_support_flags_duplicate_option_conflicts_safe_key_bounds_and_revi
         let owner = crate::test_support::engine(&roster, &engine);
         let err = culprit_protocol::connection::validate_declared_options(owner.spec(), &s)
             .expect_err(&format!("{label}: validate_declared_options must refuse"));
-        assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{label}");
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
         let serialized = serde_json::to_string(&err).unwrap();
         assert!(serialized.contains(expected_key), "{label}: must name `{expected_key}`: {serialized}");
         for canary in canaries {
@@ -1288,7 +1327,7 @@ fn auth_option_support_flags_duplicate_option_conflicts_safe_key_bounds_and_revi
         ("empty", ""),
     ] {
         let err = culprit_protocol::connection::unknown_option_error(bad_key);
-        assert_eq!(err.code, crate::ErrorCode::InvalidInput, "{label}");
+        assert_eq!(err.code, culprit_model::error::ErrorCode::InvalidInput, "{label}");
         assert!(
             err.message.to_ascii_lowercase().contains("an option"),
             "{label}: expected generic 'an option' wording, got: {}",
@@ -1330,7 +1369,7 @@ fn review_resolves_spaced_application_intent_alias_and_refuses_blank_connection_
 
     // R45a-M5: ConnectionReview resolves SQL Server's declared spaced alias "application intent" on structured specs.
     for (key, value) in [("application intent", "ReadOnly"), ("Application Intent", " ReadOnly ")] {
-        let mut s = spec(crate::engine_ids::MSSQL);
+        let mut s = spec(culprit_portable_roster::engine_ids::MSSQL);
         s.options.insert(key.into(), value.into());
         let review =
             super::ConnectionReview::from_preview_in(crate::test_support::connection(&roster, &s), false, false)
@@ -1344,18 +1383,18 @@ fn review_resolves_spaced_application_intent_alias_and_refuses_blank_connection_
 
     // R45a-M4: blank declared connection_options (including MSSQL region and applicationIntent) are refused.
     for (engine, key, blank) in [
-        (crate::engine_ids::MSSQL, "region", ""),
-        (crate::engine_ids::MSSQL, "region", "   "),
-        (crate::engine_ids::MSSQL, "applicationIntent", "   "),
-        (crate::engine_ids::MSSQL, "application intent", ""),
+        (culprit_portable_roster::engine_ids::MSSQL, "region", ""),
+        (culprit_portable_roster::engine_ids::MSSQL, "region", "   "),
+        (culprit_portable_roster::engine_ids::MSSQL, "applicationIntent", "   "),
+        (culprit_portable_roster::engine_ids::MSSQL, "application intent", ""),
     ] {
         let mut s = spec(engine.clone());
         s.options.insert(key.into(), blank.into());
         let admitted = crate::test_support::connection(&roster, &s);
         let val_err = admitted.validate_security().expect_err(&format!("{engine} must refuse blank `{key}`"));
-        assert_eq!(val_err.code, crate::ErrorCode::InvalidInput, "{engine} {key}");
+        assert_eq!(val_err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} {key}");
         let rev_err = super::ConnectionReview::from_preview_in(admitted, false, false)
             .expect_err(&format!("{engine} ConnectionReview must refuse blank `{key}`"));
-        assert_eq!(rev_err.code, crate::ErrorCode::InvalidInput, "{engine} review {key}");
+        assert_eq!(rev_err.code, culprit_model::error::ErrorCode::InvalidInput, "{engine} review {key}");
     }
 }

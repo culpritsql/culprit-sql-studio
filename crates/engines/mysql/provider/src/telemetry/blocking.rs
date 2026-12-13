@@ -1,6 +1,7 @@
 //! One selected lock point shares Activity/native lock decoders and the held read owner.
 use super::*;
 use crate::read::{OwnedRead, QueryRead, SameConnection};
+use crate::rows::Value;
 use culprit_model::{
     ObservationBounds,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -15,7 +16,6 @@ use culprit_protocol::{
     MAX_BLOCKING_PARTICIPANTS, NativeReadContext, activity::BlockingClosureStatus, request_work::RequestOrigin,
 };
 use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
-use mysql_async::Value;
 mod edges;
 mod metadata_context;
 #[cfg(feature = "native-test-support")]
@@ -120,7 +120,7 @@ async fn capture<R: QueryRead>(
     let focus = selection.original.as_origin();
     connector.check_profile()?;
     let opening = reader.connection_generation();
-    let before = Box::new(Box::pin(metadata::activity(reader, connector)).await?);
+    let before = Box::new(Box::pin(metadata::activity(reader, connector.target())).await?);
     if matches!(detail, Detail::MetadataLocks)
         && !crate::native_profile::supported(before.connection.flavor, &before.connection.version)
     {
@@ -163,7 +163,7 @@ async fn capture<R: QueryRead>(
             Box::pin(metadata_context::observe(&mut held, &before, focus, budget, grammar)).await?
         }
     };
-    let after = Box::pin(metadata::activity(&mut held, connector)).await?;
+    let after = Box::pin(metadata::activity(&mut held, connector.target())).await?;
     let context = before.activity_context(&after)?;
     if !after.process_wide
         || !focus.matches_scope(&context)

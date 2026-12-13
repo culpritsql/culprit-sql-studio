@@ -4,11 +4,11 @@ use crate::collector::analytical::sink::AnalyticalSink;
 use crate::collector::delivery::driver::DeliveryPolicy;
 use crate::collector::delivery::recovery::RecoveryStore;
 use culprit_auth::CredentialResolver;
-use culprit_core::Result;
 use culprit_core::evidence::NativePublicationDomain;
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
+use culprit_model::error::Result;
 use culprit_store_registry::WRITERS;
 use std::{path::Path, sync::Arc};
 
@@ -55,7 +55,7 @@ pub fn deployment_assets(kind: &culprit_model::StoreKind, replicated: bool) -> R
     let provider = WRITERS
         .iter()
         .find(|provider| provider.name() == kind.as_str())
-        .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error())?;
+        .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error())?;
     let assets = provider.deployment_assets(replicated)?;
     Ok((assets.document, assets.script))
 }

@@ -6,7 +6,7 @@
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{AuthKind, Environment, Error, ExplainMode, SessionAction};
+use culprit_model::{AuthKind, Environment, SessionAction, error::Error, interactive::ExplainMode};
 use culprit_plans as plans;
 use culprit_workspace::export::{ExportFormat, ExportOptions};
 use culprit_workspace::import::{self, ImportCandidate, ImportSource};
@@ -198,7 +198,7 @@ async fn refusals_say_what_they_said() {
 }
 
 /// A plan read from a scan: Culprit's model, without the engine's own text.
-fn plan() -> culprit_core::Plan {
+fn plan() -> culprit_portable_roster::BuiltinPlan {
     let mut plan = parse_plan(
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/plans/pg-analyze.txt")).unwrap(),
     )
@@ -271,7 +271,7 @@ fn files_that_dont_read_say_what_they_said() {
         source: ImportSource::Ads,
         origin: alias.into(),
         file: "settings.json".into(),
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         environment: Environment::Development,
         host: host.into(),
         port: None,

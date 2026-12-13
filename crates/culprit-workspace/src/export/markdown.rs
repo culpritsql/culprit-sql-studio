@@ -1,14 +1,13 @@
 //! Finding/report/verification wording retains its Checks and report-reanalysis owners.
-use super::{
-    ExportOptions, ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line,
-    stats_line,
-};
-use culprit_core::{Finding, Metric, Report, Verification, VerifyStatus, format, t};
+use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
+use culprit_core::{Finding, Report, Verification, VerifyStatus};
+use culprit_model::plan::export::ExportOptions;
+use culprit_model::{Metric, format, t};
 use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section_for, redaction_note, text};
 use std::fmt::Write;
 
 /// A finding's metric as the brief says it (`culprit_core::analysis::metric_text_in`): a total wait to the second, as its title.
-pub(crate) fn metric_text(m: &Metric, policies: &culprit_core::AnalysisPolicies) -> String {
+pub(crate) fn metric_text(m: &Metric, policies: &culprit_check_kit::engine_policy::AnalysisPolicies) -> String {
     culprit_core::analysis::metric_text_in(m, policies)
 }
 
@@ -17,7 +16,7 @@ pub(crate) fn metric_text(m: &Metric, policies: &culprit_core::AnalysisPolicies)
 pub fn finding_detail_in(
     report: &culprit_core::ResolvedReport<'_>,
     finding: &Finding,
-) -> culprit_core::Result<culprit_core::DigestDetail> {
+) -> culprit_model::error::Result<culprit_core::DigestDetail> {
     let options = ExportOptions { redact: true, ..Default::default() };
     let export = ReportExport::new(report.wire(), *report.snapshot(), &options)?;
     detail(report.wire(), export.finding(finding)?.into_owned(), report.snapshot())
@@ -28,7 +27,7 @@ pub(crate) fn finding_detail_shared_in(
     report: &Report,
     finding: &Finding,
     snapshot: &culprit_core::ResolvedSnapshot<'_>,
-) -> culprit_core::Result<culprit_core::DigestDetail> {
+) -> culprit_model::error::Result<culprit_core::DigestDetail> {
     let redacted = culprit_core::redact::redact_finding_in(finding, snapshot)?;
     detail(report, super::keep_rechecked_fix(redacted, Some(finding)), snapshot)
 }
@@ -37,7 +36,7 @@ fn detail(
     report: &Report,
     f: Finding,
     snapshot: &culprit_core::ResolvedSnapshot<'_>,
-) -> culprit_core::Result<culprit_core::DigestDetail> {
+) -> culprit_model::error::Result<culprit_core::DigestDetail> {
     let s = &report.snapshot;
     let grammar = snapshot.engine().grammar();
     let queries = s
@@ -57,7 +56,7 @@ fn detail(
                         note: r.note.clone(),
                     })
                 })
-                .collect::<culprit_core::Result<Vec<_>>>()
+                .collect::<culprit_model::error::Result<Vec<_>>>()
         })
         .transpose()?
         .unwrap_or_default();
@@ -81,9 +80,9 @@ fn detail(
 fn detail_plan(
     snapshot: &culprit_core::ResolvedSnapshot<'_>,
     finding: &Finding,
-    reference: &culprit_core::QueryRef,
-    plan: &culprit_core::Plan,
-) -> culprit_core::Result<Option<String>> {
+    reference: &culprit_model::finding::QueryRef,
+    plan: &culprit_portable_roster::BuiltinPlan,
+) -> culprit_model::error::Result<Option<String>> {
     use culprit_core::engines::PlanView;
 
     let view = PlanView::resolve(plan, snapshot.roster())?;
@@ -114,11 +113,11 @@ pub fn finding_markdown_in(
     report: &culprit_core::ResolvedReport<'_>,
     finding: &Finding,
     options: &ExportOptions,
-) -> culprit_core::Result<String> {
+) -> culprit_model::error::Result<String> {
     finding_document(ReportExport::new(report.wire(), *report.snapshot(), options)?, finding)
 }
 
-pub(super) fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
+pub(super) fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_model::error::Result<String> {
     let mut out = String::new();
     finding_section(&mut out, &export, finding, "##")?;
     footer(&mut out, Some(&export.finding_id(finding)), &exported_at());
@@ -131,7 +130,7 @@ fn finding_section(
     export: &ReportExport<'_>,
     finding: &Finding,
     level: &str,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
@@ -238,11 +237,11 @@ fn finding_section(
 pub fn report_markdown_in(
     report: &culprit_core::ResolvedReport<'_>,
     options: &ExportOptions,
-) -> culprit_core::Result<String> {
+) -> culprit_model::error::Result<String> {
     report_document(ReportExport::new(report.wire(), *report.snapshot(), options)?)
 }
 
-fn report_document(export: ReportExport<'_>) -> culprit_core::Result<String> {
+fn report_document(export: ReportExport<'_>) -> culprit_model::error::Result<String> {
     let report = export.report;
     let options = export.options;
     let mut out = String::new();
@@ -286,9 +285,9 @@ fn severity_dot(f: &Finding) -> &'static str {
         return "○";
     }
     match f.severity {
-        culprit_core::Severity::High => "🔴",
-        culprit_core::Severity::Medium => "🟠",
-        culprit_core::Severity::Low => "🔵",
+        culprit_model::Severity::High => "🔴",
+        culprit_model::Severity::Medium => "🟠",
+        culprit_model::Severity::Low => "🔵",
     }
 }
 
@@ -324,7 +323,7 @@ pub fn verification_markdown(v: &Verification, options: &ExportOptions) -> Strin
             let _ = writeln!(out, "  {}", text(note));
         }
     }
-    let (before, after) = culprit_core::changes::range_times(&v.before_taken_at, &v.after_taken_at);
+    let (before, after) = culprit_model::changes::range_times(&v.before_taken_at, &v.after_taken_at);
     let _ = writeln!(out, "\n<sub>{}</sub>", t!("engine.export.md.scans", before = before, after = after));
     out
 }

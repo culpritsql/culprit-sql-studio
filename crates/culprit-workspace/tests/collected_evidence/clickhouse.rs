@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload};
 use culprit_workspace::capture_fixtures::clickhouse::clickhouse_archive_capture;
 use culprit_workspace::capture_fixtures::clickhouse::clickhouse_failure_with_family;
 
@@ -28,7 +29,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     };
     header.records += 1;
     header.sources[0].records += 1;
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::CLICKHOUSE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     let mut scan: culprit_core::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/clickhouse-demo.json")).unwrap();
     scan.identity = source.target.database().cloned();
@@ -37,7 +38,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         &mut scan,
         records.iter().filter_map(TelemetryRecord::clickhouse_observation).cloned().collect(),
     );
-    let owner = roster.require(&culprit_core::engine_ids::CLICKHOUSE).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
     let portable = culprit_core::analysis::analyze_portable_snapshot(
         culprit_core::ResolvedSnapshot::open(&scan, &roster, owner).unwrap(),
         Default::default(),
@@ -112,7 +113,7 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert_eq!(context.capture, original.reference(position).unwrap().capture_ref());
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
     let refused = original_observation_in(&original, position, &excluded).err().unwrap();
-    let expected = excluded.require(&culprit_core::engine_ids::CLICKHOUSE).unwrap_err();
+    let expected = excluded.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap_err();
     assert_eq!((refused.code, refused.message, refused.hint), (expected.code, expected.message, expected.hint));
 }
 
@@ -205,31 +206,31 @@ async fn retained_clickhouse_object_findings_keep_their_evidence_without_private
             ClickHouseObservation::ViewEvent(_) => (
                 "rollup",
                 "view-insert",
-                culprit_core::t!(
+                culprit_model::t!(
                     "provider.clickhouse.view_summary",
                     view = "….rollup",
                     destination = "….daily",
-                    duration = culprit_core::format::duration(2.0),
+                    duration = culprit_model::format::duration(2.0),
                     request = withheld,
-                    code = culprit_core::format::count(6.0)
+                    code = culprit_model::format::count(6.0)
                 ),
             ),
             ClickHouseObservation::Replica(_) => (
                 "orders",
                 "private-replica",
-                culprit_core::t!(
+                culprit_model::t!(
                     "provider.clickhouse.replica_summary",
                     node = withheld,
                     table = "….orders",
                     replica = withheld,
-                    tasks = culprit_core::format::count(11.0),
-                    lag = culprit_core::format::duration(540_000.0)
+                    tasks = culprit_model::format::count(11.0),
+                    lag = culprit_model::format::duration(540_000.0)
                 ),
             ),
             ClickHouseObservation::Mutation(_) => (
                 "events",
                 "private-mutation",
-                culprit_core::t!(
+                culprit_model::t!(
                     "provider.clickhouse.table_summary",
                     node = withheld,
                     table = "events",
@@ -291,7 +292,7 @@ async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order(
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let original = capture.verified_original().unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::CLICKHOUSE]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
     let selected = original
         .records()
         .iter()
@@ -330,7 +331,7 @@ fn synthesize(capture: &EvidenceCapture) -> culprit_core::DerivedDiagnosis {
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
-    let display = culprit_core::DerivedDisplayContext {
+    let display = culprit_model::derived_diagnosis::DerivedDisplayContext {
         connection_alias: "sales".into(),
         environment: None,
         database_name: Some("sales".into()),

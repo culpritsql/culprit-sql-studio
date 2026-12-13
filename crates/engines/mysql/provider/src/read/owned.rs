@@ -294,7 +294,7 @@ impl Phase<'_> {
             let progress = ReadProgress::default();
             let (limits, receiver) = mpsc::channel(1);
             let work = async {
-                let result = client.exec_iter(&statement, request.parameters.clone()).await?;
+                let result = client.exec_iter(&statement, crate::rows::wire_parameters(&request.parameters)).await?;
                 drain(result, request, &progress, limits, output).await
             };
             self.run(&request.sql, work, receiver, &progress, retention).await
@@ -432,7 +432,7 @@ pub(super) async fn drain<P: Protocol>(
         if failure.is_some() || output.discarding() {
             continue;
         }
-        let retained = match Rec::from_native(row) {
+        let retained = match crate::rows::decode_row(row) {
             Ok(row) => {
                 let bytes = row.decoded_value_bytes();
                 progress.rows.fetch_add(1, Ordering::Relaxed);

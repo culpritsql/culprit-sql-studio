@@ -1,9 +1,9 @@
 use super::{
     CollectionDescription, NativeSettingsFormat, OriginalProjection, Setting, SettingNature, SettingObservation,
-    SourcePartition,
 };
 use crate::evidence::NativeProjection;
-use crate::{DerivedContextIssue as Issue, EngineId, MeasurementScope};
+use culprit_model::{EngineId, MeasurementScope, derived_diagnosis::DerivedContextIssue as Issue};
+use culprit_protocol::SourcePartition;
 
 /// The same native-to-Setting mapping is used by scans, retained analysis and historical comparisons.
 pub fn project(

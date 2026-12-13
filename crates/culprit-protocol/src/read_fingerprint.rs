@@ -2,6 +2,8 @@
 
 use culprit_model::plan::digest;
 
+/// Bind the compiled statements, resolved drivers and fixed server settings to a recipe. Group lengths and field lengths
+/// are encoded independently, so changing a boundary between two inputs changes the fingerprint.
 pub fn declared_read_fingerprint(
     drivers: &[(&str, &str)],
     settings: &[(&str, &str)],

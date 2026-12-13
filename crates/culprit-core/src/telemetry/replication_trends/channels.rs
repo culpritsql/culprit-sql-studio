@@ -1,7 +1,8 @@
 use super::{ReplicationGauge, ReplicationGaugeSample};
-use crate::telemetry::{CollectionDescription, CounterNature, ReplicationFact, ReplicationObservation};
+use crate::telemetry::{CollectionDescription, ReplicationFact, ReplicationObservation};
 use culprit_check_kit::replication::{ChannelMeasurement, ChannelObservation};
 use culprit_model::ObservationBounds;
+use culprit_model::native_counters::CounterNature;
 
 pub(super) fn sample(source: &CollectionDescription, row: &ReplicationObservation) -> Option<ReplicationGaugeSample> {
     let policy = crate::engines::native_spec_for_id(&source.target.engine()).replication_channel()?;
@@ -10,7 +11,7 @@ pub(super) fn sample(source: &CollectionDescription, row: &ReplicationObservatio
     }
     let ReplicationFact::Native(point) = &row.fact else { return None };
     let data = &point.measurements;
-    if data.scope != crate::MeasurementScope::Server {
+    if data.scope != culprit_model::MeasurementScope::Server {
         return None;
     }
     let gauge = |key: &str, unit, names: &[&str]| {

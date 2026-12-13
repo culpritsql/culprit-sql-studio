@@ -43,6 +43,12 @@ fn local_overhead_accepts_only_an_explicit_outbox_and_observation_without_source
 #[test]
 fn local_overhead_uses_the_shared_safe_json_and_human_formatter_without_exporting_original_native_sql() {
     use culprit_core::{SourceOverheadEvidence, telemetry::*};
+    use culprit_model::{
+        CaptureIdentity,
+        error_detail::CollectionStop,
+        plan::{DefinitionPayload, REDACTION_VERSION, digest},
+    };
+    use culprit_protocol::{CollectionStatus, ReadQueryMetrics};
     let private = "Authorization: Bearer private-collector-credential /private/native-route original_activity_query";
     let evidence = SourceOverheadEvidence {
         capture: CaptureIdentity { observation_id: "a".repeat(32), revision: None },

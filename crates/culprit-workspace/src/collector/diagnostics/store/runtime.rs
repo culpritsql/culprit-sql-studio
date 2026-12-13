@@ -1,4 +1,5 @@
 //! Async Outbox entry points for offline diagnostic queue, recovery restoration and investigation pins.
+
 use super::{RestoredInput, retirement};
 use crate::collector::{
     delivery,
@@ -8,7 +9,9 @@ use crate::collector::{
     },
 };
 use culprit_core::telemetry::*;
+use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{Result, locate_error};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl Outbox {
     pub async fn restore_diagnostic_input(

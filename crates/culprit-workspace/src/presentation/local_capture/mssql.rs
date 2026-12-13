@@ -3,11 +3,9 @@ use crate::{
     LocalSnapshotAnalysis,
     presentation::{mask::IdentityMasker, waits::wire},
 };
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, GrantStatementRelationship},
-};
+use culprit_core::telemetry::GrantStatementRelationship;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use serde_json::{Value, json};
 
 mod backup_history;
@@ -168,8 +166,7 @@ fn database_property_field(field: &culprit_core::reports::mssql::DatabasePropert
 }
 
 fn compilation(analysis: &LocalSnapshotAnalysis, report: &culprit_core::CompilationReport) -> Value {
-    let source = &analysis.original().read().description;
-    let namespace = culprit_core::telemetry::query_store_database_namespace(&source.target, &source.partition);
+    let namespace = analysis.original().read().description.query_store_namespace();
     summary(
         &report.title,
         &report.summary,
@@ -223,7 +220,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
                 &grant.observed_at,
                 (grant.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement)
                     .then_some(&request.statement),
-                &culprit_core::engine_ids::MSSQL,
+                &culprit_portable_roster::engine_ids::MSSQL,
             )
         });
         Ok(json!({
@@ -267,7 +264,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
 fn native_grant_resource(grant: &culprit_core::telemetry::ExecutionGrantObservation) -> Value {
     grant.resource_observation.as_ref().map_or(Value::Null, |resource| {
         json!({
-            "qualification":culprit_core::t!("view.request_memory.resource.limit"),
+            "qualification":culprit_model::t!("view.request_memory.resource.limit"),
             "available_kibibytes":resource.available_kibibytes,
             "granted_kibibytes":resource.granted_kibibytes,
             "grantee_count":resource.grantee_count,"waiter_count":resource.waiter_count,
@@ -278,7 +275,7 @@ fn native_grant_resource(grant: &culprit_core::telemetry::ExecutionGrantObservat
 fn native_workload_group_tempdb(grant: &culprit_core::telemetry::ExecutionGrantObservation) -> Value {
     grant.workload_group_tempdb.as_ref().map_or(Value::Null, |group| {
         json!({
-            "qualification":culprit_core::t!("view.request_memory.tempdb.limit"),
+            "qualification":culprit_model::t!("view.request_memory.tempdb.limit"),
             "group_id":group.group_id,"pool_id":group.pool_id,
             "statistics_started_without_offset":group.statistics_started_without_offset,
             "current_kibibytes":group.current_kibibytes,"peak_kibibytes":group.peak_kibibytes,

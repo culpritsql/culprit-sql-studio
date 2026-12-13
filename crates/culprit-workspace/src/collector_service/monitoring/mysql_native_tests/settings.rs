@@ -1,5 +1,8 @@
 //! Normal two-baseline enrollment, immutable original and actual queued ConfigCheck/Gold on the owned fixture.
+
 use super::*;
+use culprit_model::derived_diagnosis::DerivedGuidance;
+use culprit_protocol::{CollectionStatus, OutboxLimits, SourcePartition, derived_diagnosis::DerivedFindingScope};
 const EXPECTED_ENV: &str = "CULPRIT_NATIVE_MYSQL_SETTINGS_EXPECTED_SLOW_QUERY_LOG";
 #[tokio::test]
 #[ignore = "requires nonce-owned MySQL8.4/MariaDB11.8 startup slow_query_log OFF/ON and actual production Settings policy"]
@@ -65,9 +68,9 @@ async fn prove(fixture: &mut BlockingFixture) {
     assert_eq!(original.source.partition, SourcePartition::Target);
     assert!(original.source.target.database().unwrap().incarnation.is_none());
     let context = original.source.observation.snapshot_settings_context().unwrap();
-    assert!(context.is_valid_for(culprit_core::engine_ids::MYSQL));
+    assert!(context.is_valid_for(culprit_portable_roster::engine_ids::MYSQL));
     let setting = original.settings.iter().find(|setting| setting.name == "slow_query_log").unwrap();
-    assert_eq!(setting.scope, culprit_core::MeasurementScope::Server);
+    assert_eq!(setting.scope, culprit_model::MeasurementScope::Server);
     assert_eq!(setting.value, None);
     assert_eq!(setting.value_in_use.as_deref(), Some(expected.as_str()));
     assert_eq!(setting.native_context.as_deref(), Some("global"));
@@ -100,7 +103,7 @@ async fn prove(fixture: &mut BlockingFixture) {
         "healthy native startup is an independent zero-finding evaluated case"
     );
     if let [finding] = matched.as_slice() {
-        assert_eq!(finding.finding.title, culprit_core::t!("check.config.slow_query_log.title"));
+        assert_eq!(finding.finding.title, culprit_model::t!("check.config.slow_query_log.title"));
         assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
         assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
         assert!(finding.query.is_none() && finding.cause.is_none());

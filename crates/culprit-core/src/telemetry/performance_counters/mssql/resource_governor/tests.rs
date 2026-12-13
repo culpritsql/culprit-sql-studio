@@ -1,20 +1,24 @@
 use super::resource_governor_fits_source;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
-    CollectionDescription, CounterNature, CounterUnit, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND,
-    MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MeasurementValue, MssqlResourceGovernorCounterSet, NativeCounterSample,
-    NativeCounterSet, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
+    CollectionDescription, MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
+    MssqlResourceGovernorCounterSet, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY,
     PERFORMANCE_COUNTER_ROWS_PROPERTY, PERFORMANCE_COUNTER_WITHHELD_PROPERTY, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, digest,
+    StateSnapshotDescription,
 };
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
+use culprit_model::{
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn original() -> (CollectionDescription, NativeCounterSet) {
     let owner = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-instance-namespace"),
         native: NativeIdentity::new("native-instance-a"),
@@ -41,14 +45,14 @@ fn original() -> (CollectionDescription, NativeCounterSet) {
             .qualified("resource_kind", "workload-group")
             .qualified("resource_governor_instance_id", owner.telemetry_id().unwrap())
             .qualified("resource_governor_instance_epoch", epoch),
-        scope: crate::MeasurementScope::Server,
+        scope: culprit_model::MeasurementScope::Server,
         counters: vec![NativeCounterSample {
             key: "completed".into(),
             value: MeasurementValue::Integer("9007199254740993".into()),
             unit: CounterUnit::Count,
             nature: CounterNature::Cumulative,
-            scope: crate::MeasurementScope::Server,
-            reset: crate::ResetMarker::Unknown,
+            scope: culprit_model::MeasurementScope::Server,
+            reset: culprit_model::time::ResetMarker::Unknown,
             native_object: "SQLServer:Workload Group Stats".into(),
             native_name: "Requests completed/sec".into(),
             native_instance: Some(name.into()),
@@ -80,7 +84,7 @@ fn native_ids_and_offset_unknown_stat_clock_are_separate_from_raw_cumulative_cou
     assert_eq!((metadata.native_group_id.as_deref(), metadata.native_pool_id.as_deref()), (Some("3"), Some("2")));
     assert!(metadata.statistics_started_without_offset.as_deref().unwrap().ends_with(".0000000"));
     assert_eq!(sample.counters[0].value.integer(), Some(9_007_199_254_740_993));
-    assert_eq!(sample.counters[0].reset, crate::ResetMarker::Unknown);
+    assert_eq!(sample.counters[0].reset, culprit_model::time::ResetMarker::Unknown);
     assert!(source.target.database().is_none());
     let restored: NativeCounterSet = serde_json::from_slice(&serde_json::to_vec(&sample).unwrap()).unwrap();
     assert_eq!(restored, sample);
@@ -109,10 +113,10 @@ fn sharing_withdraws_native_governor_identity_labels_and_statistics_clock_withou
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    snapshot.sources = vec![crate::SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
+    snapshot.sources = vec![culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
             .expect("a valid source identifier"),
-        state: crate::SourceState::Collected,
+        state: culprit_model::coverage::SourceState::Collected,
         reason: None,
     }];
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample]);
@@ -151,8 +155,8 @@ fn wrong_instance_epoch_clock_dataset_or_database_route_refuses_original_source_
     };
     header.dataset = SnapshotDataset::Mssql(MssqlDataset::MemoryFailures);
     let mut database = source.clone();
-    database.target = crate::DatabaseIdentity::server(
-        crate::engine_ids::MSSQL,
+    database.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
         "name-matching-a-database",
         "fixture.invalid",
         1433,
@@ -178,7 +182,7 @@ fn masked_ids_native_role_gauge_type_and_reset_claims_cannot_repair_counter_mean
                 invalid.identity.qualifiers.insert("resource_kind".into(), "resource-pool".into());
             }
             2 => invalid.counters[0].nature = CounterNature::Gauge,
-            3 => invalid.counters[0].reset = crate::ResetMarker::Generation(digest(b"not-proven-reset")),
+            3 => invalid.counters[0].reset = culprit_model::time::ResetMarker::Generation(digest(b"not-proven-reset")),
             4 => {
                 invalid.properties.insert("statistics_started_without_offset".into(), "2019-12-31T22:00:00Z".into());
             }

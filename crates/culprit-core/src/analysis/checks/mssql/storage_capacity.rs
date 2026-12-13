@@ -1,8 +1,9 @@
 //! Supply admitted native allocations to the SQL Server capacity and log-reuse checks.
 
 use crate::Finding;
-use crate::analysis::evidence::{Observation, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::views::mssql::storage::AllocationEvidence;
+use culprit_check_kit::evidence::requirements::Observation;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{SnapshotBase, t};
@@ -16,7 +17,7 @@ pub fn storage_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.storage_capacity.info.title"),
         category: Category::Configuration,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.storage_capacity.info.description"),
     })
@@ -91,7 +92,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     StorageCapacityDiagnosis::bind(allocation_readings(source, base))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 

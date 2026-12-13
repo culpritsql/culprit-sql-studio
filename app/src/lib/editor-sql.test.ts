@@ -1,83 +1,47 @@
 import { expect, test } from "bun:test";
 import type { Engine } from "../gen/Engine";
-import { partial } from "../test/fixtures";
-import {
-  canOpenQueryInEditor,
-  countPlaceholders,
-  locateFindingSpan,
-  prepareQueryForEditor,
-  prepareRawQueryTextForEditor,
-} from "./editor-sql";
 import type { Finding } from "../gen/Finding";
 import type { QueryStat } from "../gen/QueryStat";
+import { partial } from "../test/fixtures";
+import { capturedEditorInput, editorDraft, locateFindingSpan } from "./editor-sql";
 
-test("a raw change row without admitted grammar keeps captured parameter text verbatim", () => {
+test("unknown engines do not attempt to reinterpret a raw change or captured query", () => {
   const text = "(@P1 int) SELECT @P1;";
-  expect(prepareRawQueryTextForEditor(text, "eighth" as Engine)).toBe(text);
-  expect(prepareRawQueryTextForEditor(text, "mssql")).not.toBe(text);
+  const engine = "eighth" as Engine;
+  expect(capturedEditorInput(engine, text)).toBeNull();
+  expect(capturedEditorInput(engine, partial<QueryStat>({ text }))).toBeNull();
+  expect(capturedEditorInput("mssql", text)).toEqual({ engine: "mssql", text, parameters: null, compiled: null });
 });
 
-test("captured query handoff keeps the placeholder and compiled-parameter policy", () => {
-  function assert(cond: unknown, msg: string): void {
-    if (!cond) throw new Error(msg);
-  }
+test("captured query preparation forwards recorded parameters and compiled plan values verbatim", () => {
+  const text = "SELECT [id] FROM [dbo].[orders] WHERE [customer_id] = @par0 AND [status] = @par1";
+  const parameters = "@par0 nvarchar(4000), @par1 int";
+  const compiled = "@par0 = N'tenant-1', @par1 = (42)";
+  const query = partial<QueryStat>({ text, parameters, plans: [{ compiled }] });
+  expect(capturedEditorInput("mssql", query)).toEqual({ engine: "mssql", text, parameters, compiled });
+});
 
-  // 2. Parameterized write and 85-parameter IN list should NOT offer "Open in editor"
-  const bulkDelete = `delete from [dbo].[orders] where [dbo].[orders].[id] in (${Array.from({ length: 85 }, (_, i) => `@par${i}`).join(", ")})`;
-  assert(countPlaceholders(bulkDelete) === 85, "expected 85 placeholders");
-  assert(canOpenQueryInEditor(bulkDelete) === false, "85-param DELETE should not offer Open in editor");
-  assert(canOpenQueryInEditor("UPDATE [dbo].[orders] SET [status] = @par0 WHERE [id] = @par1") === false, "parameterized UPDATE should not offer Open in editor");
-  assert(canOpenQueryInEditor("(@P1 int, @P2 int) DELETE FROM [dbo].[orders] WHERE [id] = @P1 AND [customer_id] = @P2") === false, "plan-cache parameterized DELETE with leading (@P1...) should not offer Open in editor");
-  assert(canOpenQueryInEditor("SELECT [id], [status] FROM [dbo].[orders] WHERE [customer_id] = @par0 AND [status] = @par1") === true, "2-param SELECT should offer Open in editor");
+test("the editor never borrows compiled data from a different plan or truncated display properties", () => {
+  const query = partial<QueryStat>({
+    text: "SELECT @P1", plan_id: "current", parameters: null,
+    plan: { facts: {}, props: { Parameters: "@P1 = (9)" } },
+    plans: [{ id: "other", compiled: "@P1 = (1)" }, { id: "current", compiled: "@P1 = (2)" }],
+  });
+  expect(capturedEditorInput("mssql", query)?.compiled).toBe("@P1 = (2)");
+  expect(capturedEditorInput("mssql", { ...query, plan_id: "missing" })?.compiled).toBeNull();
+  expect(capturedEditorInput("mssql", { ...query, plan_id: null })?.compiled).toBeNull();
+});
 
-  // 3. Preparing a SQL Server SELECT with compiled parameters substitutes the compiled values
-  const dummyQuery: QueryStat = {
-    id: "36794",
-    query_hash: null,
-    text: "SELECT [id], [status] FROM [dbo].[orders] WHERE [customer_id] = @par0 AND [status] = @par1",
-    parameters: "@par0 nvarchar(4000), @par1 int",
-    object_name: null,
-    executions: 10,
-    total_time_ms: 100,
-    mean_time_ms: 10,
-    max_time_ms: 20,
-    stddev_time_ms: null,
-    cpu_time_ms: 50,
-    rows: 10,
-    logical_reads: 100,
-    physical_reads: 0,
-    temporary_work: null,
-    first_seen: null,
-    last_seen: null,
-    plans: [{
-      id: "1",
-      executions: 10,
-      total_time_ms: 100,
-      mean_time_ms: 10,
-      first_seen: null,
-      last_seen: null,
-      is_forced: false,
-      min_time_ms: 5,
-      max_time_ms: 20,
-      stddev_time_ms: null,
-      compiled: "@par0 = N'tenant-1', @par1 = (42)",
-      cpu_time_ms: 50,
-      logical_reads: 100,
-    }],
-    plan: null,
-    waits: [],
-    trend: null,
-    spread: null,
-    costs: null,
-    rows_affected: null,
-    plan_id: "1",
-    requests: null,
-    resolved_write_target: null,
-  };
-
-  const prepared = prepareQueryForEditor(dummyQuery, "mssql");
-  assert(prepared.includes("WHERE [customer_id] = N'tenant-1' AND [status] = 42"), "expected compiled values to be substituted");
-
+test("recorded multiline notes cannot escape the comment or change the prepared statement", () => {
+  const body = "SELECT N'tenant-1'\nFROM [dbo].[orders]";
+  const prepared = { body, parameters: "@P1\r\nint", substituted: true, placeholders: 0, can_open: true };
+  const draft = editorDraft(prepared, "@P1 =\r\nN'tenant-1'");
+  expect(draft.startsWith("-- ")).toBe(true);
+  expect(draft.slice(draft.indexOf("\n") + 1)).toBe(body);
+  const unbound = { ...prepared, substituted: false, placeholders: 1 };
+  expect(editorDraft(unbound, null).split("\n")[0]).toContain("@P1 int");
+  expect(editorDraft({ ...unbound, parameters: null }, null).startsWith("-- ")).toBe(true);
+  expect(editorDraft({ ...prepared, substituted: false, parameters: null }, null)).toBe(body);
 });
 
 test("a lint range from Rust highlights the first line of the unchanged source", () => {
@@ -113,16 +77,4 @@ CREATE INDEX idx_orders_customer
   expect(migrationScript.slice(...span!)).toBe("CREATE INDEX idx_orders_customer");
   expect(locateFindingSpan(migrationScript + " ", indexFinding, migrationScript)).toBeNull();
   expect(locateFindingSpan(migrationScript, partial<Finding>({ facts: {} }), migrationScript)).toBeNull();
-});
-
-test("the editor counts bind spellings outside strings and comments", () => {
-  for (const bind of ["@P1", "$1", "?"]) {
-    expect(countPlaceholders(`SELECT ${bind}, '?', '$2', '@P2' -- ?`)).toBe(1);
-  }
-});
-
-test("unknown engines keep raw workload text when opening a query", () => {
-  const engine = "eighth" as Engine;
-  const query = partial<QueryStat>({ text: "(@P1 int) SELECT @P1;", parameters: "@P1 int" });
-  expect(prepareQueryForEditor(query, engine)).toBe(query.text);
 });

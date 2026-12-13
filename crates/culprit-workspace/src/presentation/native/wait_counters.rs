@@ -1,6 +1,7 @@
 //! Bounded output reuses the exact shared explanation; no native wait owner or reset is inferred here.
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::{WaitCounterReport, format, t};
+use culprit_model::{format, t};
+use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
 
 pub fn wait_counters(report: &WaitCounterReport) -> String {
     render_summary(

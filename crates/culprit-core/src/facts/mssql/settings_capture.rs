@@ -1,9 +1,11 @@
 //! Scope ordinary catalog values to their native database, attaching acquisition evidence only when observed.
+
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::catalog::settings::{LocalSettingsFormat, SETTINGS_CAPTURE_SOURCE, SettingsFrame, bounded_budget};
 
 pub fn bind_settings_capture<W: Send + 'static>(

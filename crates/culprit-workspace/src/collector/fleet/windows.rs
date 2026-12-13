@@ -1,4 +1,5 @@
 //! Rolling history catches up in bounded windows. Clock rollback cannot move a confirmed checkpoint backwards.
+
 use super::{
     scheduler::state_failed,
     work::{Checkpoint, parse_time},
@@ -6,7 +7,9 @@ use super::{
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
+use culprit_protocol::{CollectionSubject, TelemetryRange, collector_fleet::MAX_HISTORY_LOOKBACK_SECONDS};
 
 pub(super) fn request(
     schedule: &FleetSchedule,

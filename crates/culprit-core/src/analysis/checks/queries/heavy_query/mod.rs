@@ -8,17 +8,18 @@ use super::{
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
-    CheckPlans, EngineAccess, ResolvedSnapshot,
-    analysis::{
-        evidence::{QueryMeasure, Requirement as Evidence},
-        plan_presentation::PlanInput,
-    },
-    engines::ReadUnit,
+    ResolvedSnapshot,
+    analysis::{evidence::Requirement as Evidence, plan_presentation::PlanInput},
 };
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::{
     heavy_query::{self as portable, Catalog, ExaminedWait, HeavyDiagnosis, Observations, QueryProof, TriggerEvent},
     indexes::filter_groups::PredicateColumns,
+};
+use culprit_model::{
+    ReadUnit,
+    engine_access::{CheckPlans, EngineAccess},
 };
 use culprit_mssql::statistics_maintenance_table;
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -29,7 +30,7 @@ mod tests;
 pub(crate) use portable::{IdleKind, StatementKind};
 pub fn heavy_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: crate::CheckId::parse("heavy-query").expect("declared check ID"),
+        id: culprit_model::CheckId::parse("heavy-query").expect("declared check ID"),
         title: t!("check.heavy_query.info.title"),
         category: Category::Queries,
         engines: engines.where_supported(|_| true),
@@ -48,7 +49,7 @@ pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
     super::super::test_kit_run(&HeavyQueryCheck, snapshot)
 }
 
-pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &crate::SnapshotBase) -> HeavyDiagnosis<'a> {
+pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &culprit_model::SnapshotBase) -> HeavyDiagnosis<'a> {
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
     let snapshot = source.wire();
     let positions = snapshot
@@ -58,7 +59,7 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &crate::SnapshotBase)
         .filter_map(|(position, query)| (!is_monitoring_query_for_check(query, plans)).then_some(position))
         .collect();
     HeavyDiagnosis::bind(
-        crate::CheckId::parse(portable::ID).expect("declared check ID"),
+        culprit_model::CheckId::parse(portable::ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), positions),
         Box::new(Readings {
             snapshot,
@@ -72,7 +73,7 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &crate::SnapshotBase)
     )
 }
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     super::super::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
@@ -80,7 +81,7 @@ struct Readings<'a> {
     snapshot: &'a Snapshot,
     access: EngineAccess,
     plans: CheckPlans<'a>,
-    policies: &'a crate::AnalysisPolicies,
+    policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
 }
 
 impl Readings<'_> {
@@ -101,7 +102,7 @@ impl Readings<'_> {
             kind: Some(kind),
             verb,
             statistics_maintenance: statistics_maintenance_table(&query.text).is_some(),
-            session_statement: crate::sql::is_session_statement(&query.text),
+            session_statement: culprit_model::sql::is_session_statement(&query.text),
             counter: super::chatty_query::counter_kind(query, profile),
             triggers: (kind == StatementKind::Write).then(|| target_table_triggers(snapshot, query, profile)).flatten(),
             ..Default::default()
@@ -157,7 +158,7 @@ fn key_lookups(
     input: PlanInput<'_>,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
-    policies: &crate::AnalysisPolicies,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Option<culprit_model::plan::PlanInsight> {
     let owner = plans.roster().require(&input.admitted_view().id()).ok()?;
     let rule = crate::native_spec(owner).key_lookup_rule()?;
@@ -173,7 +174,7 @@ fn key_lookups(
 }
 
 pub(crate) fn statement_kind(text: &str) -> StatementKind {
-    let lower = squeeze(crate::sql::without_parameter_list(text));
+    let lower = squeeze(culprit_model::sql::without_parameter_list(text));
     portable::statement_kind(&lower, main_statement(&lower))
 }
 
@@ -202,7 +203,11 @@ pub(super) fn idle_time(snapshot: &Snapshot, q: &QueryStat, read_unit: ReadUnit)
     )
 }
 
-pub(crate) fn idle_kind_in(snapshot: &Snapshot, query: &QueryStat, profile: &crate::Profile) -> Option<IdleKind> {
+pub(crate) fn idle_kind_in(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    profile: &culprit_model::Profile,
+) -> Option<IdleKind> {
     idle_time(snapshot, query, profile.statement_metrics().reads).map(|idle| idle.kind())
 }
 
@@ -260,13 +265,13 @@ pub(crate) fn late_filter_rewrite_in(
 
 #[cfg(test)]
 pub(crate) fn slow_log_only(snapshot: &Snapshot) -> bool {
-    snapshot.workload.as_ref().is_some_and(|w| w.kind() == Some(crate::WorkloadKind::SlowLog))
+    snapshot.workload.as_ref().is_some_and(|w| w.kind() == Some(culprit_model::WorkloadKind::SlowLog))
 }
 
 fn target_table_triggers(
     snapshot: &Snapshot,
     q: &QueryStat,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> Option<(String, TriggerEvent, Vec<String>)> {
     let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v)?;
     let (wanted, event): (&[char], TriggerEvent) = match verb {
@@ -276,7 +281,7 @@ fn target_table_triggers(
         "merge" | "replace" => (&['I', 'U', 'D'], TriggerEvent::Write),
         _ => return None,
     };
-    let target = crate::sql::tables_in_for_grammar(&q.text, profile.grammar()).into_iter().next()?;
+    let target = culprit_model::sql::tables_in_for_grammar(&q.text, profile.grammar()).into_iter().next()?;
     let leaf = target.rsplit('.').next().unwrap_or(&target);
     let table = snapshot.tables.iter().find(|t| t.name.eq_ignore_ascii_case(leaf))?;
     let storage = table.storage.as_ref()?;

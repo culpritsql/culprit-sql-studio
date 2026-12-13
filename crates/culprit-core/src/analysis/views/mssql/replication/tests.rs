@@ -1,5 +1,7 @@
 use crate::analysis::views::replication::render;
-use crate::{MeasurementScope, ReplicationCondition, ReplicationEntry, t, telemetry::*};
+use crate::telemetry::*;
+use culprit_check_kit::replication::{ReplicationCondition, ReplicationEntry};
+use culprit_model::{MeasurementScope, t};
 use culprit_mssql::replication::samples::Sample;
 use std::collections::BTreeMap;
 

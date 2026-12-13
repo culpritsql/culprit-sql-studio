@@ -4,6 +4,10 @@ use crate::collector::{
     health::CollectorHealth,
 };
 use culprit_admission::SourceGate;
+use culprit_protocol::{
+    CollectionStatus, FleetCollectionEvent, OutboxCaptureState, SourceShutdown, SourceWorkState, TelemetryStream,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]

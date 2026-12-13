@@ -1,12 +1,16 @@
 //! Run the installed SQL Server binding under the shared sealed capture fixture.
+
 use super::MssqlBinding;
 use crate::collector::{
     analytical::test_support::{fixture_capture_route, native_capture},
     capture::{CaptureAdmission, SourceFactory},
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedSnapshot},
 };
-use culprit_core::{Result, TelemetryProvider, telemetry::*};
+use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
 use culprit_mssql_provider::{MssqlProvider, native_test_support::shutdown_state};
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
 
@@ -101,7 +105,7 @@ impl OwnedCaptures {
         let recipe = crate::registry::mssql::recipes::declarations()
             .into_iter()
             .find(|recipe| recipe.accepts(&provisional))
-            .ok_or_else(|| culprit_core::Error::invalid("native fixture recipe not declared"))?;
+            .ok_or_else(|| culprit_model::error::Error::invalid("native fixture recipe not declared"))?;
         Ok(CollectionRequest { budget: provisional.budget.intersection(&recipe.budget), ..provisional })
     }
 
@@ -137,7 +141,7 @@ impl OwnedCaptures {
         project: impl FnOnce(CompletedSnapshot) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let budget = CompletedCaptureBudget::default();
-        let operation = culprit_core::limits::OperationGuard::new(budget.timeout)?;
+        let operation = culprit_model::limits::OperationGuard::new(budget.timeout)?;
         let expected = capture.capture_ref()?;
         let delivery = self.retained.delivery();
         let read = delivery.with_completed_snapshot(
@@ -195,7 +199,7 @@ fn require_readable_capture(capture: &Captured) -> Result<()> {
         .manifest
         .read_metrics
         .as_ref()
-        .ok_or_else(|| culprit_core::Error::invalid("native source accounting absent"))?;
+        .ok_or_else(|| culprit_model::error::Error::invalid("native source accounting absent"))?;
     crate::capture_fixtures::compatible_read::require_successful_reads(metrics)?;
     crate::capture_fixtures::compatible_read::require_readable_source(capture.source()?)
 }

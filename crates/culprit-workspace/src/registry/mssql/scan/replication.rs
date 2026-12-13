@@ -1,14 +1,16 @@
 use super::harness::{binding, compose, denied, route_probe, scan_options};
 use culprit_core::{
-    ErrorCode, Provider, SourceState,
+    Provider,
     facts::{EngineFact, MssqlFact},
-    telemetry::{CollectionStop, ObservationReadContext, ReplicationFact, SourceShutdown},
+    telemetry::ReplicationFact,
 };
+use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
     native_test_support::scripted::{self, replace},
     sources,
 };
+use culprit_protocol::{ObservationReadContext, SourceShutdown};
 use std::sync::Arc;
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
@@ -147,7 +149,7 @@ enum ReplicationMode {
 async fn acquire_replication(
     edition: i64,
     mode: ReplicationMode,
-) -> (culprit_core::Result<culprit_core::SnapshotDraft>, SourceShutdown) {
+) -> (culprit_model::error::Result<culprit_core::SnapshotDraft>, SourceShutdown) {
     let (layout, primary, secondary) = replication_rows(edition);
     let unavailable = NativeRow::of(&[("replication_source_error", Val::Int(229))]);
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {

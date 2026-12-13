@@ -1,6 +1,19 @@
 //! Composed SQL Server task-space snapshot and temporary-space-contributors tests driven through the installed binding.
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::SourceState,
+    error::ErrorCode,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition, SourceShutdown, TelemetryStream,
+};
 
 const MAX_BOXED_QUERIES: u32 = 13;
 const MAX_AZURE_QUERIES: u32 = 8;

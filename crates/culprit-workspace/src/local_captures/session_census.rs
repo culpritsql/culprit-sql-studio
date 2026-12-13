@@ -1,5 +1,5 @@
 use super::LocalActivityRead;
-use culprit_core::SessionCensusReport;
+use culprit_protocol::reports::session_census_report::SessionCensusReport;
 
 /// The same opaque original Activity read owns both the native rows and their fresh informational view.
 #[derive(Debug)]

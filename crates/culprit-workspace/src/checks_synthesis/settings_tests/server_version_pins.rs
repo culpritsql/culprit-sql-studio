@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::SourcePartition;
 
 #[tokio::test]
 async fn retained_settings_keep_the_native_version_and_project_the_legacy_patch_version() {

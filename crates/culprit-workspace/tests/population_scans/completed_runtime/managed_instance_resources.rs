@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 #[tokio::test]
@@ -56,7 +58,7 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
         let roster = workspace.roster();
-        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let shared = culprit_core::redact::redact_snapshot_in(
             &culprit_core::ResolvedSnapshot::open(&replay.snapshot, roster, owner).unwrap(),
         )

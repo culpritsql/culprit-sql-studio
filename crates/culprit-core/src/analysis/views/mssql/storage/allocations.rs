@@ -1,7 +1,9 @@
 //! Bind snapshot space projections to the owner's pure allocation-evidence matcher.
+
+use culprit_model::error_detail::CollectionStop;
 use std::collections::BTreeMap;
 
-use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::space::allocations::{AllocationEvidence as OwnerEvidence, ProjectedSpace};
 

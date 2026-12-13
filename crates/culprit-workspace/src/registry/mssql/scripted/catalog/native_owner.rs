@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{error_detail::CollectionStop, time::canonical_time};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 const FROM: &str = "2020-01-01T06:02:00Z";
 const UNTIL: &str = "2020-01-01T06:02:01Z";
@@ -209,16 +211,16 @@ async fn hidden_initial_metadata_never_becomes_an_empty_catalog_and_lost_final_v
         };
         let (mut source, trace) = source(CatalogRead::Tables, script, CollectionBudget::default());
         if !final_visibility {
-            assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::PermissionDenied);
+            assert_eq!(source.describe().await.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
             assert_eq!(trace.stream_count(), 0);
         } else {
             let initial = source.describe().await.unwrap();
             source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
             let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
             let coverage = &completed.observation.snapshot().unwrap().sources[0];
-            assert_eq!(coverage.state, culprit_core::SourceState::Partial);
+            assert_eq!(coverage.state, culprit_model::coverage::SourceState::Partial);
             assert!(!coverage.complete_scope);
-            assert_eq!(coverage.error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+            assert_eq!(coverage.error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
         }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -255,7 +257,11 @@ async fn only_a_drained_single_stream_can_recheck_and_empty_scope_is_confirmed_w
         let coverage = &completed.observation.snapshot().unwrap().sources[0];
         assert_eq!(
             coverage.state,
-            if empty { culprit_core::SourceState::Empty } else { culprit_core::SourceState::Collected }
+            if empty {
+                culprit_model::coverage::SourceState::Empty
+            } else {
+                culprit_model::coverage::SourceState::Collected
+            }
         );
         assert_eq!(trace.stream_count(), 1);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -321,7 +327,7 @@ async fn unsupported_boxed_profile_cannot_borrow_managed_or_azure_catalog_admiss
     before[0] = replace(&before[0], &[("major", Val::Int(17))]);
     let script = StreamScript { replies: data, generation: Some(1), ..Default::default() };
     let (mut source, trace) = source(CatalogRead::Tables, script, CollectionBudget::default());
-    assert_eq!(source.describe().await.unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(source.describe().await.unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 4);
     assert_eq!(trace.stream_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

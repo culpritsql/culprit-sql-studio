@@ -2,13 +2,13 @@
 use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, extend, route_probe, scan_options};
 use culprit_core::{
-    MeasurementScope, Provider, ResourceSample, TelemetryProvider, engine_ids,
+    Provider, ResourceSample, TelemetryProvider,
     telemetry::{
-        CollectionBudget, CollectionRead, CollectionRequest, CollectionSelection, CollectionSubject,
-        MssqlResourceReplicaRole, NativeResourceReplicaRole, ResourceSampleRecord, SettingNature, SourceCompletion,
-        SourceShutdown, TelemetryRecord, TelemetryStream,
+        CollectionRead, CollectionRequest, CollectionSelection, MssqlResourceReplicaRole, NativeResourceReplicaRole,
+        ResourceSampleRecord, SettingNature, SourceCompletion, TelemetryRecord,
     },
 };
+use culprit_model::MeasurementScope;
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     resources::{DataIoAccounting, ResourceLimitBasis, ResourceStatistic, ResourceUnit},
@@ -18,6 +18,8 @@ use culprit_mssql::{
     row::{NativeRow, Val},
 };
 use culprit_mssql_provider::native_test_support::scripted::{self, pool_member, replace};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use std::sync::Arc;
 
 fn db_resource_row(at: &str) -> NativeRow {

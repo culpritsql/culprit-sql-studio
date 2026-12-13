@@ -1,7 +1,13 @@
 use super::*;
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    identity::SharedResourceKind,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 
-fn mssql_fixture_grammar() -> &'static culprit_core::dialect::GrammarProfile {
-    let id = culprit_core::engine_ids::MSSQL;
+fn mssql_fixture_grammar() -> &'static culprit_model::dialect::grammar::GrammarProfile {
+    let id = culprit_portable_roster::engine_ids::MSSQL;
     culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap().require(&id).unwrap().grammar()
 }
 
@@ -40,7 +46,7 @@ async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per
                     .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }
@@ -82,7 +88,7 @@ async fn task_space_reads_preserve_exact_counters_context_checks_and_empty_sourc
                     .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
                 assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
             }
         }
@@ -120,7 +126,7 @@ async fn statement_work_points_preserve_typed_native_counts_zeros_and_read_cover
                 .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
@@ -161,7 +167,7 @@ async fn page_wait_reads_preserve_original_requests_mapping_failures_and_exact_n
                     .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                     .await
                     .unwrap_err();
-                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+                assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
             }
         }
     }
@@ -201,7 +207,7 @@ async fn memory_participants_preserve_scope_exact_values_unknowns_and_zero_row_c
                 .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
                 .await
                 .unwrap_err();
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+            assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
 }
@@ -248,7 +254,7 @@ async fn native_failure_formats_keep_exact_context_partial_coverage_and_proof_me
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -316,7 +322,7 @@ async fn retained_memory_failures_keep_duplicate_native_rows_signed_values_and_u
         .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[tokio::test]
@@ -379,7 +385,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                 culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
                     culprit_core::facts::PostgresFact::Retention(holder),
                 )) => {
-                    assert_eq!(holder.scope, culprit_core::MeasurementScope::Server);
+                    assert_eq!(holder.scope, culprit_model::MeasurementScope::Server);
                     assert_eq!(holder.unresolved_session_id.as_deref(), Some("99"));
                     assert!(holder.session.is_none() && holder.age_seconds.is_none());
                     assert_eq!(holder.code_ownership, PayloadUnavailable::NotCollected);
@@ -407,14 +413,14 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
                         snapshot.sources.iter().find(|source| source.source == RetentionCoverage::SOURCE).unwrap();
                     assert_eq!(metadata.records, 1);
                     assert!(metadata.complete_scope);
-                    assert_eq!(metadata.state, culprit_core::SourceState::Collected);
+                    assert_eq!(metadata.state, culprit_model::coverage::SourceState::Collected);
                     assert_eq!(snapshot.records as usize, records.len());
                     assert_eq!(coverage.native_sources, vec!["pg_replication_slots"]);
                     if records.len() == 1 {
                         let native_source =
                             snapshot.sources.iter().find(|source| source.source == "pg_replication_slots").unwrap();
                         assert_eq!(native_source.records, 0);
-                        assert_eq!(native_source.state, culprit_core::SourceState::Empty);
+                        assert_eq!(native_source.state, culprit_model::coverage::SourceState::Empty);
                     }
                 }
                 _ => panic!("unexpected native fact"),
@@ -468,6 +474,6 @@ async fn changed_payload_inventory_pointer_type_or_digest_cannot_hide_behind_a_n
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }

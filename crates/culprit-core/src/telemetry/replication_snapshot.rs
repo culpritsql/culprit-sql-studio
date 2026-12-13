@@ -1,14 +1,13 @@
 //! A completed replication read preserves native facts, source visibility and the authority of its clocks.
 use super::{
-    CollectionDescription, CollectionStop, Deserialize, Error, MssqlReplicationScope, NativeReadContext,
-    ObservationReadContext, ReplicationObservation, Result, Serialize, SnapshotDataset, SourceObservation,
-    StateSourceCoverage, TS,
+    CollectionDescription, Deserialize, Error, MssqlReplicationScope, ReplicationObservation, Result, Serialize,
+    SnapshotDataset, SourceObservation, TS,
 };
-
-pub use culprit_protocol::MAX_REPLICATION_OBSERVATIONS;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_protocol::{NativeReadContext, ObservationReadContext};
 
 /// A held SQL Server topology reader binds its database and replica to the native acquisition clock.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 pub enum ReplicationReadContext {
@@ -61,7 +60,7 @@ impl ReplicationReadContext {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ReplicationSnapshot {
     pub context: ReplicationReadContext,
     pub sources: Vec<StateSourceCoverage>,
@@ -70,9 +69,9 @@ pub struct ReplicationSnapshot {
 
 impl ReplicationSnapshot {
     pub fn from_source(source: &CollectionDescription, observations: Vec<ReplicationObservation>) -> Result<Self> {
-        let native = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
+        let native = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if native.dataset != SnapshotDataset::Replication || !source.partition_is_consistent() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let context = Box::new(source.snapshot_read_context()?);
         let context = match source.replication_topology_scope()? {
@@ -80,7 +79,7 @@ impl ReplicationSnapshot {
             None => ObservationReadContext::Native { context }.into(),
         };
         let snapshot = Self { context, sources: native.sources.clone(), observations };
-        snapshot.is_valid_read(false).then_some(snapshot).ok_or_else(|| crate::locate_error!(invalid()))
+        snapshot.is_valid_read(false).then_some(snapshot).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -136,7 +135,7 @@ impl CollectionDescription {
             || !snapshot.is_valid()
             || !scope.validates_original(&context, &snapshot.sources)
         {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Some(scope))
     }

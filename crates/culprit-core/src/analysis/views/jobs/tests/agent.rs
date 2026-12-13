@@ -17,7 +17,7 @@ use culprit_mssql::agent_jobs::{
 use culprit_protocol::CollectionTarget;
 fn native(status: i32) -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("agent-machine"),
         native: NativeIdentity::new("agent-instance"),
@@ -76,7 +76,7 @@ fn native(status: i32) -> MssqlAgentJobsSnapshot {
             StateSourceCoverage::observed(MSSQL_AGENT_HISTORY_SOURCE.into(), 1, false),
             StateSourceCoverage::unavailable(
                 MSSQL_AGENT_CONTEXT_SOURCE.into(),
-                crate::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             ),
         ],
@@ -97,7 +97,7 @@ fn explain_agent(read: MssqlAgentJobsSnapshot, read_complete: bool) -> Result<Jo
             snapshot: Box::new(read),
             read_complete,
         }),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         &culprit_portable_roster::builtin_roster(),
     )
 }
@@ -175,7 +175,7 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
     let report = explain_bounded(
         &wrapped,
         5,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         &culprit_portable_roster::builtin_roster(),
     )
     .unwrap();
@@ -191,7 +191,7 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
                 read_complete: true
             }),
             5,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
             &culprit_portable_roster::builtin_roster(),
         )
         .is_err()

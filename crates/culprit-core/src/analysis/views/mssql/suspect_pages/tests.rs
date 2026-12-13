@@ -1,13 +1,20 @@
-use super::{GenericSection, Result, SourceContinuity, explain_snapshot, suspect_pages};
+use super::{GenericSection, Result, explain_snapshot, suspect_pages};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::mssql::suspect_pages::scan_provenance;
 use culprit_model::t;
+use culprit_model::time::SourceContinuity;
 use culprit_model::{Counter, UtcInstant};
 use culprit_mssql::suspect_pages::{READ, SuspectPageRow, SuspectPagesRead, SuspectPagesScope, sample};
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame};
 
 fn read(active: &str, total: &str) -> SuspectPagesRead {
-    let identity = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None);
+    let identity = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "sample",
+        "fixture.invalid",
+        1433,
+        None,
+    );
     let point = sample(
         SuspectPageRow {
             database: identity.database.clone(),
@@ -40,7 +47,7 @@ fn read(active: &str, total: &str) -> SuspectPagesRead {
 }
 
 fn explain(read: &SuspectPagesRead) -> Result<GenericSection> {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.identity = None;
     snapshot.server.database = "sample".into();
     snapshot.taken_at = "2020-01-01T00:00:01Z".into();
@@ -71,7 +78,7 @@ fn repaired_history_and_known_zero_remain_recorded_counts_without_an_integrity_v
 }
 #[test]
 fn denied_unsupported_partial_and_missing_bodies_do_not_become_empty_healthy_history() {
-    for code in [crate::ErrorCode::PermissionDenied, crate::ErrorCode::Unsupported] {
+    for code in [culprit_model::error::ErrorCode::PermissionDenied, culprit_model::error::ErrorCode::Unsupported] {
         let mut read = read("0", "0");
         read.rows.clear();
         let ObservationFrame::Snapshot { records, sources, .. } = &mut read.description.observation else {
@@ -110,14 +117,17 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     scan.server.database = "sample".into();
     scan.set_mssql_suspect_pages(Some(read("0", "3"))).unwrap();
     assert!(explain_snapshot(&scan).unwrap().is_some());
-    scan.record_unavailable_evidence(crate::source_id::SUSPECT_PAGES, crate::message!("view.suspect_pages.invalid"));
+    scan.record_unavailable_evidence(
+        crate::source_id::SUSPECT_PAGES,
+        culprit_model::message!("view.suspect_pages.invalid"),
+    );
     assert!(explain_snapshot(&scan).is_err());
     scan.sources.clear();
     let database = scan.server.database.clone();
     scan.server.database = "another-database".into();
     assert!(explain_snapshot(&scan).is_err());
     scan.server.database = database;
-    scan.server.engine = crate::engine_ids::POSTGRES;
+    scan.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(explain_snapshot(&scan).is_err());
 }
 
@@ -132,7 +142,7 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
     for snapshot in [&mut sql_server, &mut postgres] {
         snapshot.record_unavailable_evidence(
             crate::source_id::SUSPECT_PAGES,
-            crate::message!("engine.collected_analysis.not_captured"),
+            culprit_model::message!("engine.collected_analysis.not_captured"),
         );
     }
 
@@ -142,7 +152,7 @@ fn coverage_only_suspect_pages_belong_to_sql_server() {
     assert!(native.body.values.is_empty());
 
     let roster = culprit_portable_roster::builtin_roster();
-    let postgres_owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+    let postgres_owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let report = crate::analysis::Pipeline::builtin().run_admitted(postgres, &roster, postgres_owner).unwrap();
     assert!(report.snapshot.sources.iter().any(|source| source.source == crate::source_id::SUSPECT_PAGES));
     assert!(

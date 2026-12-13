@@ -4,12 +4,14 @@ use crate::SnapshotDraft as Snapshot;
 pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::ConfiguredLogRateReport>> {
     snapshot.pressure.as_ref()?.native.configured_log_rates.as_ref()?;
     let result = crate::analysis::configured_log_rates::explain_snapshot(snapshot).and_then(|report| {
-        report.map(Box::new).ok_or_else(|| crate::Error::invalid(t!("view.configured_log_rates.invalid")))
+        report
+            .map(Box::new)
+            .ok_or_else(|| culprit_model::error::Error::invalid(t!("view.configured_log_rates.invalid")))
     });
     admit_explanation(
         snapshot,
         crate::telemetry::CONFIGURED_LOG_RATES_SOURCE.into(),
-        crate::message!("view.configured_log_rates.invalid"),
+        culprit_model::message!("view.configured_log_rates.invalid"),
         result,
     )
 }

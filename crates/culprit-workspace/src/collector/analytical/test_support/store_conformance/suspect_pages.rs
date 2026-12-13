@@ -1,3 +1,5 @@
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 use super::*;
@@ -58,7 +60,11 @@ pub async fn changed_retained_count_or_current_native_id_cannot_reuse_an_origina
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{pointer}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{pointer}"
+        );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), object_reads, "{pointer}");
     }
 }

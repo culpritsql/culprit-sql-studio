@@ -1,6 +1,15 @@
 //! Real PG18 physical recovery, normal default enrollment, selected source and canonical Gold publication.
+
 use super::*;
+use culprit_model::{
+    derived_diagnosis::DerivedCausalRoleKind,
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
 use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, FleetCollectionEvent, OutboxLimits, SourceShutdown, TelemetryStream,
+};
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 #[tokio::test]
@@ -150,7 +159,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     assert_eq!(point.membership, FocusedRequestMembership::Observed);
     assert_eq!(point.request_end, BlockingRequestState::SameStatement);
     let snapshot = selected.source.observation.snapshot().unwrap();
-    assert_eq!(snapshot.coverage_state().unwrap(), culprit_core::SourceState::Partial);
+    assert_eq!(snapshot.coverage_state().unwrap(), culprit_model::coverage::SourceState::Partial);
     let readers = point.native_blocking_readers();
 
     if oracle {
@@ -383,7 +392,7 @@ async fn ended_source(
         };
         assert!(culprit_core::telemetry::postgres_recovery_fits_source(point, &description));
         assert_eq!(source.finish().await?, SourceCompletion::Verified);
-        Ok::<_, culprit_core::Error>(point.as_ref().clone())
+        Ok::<_, culprit_model::error::Error>(point.as_ref().clone())
     }
     .await;
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

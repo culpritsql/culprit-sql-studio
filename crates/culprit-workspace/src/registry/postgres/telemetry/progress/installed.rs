@@ -1,5 +1,6 @@
 use crate::registry::postgres::fixtures as test_support;
 use culprit_core::{facts::postgres::project_postgres_progress as project, telemetry::*};
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Error, ErrorCode, Result};
 use culprit_pgwire_host::NativeRead;
 use culprit_postgres_knowledge::request_work::progress::phase_fraction;
@@ -7,6 +8,7 @@ use culprit_postgres_provider::{
     capture::{current_work_budget, progress_budget as bounded_budget},
     native_test_support::inspection::{self, progress as reader},
 };
+use culprit_protocol::CollectionBudget;
 mod copy;
 mod index;
 mod non_index_tests;

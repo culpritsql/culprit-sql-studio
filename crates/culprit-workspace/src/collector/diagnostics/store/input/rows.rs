@@ -1,7 +1,9 @@
 //! The selected original body comes from the same canonical verification pass, before any receipt is returned.
+
 use super::*;
 use crate::collector::outbox::artifacts::{CanonicalRows, MAX_CANONICAL_ROWS, VerificationObserver};
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticCaptureRef;
 
 pub(in crate::collector::diagnostics::store) enum RowSelection {
     All,
@@ -100,6 +102,9 @@ pub(super) fn referenced_rows(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::OutboxProblem, plan::digest};
+    use culprit_protocol::{DiagnosticCaptureRef, OutboxCaptureState};
+
     use super::*;
 
     fn originals() -> (DiagnosticCaptureRef, CollectionDescription, Vec<ExportedRecord>) {

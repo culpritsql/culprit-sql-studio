@@ -4,6 +4,8 @@ use crate::capture_fixtures::maintenance_blocking::maintenance_blocking_evidence
 use culprit_core::analysis::maintenance_blocking::{MaintenanceProgressEvidence, explain};
 use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
+use culprit_model::{CaptureIdentity, CaptureRevision, identity::FocusedRequestBinding, plan::digest, t};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 // The native source relationships come from the shared corpus. These canonical refs exercise the pure report;
 // the SDK replay tests separately authenticate the actual archive manifests and rows.

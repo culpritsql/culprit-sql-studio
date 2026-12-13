@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{coverage::SourceState, error::ErrorCode};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
 fn request() -> CollectionRequest {
     CollectionRequest {

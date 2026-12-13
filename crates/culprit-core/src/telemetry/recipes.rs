@@ -1,9 +1,11 @@
 //! Source providers own one registration catalog. Common scheduling never interprets engine identity as support.
 use super::{
-    BuiltinRecipeSafety, CollectionBudget, CollectionRequest, CollectionSubject, Deserialize, MssqlFocusedRecipeKind,
-    RecipeCostReceipt, Serialize, SharedResourceKind, SourceReadQuestion, TS, TelemetryCollection,
+    BuiltinRecipeSafety, CollectionRequest, Deserialize, MssqlFocusedRecipeKind, RecipeCostReceipt, Serialize,
+    SourceReadQuestion, TS, TelemetryCollection,
 };
 use crate::telemetry::valid_key;
+use culprit_model::identity::SharedResourceKind;
+use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 pub const MAX_TELEMETRY_RECIPES: usize = 128;
 
@@ -26,7 +28,7 @@ pub fn recipe_catalog_is_valid(recipes: &[RecipeDescriptor]) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum FocusedRecipeKind {
     Blocking,
@@ -38,7 +40,7 @@ pub enum FocusedRecipeKind {
 }
 
 impl FocusedRecipeKind {
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Blocking | Self::MaintenanceProgress | Self::CurrentRequestWork | Self::RecordedExecution => None,
@@ -57,7 +59,7 @@ impl FocusedRecipeKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecipeSelector {
     Collection(TelemetryCollection),
     Focused(FocusedRecipeKind),
@@ -131,7 +133,7 @@ pub enum RecipeAdmission {
 }
 
 impl RecipeAdmission {
-    pub fn matches_component(&self, component: &crate::ComponentVersion) -> bool {
+    pub fn matches_component(&self, component: &culprit_model::ComponentVersion) -> bool {
         match self {
             Self::Unqualified => false,
             Self::BuiltinSafety(policy) => policy.is_valid() && policy.component == *component,
@@ -143,7 +145,7 @@ impl RecipeAdmission {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecipePurpose {
     Baseline,
     Investigation,

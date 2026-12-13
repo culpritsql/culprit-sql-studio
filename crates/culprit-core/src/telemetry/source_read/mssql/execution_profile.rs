@@ -1,19 +1,22 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
 use super::{MssqlAnswer, MssqlPrerequisite, TelemetryRecord};
-use crate::Result;
 use crate::telemetry::MssqlQuestion;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityCondition, ActivityRequestFocus, CollectionDescription, CurrentExecutionProfileEvidence,
-    CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticLifecycle,
-    DiagnosticReport, DiagnosticSignal, ExecutionProfileAvailability, ExportedRecord, FocusedRequestBinding,
-    FocusedRequestMembership, MAX_EXECUTION_PROFILE_ROWS, MAX_PRESENTED_EXECUTION_NODES, MssqlParallelExchangeWait,
-    SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadHeader, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, StatementOrigin,
-    execution_profile_fits_source,
+    ActivityRequestFocus, CollectionDescription, CurrentExecutionProfileEvidence, CurrentRequestWorkProfile,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal,
+    ExecutionProfileAvailability, ExportedRecord, MAX_EXECUTION_PROFILE_ROWS, MAX_PRESENTED_EXECUTION_NODES,
+    MssqlParallelExchangeWait, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, execution_profile_fits_source,
 };
 use culprit_model::ObservationBounds;
+use culprit_model::error::Result;
+use culprit_model::{
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    workload::StatementOrigin,
+};
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, SourceReadHeader};
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
@@ -23,7 +26,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CurrentExecutionPrerequisite {
     pub observation: Box<DiagnosticEvidenceRef>,
     pub request: Box<ActivityRequestFocus>,
@@ -56,7 +59,7 @@ impl CurrentExecutionPrerequisite {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CurrentExecutionProfileAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,
@@ -69,7 +72,7 @@ pub struct CurrentExecutionProfileAnswer {
     pub checked_until: String,
     pub binding: FocusedRequestBinding,
     pub membership: FocusedRequestMembership,
-    pub source_state: crate::SourceState,
+    pub source_state: culprit_model::coverage::SourceState,
     pub evidence: CurrentExecutionProfileEvidence,
     pub profiles: ExecutionProfileAvailability,
 }
@@ -86,7 +89,7 @@ impl CurrentExecutionProfileAnswer {
             CurrentExecutionPrerequisite { observation: work, request, observed_until, .. },
         )) = &focus.prerequisite
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         let SourceObservation::Snapshot {
             snapshot,
@@ -94,15 +97,15 @@ impl CurrentExecutionProfileAnswer {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         if source.observation.source_read_question()
             != Some(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
-        let [(reference, row)] = rows else { return Err(crate::locate_error!(invalid())) };
+        let [(reference, row)] = rows else { return Err(culprit_model::locate_error!(invalid())) };
         let TelemetryRecord::Operational(crate::Observation {
             body:
                 crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
@@ -111,7 +114,7 @@ impl CurrentExecutionProfileAnswer {
             ..
         }) = &row.record
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
         if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
             || !focus.matches_basis(original_source, original, &authority)
@@ -131,7 +134,7 @@ impl CurrentExecutionProfileAnswer {
             || reference.validate_canonical_record(source, &row.record).is_err()
             || ObservationBounds::new(observed_until, &execution.observed_from).is_none()
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
@@ -150,7 +153,7 @@ impl CurrentExecutionProfileAnswer {
             profiles: point.profiles.availability(),
         };
         if !answer.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -171,13 +174,16 @@ impl CurrentExecutionProfileAnswer {
                 &self.result_context,
             )
             .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::engine_ids::MSSQL
+            && self.result_context.target.engine() == culprit_portable_roster::engine_ids::MSSQL
             && ObservationBounds::new(&self.basis_context.observed_until, &self.prerequisite_observed_until).is_some()
             && ObservationBounds::new(&self.prerequisite_observed_until, &self.result_context.observed_from).is_some()
             && ObservationBounds::new(&self.observed_at, &self.checked_until).is_some()
             && ObservationBounds::new(&self.result_context.observed_from, &self.result_context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at) && bounds.contains(&self.checked_until))
-            && matches!(self.source_state, crate::SourceState::Collected | crate::SourceState::Partial)
+            && matches!(
+                self.source_state,
+                culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
+            )
             && self.observation.row_ordinal == 0
             && self.evidence.is_valid()
             && self.evidence.profile_rows as usize <= MAX_EXECUTION_PROFILE_ROWS
@@ -233,7 +239,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         if episode.lifecycle == DiagnosticLifecycle::Resolved
             || episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).is_some()
@@ -259,10 +265,14 @@ impl SourceReadFocus {
             || row.payload_sha256()? != reference.payload_sha256
             || !current_request_origin_is_eligible(point.context.origin)
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        let observed_until =
-            source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?.observed_until.clone();
+        let observed_until = source
+            .observation
+            .snapshot()
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))?
+            .observed_until
+            .clone();
         let focus = Self {
             basis: Box::new(point.focus.parent.clone()),
             target: episode.scope.target.clone(),
@@ -277,7 +287,7 @@ impl SourceReadFocus {
             )),
         };
         if !focus.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -320,9 +330,11 @@ impl DiagnosticEpisode {
     ) -> Result<Self> {
         if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
         let answer =
             CurrentExecutionProfileAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(

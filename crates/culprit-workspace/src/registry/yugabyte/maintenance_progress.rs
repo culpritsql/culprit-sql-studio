@@ -1,5 +1,11 @@
 use super::focus_fixture::*;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+};
+use culprit_protocol::CollectionBudget;
 use culprit_yugabyte_provider::{
     native_test_support::{capture_progress, index_work},
     progress_budget as bounded_budget,
@@ -81,10 +87,11 @@ async fn switched_request_backend_node_process_or_control_connection_never_publi
 #[tokio::test]
 async fn progress_permission_and_native_nulls_remain_unknown_not_completed_or_zero() {
     let mut io = scripted_reader();
-    io.replies[4] = Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied"));
+    io.replies[4] =
+        Err(culprit_model::error::Error::new(culprit_model::error::ErrorCode::PermissionDenied, "fixture denied"));
     let snapshot = capture(&mut io, &original_focus()).await.unwrap();
     assert_eq!(snapshot.result.membership, FocusedRequestMembership::Unavailable);
-    assert_eq!(snapshot.coverage.state, culprit_core::SourceState::Unavailable);
+    assert_eq!(snapshot.coverage.state, culprit_model::coverage::SourceState::Unavailable);
     let native = row(&[("tuples_done", None), ("tuples_total", None)]);
     assert_eq!(index_work(&native).unwrap(), YsqlIndexBuildProgress::default());
     assert!(index_work(&row(&[("tuples_done", Some("0"))])).is_err());

@@ -12,6 +12,11 @@ use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_model::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
+use culprit_model::{
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
+use culprit_protocol::{DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, OutboxLimits};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},

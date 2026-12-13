@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_workspace::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use culprit_workspace::capture_fixtures::page_task_holders::page_task_holder_fixture;
 

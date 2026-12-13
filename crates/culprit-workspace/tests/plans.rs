@@ -1,11 +1,15 @@
 //! Plan import and comparison on plans captured from the demo databases (dev/mssql, dev/postgres, dev/mysql).
 
 use crate::fixture_admission::parse_plan_fixture as parse_plan;
-use culprit_core::BuiltinPlanExt;
-use culprit_core::engine_ids;
-use culprit_core::{ErrorCode, NodeKind, Plan, PlanKind, PlanNode};
+use culprit_model::{
+    error::ErrorCode,
+    plan::{NodeKind, PlanKind, PlanNode},
+};
 use culprit_plans::ChangeKind;
 use culprit_plans::decode;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::BuiltinPlanExt;
+use culprit_portable_roster::engine_ids;
 mod hash_build;
 mod native_inputs;
 
@@ -249,8 +253,8 @@ fn known_unsupported_format_keeps_its_diagnostic_with_a_disjoint_admission_roste
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let error = culprit_workspace::plan_io::read(input, &roster).unwrap_err().into_error();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("engine.plans.unrecognized.postgres_xml_yaml"));
-    assert_eq!(error.hint.as_deref(), Some(culprit_core::t!("engine.plans.unrecognized.hint").as_str()));
+    assert_eq!(error.message, culprit_model::t!("engine.plans.unrecognized.postgres_xml_yaml"));
+    assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("engine.plans.unrecognized.hint").as_str()));
 }
 
 #[test]
@@ -271,7 +275,7 @@ fn compares_a_seek_with_the_scan_an_implicit_conversion_forces() {
         diff.headlines
     );
     assert!(
-        diff.warnings_added.iter().any(|w| matches!(w, culprit_core::PlanWarning::ImplicitConversion))
+        diff.warnings_added.iter().any(|w| matches!(w, culprit_model::plan::PlanWarning::ImplicitConversion))
             || diff.headlines.len() >= 2
     );
 

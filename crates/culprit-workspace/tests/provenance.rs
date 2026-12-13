@@ -1,14 +1,24 @@
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use culprit_core::analysis::history::{Preparation, counters};
-use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
 use culprit_core::{
-    AnalysisOrigin, AuthKind, BaselinePurpose, CollectionProvenance, ComponentVersion, ContentionBaseline,
-    CountBaseline, DatabaseIdentity, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention, LiveState,
-    Plan, Provider, Result, ResultSet, Setting, SizeBaseline, SnapshotDraft as Snapshot, SnapshotOptions,
+    ContentionBaseline, CountBaseline, EscalationBaseline, IndexContention, LiveState, Provider, SizeBaseline,
+    SnapshotDraft as Snapshot,
 };
+use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
+use culprit_model::{
+    AuthKind, ComponentVersion,
+    analysis_provenance::{AnalysisOrigin, CollectionProvenance},
+    catalog::Setting,
+    error::{Error, Result},
+    identity::{BaselinePurpose, DatabaseIdentity},
+    interactive::{ExplainMode, ResultSet},
+    resources::FileScope,
+    snapshot_options::SnapshotOptions,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{NewConnection, Workspace, reading, reports};
 
 fn snapshot() -> Snapshot {
@@ -154,10 +164,10 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
 struct ReplicaReplay;
 #[async_trait]
 impl Provider for ReplicaReplay {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
-    async fn probe(&self) -> Result<culprit_core::ServerInfo> {
+    async fn probe(&self) -> Result<culprit_model::ServerInfo> {
         Ok(replica().server)
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
@@ -237,7 +247,7 @@ async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runti
 
 #[test]
 fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borrow_the_current_endpoint() {
-    use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     let mut previous = snapshot();
     previous.id = "20261010T000000.123Z".into();
     previous.taken_at = "2026-10-10T00:00:00Z".into();
@@ -257,7 +267,7 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
             namespace: NativeIdentity::new("controlled-native-cluster"),
             native: NativeIdentity::new("controlled-native-member"),
         }),
-        reset: culprit_core::ResetMarker::Generation("controlled-native-index-generation".into()),
+        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
         row_lock_waits: 2.0,
         row_lock_wait_ms: 4.0,
         ..Default::default()
@@ -302,8 +312,8 @@ fn point(host: &str, at: &str, id: &str, runs: f64) -> Snapshot {
     w.window_start = Some("2026-10-01T00:00:00Z".into());
     w.window_end = Some(at.into());
     w.window_hours = Some(
-        (culprit_core::format::epoch_seconds(at).unwrap()
-            - culprit_core::format::epoch_seconds(w.window_start.as_deref().unwrap()).unwrap())
+        (culprit_model::format::epoch_seconds(at).unwrap()
+            - culprit_model::format::epoch_seconds(w.window_start.as_deref().unwrap()).unwrap())
             / 3600.0,
     );
     w.total_time_ms = runs * 10.0;
@@ -439,8 +449,8 @@ fn digest_replays_retained_input_and_leaves_archived_private_evidence_out() {
     let mut report = culprit_core::analysis::analyze_admitted(source.clone(), &[], &roster, engine).unwrap();
     report.evidence.as_mut().unwrap().collected = Some(Box::new(source));
     report.evidence.as_mut().unwrap().recorded_changes.push(culprit_core::ChangeEvent::new(
-        culprit_core::EventKind::Table,
-        culprit_core::EventSource::Database,
+        culprit_model::events::EventKind::Table,
+        culprit_model::events::EventSource::Database,
         "private",
         "2026-10-10T00:00:00Z",
         "ARCHIVED_PRIVATE_CHANGE",

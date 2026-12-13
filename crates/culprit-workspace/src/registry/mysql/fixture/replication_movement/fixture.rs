@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{ConnectionSpec, Provider};
+use culprit_core::Provider;
+use culprit_protocol::connection::ConnectionSpec;
 use support::{Conn, Queryable};
 
 pub(super) struct Topology {
@@ -96,7 +97,7 @@ fn specification(port: &str, user: String, password: String) -> ConnectionSpec {
     let port = environment(port).parse::<u16>().expect("owned moving fixture port");
     assert!(port > 0);
     ConnectionSpec {
-        engine: Some(culprit_core::engine_ids::MYSQL),
+        engine: Some(culprit_portable_roster::engine_ids::MYSQL),
         host: "127.0.0.1".into(),
         port: Some(port),
         user: Some(user),

@@ -1,12 +1,15 @@
 //! Controlled original grant inputs and the actual shared interpretation, kept together for consumer tests.
 //! This is no live source, native-cost qualification, current business owner or exclusive-cause proof.
-use culprit_core::{SourceOutcome, telemetry::*};
+
+use culprit_core::telemetry::*;
+use culprit_model::coverage::SourceOutcome;
+use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_workspace::capture_fixtures::grant_output::GrantOutputCase;
 use culprit_workspace::capture_fixtures::grant_output::grant_output_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    culprit_core::i18n::scope("en", generate)
+    culprit_model::i18n::scope("en", generate)
 }
 fn generate() -> Result<(), Box<dyn std::error::Error>> {
     let mut cases = BTreeMap::new();
@@ -28,12 +31,12 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                     _ => Err(DeliveryProblem::Integrity.error()),
                 }
             })
-            .collect::<culprit_core::Result<Vec<_>>>()?;
+            .collect::<culprit_model::error::Result<Vec<_>>>()?;
         let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
         let coverage = &native.sources[0];
         let context = source.snapshot_read_context()?;
         let outcome = SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&coverage.source)?,
+            source: culprit_model::SourceId::parse(&coverage.source)?,
             state: coverage.state,
             reason: None,
         };
@@ -41,8 +44,8 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         let report = culprit_core::analysis::request_memory::explain_in(
             culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
             Some(&outcome),
-            culprit_core::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            culprit_model::engine_access::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             ),
         )?;
         let evidence = RequestMemorySnapshot {

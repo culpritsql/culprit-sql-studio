@@ -1,13 +1,11 @@
 //! Local capture ordering is meaningful only within the same intact outbox namespace.
-pub use culprit_model::{CaptureIdentity, CaptureRevision};
-pub use culprit_protocol::{
-    CapturedRange, OutboxCaptureState, OutboxLimits, OutboxRecovery, OutboxReplay, RecoveredQuarantine, SourceWorkState,
-};
+use culprit_model::CaptureIdentity;
+use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use super::OutboxProblem;
+use culprit_model::error_detail::OutboxProblem;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -22,7 +20,7 @@ pub struct OutboxEntry {
     pub problem: Option<OutboxProblem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub quarantine_rule: Option<crate::error::NamedRule>,
+    pub quarantine_rule: Option<culprit_model::error::NamedRule>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

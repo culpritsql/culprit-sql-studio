@@ -41,8 +41,9 @@ use std::process::ExitCode;
 use arguments::{parse_hours, parse_window_arg, parse_window_days_arg, parse_workload_population};
 use clap::{Args, Parser, Subcommand};
 use culprit_auth::SignInEvent;
-use culprit_core::analysis::QueryOrder;
-use culprit_core::{Error, Report, Severity, SnapshotOptions, t};
+use culprit_checks::query_ranking::QueryOrder;
+use culprit_core::Report;
+use culprit_model::{Severity, error::Error, snapshot_options::SnapshotOptions, t};
 use culprit_workspace::Workspace;
 use output::{Format, Out};
 
@@ -74,7 +75,7 @@ struct Cli {
 struct ChangesArgs {
     connection: String,
     #[arg(long, value_parser = parse_workload_population, value_name = "ID", help = t!("cli.scan.workload_population"))]
-    workload_population: Option<culprit_core::telemetry::NativeIdentity>,
+    workload_population: Option<culprit_model::identity::NativeIdentity>,
     /// Compare everything since this moment (RFC 3339, e.g. a deploy) with the same length of time before it.
     #[arg(long)]
     since: Option<String>,
@@ -110,14 +111,14 @@ impl ChangesArgs {
 pub(crate) fn resolve_window_minutes(
     window: Option<u32>,
     window_days: Option<u32>,
-) -> culprit_core::Result<Option<u32>> {
+) -> culprit_model::error::Result<Option<u32>> {
     let parsed = window
         .map(culprit_model::window::WindowMinutes::from_minutes)
         .transpose()
-        .map_err(culprit_core::Error::invalid)?;
+        .map_err(culprit_model::error::Error::invalid)?;
     culprit_workspace::window::resolve_parsed(parsed, window_days)
         .map(|resolved| resolved.map(culprit_model::window::WindowMinutes::minutes))
-        .map_err(culprit_core::Error::invalid)
+        .map_err(culprit_model::error::Error::invalid)
 }
 
 /// Resolve already-validated CLI `--window` / `--window-days` arguments into minutes.
@@ -141,17 +142,17 @@ enum Command {
     Dashboard(dashboard_cmd::DashboardArgs),
     /// Show the server, what this login can see, and which checks are locked and why.
     Doctor { connection: String },
-    #[command(about = culprit_core::t!("incident.cli.about"))]
+    #[command(about = culprit_model::t!("incident.cli.about"))]
     Incident(incident_cmd::IncidentArgs),
-    #[command(about=culprit_core::t!("window.cli.about"))]
+    #[command(about=culprit_model::t!("window.cli.about"))]
     Window(window_cmd::WindowArgs),
-    #[command(about = culprit_core::t!("resources.cli.about"))]
+    #[command(about = culprit_model::t!("resources.cli.about"))]
     Resources(resources_cmd::ResourcesArgs),
     /// Take a snapshot, run every check, save the report and print the findings.
     Scan(ScanArgs),
-    #[command(subcommand, about = culprit_core::t!("collection.cli.about"))]
+    #[command(subcommand, about = culprit_model::t!("collection.cli.about"))]
     Collect(collect_cmd::CollectCommand),
-    #[command(about = culprit_core::t!("native_logs.cli.about"))]
+    #[command(about = culprit_model::t!("native_logs.cli.about"))]
     Logs(logs_cmd::LogsArgs),
     /// Findings from the latest saved report (no database access).
     Findings(FindingsArgs),
@@ -261,7 +262,7 @@ struct ScanArgs {
     #[arg(long, value_parser = parse_window_arg, conflicts_with = "window_days", value_name = "DURATION")]
     window: Option<u32>,
     #[arg(long, value_parser = parse_workload_population, value_name = "ID", help = t!("cli.scan.workload_population"))]
-    workload_population: Option<culprit_core::telemetry::NativeIdentity>,
+    workload_population: Option<culprit_model::identity::NativeIdentity>,
     /// How many of the heaviest queries to keep.
     #[arg(long, default_value_t = 60)]
     top: u32,
@@ -293,7 +294,7 @@ struct ScanArgs {
     query_log: Option<std::path::PathBuf>,
 }
 impl ScanArgs {
-    pub(crate) fn try_snapshot_options(&self) -> culprit_core::Result<SnapshotOptions> {
+    pub(crate) fn try_snapshot_options(&self) -> culprit_model::error::Result<SnapshotOptions> {
         let window = resolve_window_minutes(self.window, Some(self.window_days))?
             .unwrap_or_else(|| SnapshotOptions::default().window_in_minutes());
         SnapshotOptions {
@@ -483,7 +484,7 @@ fn run_on_cli_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
     }
 }
 
-fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_core::Roster>) -> ExitCode {
+fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_model::Roster>) -> ExitCode {
     let format = match (cli.json, cli.format) {
         (true, _) => Format::Json,
         (false, Some(f)) => f,
@@ -492,19 +493,19 @@ fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_core::Roster>) -> ExitCod
     };
     let out = Out::new(format);
     let language = match cli.lang.as_deref().filter(|_| format != Format::Json) {
-        Some(code) => match culprit_core::i18n::LanguageContext::try_new(code) {
+        Some(code) => match culprit_model::i18n::LanguageContext::try_new(code) {
             Some(language) => language,
             None => {
                 // A language Culprit doesn't have: English, with a word on stderr (the output itself stays clean).
-                let known: Vec<String> = culprit_core::i18n::languages().iter().map(|l| l.code.clone()).collect();
+                let known: Vec<String> = culprit_model::i18n::languages().iter().map(|l| l.code.clone()).collect();
                 eprintln!(
                     "{}",
                     t!("cli.no_language", code = culprit_model::REDACTED_PLACEHOLDER, known = known.join(", "))
                 );
-                culprit_core::i18n::LanguageContext::english()
+                culprit_model::i18n::LanguageContext::english()
             }
         },
-        None => culprit_core::i18n::LanguageContext::english(),
+        None => culprit_model::i18n::LanguageContext::english(),
     };
     language.run(|| {
         // Markdown is written by the commands whose output is meant for a pull request or a ticket; elsewhere it would be
@@ -534,7 +535,11 @@ fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_core::Roster>) -> ExitCod
     })
 }
 
-async fn run(command: Command, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> culprit_core::Result<u8> {
+async fn run(
+    command: Command,
+    out: &Out,
+    roster: std::sync::Arc<culprit_model::Roster>,
+) -> culprit_model::error::Result<u8> {
     // Needs no workspace, so an update works even when the configuration can't be read.
     if let Command::Update(args) = command {
         return command_task(|| update_cmd::run(args, out)).await;
@@ -568,12 +573,12 @@ async fn run(command: Command, out: &Out, roster: std::sync::Arc<culprit_core::R
     dispatch(command, ws, out).await
 }
 
-type CommandTask<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = culprit_core::Result<u8>> + 'a>>;
+type CommandTask<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = culprit_model::error::Result<u8>> + 'a>>;
 
 /// Construct only the selected operation, outside the caller's async frame and polling stack.
 fn command_task<'a, F>(factory: impl FnOnce() -> F) -> CommandTask<'a>
 where
-    F: std::future::Future<Output = culprit_core::Result<u8>> + 'a,
+    F: std::future::Future<Output = culprit_model::error::Result<u8>> + 'a,
 {
     Box::pin(factory())
 }
@@ -647,7 +652,7 @@ pub(crate) fn fail_code(report: &Report, fail_on: Option<Severity>) -> u8 {
     if report.findings.iter().any(|f| f.severity >= threshold) { EXIT_FINDINGS } else { 0 }
 }
 
-pub(crate) fn load(ws: &Workspace, connection: &str, path: Option<&PathBuf>) -> culprit_core::Result<Report> {
+pub(crate) fn load(ws: &Workspace, connection: &str, path: Option<&PathBuf>) -> culprit_model::error::Result<Report> {
     select_report_source(ws, connection, path.map(PathBuf::as_path))?.read(ws, connection)
 }
 
@@ -658,7 +663,7 @@ pub(crate) enum ReportSource<'a> {
 }
 
 impl ReportSource<'_> {
-    pub(crate) fn read(self, ws: &Workspace, connection: &str) -> culprit_core::Result<Report> {
+    pub(crate) fn read(self, ws: &Workspace, connection: &str) -> culprit_model::error::Result<Report> {
         match self {
             Self::File(path) => ws.reports().analyze_file(path),
             Self::Saved(source) => source.report()?.ok_or_else(|| no_saved_report(connection)),
@@ -673,7 +678,7 @@ pub(crate) fn select_report_source<'a>(
     ws: &'a Workspace,
     connection: &'a str,
     path: Option<&'a std::path::Path>,
-) -> culprit_core::Result<ReportSource<'a>> {
+) -> culprit_model::error::Result<ReportSource<'a>> {
     if let Some(path) = path {
         return Ok(ReportSource::File(path));
     }
@@ -927,7 +932,7 @@ mod tests {
         let mut report = ws.reports().analyze_file(&fixture).unwrap();
         let signal =
             report.snapshot.pressure.as_mut().unwrap().signals.iter_mut().find(|s| s.key == "cache-hit").unwrap();
-        signal.status = culprit_core::SignalStatus::Bad;
+        signal.status = culprit_model::resources::SignalStatus::Bad;
         signal.healthy = Some("Legacy cache threshold".into());
         let path = dir.join("saved.json");
         let bytes = serde_json::to_vec(&report).unwrap();
@@ -941,7 +946,7 @@ mod tests {
             .unwrap()
             .signal(&culprit_model::MetricKey::from_static("cache-hit"))
             .unwrap();
-        assert_eq!(signal.status, culprit_core::SignalStatus::Info);
+        assert_eq!(signal.status, culprit_model::resources::SignalStatus::Info);
         assert!(signal.healthy.as_deref().unwrap().contains("ratio alone"));
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -962,14 +967,20 @@ mod tests {
         assert_eq!(window_minutes(scan.window, Some(scan.window_days)), Some(360));
         // Without --window, --window-days (or its default of 7) is the window, as before.
         let scan = scan_args(&["--window-days", "2"]).expect("days parse");
-        assert_eq!(window_minutes(scan.window, Some(scan.window_days)), Some(2 * culprit_core::MINUTES_PER_DAY));
+        assert_eq!(
+            window_minutes(scan.window, Some(scan.window_days)),
+            Some(2 * culprit_model::window::MINUTES_PER_DAY)
+        );
         let scan = scan_args(&[]).expect("defaults parse");
-        assert_eq!(window_minutes(scan.window, Some(scan.window_days)), Some(7 * culprit_core::MINUTES_PER_DAY));
+        assert_eq!(
+            window_minutes(scan.window, Some(scan.window_days)),
+            Some(7 * culprit_model::window::MINUTES_PER_DAY)
+        );
     }
 
     #[test]
     fn scan_workload_population_preserves_the_exact_source_id_and_other_scan_options() {
-        use culprit_core::telemetry::NativeIdentity;
+        use culprit_model::identity::NativeIdentity;
         assert!(scan_args(&[]).unwrap().snapshot_options().workload_population.is_none());
         let scan =
             scan_args(&["--workload-population", "7", "--window", "6h", "--top", "20", "--plans", "3", "--full"])
@@ -1004,7 +1015,7 @@ mod tests {
         .unwrap();
         let Command::Changes(args) = cli.command else { panic!("parsed changes") };
         let request = args.request();
-        assert_eq!(request.workload_population, Some(culprit_core::telemetry::NativeIdentity::new("native-group-7")));
+        assert_eq!(request.workload_population, Some(culprit_model::identity::NativeIdentity::new("native-group-7")));
         assert_eq!(request.recent_hours, Some(6.0));
         assert_eq!(request.cloud, Some(false));
         assert!(Cli::try_parse_from(["culprit", "changes", "shop", "--workload-population", "bad\nidentity"]).is_err());
@@ -1095,7 +1106,9 @@ mod tests {
 
     #[test]
     fn cli_windows_and_since_enforce_the_shared_ninety_day_ceiling_table() {
-        for (days, expected) in [(1, culprit_core::MINUTES_PER_DAY), (90, culprit_core::MAX_WINDOW_MINUTES)] {
+        for (days, expected) in
+            [(1, culprit_model::window::MINUTES_PER_DAY), (90, culprit_model::window::MAX_WINDOW_MINUTES)]
+        {
             let scan = scan_args(&["--window-days", &days.to_string()]).expect("days parse");
             assert_eq!(window_minutes(scan.window, Some(scan.window_days)), Some(expected), "days={days}");
             assert_eq!(scan.snapshot_options().window_in_minutes(), expected, "snapshot days={days}");
@@ -1111,7 +1124,7 @@ mod tests {
                 "waits --window-days {rejected}"
             );
         }
-        assert_eq!(parse_window_arg("90d"), Ok(culprit_core::MAX_WINDOW_MINUTES));
+        assert_eq!(parse_window_arg("90d"), Ok(culprit_model::window::MAX_WINDOW_MINUTES));
         for rejected in ["0m", "90d1m", "999999d", "1e100d"] {
             assert!(parse_window_arg(rejected).is_err(), "window={rejected}");
         }

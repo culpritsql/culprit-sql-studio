@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::NativeCaptureRows;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use std::sync::Arc;
 const GOLD: &[EvidenceFamily] =
@@ -45,8 +46,14 @@ async fn authenticated_zero_output_preserves_evaluated_and_unavailable_coverage_
             assert_eq!(capture.captured_rows(family.stream()), Some(0));
         }
         let header = capture.derived_description().unwrap();
-        assert_eq!(header.output_coverage.findings == culprit_core::DerivedOutputCoverage::Evaluated, !unavailable);
-        assert_eq!(header.output_coverage.changes == culprit_core::DerivedOutputCoverage::Evaluated, !unavailable);
+        assert_eq!(
+            header.output_coverage.findings == culprit_model::derived_diagnosis::DerivedOutputCoverage::Evaluated,
+            !unavailable
+        );
+        assert_eq!(
+            header.output_coverage.changes == culprit_model::derived_diagnosis::DerivedOutputCoverage::Evaluated,
+            !unavailable
+        );
         assert_eq!(capture.metrics().queries, 2);
         assert_eq!(capture.metrics().pages, 0);
     }

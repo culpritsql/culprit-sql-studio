@@ -1,6 +1,11 @@
 use super::*;
 use crate::capture_fixtures::session_census::SessionCensusCase;
 use crate::capture_fixtures::session_census::session_census_evidence;
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::{CollectionStop, DeliveryProblem},
+    limits::OperationGuard,
+};
 
 async fn census(reader: &OutboxCaptureReader, id: &str) -> Result<LocalSessionCensus> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -90,7 +95,7 @@ async fn cold_census_reads_same_capture_once_and_refuses_foreign_journal_connect
         if cancelled {
             assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
         } else {
-            assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
             assert!(error.detail.is_none());
         }
     }

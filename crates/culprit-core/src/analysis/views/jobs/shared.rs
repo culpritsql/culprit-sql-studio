@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{JobExecution, JobExecutionPlacement, JobExecutionStatus, JobExecutionTime, JobsReport, ResolvedSnapshot};
+use crate::{JobExecution, JobExecutionTime, JobsReport, ResolvedSnapshot};
 use culprit_check_kit::{
     Contributions,
     sections::{JOBS_SECTION_ID, JobsContent},
@@ -10,6 +10,7 @@ use culprit_check_kit::{
 use culprit_model::{
     Engine, EngineRefusal, JobEntryRow, JobState, JobsSection, LocalizedText, Result, SectionProvenance, UtcInstant,
 };
+use culprit_model::{JobExecutionStatus, reports::jobs::JobExecutionPlacement};
 
 pub(crate) fn bind_contribution(
     source: ResolvedSnapshot<'_>,
@@ -31,8 +32,11 @@ pub(crate) fn bind_contribution(
 /// A saved waits report can be supplied by a caller. Publish only the rows re-established
 /// from its admitted original, through the same declaration as scan and retained analysis.
 pub fn published_section(source: ResolvedSnapshot<'_>) -> Result<Option<JobsSection<JobEntryRow>>> {
-    let Some(report) =
-        super::explain_snapshot(source.wire(), crate::EngineAccess::admitted(source.engine()), source.roster())?
+    let Some(report) = super::explain_snapshot(
+        source.wire(),
+        culprit_model::engine_access::EngineAccess::admitted(source.engine()),
+        source.roster(),
+    )?
     else {
         return project_snapshot(source, None);
     };

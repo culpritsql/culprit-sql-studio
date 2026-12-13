@@ -9,11 +9,15 @@ use culprit_checks::history::{
     trends::{Counters, PreviousWindow, WorkloadPreparation, plan_mark},
 };
 
-use crate::{
-    BaselineReference, ChangeEvent, EngineAccess, ResolvedEngine, Result, ScanReference, SnapshotDraft as Snapshot,
+use crate::{ChangeEvent, SnapshotDraft as Snapshot};
+use culprit_model::{
+    ResolvedEngine,
+    engine_access::EngineAccess,
+    error::Result,
+    identity::{BaselineReference, ScanReference},
 };
 
-pub use baselines::{apply_compilations, apply_operations, growth_baseline};
+pub use baselines::{apply_native_baselines, apply_operations, growth_baseline};
 pub use indexes::{MAX_BACKFILL, date_new_indexes, set_aside_replica_usage};
 
 /// The file clock narrows I/O. Eligibility always uses the timestamp in the admitted observation.
@@ -63,7 +67,7 @@ impl Preparation<'_> {
         engine: ResolvedEngine,
         history: &impl ScanHistory,
     ) -> Result<PreparedHistory> {
-        crate::ResolvedServer::open(&snapshot.server, engine)?;
+        culprit_model::ResolvedServer::open(&snapshot.server, engine)?;
         let previous = match &self {
             Self::Scan { previous, .. } => {
                 set_aside_replica_usage(snapshot, engine);
@@ -83,7 +87,7 @@ impl Preparation<'_> {
             Self::Replay => PreparedHistory::default(),
         };
         apply_operations(history, snapshot, previous, engine);
-        apply_compilations(history, snapshot, previous);
+        apply_native_baselines(history, snapshot, previous);
         Ok(prepared)
     }
 

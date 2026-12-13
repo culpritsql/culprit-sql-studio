@@ -1,12 +1,14 @@
 use crate::{
-    Result,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::{
     operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, TableMemoryFrame, TableMemoryOrigin},
     row::invalid_data,
 };
+use culprit_mssql_portable::plan::MssqlObjectIdentity;
 
 pub fn table_memory_target(request: &CollectionRequest) -> Result<&MssqlObjectIdentity> {
     let super::MssqlFact::TableMemorySelection(target) =

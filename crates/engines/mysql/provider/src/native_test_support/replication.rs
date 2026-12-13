@@ -52,7 +52,7 @@ pub async fn galera_witness(
 ) -> Result<ClusterWitness<MariadbGaleraMetadata>> {
     let (connector, mut reader) = reader(specification, 12)?;
     let result = Box::pin(async {
-        let native = metadata::connection_context(&mut reader, &connector).await?;
+        let native = metadata::connection_context(&mut reader, connector.target()).await?;
         let context = galera::context(&mut reader).await?;
         validate(&native, &context.instance, owner, true)?;
         Ok(ClusterWitness {
@@ -73,7 +73,7 @@ pub async fn group_replication_witness(
 ) -> Result<ClusterWitness<MysqlGroupReplicationMetadata>> {
     let (connector, mut reader) = reader(specification, 13)?;
     let result = async {
-        let native = metadata::connection_context(&mut reader, &connector).await?;
+        let native = metadata::connection_context(&mut reader, connector.target()).await?;
         let (context, _) = group_replication::context(&mut reader).await?;
         validate(&native, &context.instance, owner, false)?;
         Ok(ClusterWitness {
@@ -101,7 +101,7 @@ pub async fn channel_fixture_witness(
 ) -> Result<ServerWitness> {
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
-    let context = metadata::connection_context(&mut reader, &connector).await;
+    let context = metadata::connection_context(&mut reader, connector.target()).await;
     assert_eq!(reader.close().await, SourceShutdown::Quiescent, "fixture guard read must settle");
     let context = context?;
     if !context.server_name.starts_with("culprit-smoke-")
@@ -133,7 +133,7 @@ pub async fn witnessed_show(
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
     let (rows, native) = if observe_raw {
-        let context = metadata::read(&mut reader, &connector).await;
+        let context = metadata::read(&mut reader, connector.target()).await;
         match context {
             Ok(context) => {
                 assert!(!context.process_wide && !context.database_wide, "minimal monitored scope");
@@ -196,9 +196,8 @@ impl NativeClock {
     }
 }
 
-#[async_trait::async_trait]
 impl QueryRead for ShowRows<'_> {
-    async fn read(&mut self, sql: &str, parameters: Vec<mysql_async::Value>, row_limit: usize) -> Result<Vec<Rec>> {
+    async fn read(&mut self, sql: &str, parameters: Vec<crate::rows::Value>, row_limit: usize) -> Result<Vec<Rec>> {
         let rows = self.reader.read(sql, parameters, row_limit).await?;
         self.native = rows
             .iter()

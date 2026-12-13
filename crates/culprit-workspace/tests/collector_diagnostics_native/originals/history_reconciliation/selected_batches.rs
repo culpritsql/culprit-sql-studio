@@ -3,6 +3,8 @@ use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::plan::digest;
+use culprit_protocol::{MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::collector::delivery::object_store::ObjectRecoveryStore;
 use culprit_workspace::collector::delivery::object_store::memory_fixture::MemoryBlobs;

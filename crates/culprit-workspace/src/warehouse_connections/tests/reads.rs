@@ -1,6 +1,13 @@
 use super::*;
 use culprit_auth::CredentialResolver;
 use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::{CollectionStop, DeliveryProblem},
+};
+use culprit_protocol::{
+    PublishedResourceRequest, WarehouseArtifactQuery, WarehouseArtifactText, WarehouseArtifactTextRead,
+};
 
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_evidence::analytical::ProjectionCatalog;
@@ -17,7 +24,7 @@ use serde_json::{Map, Value};
 struct Store {
     inner: Arc<dyn AnalyticalReadStore>,
     publication: Vec<Value>,
-    artifact_reference: culprit_core::telemetry::DiagnosticEvidenceRef,
+    artifact_reference: culprit_protocol::DiagnosticEvidenceRef,
     after_query: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     after_configure: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
@@ -29,11 +36,7 @@ impl AnalyticalReadStore for Store {
     fn catalog(&self) -> Arc<dyn ProjectionCatalog> {
         self.inner.catalog()
     }
-    fn logical_values(
-        &self,
-        stream: culprit_core::telemetry::TelemetryStream,
-        row: &[Value],
-    ) -> Result<Map<String, Value>> {
+    fn logical_values(&self, stream: culprit_protocol::TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.inner.logical_values(stream, row)
     }
     async fn audit_membership(&self, range: &dyn RangeProof, limit: usize) -> Result<usize> {
@@ -134,7 +137,7 @@ async fn configured_with_secrets(
 async fn configured_with_secrets_and_roster(
     dir: &std::path::Path,
     secrets: Arc<dyn SecretStore>,
-    workspace_roster: Arc<culprit_core::Roster>,
+    workspace_roster: Arc<culprit_model::Roster>,
 ) -> (Workspace, WarehouseConnectionInfo, Arc<Store>, Arc<AtomicUsize>) {
     let (source, rows) = crate::capture_fixtures::informational::informational_query_evidence();
     let artifact_source = source.clone();
@@ -147,7 +150,7 @@ async fn configured_with_secrets_and_roster(
     let exported =
         culprit_core::telemetry::ExportedRecord::new(&artifact_source, &fixture.manifest.capture, artifact_record)
             .unwrap();
-    let artifact_reference = culprit_core::telemetry::DiagnosticEvidenceRef::from_export(
+    let artifact_reference = culprit_protocol::DiagnosticEvidenceRef::from_export(
         &artifact_source,
         &fixture.manifest.capture_manifest_sha256,
         &exported,
@@ -322,7 +325,7 @@ async fn saved_archive_artifact_read_reuses_the_same_independent_credentials_and
     assert_eq!(report.records[0].reference, store.artifact_reference);
     assert!(report.records[0].artifacts.iter().any(|field| matches!(
         &field.payload,
-        WarehouseArtifactText::Complete { payload: telemetry::DefinitionPayload::Available { .. } }
+        WarehouseArtifactText::Complete { payload: culprit_model::plan::DefinitionPayload::Available { .. } }
     )));
     assert_eq!(configured.load(Ordering::SeqCst), 1);
     assert!(ws.connections().list().unwrap().is_empty());
@@ -370,10 +373,10 @@ async fn warehouse_incident_refuses_report_for_engine_excluded_from_workspace_ro
     let request = PublishedResourceRequest { as_of: "2026-11-22T12:00:00Z".into(), ..Default::default() };
     let resources = ws_full.warehouse_resources(&saved_full.reference, &request, &cancellation).await.unwrap();
     let resource = &resources.resources[0];
-    let other_engine = if resource.engine == culprit_core::engine_ids::POSTGRES {
-        culprit_core::engine_ids::MSSQL
+    let other_engine = if resource.engine == culprit_portable_roster::engine_ids::POSTGRES {
+        culprit_portable_roster::engine_ids::MSSQL
     } else {
-        culprit_core::engine_ids::POSTGRES
+        culprit_portable_roster::engine_ids::POSTGRES
     };
 
     let dir_subset = tempfile::tempdir().unwrap();

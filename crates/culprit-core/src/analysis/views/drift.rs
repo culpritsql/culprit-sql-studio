@@ -11,16 +11,21 @@ use culprit_checks::views::drift::{
     DriftSideOutput, DriftSnapshot, DriftTable,
 };
 
-pub fn drift_in(a: &Report, b: &Report, a_engine: crate::EngineAccess, b_engine: crate::EngineAccess) -> Drift {
+pub fn drift_in(
+    a: &Report,
+    b: &Report,
+    a_engine: culprit_model::engine_access::EngineAccess,
+    b_engine: culprit_model::engine_access::EngineAccess,
+) -> Drift {
     drift_with_policies(a, b, a_engine, b_engine, crate::engines::builtin_analysis_policies())
 }
 
 pub fn drift_with_policies(
     a: &Report,
     b: &Report,
-    a_engine: crate::EngineAccess,
-    b_engine: crate::EngineAccess,
-    policies: &crate::AnalysisPolicies,
+    a_engine: culprit_model::engine_access::EngineAccess,
+    b_engine: culprit_model::engine_access::EngineAccess,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> Drift {
     let (sa, sb) = (&a.snapshot, &b.snapshot);
     let a_tables = build_tables(sa);
@@ -163,7 +168,11 @@ fn map_output(output: DriftOutput) -> Drift {
 
 /// The statement that creates `index` (as defined on the other side) in `target`. Primary keys and clustered indexes
 /// reshape the table, so they are left to a person.
-fn create_sql(target: &Snapshot, index: &IndexStat, profile: &crate::Profile) -> Option<culprit_model::SuggestedSql> {
+fn create_sql(
+    target: &Snapshot,
+    index: &IndexStat,
+    profile: &culprit_model::Profile,
+) -> Option<culprit_model::SuggestedSql> {
     if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
         return None;
     }
@@ -186,7 +195,11 @@ fn create_sql(target: &Snapshot, index: &IndexStat, profile: &crate::Profile) ->
         }
     }
     let dialect = table.dialect(profile);
-    let online = if supports_online_index_in(target, profile) { crate::Online::Yes } else { crate::Online::No };
+    let online = if supports_online_index_in(target, profile) {
+        culprit_model::dialect::grammar::Online::Yes
+    } else {
+        culprit_model::dialect::grammar::Online::No
+    };
     dialect
         .create_index_advice(&culprit_model::NewIndexSpec {
             target: culprit_model::AdviceRelation::Qualified { schema: table.schema, table: table.table },
@@ -265,8 +278,8 @@ mod tests {
             crate::analysis::drift_in(
                 previous,
                 current,
-                crate::EngineAccess::admitted(previous_owner),
-                crate::EngineAccess::admitted(current_owner),
+                culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+                culprit_model::engine_access::EngineAccess::admitted(current_owner),
             )
         };
         assert!(d.items.is_empty(), "{:?}", d.items);
@@ -306,8 +319,8 @@ mod tests {
             crate::analysis::drift_in(
                 previous,
                 current,
-                crate::EngineAccess::admitted(previous_owner),
-                crate::EngineAccess::admitted(current_owner),
+                culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+                culprit_model::engine_access::EngineAccess::admitted(current_owner),
             )
         };
         let missing =
@@ -338,7 +351,7 @@ mod tests {
     fn different_engines_are_not_compared() {
         let a = report("alpha");
         let mut b = report("prod");
-        b.snapshot.server.engine = crate::engine_ids::POSTGRES;
+        b.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
         let d = {
             let previous: &crate::Report = &a;
             let current: &crate::Report = &b;
@@ -352,8 +365,8 @@ mod tests {
             crate::analysis::drift_in(
                 previous,
                 current,
-                crate::EngineAccess::admitted(previous_owner),
-                crate::EngineAccess::admitted(current_owner),
+                culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+                culprit_model::engine_access::EngineAccess::admitted(current_owner),
             )
         };
         assert_eq!(d.items.len(), 1);
@@ -370,11 +383,11 @@ mod tests {
         let tbl_schema = a.snapshot.tables[0].schema.clone();
         let tbl_name = a.snapshot.tables[0].name.clone();
         a.snapshot.tables[0].storage.get_or_insert_with(Default::default).options.push("trigger=trg_sync:IU".into());
-        b.snapshot.constraints.push(crate::ConstraintIssue {
+        b.snapshot.constraints.push(culprit_model::catalog::ConstraintIssue {
             schema: tbl_schema,
             table: tbl_name,
             name: "ck_valid_amount".into(),
-            kind: crate::ConstraintKind::Check,
+            kind: culprit_model::catalog::ConstraintKind::Check,
             disabled: false,
             inheritance_child: false,
         });
@@ -392,8 +405,8 @@ mod tests {
             crate::analysis::drift_in(
                 previous,
                 current,
-                crate::EngineAccess::admitted(previous_owner),
-                crate::EngineAccess::admitted(current_owner),
+                culprit_model::engine_access::EngineAccess::admitted(previous_owner),
+                culprit_model::engine_access::EngineAccess::admitted(current_owner),
             )
         };
         assert!(

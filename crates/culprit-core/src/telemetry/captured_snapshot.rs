@@ -1,14 +1,13 @@
 //! Compact positions bind unchanged canonical snapshot rows; the caller authenticates their stored originals.
-use super::{
-    CollectionBudget, CollectionDescription, CollectionStop, Deserialize, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    Error, ExportedRecord, Result, Serialize, TS, TelemetryRecord, TelemetryStream, digest, valid_digest,
-};
+use super::{CollectionDescription, Deserialize, Error, ExportedRecord, Result, Serialize, TS, TelemetryRecord};
+use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_protocol::{CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream};
 use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedSnapshotPosition {
     pub row_ordinal: u32,
     pub payload_sha256: String,
@@ -22,7 +21,7 @@ impl CapturedSnapshotPosition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedSnapshotOrigin {
     pub capture: DiagnosticCaptureRef,
     pub source_sha256: String,
@@ -58,7 +57,7 @@ impl CapturedSnapshotOrigin {
 }
 
 pub(super) fn source_digest(source: &CollectionDescription) -> Result<String> {
-    serde_json::to_vec(source).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
+    serde_json::to_vec(source).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
 }
 
 pub(super) fn visit_rows(
@@ -73,15 +72,15 @@ pub(super) fn visit_rows(
     let stream = valid_header(source, capture, source_sha256, positions, read_complete)?;
     let mut count = 0;
     for row in rows {
-        let position = positions.get(count).ok_or_else(|| crate::locate_error!(invalid()))?;
+        let position = positions.get(count).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         if row.stream() != stream {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         visit(reference(source, capture, &row, position)?);
         count += 1;
     }
     if count != positions.len() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(())
 }
@@ -109,8 +108,8 @@ fn valid_header(
     let (stream, records) = match source.resource_sample_records() {
         Some(records) => (TelemetryStream::ResourceSamples, records),
         None => {
-            let snapshot = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
-            let [stream] = snapshot.dataset.streams() else { return Err(crate::locate_error!(invalid())) };
+            let snapshot = source.observation.snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+            let [stream] = snapshot.dataset.streams() else { return Err(culprit_model::locate_error!(invalid())) };
             (*stream, snapshot.records)
         }
     };
@@ -127,7 +126,7 @@ fn valid_header(
         })
         || read_complete && positions.len() != records as usize
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(stream)
 }
@@ -139,20 +138,20 @@ fn reference(
     position: &CapturedSnapshotPosition,
 ) -> Result<DiagnosticEvidenceRef> {
     if !record.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let exported = TelemetryRecord::reconstruct_export(source, &capture.capture, record.clone())?;
     if record != &exported.record {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
-    let exported_bytes = serde_json::to_vec(&exported).map_err(|_| crate::locate_error!(invalid()))?;
-    let record_bytes = serde_json::to_vec(record).map_err(|_| crate::locate_error!(invalid()))?;
+    let exported_bytes = serde_json::to_vec(&exported).map_err(|_| culprit_model::locate_error!(invalid()))?;
+    let record_bytes = serde_json::to_vec(record).map_err(|_| culprit_model::locate_error!(invalid()))?;
     if !exported_bytes_end_with_record(&exported_bytes, &record_bytes) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let payload_sha256 = digest(&exported_bytes);
     if payload_sha256 != position.payload_sha256 {
-        return Err(crate::locate_error!(invalid(), "telemetry.captured_snapshot.payload_digest"));
+        return Err(culprit_model::locate_error!(invalid(), "telemetry.captured_snapshot.payload_digest"));
     }
     super::diagnostics::from_verified_export(
         source,

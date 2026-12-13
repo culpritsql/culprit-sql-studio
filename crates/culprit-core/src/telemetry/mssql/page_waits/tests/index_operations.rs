@@ -41,7 +41,7 @@ fn with_point() -> PageWaitObservation {
             (MssqlIndexCounter::PageIoLatchWaitMs, Some("0".into())),
         ]
         .into(),
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
     };
     row.index_operations = Some(PageIndexOperations::Observed {
         observed_at: "2026-11-13T10:00:00.5Z".into(),
@@ -77,7 +77,7 @@ fn independent_index_points_keep_exact_values_unknown_reset_and_ended_or_changed
     assert_eq!(counters.counter(MssqlIndexCounter::PageIoLatchWaitMs), Some("0"));
     assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some("9007199254740993"));
     assert_eq!(counters.counters[&MssqlIndexCounter::PageIoLatchWaits], None);
-    assert_eq!(counters.reset, crate::ResetMarker::Unknown);
+    assert_eq!(counters.reset, culprit_model::time::ResetMarker::Unknown);
 }
 
 #[test]

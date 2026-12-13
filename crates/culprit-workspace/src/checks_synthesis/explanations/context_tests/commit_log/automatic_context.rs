@@ -1,11 +1,22 @@
 //! The real automatic queue uses the normal pure synthesizer and canonical zero-native-work writer.
+
 use super::*;
 use crate::collector::{
     analytical::test_support::LocalCaptureFixture,
     outbox::{CompletedCaptureBudget, DiagnosticInput, DiagnosticUpdate, Outbox},
     synthesis::{AutomaticSynthesis, SynthesisTurn},
 };
-use culprit_core::limits::OperationGuard;
+use culprit_model::limits::OperationGuard;
+use culprit_model::plan::digest;
+use culprit_model::{
+    CaptureIdentity,
+    derived_diagnosis::{DerivedCausalRoleKind, DerivedContextIssue},
+    t,
+};
+use culprit_protocol::{
+    ActivityCondition, CollectionStatus, CollectionTarget, DiagnosticCaptureRef, TelemetryStream,
+    collector_fleet::ActivityPolicy, derived_diagnosis::DerivedDiagnosisDescription,
+};
 
 fn automatic() -> AutomaticSynthesis {
     AutomaticSynthesis::new(

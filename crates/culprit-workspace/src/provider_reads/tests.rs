@@ -1,13 +1,31 @@
 //! Controlled reader/factory lifecycle only; these counters establish no native identity or cost proof.
+
 use super::*;
 use crate::{ConnectionSettings, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use async_trait::async_trait;
-use culprit_core::BuiltinPlanExt;
-use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, ProviderAcquisitionReport,
-    ProviderReadContext, ProviderReadKind, Result, ResultSet, SnapshotDraft as Snapshot, SnapshotOptions, telemetry::*,
+    LiveState, Provider, ProviderAcquisitionReport, ProviderReadContext, ProviderReadKind, SnapshotDraft as Snapshot,
+    telemetry::*,
 };
+use culprit_model::{
+    AuthKind, EngineId,
+    error::{Error, ErrorCode, Result},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
+use culprit_model::{
+    ServerInfo,
+    error_detail::CollectionStop,
+    reports::provider_acquisition::{OriginalProbeResult, ProbeOutcome},
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::BuiltinPlanExt;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionTarget, ConnectionTestKind, NativeReadContext, SourceAdmissionRoute, SourcePartition, SourceShutdown,
+    activity::MAX_ACTIVITY_FRAME_OBSERVATIONS,
+};
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -24,7 +42,7 @@ struct State {
     entered: tokio::sync::Notify,
     progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
     live: std::sync::Mutex<Option<LiveState>>,
-    live_database: Option<culprit_core::DatabaseIdentity>,
+    live_database: Option<culprit_model::identity::DatabaseIdentity>,
     after_live: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     hold_progress: bool,
     release_progress: tokio::sync::Notify,
@@ -37,11 +55,11 @@ struct FixtureProvider {
 }
 fn failure() -> Error {
     Error::new(ErrorCode::QueryFailed, "private-original-error")
-        .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit))
+        .with_detail(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit))
 }
 #[async_trait]
 impl Provider for FixtureProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
@@ -120,7 +138,7 @@ impl Provider for FixtureProvider {
     async fn recorded_changes_in(
         &self,
         _: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         if let Some(path) = self.state.fail_finalization.lock().unwrap().take() {
             std::fs::create_dir(path).unwrap();
@@ -133,7 +151,7 @@ impl Provider for FixtureProvider {
     async fn live(&self) -> Result<LiveState> {
         self.state.live.lock().unwrap().clone().ok_or_else(|| Error::internal("no live fixture"))
     }
-    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_core::DatabaseIdentity>)> {
+    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
         Ok((self.live().await?, self.state.live_database.clone()))
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
@@ -246,7 +264,7 @@ async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes
                 serde_json::to_value(acquisition).unwrap()
             );
             let reply = project_probe_attempt_in(attempt, ws.roster());
-            let expected = culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source"));
+            let expected = culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"));
             let observed = reply.map(|reply| {
                 let wire = serde_json::to_string(&reply).unwrap();
                 let connect_error = reply.require_connected().err().map(|error| error.message.clone());
@@ -283,7 +301,9 @@ async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes
 
 #[tokio::test]
 async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order() {
-    use culprit_core::{DatabaseIdentity, QueryProgress, SessionProgressContext};
+    use culprit_core::QueryProgress;
+    use culprit_model::identity::DatabaseIdentity;
+    use culprit_protocol::activity::SessionProgressContext;
 
     let state = Arc::new(State::default());
     let home = tempfile::tempdir().unwrap();
@@ -352,7 +372,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
         let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
         assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
-        assert_eq!(agent.message, culprit_core::t!("collection.invalid_source"));
+        assert_eq!(agent.message, culprit_model::t!("collection.invalid_source"));
         assert!(agent.hint.is_none());
     }
 
@@ -361,13 +381,14 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     progress.session = "43".into();
     *state.progress.lock().unwrap() = Some(progress);
     let error = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
 
 #[tokio::test]
 async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() {
     use crate::progress_presentation::PLAN_PRESENTATIONS;
-    use culprit_core::{EngineRefusal, QueryProgress};
+    use culprit_core::QueryProgress;
+    use culprit_model::EngineRefusal;
 
     let state = Arc::new(State::default());
     let home = tempfile::tempdir().unwrap();
@@ -385,7 +406,7 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
     assert!(foreign_child.native().is_none());
 
     use crate::fixture_admission::{plan_with_owner, unary_plan_fields};
-    let nominal_depth = usize::from(culprit_core::MAX_OWNER_DEPTH - 3);
+    let nominal_depth = usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH - 3);
     let simple = Plan::new(unary_plan_fields(&plan, 4)).unwrap();
     // The operator cap leaves three levels for the enclosing values, but the
     // typed walk must still visit the leaf's relation and identifier.
@@ -413,7 +434,7 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), usize::from(admits_optional));
 
         for (invalid, expected) in
-            [(&at_nominal_limit, Error::from(EngineRefusal::DepthLimit)), (&deep, culprit_core::plan::too_deep())]
+            [(&at_nominal_limit, Error::from(EngineRefusal::DepthLimit)), (&deep, culprit_model::plan::too_deep())]
         {
             progress.plan = Some(invalid.clone());
             *state.progress.lock().unwrap() = Some(progress.clone());
@@ -425,10 +446,10 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
 
         // A conflicting session context must never hide an over-deep plan.
         progress.plan = Some(deep.clone());
-        progress.session_context = Some(Box::new(culprit_core::SessionProgressContext {
+        progress.session_context = Some(Box::new(culprit_protocol::activity::SessionProgressContext {
             source: "fixture".into(),
             context: NativeReadContext {
-                target: culprit_core::DatabaseIdentity::server(
+                target: culprit_model::identity::DatabaseIdentity::server(
                     engine_ids::POSTGRES,
                     "demo",
                     "fixture.invalid",
@@ -450,7 +471,10 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         PLAN_PRESENTATIONS.with(|count| count.set(0));
         let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
-        assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(culprit_core::plan::too_deep()).unwrap());
+        assert_eq!(
+            serde_json::to_value(reply).unwrap(),
+            serde_json::to_value(culprit_model::plan::too_deep()).unwrap()
+        );
         progress.session_context = None;
     }
 }
@@ -563,7 +587,7 @@ async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
     };
     let execution = ws.execution();
     let (result, ()) = tokio::join!(execution.query_progress("pilot", "42", false), replace);
-    let expected = culprit_core::SessionActionTarget::changed();
+    let expected = culprit_protocol::SessionActionTarget::changed();
     assert_eq!(serde_json::to_vec(&result.unwrap_err()).unwrap(), serde_json::to_vec(&expected).unwrap());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
@@ -656,7 +680,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     census.observations[0] = mssql.observations[0].clone();
     mssql.observations.truncate(1);
     let frame_error = mssql.frame().err().unwrap();
-    let owner_error = Error::from(culprit_core::EngineRefusal::InvalidSource);
+    let owner_error = Error::from(culprit_model::EngineRefusal::InvalidSource);
     assert_ne!(serde_json::to_value(&frame_error).unwrap(), serde_json::to_value(&owner_error).unwrap());
     for roster in [
         culprit_portable_roster::builtin_roster(),
@@ -767,7 +791,7 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
         .unwrap()
         .spec()
         .live_session_id(&key.session.id, &key.session.generation);
-    let session: culprit_core::Session = serde_json::from_value(serde_json::json!({
+    let session: culprit_protocol::Session = serde_json::from_value(serde_json::json!({
         "id": id, "state": "active", "activity_key": key,
     }))
     .unwrap();
@@ -801,14 +825,14 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
             assert_eq!(result.live.unwrap().sessions[0].progress_eligible, Some(true));
         } else {
             assert!(result.live.is_none());
-            assert_eq!(result.error.unwrap().message, culprit_core::t!("collection.invalid_source"));
+            assert_eq!(result.error.unwrap().message, culprit_model::t!("collection.invalid_source"));
         }
     }
 }
 
 #[tokio::test]
 async fn live_census_uses_the_native_database_identity_for_sql_server() {
-    use culprit_core::DatabaseIdentity;
+    use culprit_model::identity::DatabaseIdentity;
 
     let fixtures: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
@@ -861,7 +885,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
                 let context = reply.unwrap().into_live().session_census.unwrap().context;
                 assert_eq!(context.target.database().unwrap().database, "Orders");
             } else {
-                let expected = Error::from(culprit_core::EngineRefusal::InvalidSource);
+                let expected = Error::from(culprit_model::EngineRefusal::InvalidSource);
                 assert_eq!(serde_json::to_value(reply.unwrap_err()).unwrap(), serde_json::to_value(expected).unwrap());
             }
         }
@@ -899,7 +923,7 @@ async fn dashboard_rechecks_the_route_after_live_provider_finalization() {
     let error = ws.execution().dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap_err();
     assert_eq!(
         serde_json::to_value(error).unwrap(),
-        serde_json::to_value(culprit_core::SessionActionTarget::changed()).unwrap(),
+        serde_json::to_value(culprit_protocol::SessionActionTarget::changed()).unwrap(),
     );
     assert!(state.after_live.lock().unwrap().is_none());
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
@@ -1166,7 +1190,7 @@ async fn settings_test_hides_a_connection_replaced_during_the_probe() {
         Arc::new(State { hold_probe: true, probe_database: Some("observed-label".into()), ..Default::default() });
     let ws = saved(home.path(), &state);
     let settings = ConnectionSettings {
-        environment: culprit_core::Environment::Local,
+        environment: culprit_model::Environment::Local,
         security: Some(ws.connections().get("pilot").unwrap().security.unwrap().settings),
     };
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
@@ -1204,7 +1228,7 @@ async fn settings_test_validates_the_observation_before_capturing_the_saved_row(
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = saved(home.path(), &state);
-    let settings = ConnectionSettings { environment: culprit_core::Environment::Local, security: None };
+    let settings = ConnectionSettings { environment: culprit_model::Environment::Local, security: None };
     let selected = Arc::new(AtomicUsize::new(0));
     let counter = selected.clone();
     crate::connection::route_change_test::change_once(move || {
@@ -1234,7 +1258,7 @@ async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gat
     for test in [ConnectionTestKind::Settings, ConnectionTestKind::Ssh] {
         let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let settings = ConnectionSettings {
-            environment: culprit_core::Environment::Local,
+            environment: culprit_model::Environment::Local,
             security: Some(ws.connections().get("pilot").unwrap().security.unwrap().settings),
         };
         let result = match test {

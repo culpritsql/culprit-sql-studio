@@ -3,7 +3,7 @@ use super::localization::AppLang;
 use super::workspace::Ws;
 use crate::sign_in_page;
 use culprit_auth::{DeviceCodePrompt, SignInEvent};
-use culprit_core::Result;
+use culprit_model::error::Result;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, State};
 use tauri::{Emitter, Manager};

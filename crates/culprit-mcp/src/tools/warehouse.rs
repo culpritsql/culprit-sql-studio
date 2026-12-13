@@ -1,7 +1,9 @@
 //! Common source-free argument/privacy and cancellation boundaries; the evidence owner validates all selectors.
+
 use super::*;
 use crate::WarehouseDelegation;
-use culprit_core::telemetry::CollectionStop;
+use culprit_model::error::{Error, Result};
+use culprit_model::error_detail::CollectionStop;
 use culprit_read::cancellation::CollectionCancellation;
 
 impl CulpritMcp {
@@ -13,7 +15,7 @@ impl CulpritMcp {
 }
 pub(super) fn arguments<T: serde::de::DeserializeOwned + JsonSchema + 'static>(value: Value) -> ToolResult<T> {
     super::arguments::decode(&value, || {
-        ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.warehouse.invalid_arguments")))
+        ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!("mcp.warehouse.invalid_arguments")))
     })
 }
 pub(super) fn check(cancellation: &CollectionCancellation) -> Result<()> {

@@ -1,9 +1,9 @@
 //! Expose the concrete resource interpreters and the local Outbox compilation adapter.
-#[cfg(feature = "collector")]
-use culprit_core::Result;
+
 pub use culprit_core::retained_synthesis::collected_resources::*;
 #[cfg(any(test, feature = "collector"))]
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::DeliveryProblem;
 
 #[cfg(feature = "collector")]
 mod mssql;
@@ -11,7 +11,7 @@ mod mssql;
 pub use mssql::{CompletedCompilationAnalysis, completed_compilation};
 
 #[cfg(feature = "collector")]
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 

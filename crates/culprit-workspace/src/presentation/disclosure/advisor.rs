@@ -4,8 +4,9 @@
 
 use super::{advice_query_previews, project_advice_relation, sanitize_relation_identifier, withhold_invalid_instant};
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_str};
-use culprit_core::{CandidateSource, CleanupKind, Result, TableAdviceKind, t};
+use culprit_core::{CandidateSource, CleanupKind, TableAdviceKind};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::{error::Result, t};
 use std::collections::BTreeMap;
 
 fn candidate_reason(source: CandidateSource) -> String {
@@ -39,10 +40,10 @@ pub fn index_advice(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     known_findings: Option<&BTreeMap<String, String>>,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<()> {
     let engine =
-        advice.engine.as_ref().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())?;
+        advice.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
     let owner = roster.require(engine)?;
     let policy = policy.for_owner(owner);
     advice_query_previews(advice, owner.grammar(), |text| policy.sql(text));

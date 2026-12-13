@@ -1,8 +1,6 @@
-use super::{
-    ActivityKey, ActivitySessionContext, MysqlSessionContext, PostgresSessionContext, SessionLifecycle,
-    SessionNativeContext,
-};
+use super::{ActivityKey, ActivitySessionContext, MysqlSessionContext, PostgresSessionContext, SessionNativeContext};
 use culprit_model::NativeActivityIdentity;
+use culprit_model::identity::SessionLifecycle;
 
 fn fixture_context(native: SessionNativeContext, idle: bool) -> (ActivityKey, ActivitySessionContext) {
     let postgres = matches!(native, SessionNativeContext::Postgres(_));
@@ -211,7 +209,7 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
     };
     let scoped_authority = |engine: EngineId, row: &ActivityObservation| -> bool {
         let mut source = frames::source(1);
-        source.target = if engine == crate::engine_ids::SQLITE {
+        source.target = if engine == culprit_portable_roster::engine_ids::SQLITE {
             DatabaseIdentity::file(engine, "sample", "/fixtures/sample.sqlite".into()).into()
         } else {
             DatabaseIdentity::server(engine, "sample", "fixture.invalid", 1433, None).into()
@@ -244,7 +242,7 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
     }
 
     // Unknown engine id and SQLite (which declares no session-generation rule) always refuse when native is absent.
-    for engine in [EngineId::from_static("unknown-seventh-engine"), crate::engine_ids::SQLITE] {
+    for engine in [EngineId::from_static("unknown-seventh-engine"), culprit_portable_roster::engine_ids::SQLITE] {
         for generation in ["not-a-generation", "0", MSSQL_GEN, PG_GEN, MYSQL_GEN, clickhouse_gen] {
             let mut row = request("42");
             row.key.session.generation = generation.into();
@@ -259,7 +257,7 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
     // Each real engine refuses malformed generations and accepts only its own valid generation through the scoped check.
     let cases: &[(EngineId, ActivityKey, &[&str])] = &[
         (
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             ActivityKey {
                 session: NativeActivityIdentity { id: "42".into(), generation: MSSQL_GEN.into() },
                 request: Some(NativeActivityIdentity { id: "0".into(), generation: "request-1".into() }),
@@ -268,7 +266,7 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
             &["not-a-generation", "0", "1900-01-01T00:00:00", "1900-01-01 00:00:00", PG_GEN, MYSQL_GEN, clickhouse_gen],
         ),
         (
-            crate::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             ActivityKey {
                 session: NativeActivityIdentity { id: "42".into(), generation: PG_GEN.into() },
                 request: Some(NativeActivityIdentity { id: "statement".into(), generation: PG_GEN.into() }),
@@ -277,7 +275,7 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
             &["not-a-generation", "0", "1900-01-01T00:00:00", MSSQL_GEN, MYSQL_GEN, clickhouse_gen],
         ),
         (
-            crate::engine_ids::YUGABYTE,
+            culprit_portable_roster::engine_ids::YUGABYTE,
             ActivityKey {
                 session: NativeActivityIdentity { id: "42".into(), generation: PG_GEN.into() },
                 request: Some(NativeActivityIdentity { id: "statement".into(), generation: PG_GEN.into() }),
@@ -286,7 +284,7 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
             &["not-a-generation", "0", "1900-01-01T00:00:00", MSSQL_GEN, MYSQL_GEN, clickhouse_gen],
         ),
         (
-            crate::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::MYSQL,
             ActivityKey {
                 session: NativeActivityIdentity { id: "42".into(), generation: MYSQL_GEN.into() },
                 request: Some(NativeActivityIdentity { id: "3".into(), generation: "4".into() }),
@@ -295,7 +293,7 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
             &["not-a-generation", "0", "01", "1900-01-01T00:00:00", MSSQL_GEN, PG_GEN, clickhouse_gen],
         ),
         (
-            crate::engine_ids::CLICKHOUSE,
+            culprit_portable_roster::engine_ids::CLICKHOUSE,
             clickhouse_key.clone(),
             &["not-a-generation", "0", "1900-01-01T00:00:00", MSSQL_GEN, PG_GEN, MYSQL_GEN],
         ),
@@ -363,10 +361,10 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
     let mut pg_row = request("42");
     pg_row.key = pg_key;
     pg_row.session_context = Some(Box::new(pg_ctx));
-    assert!(pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::POSTGRES));
-    assert!(pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::YUGABYTE));
-    assert!(!pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::MSSQL));
-    assert!(!pg_row.has_session_generation_authority_for_engine(&crate::engine_ids::MYSQL));
+    assert!(pg_row.has_session_generation_authority_for_engine(&culprit_portable_roster::engine_ids::POSTGRES));
+    assert!(pg_row.has_session_generation_authority_for_engine(&culprit_portable_roster::engine_ids::YUGABYTE));
+    assert!(!pg_row.has_session_generation_authority_for_engine(&culprit_portable_roster::engine_ids::MSSQL));
+    assert!(!pg_row.has_session_generation_authority_for_engine(&culprit_portable_roster::engine_ids::MYSQL));
 
     // Direct profile/engine scoped checks refuse empty generations and unknown engine IDs.
     let mut empty_row = request("42");

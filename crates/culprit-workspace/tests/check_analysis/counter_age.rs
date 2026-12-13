@@ -3,7 +3,7 @@
 //! scan measured counts there, never the time since the start.
 
 use culprit_core::SnapshotDraft as Snapshot;
-use culprit_core::format::{epoch_seconds, iso_from_epoch};
+use culprit_model::format::{epoch_seconds, iso_from_epoch};
 
 /// For a test that ages the usage counters by moving the server's start back: performance_schema's statement digests
 /// counted from that start too (its `window_start` and `window_hours`). Otherwise digests that begin long after the
@@ -11,7 +11,7 @@ use culprit_core::format::{epoch_seconds, iso_from_epoch};
 pub(crate) fn digests_counted_since_the_start(s: &mut Snapshot) {
     let Some(started) = s.server.started_at.clone() else { return };
     let (Some(from), Some(to)) = (epoch_seconds(&started), epoch_seconds(&s.taken_at)) else { return };
-    let Some(w) = s.workload.as_mut().filter(|w| w.kind() == Some(culprit_core::WorkloadKind::PerformanceSchema))
+    let Some(w) = s.workload.as_mut().filter(|w| w.kind() == Some(culprit_model::WorkloadKind::PerformanceSchema))
     else {
         return;
     };
@@ -79,7 +79,7 @@ fn performance_schema_counters_that_may_be_reset_wait_a_week_of_their_own() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()

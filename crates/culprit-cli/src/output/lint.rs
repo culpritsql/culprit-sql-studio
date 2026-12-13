@@ -1,8 +1,9 @@
 //! Lint private scripts first. Only projected findings and verified source
 //! coordinates may reach a formatter. File rewrites stay with the command.
 use super::{BLUE, BOLD, DIM, Format, Out, sarif};
-use culprit_core::{Finding, Report, ResolvedEngine, ResolvedSnapshot, Result, t};
+use culprit_core::{Finding, Report, ResolvedSnapshot};
 use culprit_model::{AdvicePresentation, FindingId};
+use culprit_model::{ResolvedEngine, error::Result, t};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -67,7 +68,7 @@ impl Annotation {
                         .get(statement.start..statement.end)
                         .is_some_and(|units| units.iter().copied().eq(statement.sql.encode_utf16()))
             })
-            .ok_or_else(|| culprit_core::Error::invalid(t!("collection.invalid_source")))?;
+            .ok_or_else(|| culprit_model::error::Error::invalid(t!("collection.invalid_source")))?;
         Ok(Self {
             rule_id: sarif::rule_id_for(finding),
             uri: uri.into(),

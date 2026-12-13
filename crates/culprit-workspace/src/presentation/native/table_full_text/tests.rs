@@ -5,8 +5,8 @@ use culprit_core::telemetry::*;
 fn report(case: TableFullTextCase) -> culprit_core::TableFullTextReport {
     let (description, records) = table_full_text_evidence(case);
     let coverage = &description.observation.snapshot().unwrap().sources[0];
-    let source = culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+    let source = culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };

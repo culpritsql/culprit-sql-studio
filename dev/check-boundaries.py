@@ -116,7 +116,8 @@ PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error",
-                    "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan"}
+                    "PlanFormat", "PlanRule", "PortablePlan", "AnyNativePlan",
+                    "TablePreviewOptions", "PreparedEditorSql", "CapturedEditorQuery", "EditorPreview"}
 FOUNDATION_LAYERS = {
     "culprit-model": {"culprit-engine-owners-derive"},
     "culprit-http": {"culprit-model"},
@@ -2174,7 +2175,7 @@ PROFILE_SURFACE_TYPES = {
     "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "PlanSpillAdvice",
     "StatisticsAdviceFn", "StatisticsAdviceInput", "ValidateSessionGeneration", "AllowsRedirectTarget", "BlockingLockKind",
     "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "PlanQueryWork", "QueryFamilyGrouping", "Refusal",
-    "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange", "SettingValue",
+    "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionActivity", "SessionIdFormat", "SettingChange", "SettingValue",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
     "WaitSampling",
 }
@@ -2502,7 +2503,7 @@ def verify_native_spec_selector(root, rust, native_module):
     # Require the admitted entry to be an exact forwarder and the ID entry to be its adjacent,
     # crate-private implementation. The rest of the module is still checked for a second selector.
     helper = re.match(
-        r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\(\s*id\s*:\s*&\s*crate::EngineId\s*\)\s*->"
+        r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\(\s*id\s*:\s*&\s*culprit_model::EngineId\s*\)\s*->"
         r"\s*&\s*'static\s+dyn\s+NativeEngineSpec\s*\{",
         native_module.surface[end:],
     )
@@ -4588,11 +4589,21 @@ CLICKHOUSE_SQL = re.compile(
 )
 
 
+CLICKHOUSE_READ_POLICY = re.compile(
+    r"\b(?:SnapshotBase(?:Fields)?|Coverage|StateSourceCoverage|ClickHouseObservation|IDENTITY_READS"
+    r"|scan_health_reads|query_rows|decode_response|decode_row|QueryFamilies)\b"
+    r"|\.\s*(?:rows|capture_health)\s*(?:\(|::)"
+)
+
+
 def verify_clickhouse_read_ownership(root, rust):
     """Keep SQL in the declaring owner and source selection out of the selected-capture host."""
     provider = root / clickhouse_safety_inputs.PROVIDER
     if (provider / "src/lib.rs").is_file():
         for path, code in rust.under(provider):
+            if match := CLICKHOUSE_READ_POLICY.search(mask_tokens(code, literals=True)):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            "ClickHouse read selection and decoding belong to Knowledge"))
             for literal in RUST_TOKENS.finditer(code):
                 if not literal[0].startswith(('"', "r")):
                     continue

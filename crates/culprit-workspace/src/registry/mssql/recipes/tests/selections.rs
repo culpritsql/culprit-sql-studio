@@ -1,8 +1,14 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
+
 use super::*;
 use culprit_core::facts::mssql as binding;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql::source_read::MssqlQuestion;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+};
 use {
     crate::capture_fixtures::{
         cache_entry_memory::cache_entry_memory_comparison_evidence,

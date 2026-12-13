@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 
-use crate::plan::AnyNativePlan;
-use crate::runtime_population::RuntimePopulationProperties;
 use crate::signals::{CompileHistory, DocdbStatementMetrics};
 use crate::telemetry::{ClickHouseQueryResources, PageServerReadSummary};
+use culprit_portable_roster::AnyNativePlan;
+use culprit_protocol::runtime_population::RuntimePopulationProperties;
 
 use culprit_model::{Digest, plan::PortablePlan, workload::Workload};
 
 /// Native evidence for the workload, keyed by its original position in the portable snapshot.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 pub struct WorkloadNative {
     pub population_properties: RuntimePopulationProperties,
@@ -16,7 +16,7 @@ pub struct WorkloadNative {
 }
 
 /// Native evidence for a query. Its position matters even if another query carries the same id.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 pub struct QueryNative {
     pub direct_plan: Option<PlanAttachment>,
@@ -27,7 +27,7 @@ pub struct QueryNative {
 }
 
 /// A native companion cannot be swapped between the captured plan slots of a query.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(owner = Self::owner)]
 pub struct PlanAttachment {
@@ -43,7 +43,7 @@ impl PlanAttachment {
         query_id: &str,
         slot: WorkloadPlanSlot,
         plan_id: Option<&str>,
-    ) -> crate::Result<Self> {
+    ) -> culprit_model::error::Result<Self> {
         Ok(Self { binding: plan_binding(plan, &facts, query, query_id, slot, plan_id)?, facts })
     }
 
@@ -54,21 +54,21 @@ impl PlanAttachment {
         query_id: &str,
         slot: WorkloadPlanSlot,
         plan_id: Option<&str>,
-    ) -> crate::Result<Option<crate::Plan>> {
+    ) -> culprit_model::error::Result<Option<culprit_portable_roster::BuiltinPlan>> {
         match (plan, attachment) {
             (Some(plan), Some(attached)) => {
                 if attached.binding != plan_binding(&plan, &attached.facts, query, query_id, slot, plan_id)? {
                     return Err(invalid_slot());
                 }
-                crate::Plan::from_parts(plan, Some(attached.facts)).map(Some)
+                culprit_portable_roster::BuiltinPlan::from_parts(plan, Some(attached.facts)).map(Some)
             }
-            (Some(plan), None) => crate::Plan::new(plan).map(Some),
+            (Some(plan), None) => culprit_portable_roster::BuiltinPlan::new(plan).map(Some),
             (None, None) => Ok(None),
             (None, Some(_)) => Err(invalid_slot()),
         }
     }
 
-    fn owner(&self) -> Option<crate::EngineId> {
+    fn owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.facts.owner().clone())
     }
 }
@@ -80,13 +80,13 @@ fn plan_binding(
     query_id: &str,
     slot: WorkloadPlanSlot,
     plan_id: Option<&str>,
-) -> crate::Result<Digest> {
+) -> culprit_model::error::Result<Digest> {
     let bytes = serde_json::to_vec(&("workload-plan-attachment-v1", query, query_id, slot, plan_id, plan, facts))
         .map_err(|_| invalid_slot())?;
     Digest::try_from(culprit_model::plan::digest(&bytes))
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, crate::EngineOwners)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 pub struct QueryCostsNative {
     pub compile_history: Option<CompileHistory>,
@@ -107,7 +107,7 @@ impl WorkloadNative {
         workload: &Workload,
         query: usize,
         slot: WorkloadPlanSlot,
-    ) -> crate::Result<Option<crate::Plan>> {
+    ) -> culprit_model::error::Result<Option<culprit_portable_roster::BuiltinPlan>> {
         let row = workload.queries.get(query).ok_or_else(invalid_slot)?;
         let (plan, id) = match slot {
             WorkloadPlanSlot::Direct => (row.plan.as_ref(), row.plan_id.as_deref()),
@@ -121,9 +121,9 @@ impl WorkloadNative {
     }
 
     /// Check all addressed positions before the snapshot is published or read.
-    pub fn validate(&self, workload: &Workload) -> crate::Result<()> {
+    pub fn validate(&self, workload: &Workload) -> culprit_model::error::Result<()> {
         if let Some(catalog) = &workload.population_catalog {
-            crate::runtime_population::NativeRuntimePopulationCatalog::from_catalog(
+            culprit_protocol::runtime_population::NativeRuntimePopulationCatalog::from_catalog(
                 catalog,
                 &self.population_properties,
             )?;
@@ -147,8 +147,8 @@ impl WorkloadNative {
     }
 }
 
-fn invalid_slot() -> crate::Error {
-    crate::telemetry::CollectionStop::InvalidPage.error()
+fn invalid_slot() -> culprit_model::error::Error {
+    culprit_model::error_detail::CollectionStop::InvalidPage.error()
 }
 
 impl QueryNative {

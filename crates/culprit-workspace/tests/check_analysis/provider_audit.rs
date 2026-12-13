@@ -1,6 +1,11 @@
+use culprit_core::SnapshotDraft as Snapshot;
 use culprit_core::operations::*;
-use culprit_core::{
-    Actionability, CheckStatus, CollectorNote, EngineId, FileKind, FileScope, SnapshotDraft as Snapshot,
+use culprit_model::{
+    CollectorNote, EngineId, FileKind, check_evidence::CheckStatus, finding::Actionability, resources::FileScope,
+};
+use culprit_model::{
+    measurement::CounterReading,
+    resources::{OperationalCounter, OperationalCounterKind, SequenceCapacity},
 };
 
 fn snapshot(engine: EngineId) -> Snapshot {
@@ -24,7 +29,7 @@ fn snapshot(engine: EngineId) -> Snapshot {
 
 #[test]
 fn ysql_foreign_keys_normalize_compatible_text_aliases() {
-    let mut s = snapshot(culprit_core::engine_ids::YUGABYTE);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::YUGABYTE);
     let fk = s.foreign_keys[0].clone();
     for (schema, table, name, data_type) in [
         (&fk.schema, &fk.table, &fk.columns[0], "character varying(64)"),
@@ -62,12 +67,12 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
 
 #[test]
 fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
-    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::POSTGRES);
     s.indexes.clear();
     crate::check_analysis::record(
         &mut s,
         "indexes",
-        culprit_core::SourceState::Unavailable,
+        culprit_model::coverage::SourceState::Unavailable,
         Some("Reading indexes failed: permission denied"),
     );
     let r = {
@@ -86,7 +91,7 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -99,7 +104,7 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
 
 #[test]
 fn missing_query_data_is_not_assessed_healthy() {
-    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::POSTGRES);
     s.workload = None;
     let r = {
         let snapshot = s;
@@ -113,7 +118,7 @@ fn missing_query_data_is_not_assessed_healthy() {
 #[test]
 fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reporting_zero() {
     let report = {
-        let snapshot = snapshot(culprit_core::engine_ids::YUGABYTE);
+        let snapshot = snapshot(culprit_portable_roster::engine_ids::YUGABYTE);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
@@ -125,7 +130,7 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -138,7 +143,7 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
     assert!(!tile.detail.as_deref().unwrap().contains("Scan again"));
     assert!(tile.metrics.is_empty(), "unavailable history cannot establish a zero count");
 
-    let mut available_engine = snapshot(culprit_core::engine_ids::POSTGRES);
+    let mut available_engine = snapshot(culprit_portable_roster::engine_ids::POSTGRES);
     available_engine.deadlocks = None;
     let dashboard = {
         let report: &culprit_core::Report = &{
@@ -153,7 +158,7 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -163,7 +168,7 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
 
 #[test]
 fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
-    let mut s = snapshot(culprit_core::engine_ids::MSSQL);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let space = SpaceUsage {
         origin: None,
         parts: vec![],
@@ -214,7 +219,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
 
 #[test]
 fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
-    let mut s = snapshot(culprit_core::engine_ids::MSSQL);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let mut seq = SequenceCapacity {
         name: "dbo.orders.id".into(),
         table: Some("dbo.orders".into()),
@@ -257,7 +262,7 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
 
 #[test]
 fn multixact_age_is_independent_of_ordinary_xid_age() {
-    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::POSTGRES);
     let age = FreezeAge { subject: "public.events".into(), age: 1_500_000_000.0, freeze_max_age: Some(400_000_000.0) };
     let fact = culprit_core::facts::PostgresFact::MultixactFreezeAge(age);
     s.observations.push(culprit_core::Observation::database(
@@ -276,8 +281,12 @@ fn multixact_age_is_independent_of_ordinary_xid_age() {
 #[test]
 fn retained_errors_and_shared_redo_waits_are_information() {
     for (engine, kind, scope) in [
-        (culprit_core::engine_ids::POSTGRES, OperationalCounterKind::SubscriptionApplyErrors, FileScope::Database),
-        (culprit_core::engine_ids::MYSQL, OperationalCounterKind::RedoLogWaits, FileScope::Server),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            OperationalCounterKind::SubscriptionApplyErrors,
+            FileScope::Database,
+        ),
+        (culprit_portable_roster::engine_ids::MYSQL, OperationalCounterKind::RedoLogWaits, FileScope::Server),
     ] {
         let mut s = snapshot(engine.clone());
         s.push_counter(OperationalCounter {
@@ -304,7 +313,7 @@ fn retained_errors_and_shared_redo_waits_are_information() {
 
 #[test]
 fn counter_comparisons_require_same_reset_and_increasing_counts() {
-    let mut a = snapshot(culprit_core::engine_ids::POSTGRES);
+    let mut a = snapshot(culprit_portable_roster::engine_ids::POSTGRES);
     a.taken_at = "2026-10-20T10:00:00Z".into();
     a.push_counter(OperationalCounter {
         kind: OperationalCounterKind::StandbyConflicts,
@@ -331,7 +340,7 @@ fn counter_comparisons_require_same_reset_and_increasing_counts() {
 
 #[test]
 fn galera_donor_and_historical_flow_control_do_not_become_outages() {
-    let mut s = snapshot(culprit_core::engine_ids::MYSQL);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::MYSQL);
     culprit_core::facts::mysql::set_cluster_health(
         &mut s,
         Some(ClusterHealth {
@@ -367,7 +376,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
 
 #[test]
 fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
-    let mut s = snapshot(culprit_core::engine_ids::SQLITE);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::SQLITE);
     culprit_core::facts::sqlite::set_file_health(
         &mut s,
         Some(SqliteFileHealth { wal_bytes: Some(512.0 * 1024.0 * 1024.0), before: None }),
@@ -386,7 +395,7 @@ fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
 
 #[test]
 fn a_young_small_integer_range_is_not_near_exhaustion() {
-    let mut s = snapshot(culprit_core::engine_ids::MYSQL);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::MYSQL);
     s.push_sequence(SequenceCapacity {
         name: "items.id".into(),
         table: Some("items".into()),
@@ -426,7 +435,7 @@ fn a_young_small_integer_range_is_not_near_exhaustion() {
 
 #[test]
 fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
-    let mut s = snapshot(culprit_core::engine_ids::MSSQL);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     s.push_sequence(SequenceCapacity {
         name: "items.id".into(),
         table: Some("items".into()),
@@ -450,7 +459,7 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -462,18 +471,18 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
 
 #[test]
 fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
-    let mut s = snapshot(culprit_core::engine_ids::YUGABYTE);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::YUGABYTE);
     s.pressure = Some(culprit_core::Pressure::default());
     culprit_core::facts::yugabyte::set_node_resources(
         &mut s,
-        Some(culprit_core::NodeResources {
-            source: culprit_core::LocalizedText::raw("shared native nodes"),
+        Some(culprit_yugabyte_portable::reports::NodeResources {
+            source: culprit_model::LocalizedText::raw("shared native nodes"),
             observed_from: "2026-10-01T00:00:00Z".into(),
             observed_until: "2026-10-01T00:00:01Z".into(),
             nodes_expected: Some(1),
             partial: false,
-            notes: vec![culprit_core::LocalizedText::raw("Shared with other databases")],
-            nodes: vec![culprit_core::NodeResource {
+            notes: vec![culprit_model::LocalizedText::raw("Shared with other databases")],
+            nodes: vec![culprit_yugabyte_portable::reports::NodeResource {
                 node: "resource-node".into(),
                 available: true,
                 cpu_user_fraction: Some(0.99),
@@ -481,11 +490,11 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
                 host_memory_total_bytes: Some(1e9),
                 host_memory_available_bytes: Some(1.0),
                 host_memory_free_bytes: Some(0.0),
-                process_memory: Some(culprit_core::ProcessMemory {
+                process_memory: Some(culprit_yugabyte_portable::reports::ProcessMemory {
                     name: "TServer tracker".into(),
                     tracked_bytes: Some(1e9),
-                    hard_limit: Some(culprit_core::MemoryLimit::Bytes(1e9)),
-                    soft_limit: Some(culprit_core::MemoryLimit::Bytes(5e8)),
+                    hard_limit: Some(culprit_yugabyte_portable::reports::MemoryLimit::Bytes(1e9)),
+                    soft_limit: Some(culprit_yugabyte_portable::reports::MemoryLimit::Bytes(5e8)),
                 }),
             }],
         }),
@@ -503,7 +512,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -526,7 +535,7 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -539,25 +548,25 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
 
 #[test]
 fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_rates() {
-    let mut s = snapshot(culprit_core::engine_ids::YUGABYTE);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::YUGABYTE);
     let query_id = s.queries()[0].id.clone();
     culprit_core::facts::yugabyte::set_termination_history(
         &mut s,
-        Some(culprit_core::TerminationHistory {
-            source: culprit_core::LocalizedText::raw("native retained buffer"),
+        Some(culprit_yugabyte_portable::reports::TerminationHistory {
+            source: culprit_model::LocalizedText::raw("native retained buffer"),
             requested_start: "2026-10-01T00:00:00Z".into(),
             requested_end: "2026-10-08T00:00:00Z".into(),
-            scope: culprit_core::CounterScope::Node,
+            scope: culprit_model::workload::CounterScope::Node,
             nodes: vec!["recorded-node".into()],
-            visibility: culprit_core::LocalizedText::raw("native login visibility"),
+            visibility: culprit_model::LocalizedText::raw("native login visibility"),
             partial: false,
-            notes: vec![culprit_core::LocalizedText::raw("This buffer is not a general error log")],
-            events: vec![culprit_core::QueryTermination {
+            notes: vec![culprit_model::LocalizedText::raw("This buffer is not a general error log")],
+            events: vec![culprit_yugabyte_portable::reports::QueryTermination {
                 query_id: Some(query_id),
                 node: Some("recorded-node".into()),
                 started_at: Some("2026-10-02T00:00:00Z".into()),
                 ended_at: "2026-10-02T00:00:01Z".into(),
-                reason: culprit_core::TerminationReason::Sigkill,
+                reason: culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
             }],
         }),
     );
@@ -574,7 +583,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -598,7 +607,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -608,11 +617,11 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
     culprit_core::facts::yugabyte::set_termination_history(&mut s, None);
     s.sources.retain(|s| s.source != culprit_core::source_id::DOCDB_TERMINATIONS);
-    s.sources.push(culprit_core::SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::DOCDB_TERMINATIONS)
+    s.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_core::source_id::DOCDB_TERMINATIONS)
             .expect("a valid source identifier"),
-        state: culprit_core::SourceState::Unavailable,
-        reason: Some(culprit_core::LocalizedText::raw("The native view was denied")),
+        state: culprit_model::coverage::SourceState::Unavailable,
+        reason: Some(culprit_model::LocalizedText::raw("The native view was denied")),
     });
     let dashboard = {
         let report: &culprit_core::Report = &{
@@ -627,7 +636,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -639,11 +648,11 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
 
 #[test]
 fn logs_with_observations_are_not_disabled_by_their_success_note() {
-    let mut s = snapshot(culprit_core::engine_ids::SQLITE);
-    s.server.capabilities.push(culprit_core::Capability::QueryLog);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::SQLITE);
+    s.server.capabilities.push(culprit_model::Capability::QueryLog);
     s.notes.push(CollectorNote {
         collector: "query log".into(),
-        message: culprit_core::LocalizedText::raw("Read structured error records"),
+        message: culprit_model::LocalizedText::raw("Read structured error records"),
         table: None,
     });
     s.push_log_failure(LoggedFailure {
@@ -667,9 +676,9 @@ fn logs_with_observations_are_not_disabled_by_their_success_note() {
 
 #[test]
 fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
-    let mut s = snapshot(culprit_core::engine_ids::SQLITE);
-    s.server.capabilities.push(culprit_core::Capability::QueryLog);
-    let mut w = snapshot(culprit_core::engine_ids::POSTGRES).workload.unwrap();
+    let mut s = snapshot(culprit_portable_roster::engine_ids::SQLITE);
+    s.server.capabilities.push(culprit_model::Capability::QueryLog);
+    let mut w = snapshot(culprit_portable_roster::engine_ids::POSTGRES).workload.unwrap();
     w.queries.truncate(1);
     let q = &mut w.queries[0];
     q.id = "shape".into();
@@ -704,7 +713,7 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::dashboard_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -726,8 +735,8 @@ fn logged_errors_say_what_each_code_means_in_english() {
         Recognized error codes in structured query logs, including errors with no duration. Counts describe log records, not failed business requests or zero-cost executions."
     );
     let said = |code: &str, last_at: Option<&str>| {
-        let mut s = snapshot(culprit_core::engine_ids::SQLITE);
-        s.server.capabilities.push(culprit_core::Capability::QueryLog);
+        let mut s = snapshot(culprit_portable_roster::engine_ids::SQLITE);
+        s.server.capabilities.push(culprit_model::Capability::QueryLog);
         s.push_log_failure(LoggedFailure {
             query_id: "shape".into(),
             statement: "INSERT INTO items VALUES (?)".into(),
@@ -841,13 +850,13 @@ fn logged_errors_say_what_each_code_means_in_english() {
 
 #[test]
 fn catalog_only_holds_do_not_explain_application_dead_rows() {
-    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
+    let mut s = snapshot(culprit_portable_roster::engine_ids::POSTGRES);
     super::native_inputs::replication_slot(
         &mut s,
         include_str!("inputs/catalog-retainer.json"),
-        culprit_core::OpenTransaction {
+        culprit_model::resources::OpenTransaction {
             session: "decoder".into(),
-            holder: culprit_core::CleanupHolder::ReplicationSlot,
+            holder: culprit_model::resources::CleanupHolder::ReplicationSlot,
             xid_age: Some(150_000_000.0),
             catalog_only: true,
             ..Default::default()
@@ -874,8 +883,8 @@ fn catalog_only_holds_do_not_explain_application_dead_rows() {
 
 #[test]
 fn new_errors_need_a_comparison_within_the_selected_window() {
-    let mut s = snapshot(culprit_core::engine_ids::POSTGRES);
-    s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(60).unwrap());
+    let mut s = snapshot(culprit_portable_roster::engine_ids::POSTGRES);
+    s.options = Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(60).unwrap());
     s.push_counter(OperationalCounter {
         kind: OperationalCounterKind::SubscriptionApplyErrors,
         subject: "feed".into(),

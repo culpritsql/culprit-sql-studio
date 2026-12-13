@@ -14,9 +14,7 @@ use tokio_postgres::types::Type;
 
 use crate::{
     connect::{AdmittedSession, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
-    generic,
-    helpers::leading_keyword,
-    results,
+    generic, results,
     rows::{query, query_one},
     trust,
 };
@@ -105,7 +103,12 @@ impl SqlExecutor {
                     let parameters = parameter_count(client, statement).await?;
                     let elevated = trust::elevated(client).await?;
                     if parameters == 0 {
-                        trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
+                        trust::begin(
+                            &mut crate::BorrowedQuery(client),
+                            elevated,
+                            self.connector.policy().plan.withheld,
+                        )
+                        .await?;
                         let explained = explain_text(
                             client,
                             &self.connector,
@@ -115,11 +118,11 @@ impl SqlExecutor {
                             statement,
                         )
                         .await;
-                        trust::end(&mut &*client).await;
+                        trust::end(&mut crate::BorrowedQuery(client)).await;
                         explained
                     } else {
                         let json = generic::plan_json(
-                            &mut &*client,
+                            &mut crate::BorrowedQuery(client),
                             statement,
                             server_version(client).await?,
                             elevated,
@@ -185,7 +188,7 @@ impl SqlExecutor {
         let mut cleanup_needed = false;
         let result = async {
             let elevated = trust::elevated(client).await?;
-            trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
+            trust::begin(&mut crate::BorrowedQuery(client), elevated, self.connector.policy().plan.withheld).await?;
             cleanup_needed = true;
             let registered: Result<Vec<String>> = async {
                 client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
@@ -205,11 +208,12 @@ impl SqlExecutor {
                 Ok(virtual_names)
             }
             .await;
-            trust::end(&mut &*client).await;
+            trust::end(&mut crate::BorrowedQuery(client)).await;
             let virtual_names = registered?;
             let parameters = parameter_count(client, statement).await?;
             let mut plan = if parameters == 0 {
-                trust::begin(&mut &*client, elevated, self.connector.policy().plan.withheld).await?;
+                trust::begin(&mut crate::BorrowedQuery(client), elevated, self.connector.policy().plan.withheld)
+                    .await?;
                 let explained = explain_text(
                     client,
                     &self.connector,
@@ -219,11 +223,11 @@ impl SqlExecutor {
                     statement,
                 )
                 .await;
-                trust::end(&mut &*client).await;
+                trust::end(&mut crate::BorrowedQuery(client)).await;
                 explained?
             } else {
                 let json = generic::plan_json(
-                    &mut &*client,
+                    &mut crate::BorrowedQuery(client),
                     statement,
                     server_version(client).await?,
                     elevated,
@@ -317,7 +321,8 @@ pub async fn run_in_transaction(client: &WireClient, statement: &str, limit: usi
     let types: Vec<Type> = prepared.columns().iter().map(|c| c.type_().clone()).collect();
     let cursor_friendly = cursor
         && !columns.is_empty()
-        && leading_keyword(statement).is_some_and(|k| matches!(k.as_str(), "select" | "with" | "values" | "table"));
+        && culprit_model::sql::leading_keyword(statement)
+            .is_some_and(|k| matches!(k.as_str(), "select" | "with" | "values" | "table"));
 
     let query = if cursor_friendly {
         client

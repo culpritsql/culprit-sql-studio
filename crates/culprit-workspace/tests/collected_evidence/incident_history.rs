@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::{IncidentHistoryProvenance, SourceState};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance;
+use culprit_protocol::{DiagnosticAnalysisStatus, TelemetryStream};
 use culprit_workspace::capture_fixtures::incident_history::IncidentHistoryCase;
 use culprit_workspace::capture_fixtures::incident_history::incident_history_evidence;
 #[tokio::test]
@@ -38,7 +40,7 @@ async fn missing_historical_rows_stay_partial_and_cannot_recover_current_control
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
     assert!(!analysis.report.selected_read_complete);
     assert!(!analysis.report.entries[0].predecessor_selected);
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.incident_history.limit.selection")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.incident_history.limit.selection")));
 }
 
 #[tokio::test]
@@ -57,8 +59,8 @@ async fn an_authenticated_original_attempt_retains_its_recipe_outcome_and_native
     assert!(entry.followup_recipe.is_some());
     assert!(entry.followup_recipe_version.is_some());
     assert!(entry.reasons.iter().any(|text| text.as_str()
-        == culprit_core::t!("view.incident_history.investigation", outcome = "admitted", settlement = "not-started")));
-    assert!(analysis.report.limitations.contains(&culprit_core::t!("view.incident_history.limit.actions")));
+        == culprit_model::t!("view.incident_history.investigation", outcome = "admitted", settlement = "not-started")));
+    assert!(analysis.report.limitations.contains(&culprit_model::t!("view.incident_history.limit.actions")));
 }
 
 #[tokio::test]
@@ -72,7 +74,7 @@ async fn shared_targets_and_distinct_native_epochs_keep_original_scope_without_d
             assert_eq!(entry.target_scope, source.target.measurement_scope());
         }
         if source.target.database().is_none() {
-            assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_core::MeasurementScope::Server));
+            assert!(analysis.report.entries.iter().all(|entry| entry.scope == culprit_model::MeasurementScope::Server));
         }
         if analysis.report.entries.len() == 2 {
             assert_ne!(analysis.report.entries[0].scope_id, analysis.report.entries[1].scope_id);
@@ -103,19 +105,19 @@ async fn automatic_query_compilation_answer_replays_original_incarnations_gaps_a
             entry
                 .reasons
                 .iter()
-                .any(|text| text.as_str() == culprit_core::t!("view.incident_history.compilation.independent"))
+                .any(|text| text.as_str() == culprit_model::t!("view.incident_history.compilation.independent"))
         );
         assert!(
             entry
                 .reasons
                 .iter()
-                .any(|text| text.as_str() == culprit_core::t!("view.incident_history.compilation.gap.work"))
+                .any(|text| text.as_str() == culprit_model::t!("view.incident_history.compilation.gap.work"))
         );
         assert!(
             entry
                 .reasons
                 .iter()
-                .any(|text| text.as_str() == culprit_core::t!("view.incident_history.compilation.gap.waits"))
+                .any(|text| text.as_str() == culprit_model::t!("view.incident_history.compilation.gap.waits"))
         );
         assert_eq!(entry.analysis, DiagnosticAnalysisStatus::Unresolved);
     }

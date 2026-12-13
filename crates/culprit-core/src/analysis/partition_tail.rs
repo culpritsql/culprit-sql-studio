@@ -1,14 +1,15 @@
 //! Project admitted catalog partition bounds for the shared range policy.
-use super::support::parse_epoch_seconds;
-use crate::{EngineAccess, SnapshotDraft as Snapshot};
+use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::partition_tail::ExpiringPartition;
+use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_model::Severity;
 use culprit_model::catalog::PartitionExpiryFacts;
+use culprit_model::engine_access::EngineAccess;
 
 /// The range-partitioned tables whose last partition ends, or ended, within a week. sequence-capacity reports them on
 /// engines table-bloat doesn't run on.
 pub(crate) fn expiring_partitions(snapshot: &Snapshot, access: EngineAccess) -> Vec<ExpiringPartition> {
-    if access.profile().partition_tail() != crate::engines::PartitionTail::FromCatalog {
+    if access.profile().partition_tail() != culprit_model::PartitionTail::FromCatalog {
         return Vec::new();
     }
     let from_raw = expiring_from_raw_bounds(snapshot);
@@ -41,9 +42,9 @@ pub(crate) fn expiring_partitions(snapshot: &Snapshot, access: EngineAccess) -> 
 /// owns the expiring partition (the child partition row on PostgreSQL-family or the parent row on MySQL).
 pub(crate) fn compute_partition_expiry_facts(
     snapshot: &Snapshot,
-    profile: &crate::Profile,
+    profile: &culprit_model::Profile,
 ) -> Vec<(usize, PartitionExpiryFacts)> {
-    if profile.partition_tail() != crate::engines::PartitionTail::FromCatalog {
+    if profile.partition_tail() != culprit_model::PartitionTail::FromCatalog {
         return Vec::new();
     }
     let expiring = expiring_from_raw_bounds(snapshot);

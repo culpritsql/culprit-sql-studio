@@ -1,26 +1,27 @@
 use super::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope};
-use crate::ErrorCode;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, ReplicationFact,
     ReplicationObservation, ReplicationSnapshot, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
 };
-use crate::{DatabaseIdentity, SourceState};
+use culprit_model::error::ErrorCode;
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{coverage::SourceState, identity::DatabaseIdentity};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
 pub(crate) fn source() -> CollectionDescription {
-    let mut database = DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "owned.invalid", 1433, None);
+    let mut database =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "app", "owned.invalid", 1433, None);
     database.incarnation = Some("logical-original".into());
     CollectionDescription {
         target: database.into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("logical-original").qualified("kind", "azure-sql-logical-database"),
                 native: NativeIdentity::new(LOCAL).qualified("kind", "azure-sql-hyperscale-replica"),
@@ -195,7 +196,7 @@ fn topology_original_requires_qualified_native_header_not_a_generic_row_derived_
             }
             "engine" => {
                 let CollectionTarget::Database(database) = &mut original.target else { panic!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "database" => {
                 let SourceObservation::Snapshot {

@@ -1,7 +1,8 @@
 //! PostgreSQL partitions and operator classes: what the index checks judge at the parent, and which indexes on the same
 //! column serve different queries.
 
-use culprit_core::{ForeignKey, IndexStat, SnapshotDraft as Snapshot, TableStat};
+use culprit_core::{IndexStat, SnapshotDraft as Snapshot, TableStat};
+use culprit_model::catalog::ForeignKey;
 
 fn snapshot() -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/postgres-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -124,7 +125,7 @@ fn a_partitions_copy_of_an_index_is_judged_at_its_parent() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()

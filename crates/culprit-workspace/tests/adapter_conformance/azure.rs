@@ -24,8 +24,9 @@ async fn azurite_conditional_checkpoint_and_streamed_payload_roundtrip() {
 
 #[tokio::test]
 async fn read_and_write_rejections_keep_http_class_without_response_data() {
-    use culprit_core::telemetry::{CollectionSubject, FleetInventory, FleetTarget};
+    use culprit_core::telemetry::{FleetInventory, FleetTarget};
     use culprit_model::error::{FailureClass, HttpFailure};
+    use culprit_protocol::CollectionSubject;
 
     let inventory = FleetInventory {
         targets: vec![FleetTarget {

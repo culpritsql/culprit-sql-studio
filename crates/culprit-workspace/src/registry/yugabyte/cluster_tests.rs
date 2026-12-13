@@ -1,11 +1,15 @@
 //! Opt-in verification against dev/yugabyte/cluster.compose.yml, never an application database.
 use super::database_tests::AcquireSnapshot;
-use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, Error, ResolvedEngine, SnapshotOptions};
-use culprit_core::{CounterScope, Coverage, SourceState};
+use culprit_model::{ResolvedEngine, error::Error, snapshot_options::SnapshotOptions};
+use culprit_model::{
+    coverage::{Coverage, SourceState},
+    workload::CounterScope,
+};
 use culprit_pgwire::rows::tagged;
 use culprit_pgwire_host::{BorrowedRead, COLLECTOR};
 use culprit_pgwire_host::{INTERACTIVE, query_one};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 use culprit_yugabyte_knowledge::scan::YugabyteWorkload;
 use culprit_yugabyte_provider::{YugabyteProvider, native_test_support as native, sources};
 use std::collections::BTreeSet;
@@ -46,7 +50,7 @@ async fn live_cluster_virtual_indexes_refuse_pooled_backend_memory_before_extens
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
     assert!(error.message.contains("direct YSQL backend"));
     assert!(error.hint.as_deref().unwrap().contains("No virtual index was registered"));
 }
@@ -63,7 +67,7 @@ fn spec(endpoint: Endpoint, user: &str) -> ConnectionSpec {
         port: Some(endpoint.port()),
         user: Some(user.into()),
         database: Some("culprit_cluster".into()),
-        environment: culprit_core::Environment::Local,
+        environment: culprit_model::Environment::Local,
         ..Default::default()
     };
     spec.options.insert("sslmode".into(), "disable".into());
@@ -143,7 +147,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert_eq!(epochs.members.keys().collect::<Vec<_>>(), later.members.keys().collect::<Vec<_>>());
     assert_eq!(epochs.members.iter().filter(|(node, at)| later.members.get(*node) != Some(*at)).count(), 1);
     assert_eq!(after.queries.iter().find(|q| &q.id == id).unwrap().executions, 5.0);
-    let identity = culprit_core::DatabaseIdentity::server(
+    let identity = culprit_model::identity::DatabaseIdentity::server(
         engine_ids::YUGABYTE,
         "culprit_cluster",
         "127.0.0.1",
@@ -151,9 +155,12 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
         None,
     );
     let measurement = |w: &YugabyteWorkload| {
-        culprit_core::MeasurementContext::workload(identity.clone(), w, w.window_end.as_deref().unwrap(), None)
+        culprit_model::time::MeasurementContext::workload(identity.clone(), w, w.window_end.as_deref().unwrap(), None)
     };
-    assert_eq!(measurement(&before).counter_transition(&measurement(&after)), culprit_core::CounterTransition::Reset);
+    assert_eq!(
+        measurement(&before).counter_transition(&measurement(&after)),
+        culprit_model::time::CounterTransition::Reset
+    );
     let resources = native::read_resources(&monitor, 1000).await.unwrap();
     assert!(!resources.partial && resources.nodes_expected == Some(3));
     assert_eq!(resources.nodes.iter().map(|n| n.node.clone()).collect::<BTreeSet<_>>(), inventory);
@@ -233,7 +240,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert!(snapshot.server.database_size_bytes.is_none());
     assert!(snapshot.tables.iter().all(|t| t.dead_rows.is_none() && t.xid_age.is_none()));
     assert_eq!(snapshot.workload.as_ref().unwrap().counter_set.as_ref().unwrap().members.len(), 3);
-    assert!(snapshot.server.has(culprit_core::Capability::IndexUsage));
+    assert!(snapshot.server.has(culprit_model::Capability::IndexUsage));
     assert!(snapshot.indexes.iter().all(|i| i.reads.is_some() && i.counters_since.is_none()));
     assert!(
         culprit_core::facts::yugabyte::activity_history(&snapshot)
@@ -400,7 +407,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
         eprintln!("Cluster failure resource read: {:?}", began.elapsed());
         assert!(resources.partial);
         assert!(resources.nodes.iter().any(|n| !n.available));
-        Ok::<_, culprit_core::Error>(())
+        Ok::<_, culprit_model::error::Error>(())
     })
     .await;
     drop(paused);
@@ -416,6 +423,7 @@ fn fixture_owner() -> ResolvedEngine {
 #[ignore = "requires the seeded disposable three-node cluster and CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces() {
     use culprit_core::{TelemetryProvider, telemetry::*};
+    use culprit_protocol::SourceShutdown;
     let _fixture = CLUSTER.lock().await;
     let mut sources = Vec::new();
     for endpoint in [Endpoint::First, Endpoint::Second] {
@@ -423,7 +431,7 @@ async fn live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces() {
             super::YugabyteBinding(YugabyteProvider::new(&spec(endpoint, "culprit_cluster_monitor")).unwrap());
         for dataset in [SnapshotDataset::Settings, SnapshotDataset::RetainedPlans] {
             let request = CollectionRequest {
-                subject: culprit_core::telemetry::CollectionSubject::Database,
+                subject: culprit_protocol::CollectionSubject::Database,
                 selection: CollectionSelection::plain_snapshot(dataset),
                 budget: Default::default(),
             };

@@ -1,15 +1,19 @@
 //! A verified historical query capture can feed the existing pure checks without a database provider or credentials.
+
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
-use crate::{
-    AnalysisOrigin, CollectorNote, Environment, SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, SourceOutcome, SourceState,
-    Workload,
-    collected_analysis::*,
-    locate_error,
-    serialization::{JsonSizeError, json_size},
-    source_id,
-};
+use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_analysis::*, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::derived_diagnosis::{
+    CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation,
+};
+use culprit_model::{
+    CollectorNote, Environment,
+    analysis_provenance::AnalysisOrigin,
+    coverage::{SourceOutcome, SourceState},
+    locate_error,
+    plan::{JsonSizeError, json_size},
+};
 use culprit_model::{
     MissingCapability, Result, Roster, ServerInfo, derived_diagnosis::runtime::CapturedTotals,
     error_detail::DeliveryProblem,
@@ -44,7 +48,7 @@ pub const MAX_RETAINED_ANALYSIS_BYTES: usize = 256 * 1024 * 1024;
 /// Analyze one explicitly selected capture. This cannot merge overlapping captures, source epochs or databases.
 pub fn analyze_in(
     capture: &EvidenceCapture,
-    population: Option<&crate::telemetry::NativeIdentity>,
+    population: Option<&culprit_model::identity::NativeIdentity>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
 ) -> Result<CollectedQueryAnalysis> {
@@ -53,7 +57,7 @@ pub fn analyze_in(
 
 pub fn analyze_with_limit_in(
     capture: &EvidenceCapture,
-    population: Option<&crate::telemetry::NativeIdentity>,
+    population: Option<&culprit_model::identity::NativeIdentity>,
     limit: usize,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -61,7 +65,7 @@ pub fn analyze_with_limit_in(
     validation::warehouse_capture(capture)?;
     let original = capture.verified_original()?;
     let mut analysis = CollectedQueryAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         requested_population: population.cloned(),
         analyses: Vec::new(),
     };
@@ -73,7 +77,7 @@ pub fn analyze_with_limit_in(
         &AnalysisPolicy {
             analysis_key: capture.range_id(),
             pipeline,
-            origin: crate::AnalysisOrigin::ArchivedTelemetry,
+            origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
             catalogs: &catalogs::CatalogContext::default(),
         },
         roster,
@@ -124,7 +128,7 @@ fn analyze_original_with_catalogs_impl(
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
 pub fn settings_snapshot_in(
     original: &dyn OriginalProjection<NativeProjection>,
-    settings: Vec<crate::Setting>,
+    settings: Vec<culprit_model::catalog::Setting>,
     taken_at: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -135,7 +139,7 @@ pub fn settings_snapshot_in(
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
-        origin: crate::AnalysisOrigin::RetainedInput,
+        origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
     };
     let engine = RetainedAccess::resolve(roster, database.engine.clone())?;
@@ -146,7 +150,7 @@ pub fn settings_snapshot_in(
 }
 fn analyze_original_with_limit(
     capture: &dyn OriginalProjection<NativeProjection>,
-    population: Option<&crate::telemetry::NativeIdentity>,
+    population: Option<&culprit_model::identity::NativeIdentity>,
     limit: usize,
     policy: &AnalysisPolicy<'_>,
     roster: &Roster,
@@ -175,11 +179,11 @@ fn analyze_original_with_limit(
     Ok(results)
 }
 
-fn output_size_error(error: JsonSizeError) -> crate::Error {
+fn output_size_error(error: JsonSizeError) -> culprit_model::error::Error {
     match error {
-        JsonSizeError::LimitExceeded => {
-            DeliveryProblem::Capacity.error().with_hint(crate::t!("engine.collected_analysis.output_limit_hint"))
-        }
+        JsonSizeError::LimitExceeded => DeliveryProblem::Capacity
+            .error()
+            .with_hint(culprit_model::t!("engine.collected_analysis.output_limit_hint")),
         JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
     }
 }
@@ -234,7 +238,7 @@ fn prepare_population(
 }
 fn finish_population(
     capture: &dyn OriginalProjection<NativeProjection>,
-    database: &crate::DatabaseIdentity,
+    database: &culprit_model::identity::DatabaseIdentity,
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
@@ -308,7 +312,7 @@ fn workload(
 
 fn snapshot(
     capture: &dyn OriginalProjection<NativeProjection>,
-    database: crate::DatabaseIdentity,
+    database: culprit_model::identity::DatabaseIdentity,
     workload: Option<Workload>,
     partial: bool,
     policy: &AnalysisPolicy<'_>,
@@ -316,32 +320,32 @@ fn snapshot(
 ) -> Result<Snapshot> {
     let have_plans =
         workload.as_ref().is_some_and(|workload| workload.queries.iter().any(|query| query.plan.is_some()));
-    let reason = crate::message!("engine.collected_analysis.not_captured");
+    let reason = culprit_model::message!("engine.collected_analysis.not_captured");
     let mut sources = policy
         .pipeline
         .archive_placeholder_sources(engine.owner())
         .iter()
         .map(|source| {
             Ok(SourceOutcome {
-                source: crate::coverage::SourceId::parse(source)?,
+                source: culprit_model::SourceId::parse(source)?,
                 state: SourceState::Unavailable,
-                reason: Some(crate::LocalizedText::new(reason.clone())),
+                reason: Some(culprit_model::LocalizedText::new(reason.clone())),
             })
         })
         .collect::<Result<Vec<_>>>()?;
     let mut record = |id: &str, partial: bool| -> Result<()> {
         let state = if partial { SourceState::Partial } else { SourceState::Collected };
-        let reason = partial.then(|| crate::message!("engine.collected_analysis.partial_workload").into());
+        let reason = partial.then(|| culprit_model::message!("engine.collected_analysis.partial_workload").into());
         if let Some(source) = sources.iter_mut().find(|source| source.source == id) {
             source.state = state;
             source.reason = reason;
         } else {
-            sources.push(SourceOutcome { source: crate::coverage::SourceId::parse(id)?, state, reason });
+            sources.push(SourceOutcome { source: culprit_model::SourceId::parse(id)?, state, reason });
         }
         Ok(())
     };
     if workload.is_some() {
-        record(source_id::WORKLOAD, partial)?;
+        record(culprit_model::coverage::sources::WORKLOAD, partial)?;
     }
     if let Some(workload) = &workload
         && workload.queries.iter().any(|query| query.waits_coverage.is_some())
@@ -349,7 +353,7 @@ fn snapshot(
         let complete = workload.queries.iter().all(|query| {
             query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
         });
-        record(source_id::QUERY_WAITS, !complete)?;
+        record(culprit_model::coverage::sources::QUERY_WAITS, !complete)?;
     }
     if have_plans {
         record(source_id::RETAINED_PLANS, true)?;
@@ -367,10 +371,10 @@ fn snapshot(
         database_size_bytes: None,
         started_at: None,
         read_only_session: false,
-        capabilities: if have_plans { vec![crate::Capability::QueryPlans] } else { vec![] },
+        capabilities: if have_plans { vec![culprit_model::Capability::QueryPlans] } else { vec![] },
         missing: capabilities
             .into_iter()
-            .filter(|capability| !have_plans || *capability != crate::Capability::QueryPlans)
+            .filter(|capability| !have_plans || *capability != culprit_model::Capability::QueryPlans)
             .map(|capability| MissingCapability::new(capability, reason.clone()))
             .collect(),
     };
@@ -465,7 +469,7 @@ pub fn apply_executable_fix_policy(
             .iter_mut()
             .chain(query.plan_history.iter_mut().filter_map(|history| history.captured_plan.as_mut()))
         {
-            changed |= crate::retained_synthesis::archived_advice::withhold_plan_sql(plan);
+            changed |= culprit_protocol::synthesis_archived_advice::withhold_plan_sql(plan);
         }
         if changed {
             limitations.push(limit(Some(query.id.clone()), CollectedAnalysisLimit::ExecutableFixPrerequisitesUnknown));
@@ -473,14 +477,14 @@ pub fn apply_executable_fix_policy(
     }
 }
 
-pub(super) fn invalid() -> crate::Error {
+pub(super) fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 
 /// Reuse the same exact native definition join for a developer-facing original query.
 pub fn original_query<'a>(
     capture: &'a dyn OriginalProjection<NativeProjection>,
-    references: &crate::telemetry::StatementReferences,
+    references: &culprit_model::runtime_measurement::StatementReferences,
 ) -> Result<Option<&'a crate::telemetry::QueryDefinition>> {
     Ok(validation::Definitions::new(capture)?.join(references)?.query)
 }
@@ -488,6 +492,6 @@ pub fn original_query<'a>(
 struct AnalysisPolicy<'a> {
     analysis_key: &'a str,
     pipeline: &'a dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    origin: crate::AnalysisOrigin,
+    origin: culprit_model::analysis_provenance::AnalysisOrigin,
     catalogs: &'a catalogs::CatalogContext,
 }

@@ -1,7 +1,7 @@
 //! Shared pure projections from native catalog telemetry into `Snapshot` model types so live scans and archived
 //! synthesis interpret the same schema, collation, operator-class, foreign-key, constraint, and sequence facts.
 
-use crate::ConstraintIssue;
+use culprit_model::catalog::ConstraintIssue;
 
 /// Appends `issue` to `issues` without duplicating `(schema, table, name, kind)` when both `ForeignKeys` and
 /// `CheckConstraints` (`UnvalidatedConstraints`) report the same `NOT VALID` foreign key.

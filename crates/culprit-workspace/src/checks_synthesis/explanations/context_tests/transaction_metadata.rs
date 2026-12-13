@@ -5,6 +5,14 @@ use crate::capture_fixtures::transaction_metadata::transaction_metadata_original
 use crate::capture_fixtures::transaction_metadata::transaction_metadata_result;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::PostgresQuestion;
+use culprit_model::{
+    coverage::{SourceState, StateSourceCoverage},
+    derived_diagnosis::DerivedAttributionStatus,
+    identity::NativeIdentity,
+    plan::{ActivityClient, PayloadUnavailable},
+    t,
+};
+use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let (basis, result, episode, _) = scenario_with_slru(case, sequence, None).await;
     (basis, result, episode)
@@ -636,8 +644,8 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 source: "pg_prepared_xacts".into(),
                 identity: NativeIdentity::new("pg_prepared_xacts").qualified("native_id", "1000"),
                 observed_at,
-                scope: culprit_core::MeasurementScope::Database,
-                holder: culprit_core::CleanupHolder::PreparedTransaction,
+                scope: culprit_model::MeasurementScope::Database,
+                holder: culprit_model::resources::CleanupHolder::PreparedTransaction,
                 name: "1000".into(),
                 horizons: vec![RetentionHorizon {
                     protects: vec![CleanupHorizon::Data, CleanupHorizon::Catalog, CleanupHorizon::SharedCatalog],
@@ -654,7 +662,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 }),
                 query: None,
                 client: Some(ActivityClient { application: None, user: Some("postgres".into()), host: None }),
-                activity: culprit_core::TransactionActivity::Prepared,
+                activity: culprit_model::resources::TransactionActivity::Prepared,
                 native_state: None,
                 age_seconds: Some(600.0),
                 database: Some(db_name),

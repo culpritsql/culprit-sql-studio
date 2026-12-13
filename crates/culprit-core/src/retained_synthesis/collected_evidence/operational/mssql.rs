@@ -1,13 +1,14 @@
 use super::{
-    BTreeMap, CapturedOperationalRead, CleanupHolder, CounterUnit, MeasurementScope, MssqlDataset, OpenTransaction,
-    OriginalProjection, PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, SourcePartition, StorageRead,
-    TelemetryRecord, TransactionActivity, WaitClass, WaitCounterSnapshot, WaitStat, invalid, record_posture_collected,
-    set_source_state, source_id,
+    BTreeMap, CapturedOperationalRead, CleanupHolder, MeasurementScope, MssqlDataset, OpenTransaction,
+    OriginalProjection, PlanCacheUse, Pressure, Result, RetainedAccess, SnapshotDataset, StorageRead, TelemetryRecord,
+    TransactionActivity, WaitCounterSnapshot, WaitStat, invalid, record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::telemetry::MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_model::locate_error;
+use culprit_model::{native_counters::CounterUnit, waits::WaitClass};
+use culprit_protocol::SourcePartition;
 
 pub(super) fn populate_backup_history(
     original: &dyn OriginalProjection<NativeProjection>,
@@ -138,7 +139,7 @@ impl StorageRead {
 
 impl CapturedOperationalRead {
     pub(super) fn apply_retained_cleanup(&self, snapshot: &mut Snapshot) {
-        if snapshot.server.engine != crate::engine_ids::MSSQL {
+        if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
             return;
         }
         let version_store_bytes = self.observations.iter().find_map(|row| match &row.body {

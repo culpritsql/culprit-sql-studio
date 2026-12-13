@@ -1,5 +1,13 @@
 use crate::adapter_conformance::adx::test_support::{Queries, Reply, returned};
 use culprit_core::evidence::CommittedRange;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    error_detail::{CollectionStop, DeliveryProblem},
+    native_counters::{CounterUnit, NativeCounterSample},
+    resources::{ResourceLimitBasis, ResourceUnit},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::TelemetryStream;
 
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
@@ -146,7 +154,7 @@ async fn read_only_pool_evidence_preserves_unknowns_and_never_rereads_native_pay
     assert_eq!(sample.metrics[0].value, Some(0.0));
     assert!(sample.metrics[1].value.is_none());
     assert_eq!(sample.metrics[2].unit, ResourceUnit::Bytes);
-    assert_eq!(sample.metrics[3].scope, culprit_core::MeasurementScope::Server);
+    assert_eq!(sample.metrics[3].scope, culprit_model::MeasurementScope::Server);
     assert_eq!(sample.metrics[3].limit_basis, ResourceLimitBasis::InstanceLimit);
     assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     let requests = fixture.query.requests.lock().unwrap();
@@ -176,10 +184,13 @@ async fn native_counter_pages_keep_exact_values_reset_epochs_and_nullable_field_
     for record in result.records() {
         let TelemetryRecord::Operational(observation) = &record.row().record else { panic!() };
         let culprit_core::ObservationBody::CounterSet(set) = &observation.body else { panic!() };
-        assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
+        assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
         assert_eq!(set.counters[0].value, MeasurementValue::Integer("0".into()));
         assert_eq!(set.counters[1].value, MeasurementValue::Integer("9007199254740993".into()));
-        assert_eq!(set.counters[1].reset, culprit_core::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into()));
+        assert_eq!(
+            set.counters[1].reset,
+            culprit_model::time::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into())
+        );
         assert_eq!(set.properties["native_nulls"], "committed_kb");
         assert_eq!(set.properties["unavailable_columns"], "target_kb");
     }
@@ -193,7 +204,7 @@ async fn complete_readback_preserves_partial_and_unavailable_native_source_cover
     snapshot.sources[0] = StateSourceCoverage::observed(source_name, records.len() as u32, false);
     snapshot.sources.push(StateSourceCoverage::unavailable(
         "native-restricted-source".into(),
-        culprit_core::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     ));
     let expected_source = source.clone();
@@ -208,10 +219,10 @@ async fn complete_readback_preserves_partial_and_unavailable_native_source_cover
     assert_eq!(result.records().len(), 2);
     assert_eq!(result.source(), &expected_source);
     let SourceObservation::Snapshot { snapshot, .. } = &result.source().observation else { panic!() };
-    assert_eq!(snapshot.sources[0].state, culprit_core::SourceState::Partial);
+    assert_eq!(snapshot.sources[0].state, culprit_model::coverage::SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);
-    assert_eq!(snapshot.sources[1].state, culprit_core::SourceState::Unavailable);
-    assert_eq!(snapshot.sources[1].error_code, Some(culprit_core::ErrorCode::PermissionDenied));
+    assert_eq!(snapshot.sources[1].state, culprit_model::coverage::SourceState::Unavailable);
+    assert_eq!(snapshot.sources[1].error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
 }
 
 #[tokio::test]
@@ -232,17 +243,17 @@ async fn shared_operational_reads_reconstruct_counter_sets_scalars_and_unknown_t
         match &observation.body {
             culprit_core::ObservationBody::CounterSet(set) => {
                 kinds.insert("counter-set");
-                assert_eq!(set.scope, culprit_core::MeasurementScope::Server);
+                assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
             }
             culprit_core::ObservationBody::CounterSample(counter) => {
                 kinds.insert("counter");
                 assert_eq!(counter.value, MeasurementValue::Integer("0".into()));
                 assert_eq!(counter.unit, CounterUnit::Count);
-                assert_eq!(counter.scope, culprit_core::MeasurementScope::Server);
+                assert_eq!(counter.scope, culprit_model::MeasurementScope::Server);
             }
             culprit_core::ObservationBody::OperationalSpace(space) => {
                 kinds.insert("space");
-                assert_eq!(space.scope, culprit_core::FileScope::Server);
+                assert_eq!(space.scope, culprit_model::resources::FileScope::Server);
                 assert!(space.used_bytes.is_none());
                 assert_eq!(space.total_bytes.as_deref(), Some("1024"));
                 assert_eq!(space.parts[0].bytes.as_deref(), Some("0"));
@@ -279,7 +290,7 @@ async fn corrupt_operational_shapes_or_counter_units_cannot_hide_behind_the_nati
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -305,7 +316,7 @@ async fn conflicting_rows_or_completion_heads_are_rejected_but_identical_retries
         .read_capture(&fixture.range, &[EvidenceFamily::ResourceSamples], budget(), None)
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     let mut wrong = fixture.publication.clone();
     let sequence =
         fixture.catalog.publication().columns().iter().position(|column| column.name == "CaptureSequence").unwrap();
@@ -383,7 +394,7 @@ async fn row_budgets_are_checked_before_querying_and_query_failures_never_become
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     assert!(fixture.query.requests.lock().unwrap().is_empty());
     fixture.query.replies.lock().unwrap().push_back(Reply::Failure);
     assert!(
@@ -410,7 +421,7 @@ async fn verified_large_details_require_recovery_instead_of_silently_dropping_co
                 &format!("field_{index}"),
                 0,
                 CounterUnit::Count,
-                culprit_core::MeasurementScope::Server,
+                culprit_model::MeasurementScope::Server,
                 &"o".repeat(512),
                 &"n".repeat(512),
             )
@@ -505,7 +516,7 @@ async fn an_oversized_decoded_response_is_rejected_even_if_a_transport_ignores_i
         )
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     let requests = fixture.query.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].byte_limit, 1024 * 1024);

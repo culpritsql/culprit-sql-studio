@@ -1,4 +1,4 @@
-use culprit_core::{source_id, telemetry};
+use culprit_core::source_id;
 use std::collections::BTreeSet;
 
 #[test]
@@ -6,7 +6,7 @@ fn archive_source_declarations_cover_the_historical_list_in_order() {
     // The historical placeholders were the first 136 canonical source IDs.
     let historical = &source_id::ALL[..136];
     assert_eq!(
-        telemetry::digest(historical.join("\n").as_bytes()),
+        culprit_model::plan::digest(historical.join("\n").as_bytes()),
         "0ca3fe3772a2ea37f009ae1ed3f696b7949b10851e4eee82cc43dd96746cb632"
     );
     let mut union = BTreeSet::new();

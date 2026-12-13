@@ -1,5 +1,7 @@
 use super::*;
 use crate::collector::fleet::investigations::tests::page_writers;
+use culprit_model::plan::digest;
+use culprit_protocol::{SourcePartition, batch_id};
 use culprit_read::cancellation::CollectionCancellation;
 
 async fn mapped_episode(harness: &Harness) -> DiagnosticEpisode {

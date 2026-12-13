@@ -1,13 +1,14 @@
 //! Native statement points describe exact recorded work and outcomes, without an inferred interval or cause.
 use super::temporary_work;
 use crate::telemetry::StatementCounterEvidence as _;
-use crate::{SourceState, StatementWorkEntry, StatementWorkReport, telemetry::StatementCounterSnapshot};
+use crate::{StatementWorkEntry, StatementWorkReport, telemetry::StatementCounterSnapshot};
+use culprit_model::coverage::SourceState;
 use culprit_model::{Error, Metric, Result, format, key, locate_error, t};
 
 pub fn explain_in(
     snapshot: &StatementCounterSnapshot,
     read_complete: bool,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<StatementWorkReport> {
     explain_with(snapshot, read_complete, engine)
 }
@@ -15,7 +16,7 @@ pub fn explain_in(
 fn explain_with(
     snapshot: &StatementCounterSnapshot,
     read_complete: bool,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<StatementWorkReport> {
     if !snapshot.is_valid_read(read_complete) {
         return Err(locate_error!(invalid()));
@@ -26,7 +27,7 @@ fn explain_with(
         .map(|context| {
             let id = context.target.engine();
             engine.require_owner(id)?;
-            Ok::<_, crate::Error>(engine.resolved())
+            Ok::<_, culprit_model::error::Error>(engine.resolved())
         })
         .transpose()?;
     let mut entries = Vec::with_capacity(snapshot.observations.len());
@@ -65,7 +66,7 @@ fn explain_with(
     if snapshot.context.is_none() {
         limitations.push(t!("view.statement_work.limit.source_unknown"));
     }
-    if entries.iter().any(|entry| entry.scope == crate::MeasurementScope::Node) {
+    if entries.iter().any(|entry| entry.scope == culprit_model::MeasurementScope::Node) {
         limitations.push(t!("view.statement_work.limit.node"));
     }
     if entries.iter().any(|entry| entry.work.is_empty()) {

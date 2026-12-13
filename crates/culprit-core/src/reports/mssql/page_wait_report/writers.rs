@@ -1,6 +1,14 @@
 //! A selected plan's object/index write access is distinct from physical-page contribution or latch ownership.
-use crate::{MaintenanceClassification, SourceState, telemetry::*};
+
+use crate::{MaintenanceClassification, telemetry::*};
+use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    ActivityKey,
+    identity::NativeIdentity,
+    plan::{ActivityClient, DefinitionPayload},
+};
+use culprit_protocol::DiagnosticEvidenceRef;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

@@ -1,5 +1,7 @@
 //! Paired page questions authenticate their original Activity and page receipts before a later result is used.
+
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 

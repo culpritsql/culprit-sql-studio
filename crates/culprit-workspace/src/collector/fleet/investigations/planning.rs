@@ -1,4 +1,5 @@
 //! Prepare bounded questions from retained native evidence. This module never opens a source or grants admission.
+
 use super::{
     FOCUSED_COOLDOWN_SECONDS, RouteBindings,
     evidence::resolve_optional_evidence,
@@ -13,8 +14,10 @@ use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
 use culprit_model::ComponentVersion;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_model::{ErrorCode, Result};
+use culprit_protocol::{ActivityCondition, collector_fleet::MAX_FLEET_TARGETS};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     collections::{BTreeMap, BTreeSet},

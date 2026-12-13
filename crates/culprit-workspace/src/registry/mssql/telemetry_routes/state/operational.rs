@@ -1,6 +1,19 @@
 use super::super::*;
 use super::fixtures::*;
-use culprit_core::telemetry::CounterUnit;
+use culprit_model::native_counters::CounterUnit;
+use culprit_model::{
+    MeasurementScope,
+    coverage::SourceState,
+    engine_access::EngineAccess,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    resources::FileScope,
+    time::{ResetMarker, SourceContinuity},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
+};
 
 fn operational_request() -> CollectionRequest {
     CollectionRequest {

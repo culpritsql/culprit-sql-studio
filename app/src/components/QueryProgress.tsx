@@ -8,7 +8,7 @@ import { count, duration, percent, rowCount } from "../lib/format";
 import { engineFacts } from "../lib/engines";
 import { EngineBoundary } from "./EngineBoundary";
 import { t } from "../lib/i18n";
-import { PlanDiagram } from "./PlanDiagram";
+import { PlanDiagram } from "@culpritsql/plan-viewer";
 import { slot, withElements } from "../lib/message-parts";
 import { ProgressPlanCache } from "../lib/query-progress";
 import { QueryProgressMeters } from "./QueryProgressMeters";

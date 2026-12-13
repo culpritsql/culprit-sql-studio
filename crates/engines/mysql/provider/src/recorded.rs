@@ -2,12 +2,12 @@
 //! (adding an index or a column included), routines and triggers keep when they were created or altered, and MySQL 8
 //! records when each global setting was last SET. Catalog and performance_schema only.
 
+use crate::rows::Value;
 use culprit_model::{Result, period::sql_timestamp};
 use culprit_mysql_knowledge::catalog::{
     CatalogChange, RECORDED_ROUTINES_SQL, RECORDED_SETTINGS_SQL, RECORDED_TABLES_SQL, RECORDED_TRIGGERS_SQL,
     decode_routine_change, decode_setting_change, decode_table_change, decode_trigger_change,
 };
-use mysql_async::Value;
 
 use crate::rows::query_with;
 

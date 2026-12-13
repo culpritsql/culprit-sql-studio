@@ -3,20 +3,20 @@ use super::{
     SourcePartition, SourceReadAnswer, SourceReadFocus, SourceReadQuestion, SourceReadStageState, TelemetryRecord,
     TransactionMetadataAnswer, cache, digest, slru,
 };
-use crate::MeasurementScope;
-use crate::telemetry::ActivityWaitClass;
 use crate::telemetry::PostgresDataset;
 use crate::telemetry::PostgresQuestion;
 use crate::telemetry::{
-    ActivityObservation, ActivityPolicy, ActivityPopulation, ActivitySnapshotDescription, ActivityWait,
-    CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow, DiagnosticCheckpoint,
-    DiagnosticSignal, ExportedRecord, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruKind,
+    ActivityObservation, ActivityWait, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticActivityRow,
+    DiagnosticCheckpoint, DiagnosticSignal, ExportedRecord, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruKind,
     PostgresTransactionMetadata, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage, SnapshotDataset,
     StateSnapshotDescription, observe_diagnostic_activity,
 };
+use culprit_model::MeasurementScope;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::ActivityPolicy};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 pub(super) struct Trial {
     pub source: CollectionDescription,
@@ -70,10 +70,17 @@ fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
         owners: vec![],
     });
     let source = CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "db",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::POSTGRES,
+                engine: culprit_portable_roster::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("metadata-cluster"),
                 native: NativeIdentity::new("metadata-member"),
@@ -157,7 +164,7 @@ pub(super) fn point(
             holders: vec![],
             sources: vec![RetentionSourceCoverage {
                 source: "pg_stat_activity".into(),
-                state: crate::SourceState::Empty,
+                state: culprit_model::coverage::SourceState::Empty,
             }],
             coverage: RetentionCoverage { native_sources: vec!["pg_stat_activity".into()], qualified_horizons: vec![] },
         },

@@ -1,15 +1,20 @@
 //! Compact original fields only. The evidence service owns clocks, relationships and analysis.
+
 use super::super::incidents::presentation::{Presentation as Incidents, preview, truncated};
 use super::*;
 use culprit_core::{
     CollectedWindowSection, DerivedChange, DerivedFinding, WarehouseWindowReport, WindowPublishedAnalysis,
-    WindowRowPlacement, WindowWorkload, telemetry::DefinitionPayload,
+    WindowWorkload,
 };
+use culprit_model::plan::DefinitionPayload;
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::WindowRowPlacement;
+use culprit_protocol::{PublishedResourceCursor, WarehouseWindowQuery};
 use serde::Serialize;
 const ROWS: usize = 8;
 const REASONS: usize = 16;
 
-pub(super) fn value(report: &WarehouseWindowReport, roster: &culprit_core::Roster) -> Result<Value> {
+pub(super) fn value(report: &WarehouseWindowReport, roster: &culprit_model::Roster) -> Result<Value> {
     let mut output = Presentation::new(report, roster)?;
     while !super::super::response::admits(&output)? {
         if !output.trim() {
@@ -34,10 +39,10 @@ struct Presentation<'a> {
     native_sections_omitted: usize,
     native_sections: Vec<Value>,
     presentation_complete: bool,
-    archive_work: &'a culprit_core::collected_analysis::CollectedEvidenceMetrics,
+    archive_work: &'a culprit_protocol::CollectedEvidenceMetrics,
 }
 impl<'a> Presentation<'a> {
-    fn new(report: &'a WarehouseWindowReport, roster: &culprit_core::Roster) -> Result<Self> {
+    fn new(report: &'a WarehouseWindowReport, roster: &culprit_model::Roster) -> Result<Self> {
         let sections = report.workload.analysis().map(|analysis| analysis.sections.as_slice()).unwrap_or_default();
         let mut output = Self {
             request: &report.request,
@@ -97,10 +102,10 @@ impl<'a> Presentation<'a> {
 }
 #[derive(Serialize)]
 struct Analysis<'a> {
-    original: &'a culprit_core::telemetry::DiagnosticCaptureRef,
+    original: &'a culprit_protocol::DiagnosticCaptureRef,
     from: &'a str,
     until: &'a str,
-    rules: &'a culprit_core::WindowPublishedRules,
+    rules: &'a culprit_protocol::WindowPublishedRules,
     read_complete: bool,
     limitations: Vec<String>,
     limitations_omitted: usize,
@@ -113,7 +118,7 @@ struct Analysis<'a> {
     text_truncated: bool,
 }
 impl<'a> Analysis<'a> {
-    fn new(analysis: &'a WindowPublishedAnalysis, roster: &culprit_core::Roster) -> Result<Self> {
+    fn new(analysis: &'a WindowPublishedAnalysis, roster: &culprit_model::Roster) -> Result<Self> {
         let mut findings = Vec::new();
         let mut findings_complete = true;
         for row in analysis.findings.iter().take(ROWS) {

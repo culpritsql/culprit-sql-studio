@@ -1,7 +1,6 @@
 //! Native aliases preserve the fleet configuration used by hosts and providers.
-use super::{CollectionSubject, SnapshotDataset};
-
-pub use culprit_protocol::collector_fleet::{MAX_FLEET_TARGETS, MAX_HISTORY_LOOKBACK_SECONDS, MAX_TARGET_SCHEDULES};
+use super::SnapshotDataset;
+use culprit_protocol::CollectionSubject;
 
 pub type FleetInventory = culprit_protocol::collector_fleet::FleetInventory<SnapshotDataset, CollectionSubject>;
 pub type FleetTarget = culprit_protocol::collector_fleet::FleetTarget<SnapshotDataset, CollectionSubject>;
@@ -9,7 +8,10 @@ pub type FleetSchedule = culprit_protocol::collector_fleet::FleetSchedule<Snapsh
 pub type ScheduledCollection = culprit_protocol::collector_fleet::ScheduledCollection<SnapshotDataset>;
 
 #[cfg(test)]
-use super::{ActivityPolicy, CollectionBudget, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use {
+    culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    culprit_protocol::{CollectionBudget, collector_fleet::ActivityPolicy},
+};
 
 #[cfg(test)]
 mod tests;

@@ -6,14 +6,14 @@ use culprit_pgwire::ObservedSession;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_pgwire_host::BorrowedRead;
 use culprit_pgwire_host::NoticeRead;
-#[cfg(test)]
-use culprit_yugabyte_knowledge::evidence::MemoryLimit;
-use culprit_yugabyte_knowledge::evidence::NodeResources;
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
     docdb::{NodeId, clock_sql, resources_sql},
     operational::decode_node_resource_counters,
 };
+#[cfg(test)]
+use culprit_yugabyte_portable::reports::MemoryLimit;
+use culprit_yugabyte_portable::reports::NodeResources;
 use std::collections::BTreeMap;
 
 const MAX_NODES: usize = 1000;

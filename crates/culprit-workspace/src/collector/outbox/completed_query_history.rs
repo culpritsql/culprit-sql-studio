@@ -1,10 +1,12 @@
 //! An original local history read has neither warehouse publication authority nor a live database owner.
+
 use super::{
     OutboxDelivery,
     completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::telemetry::*;
 use culprit_model::{Result, limits::OperationHandle};
+use culprit_protocol::{DiagnosticCaptureRef, ReferenceCoverage, TelemetryStream};
 
 /// Closed native-history selection; this changes retained analysis rows, never artifact authentication.
 #[derive(Clone, Copy, Debug)]

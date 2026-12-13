@@ -1,7 +1,10 @@
 //! Bind Query Store runtime-fragment captures to the owner's pure interpreter.
+
 use crate::{SnapshotDraft as Snapshot, query_runtime_report::*, telemetry::*};
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::runtime_fragments::{self as owner, RuntimeFragmentsPresentation};
+use culprit_protocol::TelemetryStream;
 
 pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryRuntimeFragmentReport> {
     match original {
@@ -45,7 +48,7 @@ pub fn explain(read: &CapturedQueryHistoryRead) -> Result<QueryRuntimeFragmentRe
     ))
 }
 
-pub fn unavailable(reason: &crate::i18n::Message) -> QueryRuntimeFragmentReport {
+pub fn unavailable(reason: &culprit_model::i18n::Message) -> QueryRuntimeFragmentReport {
     into_report(
         crate::source_id::QUERY_STORE.into(),
         None,

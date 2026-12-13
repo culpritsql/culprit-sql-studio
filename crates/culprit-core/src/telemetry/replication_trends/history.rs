@@ -52,7 +52,7 @@ impl ReplicationHistory {
             let from = super::super::identity::parse_utc_instant(&header.observed_from)?;
             let until = super::super::identity::parse_utc_instant(&header.observed_until)?;
             if until < from {
-                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
             if from > end {
                 continue;

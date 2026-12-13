@@ -2,9 +2,12 @@
 //! every index, polling workers, document columns and a week of history spanning several deploys. Each test plants one
 //! condition on the SQL Server demo snapshot.
 
-use culprit_core::{
-    CandidateSource, Finding, MissingIndex, Pressure, Severity, Signal, SignalScope, SignalUnit,
-    SnapshotDraft as Snapshot, TuningAdvice, TuningRecommendation,
+use culprit_core::{CandidateSource, Finding, Pressure, SnapshotDraft as Snapshot, TuningAdvice, TuningRecommendation};
+use culprit_model::{
+    Severity,
+    catalog::MissingIndex,
+    resources::{Signal, SignalUnit},
+    waits::SignalScope,
 };
 use serde_json::json;
 
@@ -219,7 +222,7 @@ fn an_index_added_this_week_is_not_unused_yet() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_core::analysis::index_advice_in(
                 report,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -374,7 +377,7 @@ fn document_columns_stay_out_of_suggested_includes() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -398,7 +401,7 @@ fn a_foreign_key_index_does_not_claim_the_database_time_of_queries_that_name_the
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -410,7 +413,7 @@ fn a_foreign_key_index_does_not_claim_the_database_time_of_queries_that_name_the
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::dashboard_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -602,7 +605,7 @@ fn most_foreign_keys_without_an_index_are_reported_as_a_habit() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_core::analysis::index_advice_in(
             report,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()

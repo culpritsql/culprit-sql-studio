@@ -1,6 +1,7 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
-use culprit_core::{Result, telemetry::*};
+use culprit_model::error::Result;
+use culprit_protocol::{OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
 use culprit_workspace::collector::outbox::Outbox;
 use std::path::PathBuf;
 #[cfg(test)]
@@ -8,15 +9,15 @@ mod tests;
 
 #[derive(Subcommand)]
 pub(crate) enum OutboxCommand {
-    #[command(about=culprit_core::t!("outbox.cli.init"))]
+    #[command(about=culprit_model::t!("outbox.cli.init"))]
     Init {
         directory: PathBuf,
-        #[arg(long,default_value_t=OutboxLimits::default().max_bytes,help=culprit_core::t!("outbox.cli.max_bytes"))]
+        #[arg(long,default_value_t=OutboxLimits::default().max_bytes,help=culprit_model::t!("outbox.cli.max_bytes"))]
         max_bytes: u64,
-        #[arg(long,default_value_t=OutboxLimits::default().max_captures,help=culprit_core::t!("outbox.cli.max_captures"))]
+        #[arg(long,default_value_t=OutboxLimits::default().max_captures,help=culprit_model::t!("outbox.cli.max_captures"))]
         max_captures: u32,
     },
-    #[command(about=culprit_core::t!("outbox.cli.status"))]
+    #[command(about=culprit_model::t!("outbox.cli.status"))]
     Status {
         directory: PathBuf,
         #[arg(long, default_value_t = 50)]
@@ -24,37 +25,44 @@ pub(crate) enum OutboxCommand {
         #[arg(long)]
         after: Option<String>,
     },
-    #[command(about=culprit_core::t!("outbox.cli.recover"))]
+    #[command(about=culprit_model::t!("outbox.cli.recover"))]
     Recover { directory: PathBuf },
-    #[command(about=culprit_core::t!("outbox.cli.verify"))]
+    #[command(about=culprit_model::t!("outbox.cli.verify"))]
     Verify { directory: PathBuf, observation: String },
-    #[command(about=culprit_core::t!("outbox.cli.overhead"))]
+    #[command(about=culprit_model::t!("outbox.cli.overhead"))]
     Overhead { directory: PathBuf, observation: String },
-    #[command(about=culprit_core::t!("outbox.cli.replay"))]
+    #[command(about=culprit_model::t!("outbox.cli.replay"))]
     Replay {
         directory: PathBuf,
         observation: String,
         #[arg(long)]
         output: PathBuf,
     },
-    #[command(about=culprit_core::t!("outbox.cli.discard"))]
+    #[command(about=culprit_model::t!("outbox.cli.discard"))]
     Discard { directory: PathBuf, observation: String },
-    #[command(about=culprit_core::t!("outbox.cli.acknowledge"))]
+    #[command(about=culprit_model::t!("outbox.cli.acknowledge"))]
     Acknowledge {
         directory: PathBuf,
         observation: String,
-        #[arg(long,required=true,help=culprit_core::t!("outbox.cli.source_quiescent"))]
+        #[arg(long,required=true,help=culprit_model::t!("outbox.cli.source_quiescent"))]
         source_quiescent: bool,
     },
 }
 
-pub(crate) async fn run(command: OutboxCommand, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
-    use culprit_core::{format, t};
+pub(crate) async fn run(
+    command: OutboxCommand,
+    out: &Out,
+    roster: std::sync::Arc<culprit_model::Roster>,
+) -> Result<u8> {
+    use culprit_model::{format, t};
     let (value, message) = match command {
         OutboxCommand::Overhead { directory, observation } => {
             let report =
                 culprit_workspace::inspect_source_overhead(&directory, &observation).await?.ok_or_else(|| {
-                    culprit_core::Error::new(culprit_core::ErrorCode::NotFound, t!("outbox.cli.overhead_pending"))
+                    culprit_model::error::Error::new(
+                        culprit_model::error::ErrorCode::NotFound,
+                        t!("outbox.cli.overhead_pending"),
+                    )
                 })?;
             (encode(&report)?, culprit_workspace::presentation::native::source_overhead(&report))
         }
@@ -101,7 +109,7 @@ pub(crate) async fn run(command: OutboxCommand, out: &Out, roster: std::sync::Ar
         }
         OutboxCommand::Acknowledge { directory, observation, source_quiescent } => {
             if !source_quiescent {
-                return Err(culprit_core::Error::invalid(t!("outbox.cli.source_quiescent")));
+                return Err(culprit_model::error::Error::invalid(t!("outbox.cli.source_quiescent")));
             }
             let mut outbox = Outbox::open(roster, &directory)?;
             outbox.acknowledge_source_quiescence(&observation).await?;
@@ -117,16 +125,16 @@ pub(crate) async fn run(command: OutboxCommand, out: &Out, roster: std::sync::Ar
 }
 pub(crate) fn omitted_quarantine_line(count: u32) -> Option<String> {
     (count != 0).then(|| {
-        culprit_core::t!("collector.quarantine.omitted", count = culprit_core::format::count(f64::from(count)))
+        culprit_model::t!("collector.quarantine.omitted", count = culprit_model::format::count(f64::from(count)))
     })
 }
 
-pub(crate) fn rule_text(rule: Option<&culprit_core::error::NamedRule>) -> String {
-    rule.map_or_else(|| culprit_core::t!("collector.quarantine.unknown"), |rule| rule.as_str().to_owned())
+pub(crate) fn rule_text(rule: Option<&culprit_model::error::NamedRule>) -> String {
+    rule.map_or_else(|| culprit_model::t!("collector.quarantine.unknown"), |rule| rule.as_str().to_owned())
 }
 
-pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_core::error::NamedRule>) -> String {
-    culprit_core::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
+pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
+    culprit_model::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
 }
 
 pub(crate) fn quarantine_counts_lines(counts: &QuarantineCounts) -> impl Iterator<Item = String> + '_ {
@@ -136,20 +144,20 @@ pub(crate) fn quarantine_counts_lines(counts: &QuarantineCounts) -> impl Iterato
         .map(|(rule, count)| (rule.as_str().to_owned(), *count))
         .chain([
             (rule_text(None), counts.unknown),
-            (culprit_core::t!("collector.quarantine.overflow"), counts.overflow),
+            (culprit_model::t!("collector.quarantine.overflow"), counts.overflow),
         ])
         .filter(|(_, count)| *count != 0)
         .map(|(rule, count)| {
-            culprit_core::t!(
+            culprit_model::t!(
                 "collector.quarantine.count",
                 rule = rule,
-                count = culprit_core::format::count(f64::from(count))
+                count = culprit_model::format::count(f64::from(count))
             )
         })
 }
 
 pub(crate) fn recovery_text(report: &OutboxRecovery) -> String {
-    use culprit_core::{format, t};
+    use culprit_model::{format, t};
     let message = t!(
         "outbox.cli.recovered",
         committed = format::count(f64::from(report.committed)),
@@ -176,5 +184,5 @@ fn join_lines(mut message: String, lines: impl IntoIterator<Item = String>) -> S
 
 fn encode(value: &impl serde::Serialize) -> Result<serde_json::Value> {
     serde_json::to_value(value)
-        .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))
+        .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("collection.manifest_failed")))
 }

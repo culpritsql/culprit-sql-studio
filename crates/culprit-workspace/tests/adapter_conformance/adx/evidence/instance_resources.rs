@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::instance_resources::InstanceResourceCase;
 use std::sync::atomic::Ordering;
 

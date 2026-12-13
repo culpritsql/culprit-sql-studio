@@ -2,17 +2,22 @@
 
 use super::FrozenObservation;
 use crate::{
-    Observation, Result,
+    Observation,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
-        CollectionTarget, MARIADB_GALERA_SOURCE, MARIADB_THREAD_POOL_GROUPS, MYSQL_GROUP_REPLICATION_SOURCE,
-        MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlDataset, NativeCatalogCounters, NativeCatalogDefinition,
-        ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceContinuity, SourceObservation,
-        SourcePartition, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, bind_event_acquisition,
-        bind_mariadb_thread_group, check_mysql_event_wire_size, galera_context, galera_point_fits_source,
-        group_replication_context,
+        ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, MARIADB_GALERA_SOURCE,
+        MARIADB_THREAD_POOL_GROUPS, MYSQL_GROUP_REPLICATION_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, MysqlDataset,
+        ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+        TelemetryRecord, bind_event_acquisition, bind_mariadb_thread_group, check_mysql_event_wire_size,
+        galera_context, galera_point_fits_source, group_replication_context,
     },
+};
+use culprit_model::{
+    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+    coverage::StateSourceCoverage,
+    error::Result,
+    error_detail::CollectionStop,
+    time::SourceContinuity,
 };
 use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail},
@@ -25,6 +30,7 @@ use culprit_mysql_knowledge::{
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::{DiscoveredInstance, InstanceRead},
 };
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_read::{ClientReadMetrics, NativePagedCapture, SnapshotRecord};
 
 pub fn prepare_mysql_capture(
@@ -39,7 +45,12 @@ pub fn prepare_mysql_capture(
             mysql_read_selector(declaration.kind).matches(request)
                 && mysql_read_subject(declaration.kind).accepts(&request.subject)
         })
-        .ok_or_else(|| crate::Error::new(crate::ErrorCode::Unsupported, crate::t!("collection.unsupported")))?;
+        .ok_or_else(|| {
+            culprit_model::error::Error::new(
+                culprit_model::error::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
+            )
+        })?;
     let mut request = request.clone();
     request.budget = request.budget.intersection(&declaration.budget);
     request.budget.validate()?;
@@ -63,7 +74,8 @@ fn mysql_capture_selection(
     kind: ReadKind,
     database: impl FnOnce() -> Result<()>,
 ) -> Result<CaptureSelection> {
-    use crate::telemetry::{CollectionSubject, SharedResourceKind};
+    use culprit_model::identity::SharedResourceKind;
+    use culprit_protocol::CollectionSubject;
     let invalid = || CollectionStop::InvalidPage.error();
     Ok(match kind {
         ReadKind::Activity => {
@@ -140,7 +152,12 @@ fn mysql_capture_selection(
                 {
                     resource.clone()
                 }
-                _ => return Err(crate::Error::new(crate::ErrorCode::Unsupported, crate::t!("collection.unsupported"))),
+                _ => {
+                    return Err(culprit_model::error::Error::new(
+                        culprit_model::error::ErrorCode::Unsupported,
+                        culprit_model::t!("collection.unsupported"),
+                    ));
+                }
             };
             CaptureSelection::Instance { identity: resource, read }
         }
@@ -236,7 +253,8 @@ pub fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
 }
 
 pub fn mysql_read_subject(kind: ReadKind) -> crate::telemetry::RecipeSubject {
-    use crate::telemetry::{RecipeSubject, SharedResourceKind};
+    use crate::telemetry::RecipeSubject;
+    use culprit_model::identity::SharedResourceKind;
     match kind {
         ReadKind::NativeFailures
         | ReadKind::SessionMemory
@@ -367,10 +385,13 @@ pub fn prepare_mysql_profile(
 
 pub fn mysql_instance_discovery_budget(
     request: &crate::telemetry::ResourceDiscoveryRequest,
-) -> Result<&crate::telemetry::CollectionBudget> {
+) -> Result<&culprit_protocol::CollectionBudget> {
     request.budget.validate()?;
-    if request.kind != crate::telemetry::SharedResourceKind::Instance {
-        return Err(crate::Error::new(crate::ErrorCode::Unsupported, crate::message!("collection.unsupported")));
+    if request.kind != culprit_model::identity::SharedResourceKind::Instance {
+        return Err(culprit_model::error::Error::new(
+            culprit_model::error::ErrorCode::Unsupported,
+            culprit_model::message!("collection.unsupported"),
+        ));
     }
     Ok(&request.budget)
 }
@@ -531,13 +552,13 @@ pub fn bind_mysql_snapshot_row(
     }
 }
 
-pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<crate::telemetry::StatementCounterSample> {
-    let sample = crate::telemetry::StatementCounterSample {
+pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<culprit_protocol::StatementCounterSample> {
+    let sample = culprit_protocol::StatementCounterSample {
         member: None,
-        scope: crate::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         identity: row.identity,
         observed_at: row.observed_at,
-        reset: crate::ResetMarker::Unknown,
+        reset: culprit_model::time::ResetMarker::Unknown,
         totals: row.totals,
         distributions: vec![],
     };
@@ -548,7 +569,8 @@ pub fn bind_mysql_digest_definition(
     row: DigestDefinition,
     source: &CollectionDescription,
 ) -> Result<crate::telemetry::QueryDefinition> {
-    use crate::telemetry::{NativeQueryIdentityExt, QueryDefinition, StatementOrigin};
+    use crate::telemetry::{NativeQueryIdentityExt, QueryDefinition};
+    use culprit_model::workload::StatementOrigin;
 
     Ok(QueryDefinition {
         id: row.identity.definition_id(source)?,
@@ -572,7 +594,7 @@ pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> 
     progress.elapsed_ms = read.elapsed_ms;
     progress.rows_examined = read.rows_examined;
     progress.statement = read.statement;
-    progress.plan = read.plan.map(|plan| crate::Plan::new(plan.into_parts().0)).transpose()?;
+    progress.plan = read.plan.map(|plan| culprit_portable_roster::BuiltinPlan::new(plan.into_parts().0)).transpose()?;
     progress.nodes = read.nodes;
     progress.phase = read.phase;
     progress.phase_percent = read.phase_percent;
@@ -667,10 +689,12 @@ pub fn bind_mysql_current_request(
 
 fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
     use crate::telemetry::{
-        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, ActivityPopulation,
-        ActivitySnapshotDescription, BlockingClosureDescription, MAX_BLOCKING_LOOKUPS, MetadataLockContextDescription,
+        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, MetadataLockContextDescription,
     };
     use culprit_mysql_knowledge::{blocking_capture, source_question::MYSQL_METADATA_LOCK_CONTEXT_SOURCE};
+    use culprit_protocol::{
+        ActivityPopulation, ActivitySnapshotDescription, MAX_BLOCKING_LOOKUPS, activity::BlockingClosureDescription,
+    };
 
     let (focus, source, metadata_focus) = match (&request.selection, read.detail) {
         (CollectionSelection::Activity { focus: Some(focus) }, BlockingDetail::Blocking) => {
@@ -694,7 +718,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
         observed_from: read.context.observed_from.clone(),
         observed_until: read.context.observed_until.clone(),
         at: read.at,
-        scope: crate::MeasurementScope::Database,
+        scope: culprit_model::MeasurementScope::Database,
         population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         native_rows: count,
         observations: count,

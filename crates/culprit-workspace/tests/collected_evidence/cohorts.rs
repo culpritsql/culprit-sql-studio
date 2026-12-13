@@ -1,5 +1,7 @@
 use super::*;
-use culprit_core::{Actionability, FindingRuntimeVariation, collected_analysis::CollectedQueryAnalysis};
+use culprit_core::collected_analysis::CollectedQueryAnalysis;
+use culprit_model::finding::{Actionability, FindingRuntimeVariation};
+use culprit_model::{derived_diagnosis::CollectedAnalysisLimit, waits::WaitClass};
 use culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase;
 use culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture;
 use culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence;

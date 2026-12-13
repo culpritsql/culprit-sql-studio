@@ -1,9 +1,10 @@
 //! Preserve the stored Agent envelope while binding its four original sources to the typed contract.
 use super::{MssqlAgentJobsSnapshot, invalid};
 use crate::{
-    ObservationBody, Result,
+    ObservationBody,
     facts::{EngineFact, MssqlFact},
 };
+use culprit_model::error::Result;
 use culprit_mssql::agent_jobs as lower;
 use culprit_protocol::{CollectionSubject, Sample};
 impl MssqlAgentJobsSnapshot {

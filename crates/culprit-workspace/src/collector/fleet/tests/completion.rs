@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_protocol::{
+    CollectionStatus, CollectionSubject, CollectionTarget, DefinitionCoverage, FleetWork, ReferenceCoverage,
+    SampleHistoryHeader,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 #[tokio::test]

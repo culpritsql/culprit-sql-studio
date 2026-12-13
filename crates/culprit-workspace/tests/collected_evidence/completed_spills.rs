@@ -1,7 +1,13 @@
 use super::fixture::Fixture;
-use culprit_core::{CompletedSpillState, CompletedSpillStatementBinding, SourceState, telemetry::*};
+use culprit_core::{CompletedSpillState, CompletedSpillStatementBinding, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::completed_spills::completed_spill_evidence_cases;
 use culprit_workspace::collected_resources;
 

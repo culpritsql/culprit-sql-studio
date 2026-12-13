@@ -1,4 +1,4 @@
-use culprit_core::engines::ids;
+use culprit_portable_roster::engine_ids as ids;
 
 use crate::fixture_admission::{
     parse_native_plan_fixture as parse_retained_fixture, parse_plan_fixture as parse_fixture_plan,

@@ -1,13 +1,12 @@
 //! Thin Core wrapper binding SQL Server execution-grant participants to `MemoryParticipantMechanism`.
 use crate::{
-    MemoryParticipantMechanism, SourceOutcome,
-    telemetry::{
-        ActivityKey, ActivityObservation, DefinitionPayload, ExecutionGrantObservation, NativeIdentity,
-        NativeReadContext,
-    },
+    MemoryParticipantMechanism,
+    telemetry::{ActivityObservation, ExecutionGrantObservation},
 };
 use culprit_model::Result;
+use culprit_model::{ActivityKey, coverage::SourceOutcome, identity::NativeIdentity, plan::DefinitionPayload};
 use culprit_mssql::request_work::memory::participants::ReservationMechanism;
+use culprit_protocol::NativeReadContext;
 
 pub(crate) struct Participant<'a>(
     culprit_mssql::request_work::memory::participants::Participant<'a, ActivityObservation>,
@@ -43,7 +42,7 @@ pub(crate) fn qualified_participants_in<'a>(
     context: &NativeReadContext,
     observations: &[&'a ExecutionGrantObservation],
     source: Option<&SourceOutcome>,
-    engine: crate::EngineAccess,
+    engine: culprit_model::engine_access::EngineAccess,
 ) -> Result<Vec<Participant<'a>>> {
     engine.require_owner(context.target.engine())?;
     culprit_mssql::request_work::memory::participants::qualified_participants(

@@ -27,7 +27,7 @@ pub(crate) async fn collect_from<R: OwnedRead>(
     budget: &CollectionBudget,
     validate_wire: crate::ScanEventWireValidation,
 ) -> (Option<EventAcquisition>, Coverage) {
-    let result = events::capture(reader, connector, budget).await.and_then(|captured| {
+    let result = events::capture(reader, connector.target(), budget).await.and_then(|captured| {
         validate_wire(&captured.snapshot, budget)?;
         Ok(captured)
     });
@@ -72,14 +72,14 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
-        let captured = events::capture(&mut self.io, &self.connector, &self.budget).await?;
+        let captured = events::capture(&mut self.io, self.connector.target(), &self.budget).await?;
         self.context = Some((captured.context, captured.snapshot.context.observed_until.clone()));
         Ok(FrozenCapture::ScheduledEvents(Box::new(captured.snapshot)))
     }
 
     async fn verify(&mut self) -> Result<bool> {
         let (before, until) = self.context.as_ref().ok_or_else(native::invalid)?;
-        let after = events::Context::read(&mut self.io, &self.connector).await?;
+        let after = events::Context::read(&mut self.io, self.connector.target()).await?;
         Ok(before.verifies(&after, until))
     }
     fn query_count(&self) -> u32 {

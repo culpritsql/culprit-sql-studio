@@ -1,12 +1,20 @@
 use super::{
-    CleanupEvidence, CleanupHorizon, CleanupReport, CounterUnit, MssqlCleanupHorizon, MssqlCleanupTransaction,
-    MssqlPersistentVersionStore, NativeActivityIdentity, NativeCounterSample, NativeIdentity, RetentionCoverage,
-    RetentionHorizon, RetentionObservation, RetentionSnapshot, RetentionSourceCoverage, SourceOutcome, SourceState,
-    explain, native_reference, native_source_is_consistent, t,
+    CleanupEvidence, CleanupHorizon, CleanupReport, MssqlCleanupHorizon, MssqlCleanupTransaction,
+    MssqlPersistentVersionStore, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
+    RetentionSourceCoverage, SourceOutcome, SourceState, explain, native_reference, native_source_is_consistent, t,
+};
+use culprit_model::{
+    NativeActivityIdentity,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample},
 };
 mod pvs_investigation;
-use crate::{CleanupHolder, CleanupMechanism, TransactionActivity, telemetry::PayloadUnavailable};
 use culprit_model::MeasurementScope;
+use culprit_model::{
+    cleanup_report::CleanupMechanism,
+    plan::PayloadUnavailable,
+    resources::{CleanupHolder, TransactionActivity},
+};
 
 fn source(name: &str, state: SourceState) -> SourceOutcome {
     SourceOutcome { source: culprit_model::SourceId::parse(name).unwrap(), state, reason: None }

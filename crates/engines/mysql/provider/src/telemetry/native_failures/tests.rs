@@ -1,4 +1,5 @@
 use super::*;
+use crate::rows::Value;
 use crate::{
     native::error_log::{
         context::tests as context_rows,
@@ -8,7 +9,6 @@ use crate::{
 };
 use culprit_protocol::{CollectionReadFields, CollectionStop, TelemetryStream};
 use culprit_read::FrozenStream;
-use mysql_async::Value;
 
 fn budget() -> CollectionBudget {
     CollectionBudget { page_rows: 1, ..Default::default() }

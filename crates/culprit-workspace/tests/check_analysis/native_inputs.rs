@@ -1,9 +1,10 @@
 //! Small native controls for the demo snapshots used by these integration tests.
 use culprit_core::{
-    OpenTransaction, SnapshotDraft, SourceOutcome,
+    SnapshotDraft,
     facts::{EngineFact, PostgresFact},
     telemetry::{PostgresSettingsAcquisition, PostgresSettingsRead, RetentionSnapshot, StatementGrantSnapshot},
 };
+use culprit_model::{coverage::SourceOutcome, resources::OpenTransaction};
 
 pub(super) fn cached_grant(snapshot: &mut SnapshotDraft) {
     let (read, coverage): (StatementGrantSnapshot, SourceOutcome) =

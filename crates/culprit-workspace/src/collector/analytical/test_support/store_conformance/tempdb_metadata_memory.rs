@@ -1,6 +1,9 @@
 //! Destination codecs retain original metadata-memory evidence without reinterpreting native ownership.
+
 use super::*;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 async fn collected<H: StoreEvidenceHarness>(

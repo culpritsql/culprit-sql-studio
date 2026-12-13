@@ -1,11 +1,7 @@
 //! Source-reader measurements and their bounded interpretations, separate from archive readback work.
-use crate::{
-    EngineId,
-    collected_analysis::{CollectedEvidenceMetrics, EvidenceGap},
-    telemetry::{
-        CaptureIdentity, CollectionDescription, CollectionManifest, CollectionStatus, ReadWorkMetrics, ReadWorkSummary,
-    },
-};
+use crate::telemetry::{CollectionDescription, CollectionManifest, ReadWorkMetrics, ReadWorkSummary};
+use culprit_model::{CaptureIdentity, EngineId};
+use culprit_protocol::{CollectedEvidenceMetrics, CollectionStatus, EvidenceGap};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -42,7 +38,7 @@ impl SourceOverheadEvidence {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct SourceOverheadCaptureSummary {
     pub capture: CaptureIdentity,
     #[serde(deserialize_with = "required_summary_field")]
@@ -58,11 +54,11 @@ pub struct SourceOverheadCaptureSummary {
 }
 impl SourceOverheadEvidence {
     /// A finished capture names its engine. A missing engine on any other status stays unknown.
-    pub fn require_established_owner(&self) -> crate::Result<()> {
+    pub fn require_established_owner(&self) -> culprit_model::error::Result<()> {
         require_established_owner(self.engine.as_ref(), &self.status)
     }
 
-    pub fn summary(&self) -> crate::Result<SourceOverheadCaptureSummary> {
+    pub fn summary(&self) -> culprit_model::error::Result<SourceOverheadCaptureSummary> {
         Ok(SourceOverheadCaptureSummary {
             capture: self.capture.clone(),
             engine: self.engine.clone(),
@@ -79,12 +75,11 @@ impl SourceOverheadEvidence {
     }
 }
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::reports::source_overhead::{SourceConnectionExplanation, SourceNativeIntervalExplanation};
+use culprit_model::reports::source_overhead::{SourceConnectionExplanation, SourceNativeIntervalExplanation};
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct SourceOverheadReport {
     pub connection_work: Option<SourceConnectionExplanation>,
     /// Numerical measurements occur once. SQL previews are withheld; authentication does not establish safe text.
@@ -111,13 +106,13 @@ pub struct CollectedSourceOverheadAnalysis {
 
 impl SourceOverheadCaptureSummary {
     /// A finished capture names its engine. A missing engine on any other status stays unknown.
-    pub fn require_established_owner(&self) -> crate::Result<()> {
+    pub fn require_established_owner(&self) -> culprit_model::error::Result<()> {
         require_established_owner(self.engine.as_ref(), &self.status)
     }
 
     pub fn is_valid(&self) -> bool {
         let until = self.finished_at.as_deref().unwrap_or(&self.started_at);
-        let Some(bounds) = crate::telemetry::ObservationBounds::new(&self.started_at, until) else { return false };
+        let Some(bounds) = culprit_model::time::ObservationBounds::new(&self.started_at, until) else { return false };
         self.started_at.len() <= 64
             && until.len() <= 64
             && (self.status != CollectionStatus::Complete || self.finished_at.is_some())
@@ -134,9 +129,9 @@ impl SourceOverheadCaptureSummary {
     }
 }
 
-fn require_established_owner(engine: Option<&EngineId>, status: &CollectionStatus) -> crate::Result<()> {
+fn require_established_owner(engine: Option<&EngineId>, status: &CollectionStatus) -> culprit_model::error::Result<()> {
     if engine.is_none() && matches!(status, CollectionStatus::Complete) {
-        Err(crate::telemetry::DeliveryProblem::InvalidContract.error())
+        Err(culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
     } else {
         Ok(())
     }

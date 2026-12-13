@@ -2,14 +2,13 @@
 //! own intervals; sources that only keep running totals (pg_stat_statements, performance_schema) answer from the
 //! differences between Culprit's earlier scans, snapped to the scans it has.
 
-#[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{Changes, ResolvedEngine, Result, Roster, TimelineSource, engines::PlanView, t};
+use culprit_core::{Changes, engines::PlanView};
 pub use culprit_model::changes::{ChangeRequest, iso, resolve};
+use culprit_model::{ResolvedEngine, Roster, error::Result, t, workload::TimelineSource};
 use culprit_plans::ChangeKind;
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
-fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_core::Result<Option<String>> {
+fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_model::error::Result<Option<String>> {
     let diff = crate::plan_io::compare(
         (a.wire(), &t!("core.plan_diff.name.plan_a")),
         (b.wire(), &t!("core.plan_diff.name.plan_b")),
@@ -82,19 +81,22 @@ pub(crate) async fn describe_switches(
         switch.to_label = to_label;
         switch.what = what;
         change.headline =
-            culprit_core::changes::headline_in(change, engine.spec(), changes.source, changes.min_executions);
+            culprit_model::changes::headline_in(change, engine.spec(), changes.source, changes.min_executions);
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::changes::{ChangeRequest, resolve};
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
     use culprit_checks::history::{
         periods::{default_scan_periods, from_scans},
         trends::{Counters, QueryMeta},
     };
-    use culprit_core::ChangeStatus;
+    use culprit_model::changes::ChangeStatus;
     use culprit_model::changes::{CompareOptions, Period, PeriodData, epoch};
 
     #[test]
@@ -114,13 +116,19 @@ mod tests {
         Counters {
             reference: None,
             // What an identified scan of shop's pg_stat_statements at `at` records, counting since Oct 1.
-            measurement: Some(culprit_core::MeasurementContext {
+            measurement: Some(culprit_model::time::MeasurementContext {
                 population: None,
-                database: culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "127.0.0.1", 5432, None),
-                source: culprit_core::MeasurementSource::Workload(culprit_core::WorkloadKind::StatementStats),
-                scope: culprit_core::MeasurementScope::Database,
-                period: culprit_core::MeasurementPeriod::Cumulative { observed_at: at.into(), hours: None },
-                reset: culprit_core::ResetMarker::At("2026-10-01T00:00:00Z".into()),
+                database: culprit_model::identity::DatabaseIdentity::server(
+                    engine_ids::POSTGRES,
+                    "shop",
+                    "127.0.0.1",
+                    5432,
+                    None,
+                ),
+                source: culprit_model::time::MeasurementSource::Workload(culprit_model::WorkloadKind::StatementStats),
+                scope: culprit_model::MeasurementScope::Database,
+                period: culprit_model::time::MeasurementPeriod::Cumulative { observed_at: at.into(), hours: None },
+                reset: culprit_model::time::ResetMarker::At("2026-10-01T00:00:00Z".into()),
             }),
             taken_at: at.into(),
             database: "shop".into(),
@@ -245,7 +253,7 @@ mod tests {
     fn empty_earlier_scans_are_not_called_untracked() {
         // Statistics were reset before the first scans: they saw nothing, then a query appeared.
         let mut later = counters("2026-10-11T12:00:00Z", [500.0, 50.0], &[("a", 500.0, 50.0, None)]);
-        later.measurement.as_mut().unwrap().reset = culprit_core::ResetMarker::At("2026-10-11T07:00:00Z".into());
+        later.measurement.as_mut().unwrap().reset = culprit_model::time::ResetMarker::At("2026-10-11T07:00:00Z".into());
         let history = vec![
             counters("2026-10-11T00:00:00Z", [0.0, 0.0], &[]),
             counters("2026-10-11T06:00:00Z", [0.0, 0.0], &[]),
@@ -330,7 +338,7 @@ mod tests {
             "Culprit's earlier scans didn't track it (it wasn't among the heaviest queries then)"
         );
         let mut reset = counters("2026-10-11T12:00:00Z", [500.0, 50.0], &[("a", 500.0, 50.0, None)]);
-        reset.measurement.as_mut().unwrap().reset = culprit_core::ResetMarker::At("2026-10-11T07:00:00Z".into());
+        reset.measurement.as_mut().unwrap().reset = culprit_model::time::ResetMarker::At("2026-10-11T07:00:00Z".into());
         let empty = vec![
             counters("2026-10-11T00:00:00Z", [0.0, 0.0], &[]),
             counters("2026-10-11T06:00:00Z", [0.0, 0.0], &[]),
@@ -362,7 +370,7 @@ mod tests {
 
     #[test]
     fn period_history_retains_one_native_population_without_borrowing_neighbor_counters() {
-        use culprit_core::telemetry::NativeIdentity;
+        use culprit_model::identity::NativeIdentity;
         let mut history = Vec::new();
         for (group, hours, values) in
             [("1", [0, 6, 12], [10_000.0, 50_000.0, 100_000.0]), ("7", [1, 7, 13], [100.0, 250.0, 650.0])]

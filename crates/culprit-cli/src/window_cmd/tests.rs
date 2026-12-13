@@ -1,6 +1,7 @@
 use super::*;
 use crate::{Cli, Command, arguments::parse_cursor};
 use clap::Parser;
+use culprit_protocol::PublishedResourceCursor;
 #[test]
 fn ordinary_archive_window_accepts_only_resource_time_and_config_and_makes_full_workload_explicit() {
     let parse = |extra: &[&str]| {
@@ -35,11 +36,11 @@ fn copied_continuation_requires_fixed_cutoff_and_never_accepts_an_unvalidated_lo
     assert!(parse_cursor("{}").is_err());
     assert!(parse_cursor(&"x".repeat(4097)).is_err());
     let cursor = PublishedResourceCursor {
-        selection_key: culprit_core::telemetry::digest(b"selection"),
-        position: culprit_core::PublishedResourcePosition {
-            resource_id: culprit_core::telemetry::digest(b"resource"),
-            source_id: culprit_core::telemetry::digest(b"source"),
-            range_id: culprit_core::telemetry::digest(b"range"),
+        selection_key: culprit_model::plan::digest(b"selection"),
+        position: culprit_protocol::PublishedResourcePosition {
+            resource_id: culprit_model::plan::digest(b"resource"),
+            source_id: culprit_model::plan::digest(b"source"),
+            range_id: culprit_model::plan::digest(b"range"),
         },
     };
     assert_eq!(parse_cursor(&serde_json::to_string(&cursor).unwrap()).unwrap(), cursor);
@@ -48,11 +49,16 @@ fn copied_continuation_requires_fixed_cutoff_and_never_accepts_an_unvalidated_lo
 #[test]
 fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_bound_continuation() {
     use culprit_core::*;
+    use culprit_model::t;
+    use culprit_protocol::{
+        PublishedResourceCursor, PublishedResourcePosition, PublishedResourceSelector, PublishedResourceWindow,
+        WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
+    };
     let incidents = crate::incident_cmd::tests::incident_report();
     let mut report = WarehouseWindowReport {
         request: WarehouseWindowQuery {
             resource: PublishedResourceSelector {
-                namespace_id: telemetry::digest(b"namespace"),
+                namespace_id: culprit_model::plan::digest(b"namespace"),
                 database: incidents.database.clone(),
             },
             window: PublishedResourceWindow { from: incidents.from.clone(), until: incidents.until.clone() },
@@ -65,11 +71,11 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
         originals: vec![],
         workload: WindowWorkload::NotRequested,
         next: Some(PublishedResourceCursor {
-            selection_key: telemetry::digest(b"selection"),
+            selection_key: culprit_model::plan::digest(b"selection"),
             position: PublishedResourcePosition {
-                resource_id: telemetry::digest(b"resource"),
-                source_id: telemetry::digest(b"source"),
-                range_id: telemetry::digest(b"range"),
+                resource_id: culprit_model::plan::digest(b"resource"),
+                source_id: culprit_model::plan::digest(b"source"),
+                range_id: culprit_model::plan::digest(b"range"),
             },
         }),
         archive_work: incidents.archive_work.clone(),
@@ -103,6 +109,10 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
 #[test]
 fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
     use culprit_core::{telemetry::*, *};
+    use culprit_model::{engine_access::EngineAccess, t, time::canonical_time};
+    use culprit_protocol::{
+        PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowQuery, WarehouseWindowView,
+    };
     use culprit_workspace::capture_fixtures::jobs::{JobsCase, jobs_evidence};
 
     let (source, records) = jobs_evidence(JobsCase::Failed);
@@ -123,7 +133,7 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
     let report = WarehouseWindowReport {
         request: WarehouseWindowQuery {
             resource: PublishedResourceSelector {
-                namespace_id: telemetry::digest(b"namespace"),
+                namespace_id: culprit_model::plan::digest(b"namespace"),
                 database: incidents.database.clone(),
             },
             window: PublishedResourceWindow { from: incidents.from.clone(), until: incidents.until.clone() },

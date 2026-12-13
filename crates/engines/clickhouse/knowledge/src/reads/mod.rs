@@ -4,16 +4,26 @@ use culprit_protocol::{CollectionBudget, CollectionStop, EngineTypes};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::future::Future;
 
+mod capture;
+mod catalog;
 mod health;
+mod identity;
 mod live;
 mod parameters;
 mod query_log;
 mod recipes;
 mod recorded;
+mod recorded_plans;
 mod rows;
+mod scan;
 pub mod source_id;
 mod validation;
+pub use capture::{
+    ActivityFocus, ActivityFrame, ActivitySamples, Capture, CaptureReader, CaptureSelection, FocusedSample,
+    OperationalCapture,
+};
 pub use health::{CapturedRows, WorkerPoolRead};
+pub use identity::server_version;
 pub use live::{LiveProcess, LiveProcessesRead};
 pub use parameters::{
     Identity, Parameters, Window, WorkerPoolAdmission, instant, parameter, parse_utc, profile_events,
@@ -28,10 +38,12 @@ pub use recorded::{
     MAX_RETENTION_PARTS, MAX_SAMPLE_PLAN_BYTES, compare_terminal_plans, keeps_retention_context,
     recorded_plan_parameters, required_queries, select_terminal_plan,
 };
+pub use recorded_plans::sample_examples;
 pub use rows::{
     ColumnRow, ExampleRow, ExecutionRow, FamilyRow, LiveProcessRow, PlanAvailabilityRow, ProcessRow, ServerVersionRow,
     TableRow, TerminalPlanRow, TimelineRow,
 };
+pub use scan::acquire;
 pub use validation::{
     CheckedCapture, ClickHouseDataset, NativeRow, Operational, QualifiedOperationalPoint, ReadScope, check_capture,
     check_operational, check_operational_header, operational_row_matches, qualify_operational,
@@ -126,6 +138,19 @@ pub trait DeclaredRead: EngineTypes<Scope = ReadScope, Target = ReadScope, Datas
 
 /// One held native session. The provider owns dispatch, response limits, and settlement.
 pub trait Session: Sync {
+    fn endpoint_labels(&self) -> &str;
+    fn profiled(&self) -> bool;
+    fn remember_version(&self, version: &str);
+    fn shutdown(&self) -> culprit_protocol::SourceShutdown;
+
+    fn rows<T: DeserializeOwned>(
+        &self,
+        statement: &'static str,
+        parameters: Parameters,
+    ) -> impl Future<Output = Result<Vec<T>>> + Send {
+        async move { decode_response(&self.query(statement, parameters).await?) }
+    }
+
     fn query(&self, statement: &'static str, parameters: Parameters) -> impl Future<Output = Result<Vec<u8>>> + Send;
 }
 
@@ -144,7 +169,7 @@ async fn query_rows<D: DeclaredRead>(
     statement: &'static str,
     parameters: Parameters,
 ) -> Result<Vec<D::DriverRow>> {
-    decode_response(&session.query(statement, parameters).await?)
+    session.rows(statement, parameters).await
 }
 
 macro_rules! health_decoder {
@@ -304,7 +329,7 @@ pub fn decode_row<D: DeclaredRead>(bytes: &[u8], budget: &CollectionBudget) -> R
     serde_json::from_slice(bytes).map_err(|_| invalid_response())
 }
 
-fn invalid_response() -> culprit_model::Error {
+pub fn invalid_response() -> culprit_model::Error {
     culprit_model::Error::new(
         culprit_model::ErrorCode::QueryFailed,
         culprit_model::message!("provider.clickhouse.response"),

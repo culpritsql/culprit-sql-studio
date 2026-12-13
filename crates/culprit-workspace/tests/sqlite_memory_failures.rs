@@ -1,12 +1,15 @@
 //! Native allocation codes survive the real application-log parser and existing pure diagnosis pipeline.
-use culprit_core::{
-    Actionability, Capability, Report, Severity, SnapshotDraft as Snapshot, SourceOutcome, SourceState, source_id,
+use culprit_core::{Report, SnapshotDraft as Snapshot, source_id};
+use culprit_model::{
+    Capability, Severity,
+    coverage::{SourceOutcome, SourceState},
+    finding::Actionability,
 };
 use serde_json::{Value, json};
 
 fn analyze_log(code: Value) -> Report {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
-    let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     let lines = [
         json!({
             "sql": "SELECT value FROM items WHERE id = ?",
@@ -38,7 +41,7 @@ fn analyze_log(code: Value) -> Report {
     }
     snapshot.sources.retain(|source| source.source != source_id::QUERY_LOG);
     snapshot.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(source_id::QUERY_LOG).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(source_id::QUERY_LOG).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     });

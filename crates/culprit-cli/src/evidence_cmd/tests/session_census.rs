@@ -24,6 +24,6 @@ async fn unrelated_population_options_are_rejected_before_archive_configuration_
     )
     .await
     .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::i18n::t("evidence.cli.population_queries_only", &[]));
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_model::i18n::t("evidence.cli.population_queries_only", &[]));
 }

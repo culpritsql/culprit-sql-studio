@@ -2,16 +2,21 @@
 //! reports, plans and comparisons, and check whether fixes worked.
 
 use crate::plan_io;
-#[cfg(test)]
-use culprit_core::engine_ids;
 use culprit_core::engines::PlanView;
-use culprit_core::{Error, Plan, Result, SnapshotOptions, Verification, compare_reports, t};
+use culprit_core::{Verification, compare_reports};
+use culprit_model::{
+    error::{Error, Result},
+    snapshot_options::SnapshotOptions,
+    t,
+};
 use culprit_plans::PlanReadError;
 use culprit_plans::{CompareCatalog, CompareCatalogs, PlanDiff};
+use culprit_portable_roster::BuiltinPlan as Plan;
 
 use crate::Workspace;
 use crate::connection::SavedRoute;
-use crate::export::{self, ExportFile, ExportFormat, ExportOptions};
+use crate::export;
+use culprit_model::plan::export::{ExportFile, ExportFormat, ExportOptions};
 
 /// Reproduce the selected scan's native population and workload window.
 /// An empty finding list verifies every finding in that scan.
@@ -89,7 +94,7 @@ impl Workspace {
         let report = execution.reports.background(move |reports| reports.latest_comparison_report(&captured)).await?;
         let selected = execution.select_query_plan_on(&route, report.as_ref(), query_id, plan_id).await?;
         let operand = if selected.from_report {
-            let report = report.ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+            let report = report.ok_or(culprit_model::EngineRefusal::InvalidSource)?;
             let source = PlanComparisonSource {
                 connection: connection.into(),
                 report_id: report.snapshot.id.clone(),
@@ -165,7 +170,7 @@ impl Workspace {
         source: Option<(&PlanComparisonSource, &'a culprit_core::SnapshotDraft)>,
     ) -> Result<(PlanView<'a>, Option<CompareCatalog<'a>>)> {
         let Some((source, snapshot)) = source else { return Ok((supplied, None)) };
-        let invalid = || Error::from(culprit_core::EngineRefusal::InvalidSource);
+        let invalid = || Error::from(culprit_model::EngineRefusal::InvalidSource);
         let stored = required_comparison_plan(snapshot, source)?;
         let (stored, catalog) = self.admit_comparison_catalog(stored, snapshot)?;
         // Check consistency of the request. The stored selection, rather than equal plan contents,
@@ -335,7 +340,7 @@ impl Workspace {
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
         self.connections().saved_route(name).map_err(|error| {
-            if error.code == culprit_core::ErrorCode::NotFound {
+            if error.code == culprit_model::error::ErrorCode::NotFound {
                 report_id.map_or_else(|| verify_unscanned(name), |id| crate::reporting::no_saved_report_id(name, id))
             } else {
                 error
@@ -435,7 +440,7 @@ pub(crate) fn finding_index(report: crate::ReportSelection<'_>, name: &str, id: 
 
 pub(crate) fn finding_export(
     report: &culprit_core::Report,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
     index: usize,
     format: ExportFormat,
     options: &ExportOptions,
@@ -479,7 +484,7 @@ pub(crate) fn comparison_query_missing(source: &PlanComparisonSource) -> Error {
 pub(crate) fn comparison_plan_missing(source: &PlanComparisonSource) -> Error {
     match &source.plan_id {
         Some(id) => Error::not_found(t!("engine.execution.no_stored_plan", plan = id, query = &source.query_id)),
-        None => culprit_core::EngineRefusal::InvalidSource.into(),
+        None => culprit_model::EngineRefusal::InvalidSource.into(),
     }
 }
 
@@ -564,6 +569,12 @@ impl crate::Reports<'_> {
 
 #[cfg(test)]
 mod context_tests {
+    use culprit_model::{
+        error::Error,
+        plan::export::{ExportFormat, ExportOptions},
+    };
+    use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
+
     use super::*;
 
     #[test]
@@ -603,7 +614,7 @@ mod context_tests {
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         let connection = &report.snapshot.connection;
         crate::reports::save(&workspace.paths().reports_dir(connection), &report).unwrap();
-        let expected: Error = culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() }.into();
+        let expected: Error = culprit_model::EngineRefusal::UnknownEngine { tag: "mssql".into() }.into();
 
         let plan = comparison_plan();
         let view = workspace.plan_view(&plan).unwrap();
@@ -627,7 +638,7 @@ mod context_tests {
                     [Some(&absent), None],
                 )
                 .unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
             assert!(error.message.contains("missing-query"));
             let absent = PlanComparisonSource { plan_id: Some("missing-plan".into()), ..source.clone() };
             let error = workspace
@@ -639,23 +650,23 @@ mod context_tests {
                     [Some(&absent), None],
                 )
                 .unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
             assert!(error.message.contains("missing-plan"));
         }
         let missing = PlanComparisonSource { report_id: "missing".into(), ..source };
         let error = workspace.diff_plans_in(view, "Before", view, "After", [Some(&missing), None]).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
     }
 
     #[test]
     fn comparison_statistics_are_attached_only_to_the_selected_side() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut report: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-            report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
+            report.snapshot.statistics = vec![culprit_model::catalog::StatisticsInfo {
                 schema: "public".into(),
                 table: "orders".into(),
                 name: "orders_status_idx".into(),
@@ -726,7 +737,7 @@ mod context_tests {
 
     #[test]
     fn comparison_keeps_an_exact_report_after_alias_replacement() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -734,7 +745,7 @@ mod context_tests {
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
             let a = comparison_plan();
             let b = a.clone();
-            first.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
+            first.snapshot.statistics = vec![culprit_model::catalog::StatisticsInfo {
                 schema: "public".into(),
                 table: "orders".into(),
                 name: "orders_stats".into(),
@@ -791,7 +802,7 @@ mod context_tests {
             let plan = comparison_row(&snapshot, &source_a).unwrap().plan.as_ref().unwrap();
             let recorded = workspace.plan_view(plan).unwrap();
             let catalog = culprit_core::analysis::plan_catalog::compare_catalog_in(recorded, checked).unwrap();
-            let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
+            let expected: Error = culprit_model::EngineRefusal::InvalidSource.into();
             let refusal = crate::plan_io::compare(
                 (recorded.wire(), "Before"),
                 (b_view.wire(), "After"),
@@ -805,7 +816,7 @@ mod context_tests {
 
     #[test]
     fn replacing_a_report_cannot_share_catalogs_across_acquired_revisions() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let directory = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -829,13 +840,13 @@ mod context_tests {
                 .add(crate::NewConnection {
                     name: connection.clone(),
                     input: "postgres://reader@reports.invalid/demo".into(),
-                    auth: Some(culprit_core::AuthKind::NONE),
+                    auth: Some(culprit_model::AuthKind::NONE),
                     ..Default::default()
                 })
                 .unwrap();
             let route = workspace.connections().saved_route(&connection).unwrap();
             let saved = workspace.paths().reports_dir(&route.stored.id);
-            report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
+            report.snapshot.statistics = vec![culprit_model::catalog::StatisticsInfo {
                 schema: "public".into(),
                 table: "orders".into(),
                 name: "orders_stats".into(),
@@ -905,7 +916,7 @@ mod context_tests {
             .add(crate::NewConnection {
                 name: "saved".into(),
                 input: "postgres://reader@reports.invalid/demo".into(),
-                auth: Some(culprit_core::AuthKind::NONE),
+                auth: Some(culprit_model::AuthKind::NONE),
                 ..Default::default()
             })
             .unwrap();
@@ -924,7 +935,7 @@ mod context_tests {
         };
         save(&mut foreign, &route.stored.id);
         let error = workspace.reports().latest_comparison_report(&route).err().unwrap();
-        let expected: Error = culprit_core::EngineRefusal::InvalidSource.into();
+        let expected: Error = culprit_model::EngineRefusal::InvalidSource.into();
         assert_eq!(error.message, expected.message);
 
         save(&mut report, &route.stored.id);
@@ -940,18 +951,18 @@ mod context_tests {
         let operand = SelectedPlanComparison { route, operand: SelectedOperand::Provider(Box::new(plan.clone())) };
         let pair = [ComparisonOperand::Selected(&operand), ComparisonOperand::Submitted(&plan)];
         let error = workspace.diff_comparison_operands(pair, ["Before", "After"]).unwrap_err();
-        assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+        assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
     }
 
     #[test]
     fn redacted_comparison_keeps_both_parent_documents_without_catalog_wording() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let dir = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
             let mut report: culprit_core::Report =
                 serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-            report.snapshot.statistics = vec![culprit_core::model::StatisticsInfo {
+            report.snapshot.statistics = vec![culprit_model::catalog::StatisticsInfo {
                 schema: "public".into(),
                 table: "orders".into(),
                 name: "orders_stats".into(),
@@ -1013,7 +1024,7 @@ mod context_tests {
                         )?;
                         assert!(!expected.contents.contains("Statistics on orders are stale"));
                         assert_eq!(actual.contents.as_bytes(), expected.contents.as_bytes(), "{format:?}");
-                        assert_eq!(culprit_core::telemetry::digest(actual.contents.as_bytes()), parent_digest);
+                        assert_eq!(culprit_model::plan::digest(actual.contents.as_bytes()), parent_digest);
                     }
                     Ok(())
                 })
@@ -1030,7 +1041,7 @@ mod context_tests {
 
     #[test]
     fn redacted_native_comparison_keeps_the_submitted_plan_without_original_text() {
-        culprit_core::i18n::scope("en", || {
+        culprit_model::i18n::scope("en", || {
             let directory = tempfile::tempdir().unwrap();
             let workspace =
                 Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -1083,11 +1094,7 @@ mod context_tests {
                             assert!(file.contents.contains("….[shop].[orders].[customer_id]"));
                             assert!(!file.contents.contains("culprit_demo"));
                         }
-                        assert_eq!(
-                            culprit_core::telemetry::digest(file.contents.as_bytes()),
-                            parent_digest,
-                            "{format:?}"
-                        );
+                        assert_eq!(culprit_model::plan::digest(file.contents.as_bytes()), parent_digest, "{format:?}");
                     }
                     Ok(())
                 })
@@ -1148,6 +1155,8 @@ mod context_tests {
 
 #[cfg(test)]
 mod finding_export_tests {
+    use culprit_model::plan::export::{ExportFormat, ExportOptions};
+
     use super::*;
 
     #[test]

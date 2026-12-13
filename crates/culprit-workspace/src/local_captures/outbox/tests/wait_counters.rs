@@ -1,6 +1,8 @@
 use super::*;
 use crate::capture_fixtures::wait_counters::PoolWaitCounterCase;
 use crate::capture_fixtures::wait_counters::pool_wait_counter_evidence;
+use culprit_model::{error::Result, limits::OperationGuard};
+use culprit_protocol::TelemetryStream;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalWaitCounters>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader

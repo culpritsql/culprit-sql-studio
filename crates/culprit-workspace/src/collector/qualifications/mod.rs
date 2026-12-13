@@ -1,4 +1,5 @@
 //! Only a live selected native issuer can install authority; sealed/imported JSON remains evidence alone.
+
 use crate::collector::capture;
 pub use crate::collector::outbox::qualification_types::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
@@ -9,9 +10,15 @@ use crate::collector::outbox::{
     problem, qualification_types::QualificationBinding as Binding,
 };
 use culprit_admission::SourceGate;
-use culprit_core::{RecipeQualificationGap, RecipeQualificationState, RecipeQualificationSummary, telemetry::*};
+use culprit_core::{RecipeQualificationState, RecipeQualificationSummary, telemetry::*};
 use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{
+    error_detail::{CollectionStop, OutboxProblem},
+    valid_digest,
+};
+use culprit_protocol::CollectionStatus;
+use culprit_protocol::RecipeQualificationGap;
 use culprit_read::cancellation::CollectionCancellation;
 use tokio::time::Instant;
 

@@ -1,5 +1,6 @@
 //! Historical guidance has no executable current-session action; terminal data uses the common escaped preview.
-use culprit_core::{IncidentHistoryReport, format, t};
+use culprit_model::{format, t};
+use culprit_protocol::reports::incident_history_report::IncidentHistoryReport;
 const ENTRY_LIMIT: usize = 10;
 pub fn incident_history(report: &IncidentHistoryReport) -> String {
     let mut text = format!("{}\n{}", report.title, report.summary);

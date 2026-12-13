@@ -1,13 +1,18 @@
-use crate::telemetry::{
-    CollectionStop, DefinitionPayload, MAX_READ_TEMPLATES, PayloadUnavailable, ReadQueryMetrics, ReadStopCount,
-    ReadWorkMetrics, ReadWorkSummary,
+use crate::telemetry::{ReadWorkMetrics, ReadWorkSummary};
+use culprit_model::{
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
-use crate::telemetry::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+use culprit_protocol::{MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount};
+use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
 use std::time::Duration;
 
 fn recorded(outcomes: &[ReadTaskOutcome]) -> ReadWorkMetrics {
     let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     for outcome in outcomes {
         let id = recorder.begin("SELECT N'private-stop-cause-canary'");
@@ -147,7 +152,10 @@ fn curated_work_summary_shares_counter_validation_but_refuses_any_available_sql_
 #[test]
 fn accounting_keeps_a_fixed_template_budget_and_never_persists_private_literals() {
     let metrics = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster().require(&crate::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     let progress = ReadProgress::default();
     for number in 0..100 {

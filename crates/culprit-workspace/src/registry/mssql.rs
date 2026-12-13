@@ -22,22 +22,31 @@ mod scripted;
 mod telemetry_routes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
-    ChangeEvent, DeadlockReport, EngineAccess, ExplainMode, LiveState, LockWait, Plan, PopulationAcquisition, Provider,
-    QueryProgress, ResolvedEngine, Result, ResultSet, ServerInfo, ServerStatement, SessionAction, SessionActionOutcome,
-    SessionActionTarget, SnapshotAcquisition, SnapshotOptions, TelemetryProvider, WaitSample,
-    changes::{Period, PeriodData},
+    ChangeEvent, LiveState, LockWait, PopulationAcquisition, Provider, QueryProgress, ServerStatement,
+    SnapshotAcquisition, TelemetryProvider, WaitSample,
     facts::mssql::bind_plan,
     telemetry::{
-        CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, RetainedActualPlanRequest,
-        SourceProfileAdmission, TelemetryCollection, TelemetrySource,
+        CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, SourceProfileAdmission,
+        TelemetryCollection, TelemetrySource,
     },
 };
 use culprit_core::{ProviderReadContext, ProviderReadGap};
 use culprit_model::{ComponentVersion, DatabaseIdentity, NativeIdentity};
+use culprit_model::{
+    ResolvedEngine, ServerInfo, SessionAction,
+    changes::{Period, PeriodData},
+    deadlock::DeadlockReport,
+    engine_access::EngineAccess,
+    error::Result,
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
+};
 use culprit_mssql_provider::ReaderWork;
 use culprit_mssql_provider::{MssqlProvider, component_version};
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget};
 use culprit_read::{ReaderObservation, ReaderObserver};
 use std::sync::Arc;
 
@@ -64,11 +73,11 @@ impl MssqlBinding {
     pub(super) fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
         let owner = match context.admitted_engine() {
             Some(owner) => {
-                EngineAccess::admitted(owner).require_owner(culprit_core::engine_ids::MSSQL)?;
+                EngineAccess::admitted(owner).require_owner(culprit_portable_roster::engine_ids::MSSQL)?;
                 culprit_core::ResolvedConnection::open(spec, owner)?;
                 owner
             }
-            None => culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL)?,
+            None => culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL)?,
         };
         let observer = context
             .is_observed()
@@ -838,6 +847,8 @@ impl TelemetryProvider for MssqlBinding {
 
 #[cfg(test)]
 mod tests {
+    use culprit_protocol::SourceShutdown;
+
     use super::*;
     use culprit_core::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation,
@@ -870,8 +881,8 @@ mod tests {
         };
         let event = culprit_core::facts::mssql::bind_catalog_change(change);
         assert_eq!(event.id, "code:dbo.orderaudit:2020-02-02T15:00:00Z");
-        assert_eq!(event.source, culprit_core::EventSource::Database);
-        assert_eq!(event.action, Some(culprit_core::EventAction::Changed));
+        assert_eq!(event.source, culprit_model::events::EventSource::Database);
+        assert_eq!(event.action, Some(culprit_model::events::EventAction::Changed));
         assert_eq!(event.table.as_deref(), Some("sales.Orders"));
         assert_eq!(event.object.as_deref(), Some("dbo.OrderAudit"));
         assert_eq!(event.title.text(), "Trigger OrderAudit on sales.Orders was altered");
@@ -879,7 +890,8 @@ mod tests {
 
     #[test]
     fn separate_setup_and_source_checkpoints_follow_the_original_reader_settlement() {
-        let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         for (measured, disposition) in [
             (true, ProviderReaderDisposition::Quiescent),
             (false, ProviderReaderDisposition::Quiescent),

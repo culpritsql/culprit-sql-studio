@@ -10,7 +10,7 @@ impl EngineFact {
         match self {
             Self::Clickhouse(fact) => {
                 let invalid = || {
-                    crate::locate_error!(
+                    culprit_model::locate_error!(
                         DeliveryProblem::Integrity.error(),
                         "evidence.publication_context.clickhouse_fact"
                     )
@@ -23,11 +23,11 @@ impl EngineFact {
             Self::Mssql(fact) => fact.project_observation(source),
             Self::Mysql(fact) => fact.project_observation(source),
             Self::Postgres(fact) => fact.project_observation(source),
-            Self::Sqlite(_) => Err(crate::locate_error!(
+            Self::Sqlite(_) => Err(culprit_model::locate_error!(
                 DeliveryProblem::Integrity.error(),
                 "evidence.publication_context.sqlite_fact"
             )),
-            Self::Yugabyte(_) => Err(crate::locate_error!(
+            Self::Yugabyte(_) => Err(culprit_model::locate_error!(
                 DeliveryProblem::Integrity.error(),
                 "evidence.publication_context.yugabyte_fact"
             )),

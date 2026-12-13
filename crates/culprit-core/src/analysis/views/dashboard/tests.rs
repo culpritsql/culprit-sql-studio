@@ -7,22 +7,23 @@ fn trend_spans_add_up_to_the_window() {
 }
 
 use super::{
-    Capability, DashboardSignalSlot, Report, Severity, Tile, TileKey, TileStatus, Trend, dashboard_in, family_in,
-    in_sentence, signal_tiles, t, trend, trend_spans, worst_finding,
+    Capability, DashboardSignalSlot, Report, Severity, Tile, TileKey, TileStatus, Trend, dashboard_in, in_sentence,
+    signal_tiles, t, trend, trend_spans, worst_finding,
 };
+use culprit_checks::views::dashboard::family_in;
 
 #[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
-    use crate::{Deadlock, DeadlockPattern, DeadlockReport};
+    use culprit_model::deadlock::{Deadlock, DeadlockPattern, DeadlockReport};
     use culprit_model::i18n;
     let mut report = {
-        let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     report.snapshot.deadlocks = Some(DeadlockReport {
-        scope: Some(crate::MeasurementScope::Database),
+        scope: Some(culprit_model::MeasurementScope::Database),
         source: "system_health".into(),
         since_hours: 24.0,
         deadlocks: [
@@ -58,7 +59,7 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
                 let engine_id = report.snapshot.server.engine.clone();
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                crate::EngineAccess::admitted(owner).refused(ability)
+                culprit_model::engine_access::EngineAccess::admitted(owner).refused(ability)
             },
         )
     });
@@ -78,7 +79,7 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
                     let engine_id = report.snapshot.server.engine.clone();
                     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                     let owner = roster.require(&engine_id).unwrap();
-                    crate::EngineAccess::admitted(owner).refused(ability)
+                    culprit_model::engine_access::EngineAccess::admitted(owner).refused(ability)
                 },
             )
         });
@@ -89,9 +90,9 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
 
 #[test]
 fn capability_actions_are_facts_and_their_sentences_stay_intact() {
-    use crate::MissingCapability;
     use culprit_model::Capability;
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    use culprit_model::MissingCapability;
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.workload = None;
     snapshot.server.missing = vec![MissingCapability::sql(
         Capability::IntervalHistory,
@@ -112,7 +113,7 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         crate::analysis::dashboard_in(
             report,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
         .unwrap()
@@ -141,7 +142,7 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::dashboard_in(
                 report,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -157,12 +158,14 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
 fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
     // Eight hours at a steady second an hour, except a bucket that holds only a lower bound (a running total fell
     // without a reset). Counted as 50 ms it would make the earlier hours look quieter and today look busier.
-    let mut w = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES).workload.expect("workload");
+    let mut w = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES)
+        .workload
+        .expect("workload");
     let at = |h: usize| format!("2026-10-12T{h:02}:00:00Z");
     w.window_start = Some(at(0));
     let mut time_ms = vec![Some(1_000.0); 8];
     time_ms[2] = Some(50.0);
-    w.timeline = Some(crate::Timeline {
+    w.timeline = Some(culprit_model::workload::Timeline {
         source: Default::default(),
         starts: (0..8).map(at).collect(),
         end: at(8),
@@ -178,7 +181,7 @@ fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
 fn the_first_of_equally_severe_findings_leads() {
     use culprit_model::finding::{Category, SubjectKind};
     let mut report = {
-        let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
@@ -205,7 +208,7 @@ fn the_first_of_equally_severe_findings_leads() {
 // Each kind of waiting as the waits tile names it mid-sentence ("Most time goes to disk reads (40%)"), word for word.
 #[test]
 fn wait_categories_read_mid_sentence() {
-    use crate::waits::WaitClass;
+    use culprit_model::waits::WaitClass;
     let classes = [
         WaitClass::Rpc,
         WaitClass::Storage,
@@ -245,30 +248,30 @@ fn wait_categories_read_mid_sentence() {
 #[test]
 fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let report = {
-        let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::POSTGRES);
+        let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
-    let owner = roster.require(&crate::engine_ids::POSTGRES).unwrap();
-    let access = crate::EngineAccess::admitted(owner);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+    let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let admitted = dashboard_in(&report, access, plans).unwrap();
     assert_eq!(
-        crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
+        culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
         "839560f97a8d169bb5de71acef6bb9220f68c9dde67f537c02f0186f61bfa19b"
     );
     let admitted = crate::analysis::digest_in(&report, None, 5, 5, access, plans).unwrap();
     assert_eq!(
-        crate::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
+        culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
         "2705e68daef2f129f286474c3837bdf39825e495bf3c39399ef5819db28d44b8"
     );
     // Rendering the typed index advice must reproduce the original public digest byte for byte.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
-        crate::telemetry::digest(presented.as_bytes()),
+        culprit_model::plan::digest(presented.as_bytes()),
         "990478de0ea56de8a5d9b93c9d6ae8c127e76fc3f5201b2da7b4feccf971d8d4"
     );
 }
@@ -277,9 +280,9 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
 fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable() {
     let snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::CLICKHOUSE]).unwrap();
-    let engine = roster.require(&crate::engine_ids::CLICKHOUSE).unwrap();
-    let access = crate::EngineAccess::admitted(engine);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::CLICKHOUSE]).unwrap();
+    let engine = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
+    let access = culprit_model::engine_access::EngineAccess::admitted(engine);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
     let dashboard = dashboard_in(&report, access, plans).unwrap();
@@ -288,7 +291,7 @@ fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable
     assert_eq!(replication.takeaway, t!("provider.clickhouse.replication.empty"));
 
     report.snapshot.sources.iter_mut().find(|source| source.source == "system.replicas").unwrap().state =
-        crate::SourceState::Unavailable;
+        culprit_model::coverage::SourceState::Unavailable;
     let dashboard = dashboard_in(&report, access, plans).unwrap();
     let replication = dashboard.tiles.iter().find(|tile| tile.key == TileKey::Replication).unwrap();
     assert_eq!(replication.status, TileStatus::Unavailable);
@@ -300,14 +303,14 @@ fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable
 
 #[test]
 fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
-    let owner_id = crate::engine_ids::CLICKHOUSE;
+    let owner_id = culprit_portable_roster::engine_ids::CLICKHOUSE;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner_id)).unwrap();
     let owner = roster.require(&owner_id).unwrap();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
     snapshot.workload = None;
     snapshot.server.missing =
-        vec![crate::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
+        vec![culprit_model::MissingCapability::new(Capability::TerminalQueryLog, "History is unavailable.")];
     let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     let tile = signal_tiles::statistics(&report, owner.spec(), None);
     assert_eq!(tile.status, TileStatus::Bad);
@@ -324,7 +327,7 @@ fn missing_terminal_history_uses_the_admitted_owners_label_and_stays_visible() {
 #[test]
 fn refused_plan_dashboard_tile_matches_missing_plan() {
     let mut r = {
-        let snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
@@ -337,16 +340,19 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     let mut excluded = admitted.clone();
     excluded.id = "excluded".into();
     let plan = excluded.plan.as_mut().unwrap();
-    *plan = crate::analysis::plan_fixture::for_owner(plan, culprit_core::engine_ids::POSTGRES);
+    *plan = crate::analysis::plan_fixture::for_owner(plan, culprit_portable_roster::engine_ids::POSTGRES);
     *queries = vec![admitted, excluded];
-    s.sources.retain(|s| s.source != crate::source_id::INDEXES);
-    s.sources.push(crate::SourceOutcome {
-        source: crate::coverage::SourceId::parse(crate::source_id::INDEXES).expect("a valid source identifier"),
-        state: crate::SourceState::Unavailable,
-        reason: Some(crate::LocalizedText::raw("Catalog unavailable")),
+    s.sources.retain(|s| s.source != culprit_model::coverage::sources::INDEXES);
+    s.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)
+            .expect("a valid source identifier"),
+        state: culprit_model::coverage::SourceState::Unavailable,
+        reason: Some(culprit_model::LocalizedText::raw("Catalog unavailable")),
     });
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let access = crate::EngineAccess::admitted(roster.require(&crate::engine_ids::MSSQL).unwrap());
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let access = culprit_model::engine_access::EngineAccess::admitted(
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+    );
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let queries = r.snapshot.queries();
     assert!(crate::analysis::support::check_query_plan(&queries[0], Some(plans)).is_some());

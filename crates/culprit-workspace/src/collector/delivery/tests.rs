@@ -10,6 +10,16 @@ use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    error_detail::DeliveryProblem,
+    plan::digest,
+    resources::{ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionBudget, DeliveryPhase, NativeRecordIdentity, REPRESENTATION_VERSION, SampleHistoryDescription,
+};
 use std::sync::Mutex;
 pub(super) fn contract() -> Contract {
     Contract::new("pipeline".into(), "shard-0".into(), "file:warehouse".into(), digest(b"schema")).unwrap()
@@ -19,7 +29,7 @@ pub(super) fn prepared(root: &std::path::Path, sequence: u64) -> PreparedRange<N
 }
 fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {
-        subject: culprit_core::telemetry::CollectionSubject::Database,
+        subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::ResourceHistory {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:01:00Z".into(),
@@ -27,9 +37,9 @@ fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> P
         budget: CollectionBudget::default(),
     };
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             database,
             "fixture.invalid",
             1433,
@@ -61,7 +71,7 @@ fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> P
     writer.describe(source).unwrap();
     let row = TelemetryRecord::from(ResourceMeasurement {
         replica_role: None,
-        data_io_accounting: culprit_core::telemetry::DataIoAccounting::Unknown,
+        data_io_accounting: culprit_model::resources::DataIoAccounting::Unknown,
         at: "2020-01-01T06:00:15Z".into(),
         replica_id: Some("primary".into()),
         metrics: vec![ResourceMetricSample {

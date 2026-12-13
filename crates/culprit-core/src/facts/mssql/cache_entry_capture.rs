@@ -1,10 +1,13 @@
 //! Bind a whole-cache-entry point to the exact statement selection that the installed reader observed.
+
 use super::{EngineFact, MssqlFact};
 use crate::{
-    Observation, ObservationBody, Result,
+    Observation, ObservationBody,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::{
     plan_cache::memory::{CacheEntryFrame, CacheEntryMemoryFocus},
     read_sources::query_store::CACHE_ENTRY_MEMORY,

@@ -1,10 +1,10 @@
 //! A saved diagnosis is authenticated before a reader selects a language or disclosure level.
 use super::{DerivedIncident, DerivedIncidentMessages, capture, incident};
-use crate::IncidentHistoryEvidence;
 use culprit_model::{
     i18n::{Message, MessageValue, scope},
     message,
 };
+use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 
 fn recorded() -> DerivedIncident {
     let mut row = incident();
@@ -132,8 +132,8 @@ fn disclosure_masks_nested_arguments_once_and_rebuilds_every_cached_sentence() {
     let saved = serde_json::to_string(&row).unwrap();
     assert!(saved.contains(CANARY));
     let mut projected: DerivedIncident = serde_json::from_str(&saved).unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     projected.redact_for_grammar(owner.grammar()).unwrap();
     let output = serde_json::to_string(&projected).unwrap();
     assert!(!output.contains(CANARY));

@@ -1,5 +1,9 @@
 //! Revocation stops new source calls; the original source still owns in-flight work and every close outcome.
-use culprit_core::{Result, telemetry::*};
+
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 pub(super) struct ProfileSource {
     source: Box<dyn TelemetrySource>,
@@ -40,6 +44,9 @@ impl TelemetrySource for ProfileSource {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::error_detail::CollectionStop;
+    use culprit_protocol::SourceShutdown;
+
     use super::*;
     use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
     use crate::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
@@ -57,7 +64,7 @@ mod tests {
         let ordinary = TelemetryRequest::Ordinary(&request);
         assert!(std::ptr::eq(ordinary.require_ordinary().unwrap(), &request));
         let profiled = TelemetryRequest::Profiled { request: &request, profile: &profile };
-        assert_eq!(profiled.require_ordinary().unwrap_err().code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(profiled.require_ordinary().unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);
     }
 
     #[tokio::test]

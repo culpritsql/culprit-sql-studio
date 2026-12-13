@@ -5,7 +5,7 @@ import type { Plan } from "../gen/Plan";
 import { seventh, withSeventhProfile, unknownEngine } from "../test/seventh-engine";
 import { UnsupportedEngineError } from "../lib/engines";
 import { fromRust } from "../test/fixtures";
-import { NodeDetails } from "./NodeDetails";
+import { NodeDetails } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "./PlanSurface";
 
 test("the viewer still draws the portable tree for an admitted id with no UI registration", () => withSeventhProfile(() => {

@@ -2,6 +2,10 @@ use super::*;
 use crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase;
 use crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence;
 use culprit_core::telemetry::*;
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    t,
+};
 
 fn report(case: CacheEntryMemoryCase) -> CacheEntryMemoryReport {
     let (source, records) = cache_entry_memory_evidence(case);
@@ -12,7 +16,7 @@ fn explain(source: &CollectionDescription, records: &[TelemetryRecord]) -> Cache
     let context = source.snapshot_read_context().unwrap();
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     let source = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };
@@ -52,8 +56,7 @@ fn population_report() -> CacheEntryMemoryReport {
         };
         context.database_writable = focus.context.database_writable;
         let source = SourceOutcome {
-            source: culprit_core::coverage::SourceId::parse(&snapshot.sources[0].source)
-                .expect("a valid source identifier"),
+            source: culprit_model::SourceId::parse(&snapshot.sources[0].source).expect("a valid source identifier"),
             state: snapshot.sources[0].state,
             reason: None,
         };

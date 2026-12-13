@@ -1,8 +1,13 @@
 use super::*;
-use culprit_core::{
+use culprit_core::telemetry::MssqlExtendedEventKind;
+use culprit_model::{
+    coverage::SourceState,
+    error_detail::CollectionStop,
+    plan::{NativeLogLimits, NativeLogProblem, digest},
+};
+use culprit_model::{
     events::{EventKind, EventSource},
     limits::OperationGuard,
-    telemetry::MssqlExtendedEventKind,
 };
 use std::io::Write;
 fn xml(at: &str) -> String {
@@ -17,7 +22,7 @@ fn analyze(xml: &str) -> NativeLogAnalysis {
 fn log_presentation_needs_the_registered_importer_and_matching_evidence_owner() {
     let mut analysis = analyze(&xml("2020-01-01T12:00:00Z"));
     let roster = culprit_portable_roster::builtin_roster();
-    let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     for level in [culprit_model::AdviceDisclosure::Redacted, culprit_model::AdviceDisclosure::Granted] {
         let (published, target) = prepare_presentation(analysis.clone(), &roster, level).unwrap();
         assert_eq!(published.input, analysis.input);
@@ -51,7 +56,7 @@ fn explicit_xml_intake_reuses_the_native_failure_view_and_places_only_qualified_
     assert_eq!(events.timeline.len(), 1);
     assert_eq!(events.unplaced_positions, [1]);
     let text = crate::presentation::native::log_lines(&result).collect::<Vec<_>>().join("\n");
-    assert_eq!(text.matches(&culprit_core::t!("native_logs.mssql.unplaced")).count(), 1);
+    assert_eq!(text.matches(&culprit_model::t!("native_logs.mssql.unplaced")).count(), 1);
     assert!(text.contains(&events.timeline[0].when()));
     assert_eq!(events.timeline[0].kind, EventKind::NativeEvent);
     assert_eq!(events.timeline[0].source, EventSource::ImportedArtifact);
@@ -115,7 +120,7 @@ fn caller_drop_expiry_and_mid_read_cancellation_stop_the_existing_bounded_owner_
         &handle,
     )
     .unwrap_err();
-    assert_eq!(result.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
+    assert_eq!(result.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
     let expired = OperationGuard::new(std::time::Duration::ZERO).unwrap();
     assert!(check(&expired.handle()).is_err());
     struct CancelRead {
@@ -153,7 +158,7 @@ fn supplied_xml_uses_the_original_callers_cancel_deadline_and_input_bounds() {
     let error =
         analyze_bytes_with(input.as_bytes(), NativeLogFormat::MssqlExtendedEventsXml, Default::default(), &operation)
             .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
     let expired = OperationGuard::new(std::time::Duration::ZERO).unwrap();
     let error = analyze_bytes_with(
         input.as_bytes(),
@@ -162,7 +167,7 @@ fn supplied_xml_uses_the_original_callers_cancel_deadline_and_input_bounds() {
         &expired.handle(),
     )
     .unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::TimedOut)));
 }
 
 #[test]

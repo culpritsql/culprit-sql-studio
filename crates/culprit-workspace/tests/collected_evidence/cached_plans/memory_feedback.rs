@@ -1,7 +1,12 @@
 use super::*;
-use culprit_core::plan_facts::{
+use culprit_model::plan::facts::{
     PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue as Issue, PlanMemoryGrantFeedbackState as State,
 };
+use culprit_model::{
+    coverage::SourceState,
+    plan::{PayloadUnavailable, PlanKind},
+};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::object_definitions::memory_feedback::MemoryFeedbackCase;
 use culprit_workspace::capture_fixtures::object_definitions::memory_feedback::memory_feedback_evidence;
 
@@ -63,7 +68,7 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         assert!(native.module_parameters.is_none());
         let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
         let direct_insights = {
-            let plan: &culprit_core::Plan = &direct;
+            let plan: &culprit_portable_roster::BuiltinPlan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_core::analysis::plan_presentation::insights_in(
@@ -111,7 +116,7 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
             expected.map(|item| (&item.nodes, item.severity, item.impact))
         );
         if let Some(insight) = observed {
-            assert_eq!(insight.severity, culprit_core::Severity::Low);
+            assert_eq!(insight.severity, culprit_model::Severity::Low);
             assert_eq!(insight.impact, 0.0);
             assert!(insight.fix_sql.is_none());
         }

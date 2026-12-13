@@ -1,11 +1,15 @@
 //! Scripted native SQL Server rows shared across composed state-capture tests.
+
 use super::super::*;
+use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::{
     resources::{
         native_fields::MssqlNativeFieldKind, numa_nodes::MssqlNumaNodeKind, schedulers::MSSQL_SCHEDULER_FIELDS,
     },
     row::{NativeRow, Val},
 };
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::CollectionSubject;
 
 pub(super) const DATABASE_GUID: &str = "10000000-0000-0000-0000-000000000001";
 pub(super) const FORK_GUID: &str = "30000000-0000-0000-0000-000000000003";

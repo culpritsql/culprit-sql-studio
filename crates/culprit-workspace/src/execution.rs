@@ -1,8 +1,6 @@
 //! Database operations and their execution policy. Connections resolve providers and credentials; Reports supplies
 //! the selected scan for context. This service keeps confirmation, production and read-only guards in one place.
 
-#[cfg(test)]
-use culprit_core::engine_ids;
 use std::borrow::Cow;
 
 use crate::{
@@ -11,11 +9,17 @@ use crate::{
     deadlocks,
     reporting::Reports,
 };
-use culprit_core::{
-    CheckEngines, DeadlockReport, EngineAccess, Error, ErrorCode, ExplainMode, LiveState, Plan, PlanPolicy, Report,
-    ResolvedSnapshot, Result, ResultSet, SessionAction, SessionActionOutcome, SessionActionRequest,
-    SessionActionTarget, engines::PlanView, t,
+use culprit_core::{CheckEngines, LiveState, Report, ResolvedSnapshot, SessionActionRequest, engines::PlanView};
+use culprit_model::{
+    PlanPolicy, SessionAction,
+    deadlock::DeadlockReport,
+    engine_access::EngineAccess,
+    error::{Error, ErrorCode, Result},
+    interactive::{ExplainMode, ResultSet},
+    t,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
 mod live_evidence;
 
@@ -38,7 +42,7 @@ pub struct Execution<'a> {
 /// One admitted live read. Use the same engine for session counts and disclosure even if
 /// the saved connection is changed after acquisition.
 pub struct PreparedLive {
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     live: LiveState,
 }
 
@@ -49,7 +53,7 @@ impl std::fmt::Debug for PreparedLive {
 }
 
 impl PreparedLive {
-    pub fn engine(&self) -> culprit_core::ResolvedEngine {
+    pub fn engine(&self) -> culprit_model::ResolvedEngine {
         self.engine
     }
 
@@ -109,11 +113,11 @@ impl PreparedPlan {
         PlanView::open(&self.plan, self.policy).expect("the prepared plan is held immutably")
     }
 
-    pub fn insights(&self) -> &culprit_core::PlanInsights {
+    pub fn insights(&self) -> &culprit_model::plan::PlanInsights {
         self.plan.insights.as_ref().expect("Workspace prepares the insights before publication")
     }
 
-    pub fn stated_share(&self, insight: &culprit_core::PlanInsight) -> Option<f64> {
+    pub fn stated_share(&self, insight: &culprit_model::plan::PlanInsight) -> Option<f64> {
         let index = self.insights().items.iter().position(|item| std::ptr::eq(item, insight))?;
         self.plan.view.as_ref()?.insights.get(index)?.share
     }
@@ -127,13 +131,13 @@ impl Execution<'_> {
     pub async fn preview_table(
         &self,
         name: &str,
-        options: &culprit_core::TablePreviewOptions,
-    ) -> Result<culprit_core::TablePreview> {
+        options: &culprit_model::sql::TablePreviewOptions,
+    ) -> Result<culprit_model::sql::TablePreview> {
         let route = self.connections.saved_route(name)?;
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
-        let sql = culprit_core::sql::table_preview_sql_for_grammar(engine.grammar(), options)?;
+        let sql = culprit_model::sql::table_preview_sql_for_grammar(engine.grammar(), options)?;
         let result = self
-            .read_on(name, Some(&route), &sql, options.limit.clamp(1, culprit_core::limits::MAX_RESULT_ROWS), true)
+            .read_on(name, Some(&route), &sql, options.limit.clamp(1, culprit_model::limits::MAX_RESULT_ROWS), true)
             .await
             .map_err(|error| {
                 if error.code == ErrorCode::Timeout {
@@ -146,7 +150,7 @@ impl Execution<'_> {
                     error
                 }
             })?;
-        Ok(culprit_core::TablePreview { sql, result })
+        Ok(culprit_model::sql::TablePreview { sql, result })
     }
 
     /// The dashboard for a connection's latest report (the one scanned with a window of `window_minutes`, when given).
@@ -256,15 +260,15 @@ impl Execution<'_> {
         let (info, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         // One statement only: Analyze runs it inside a transaction that's rolled back, and a second statement
         // (`… COMMIT …` on SQL Server, which needs no semicolons) could end that transaction early.
-        culprit_core::sql::single_statement_for_grammar(sql, engine.grammar())?;
+        culprit_model::sql::single_statement_for_grammar(sql, engine.grammar())?;
         guard_execution_in(&info, sql, mode == ExplainMode::Analyze, engine)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(
             if mode == ExplainMode::Analyze {
-                culprit_core::limits::QUERY_TIMEOUT
+                culprit_model::limits::QUERY_TIMEOUT
             } else {
-                culprit_core::limits::OBSERVE_TIMEOUT
+                culprit_model::limits::OBSERVE_TIMEOUT
             },
             async {
                 // A measured run executes the text inside a rolled-back transaction: the server must see one statement (and on
@@ -309,16 +313,16 @@ impl Execution<'_> {
     ) -> Result<Plan> {
         let route = self.execution_route(name, route)?;
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
-        culprit_core::sql::single_statement_for_grammar(sql, engine.grammar())?;
+        culprit_model::sql::single_statement_for_grammar(sql, engine.grammar())?;
         for idx in indexes {
-            culprit_core::sql::single_statement_for_grammar(idx, engine.grammar())?;
-            if !culprit_core::sql::creates_index_for_grammar(idx, engine.grammar()) {
+            culprit_model::sql::single_statement_for_grammar(idx, engine.grammar())?;
+            if !culprit_model::sql::creates_index_for_grammar(idx, engine.grammar()) {
                 return Err(Error::invalid(t!("engine.execution.not_an_index")));
             }
         }
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             let plan = self.connections.forget_rejected_on(
                 name,
                 Some(&route),
@@ -340,7 +344,7 @@ impl Execution<'_> {
         name: &str,
         sql: &str,
         indexes: &[String],
-    ) -> Result<culprit_plans::HypotheticalIndexVerification<culprit_core::AnyNativePlan>> {
+    ) -> Result<culprit_plans::HypotheticalIndexVerification<culprit_portable_roster::AnyNativePlan>> {
         if indexes.is_empty() {
             return Err(Error::invalid(t!("engine.execution.no_index")));
         }
@@ -366,8 +370,8 @@ impl Execution<'_> {
         self.connections.require_current_route(route)?;
         let name = route.name.as_str();
         let engine = self.reports.roster.require(&route.stored.engine)?;
-        if !engine.spec().abilities().has(culprit_core::Ability::LastActualPlan) {
-            return Err(EngineAccess::admitted(engine).refused(culprit_core::Ability::LastActualPlan));
+        if !engine.spec().abilities().has(culprit_model::Ability::LastActualPlan) {
+            return Err(EngineAccess::admitted(engine).refused(culprit_model::Ability::LastActualPlan));
         }
         let report_owned = report_id.is_some();
         let report = self.query_report_on(route, report_id).await?;
@@ -384,7 +388,7 @@ impl Execution<'_> {
             // query/plan IDs cannot attach that execution or its table/workload context to another population.
             return Err(Error::new(ErrorCode::Unsupported, t!("engine.execution.actual_population_unverified"))
                 .with_hint(t!("engine.execution.actual_population_unverified_hint"))
-                .with_detail(culprit_core::ErrorDetail::ActualPlanExecutionPopulationUnverified));
+                .with_detail(culprit_model::error::ErrorDetail::ActualPlanExecutionPopulationUnverified));
         }
         if report_owned
             && !report.as_ref().is_some_and(|report| report.snapshot.queries().iter().any(|query| query.id == query_id))
@@ -395,11 +399,11 @@ impl Execution<'_> {
         request.validate()?;
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             let retained =
                 self.connections.forget_rejected_on(name, Some(route), provider.last_actual_plan(&request).await)?;
             if !retained.matches_request(&request) {
-                return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+                return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
             }
             let (mut plan, policy) = self.bind_plan(route, retained.plan)?;
             // Exact current statement identity is not a proof of the earlier execution's population or schema.
@@ -420,9 +424,9 @@ impl Execution<'_> {
         report: Option<&Report>,
         query_id: &str,
         plan_id: Option<&str>,
-    ) -> Result<culprit_core::telemetry::RetainedActualPlanRequest> {
+    ) -> Result<culprit_protocol::RetainedActualPlanRequest> {
         let query = report.and_then(|report| report.snapshot.queries().iter().find(|query| query.id == query_id));
-        let mut request = culprit_core::telemetry::RetainedActualPlanRequest {
+        let mut request = culprit_protocol::RetainedActualPlanRequest {
             query_id: query_id.into(),
             plan_id: plan_id.map(str::to_owned),
             expected_target: None,
@@ -435,7 +439,7 @@ impl Execution<'_> {
         let unverified = || {
             Error::new(ErrorCode::Unsupported, t!("engine.execution.actual_identity_unverified"))
                 .with_hint(t!("engine.execution.actual_identity_unverified_hint"))
-                .with_detail(culprit_core::ErrorDetail::ActualPlanIdentityUnverified)
+                .with_detail(culprit_model::error::ErrorDetail::ActualPlanIdentityUnverified)
         };
         let native = query.native_identity.as_ref().ok_or_else(unverified)?;
         let target = report.and_then(|report| report.snapshot.identity.clone()).ok_or_else(unverified)?;
@@ -479,7 +483,7 @@ impl Execution<'_> {
         engine.spec().validate_session_id(session)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             let progress = self.connections.forget_rejected_on(
                 name,
                 Some(&route),
@@ -562,7 +566,7 @@ impl Execution<'_> {
             && let Some(q) = snapshot.queries().iter().find(|q| q.id == query_id)
         {
             if let Some(history) = q.plan_history.as_ref().filter(|h| {
-                h.kind == culprit_core::PlanHistoryKind::Cache
+                h.kind == culprit_model::workload::PlanHistoryKind::Cache
                     && plan_id.is_some()
                     && h.captured_plan_id.as_deref() == plan_id
             }) {
@@ -604,7 +608,7 @@ impl Execution<'_> {
         }
         let mut items = culprit_core::analysis::plan_presentation::insights_in(plan_input(&plan, policy)?)?.items;
         for i in &mut items {
-            i.severity = culprit_core::Severity::Low;
+            i.severity = culprit_model::Severity::Low;
             i.fix_sql = None;
         }
         let note = if plan.facts().constants_redacted {
@@ -628,10 +632,10 @@ impl Execution<'_> {
 
     fn bind_plan(&self, route: &SavedRoute, plan: Plan) -> Result<(Plan, PlanPolicy)> {
         self.connections.require_current_route(route)?;
-        if plan.depth() > usize::from(culprit_core::MAX_OWNER_DEPTH - 1) {
-            return Err(culprit_core::too_deep());
+        if plan.depth() > usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH - 1) {
+            return Err(culprit_model::plan::too_deep());
         }
-        culprit_core::OwnerVisitor::walk(&plan, &mut |owner| *owner == route.stored.engine)
+        culprit_model::OwnerVisitor::walk(&plan, &mut |owner| *owner == route.stored.engine)
             .map_err(|_| Error::invalid(t!("collection.invalid_source")))?;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         Ok((plan, engine.plan_policy()))
@@ -664,7 +668,7 @@ impl Execution<'_> {
         }
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             if let Some(plan_id) = plan_id {
                 let plan = provider.stored_plan(query_id, plan_id).await?.ok_or_else(|| {
                     Error::not_found(t!(
@@ -696,11 +700,11 @@ impl Execution<'_> {
             }
             let query_log = report
                 .and_then(|report| report.snapshot.workload.as_ref())
-                .is_some_and(|workload| workload.kind == Some(culprit_core::WorkloadKind::QueryLog));
+                .is_some_and(|workload| workload.kind == Some(culprit_model::WorkloadKind::QueryLog));
             let statement = if query_log {
-                culprit_core::RecordedStatement::unscoped(&query.text)
+                culprit_protocol::RecordedStatement::unscoped(&query.text)
             } else {
-                culprit_core::RecordedStatement::new(&query.text, &query.id, query.native_identity.as_ref())
+                culprit_protocol::RecordedStatement::new(&query.text, &query.id, query.native_identity.as_ref())
             };
             self.connections.require_current_route(route)?;
             match (provider.explain_recorded(statement).await, &query.plan) {
@@ -713,7 +717,7 @@ impl Execution<'_> {
                 }
                 (Err(e), _) => {
                     let hint =
-                        e.hint_source().unwrap_or_else(|| culprit_core::message!("engine.execution.needs_values"));
+                        e.hint_source().unwrap_or_else(|| culprit_model::message!("engine.execution.needs_values"));
                     Err(e.with_hint(hint))
                 }
             }
@@ -763,15 +767,15 @@ impl Execution<'_> {
         let owner = EngineAccess::admitted(engine);
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             let (mut live, database) =
                 self.connections.forget_rejected_on(name, Some(route), provider.live_with_database().await)?;
             {
                 let frame = live.activity_census.as_deref().map(|read| read.live_frame()).transpose()?;
                 if let Some(read) = live.activity_census.as_deref() {
-                    culprit_core::OwnerVisitor::walk(read, &mut |_| true).map_err(|error| match error {
-                        culprit_core::OwnerWalkError::DepthLimit => culprit_core::EngineRefusal::DepthLimit,
-                        _ => culprit_core::EngineRefusal::InvalidSource,
+                    culprit_model::OwnerVisitor::walk(read, &mut |_| true).map_err(|error| match error {
+                        culprit_model::OwnerWalkError::DepthLimit => culprit_model::EngineRefusal::DepthLimit,
+                        _ => culprit_model::EngineRefusal::InvalidSource,
                     })?;
                     owner.require_owner(read.source.target.engine())?;
                     live_evidence::require_census_route(read, database.as_ref(), route, engine)?;
@@ -872,12 +876,12 @@ impl Execution<'_> {
         self.connections.require_current_route(route)?;
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             let engine = self.reports.roster.require(&route.stored.engine)?;
             let mut report = self.connections.forget_rejected_on(
                 &route.name,
                 Some(route),
-                provider.deadlocks_in(since_hours, culprit_core::EngineAccess::admitted(engine)).await,
+                provider.deadlocks_in(since_hours, culprit_model::engine_access::EngineAccess::admitted(engine)).await,
             )?;
             self.connections.require_current_route(route)?;
             let selection = route.clone();
@@ -915,7 +919,7 @@ impl Execution<'_> {
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let action = request.action;
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             if !provider.session_actions().contains(&action) {
                 return Err(Error::new(
                     ErrorCode::Unsupported,
@@ -982,9 +986,9 @@ impl Execution<'_> {
         dispatched: &mut bool,
     ) -> Result<ResultSet> {
         let name = &route.name;
-        let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
+        let limit = limit.min(culprit_model::limits::MAX_RESULT_ROWS);
         let (info, engine) = self.connections.connection_at_route_in(route, self.reports.roster)?;
-        let check = culprit_core::sql::check_for_grammar(sql, engine);
+        let check = culprit_model::sql::check_for_grammar(sql, engine);
         // Text that isn't exactly one statement never runs, confirmed or not: on SQL Server, statements need no
         // semicolon between them, so `SELECT 1 COMMIT CREATE TABLE …` would otherwise run all three.
         if let Some(problem) = check.problem {
@@ -995,7 +999,7 @@ impl Execution<'_> {
             };
             let mut error = Error::invalid(problem).with_hint(hint);
             if let Some(kind) = check.problem_kind {
-                error = error.with_detail(culprit_core::ErrorDetail::Statement(kind));
+                error = error.with_detail(culprit_model::error::ErrorDetail::Statement(kind));
             }
             return Err(error);
         }
@@ -1075,14 +1079,14 @@ impl Execution<'_> {
         preview: bool,
         dispatched: &mut bool,
     ) -> Result<ResultSet> {
-        let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
+        let limit = limit.min(culprit_model::limits::MAX_RESULT_ROWS);
         let route = self.execution_route(name, route)?;
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, engine)?;
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, engine)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(
-            if preview { culprit_core::limits::PREVIEW_TIMEOUT } else { culprit_core::limits::QUERY_TIMEOUT },
+            if preview { culprit_model::limits::PREVIEW_TIMEOUT } else { culprit_model::limits::QUERY_TIMEOUT },
             async {
                 // The server's own parser has the last word where it can give one (SQL Server compiles the text under SHOWPLAN):
                 // exactly one statement, and a read.
@@ -1135,7 +1139,7 @@ impl Execution<'_> {
     pub async fn catalog(&self, name: &str) -> Result<catalog::Catalog> {
         let observed = self.connections.observed_provider_in(name, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
+        let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             let queries = provider
                 .editor_catalog_queries()
                 .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("collection.unsupported")))?;
@@ -1162,7 +1166,7 @@ fn saved_dashboard(
     reports: &Reports<'_>,
     route: &SavedRoute,
     target: crate::ReportTarget<'_>,
-) -> Result<(culprit_core::Dashboard, culprit_core::ResolvedEngine)> {
+) -> Result<(culprit_core::Dashboard, culprit_model::ResolvedEngine)> {
     let (report_id, options) = match target {
         crate::ReportTarget::Exact(id) => (Some(id), crate::ReportOptions::default()),
         crate::ReportTarget::Latest(options) => (None, options),
@@ -1197,9 +1201,9 @@ fn guard_execution_in(
     info: &ConnectionInfo,
     sql: &str,
     executes: bool,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
 ) -> Result<()> {
-    if !executes || !info.environment.is_production() || culprit_core::sql::reads_only_for_grammar(sql, engine) {
+    if !executes || !info.environment.is_production() || culprit_model::sql::reads_only_for_grammar(sql, engine) {
         return Ok(());
     }
     Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.analyze_production", name = &info.name))
@@ -1232,7 +1236,7 @@ thread_local! {
 fn present_plan_in(
     plan: &mut Plan,
     policy: PlanPolicy,
-    query: Option<(&culprit_core::QueryStat, culprit_core::engines::ReadUnit)>,
+    query: Option<(&culprit_core::QueryStat, culprit_model::ReadUnit)>,
 ) -> Result<()> {
     let view = culprit_core::analysis::plan_presentation::project_in(
         plan_input(plan, policy)?,
@@ -1262,8 +1266,8 @@ impl Execution<'_> {
     ) -> Result<ResultSet> {
         let query = self.saved.get(name)?;
         let target = connection.or(query.connection.as_deref()).ok_or_else(|| {
-            Error::invalid(culprit_core::t!("engine.workspace.query_without_connection", name = &query.name))
-                .with_hint(culprit_core::t!("engine.workspace.query_without_connection_hint"))
+            Error::invalid(culprit_model::t!("engine.workspace.query_without_connection", name = &query.name))
+                .with_hint(culprit_model::t!("engine.workspace.query_without_connection_hint"))
         })?;
         self.run_with_immediate_consent(target, &query.sql, limit, confirmed, |result| {
             self.saved.touch(&query.name)?;
@@ -1279,7 +1283,7 @@ impl Execution<'_> {
         let needs_approval = info.environment.is_production()
             && engine.spec().abilities().writes
             && statements.iter().any(|sql| {
-                let check = culprit_core::sql::check_for_grammar(sql, engine);
+                let check = culprit_model::sql::check_for_grammar(sql, engine);
                 !check.reads_only && check.problem.is_none()
             });
         if !needs_approval {
@@ -1317,9 +1321,12 @@ fn guard_execution(info: &ConnectionInfo, sql: &str, executes: bool, _confirmed:
 
 #[cfg(test)]
 mod tests {
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
 
-    use culprit_core::{AuthKind, EngineId, Environment, ServerStatement};
+    use culprit_core::ServerStatement;
+    use culprit_model::{AuthKind, EngineId, Environment};
 
     fn info(engine: EngineId, environment: Environment) -> ConnectionInfo {
         ConnectionInfo {

@@ -4,9 +4,9 @@
 //! Server's `[names]` and `N'…'`, Postgres's `"names"`, `E'…'` and `$$…$$`, MySQL's `` `names` ``, `"…"` strings and
 //! backslash escapes.
 
-use crate::dialect::GrammarProfile;
 use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
+use culprit_model::dialect::grammar::GrammarProfile;
 #[cfg(test)]
 use culprit_model::redact::redact_identity;
 pub(crate) use culprit_model::redact::redact_scoped_message;
@@ -72,8 +72,8 @@ pub(crate) fn redact_counter_reference(
 fn admit_shared_evidence<T>(
     snapshot: &mut Snapshot,
     source: &str,
-    message: crate::i18n::Message,
-    result: crate::Result<T>,
+    message: culprit_model::i18n::Message,
+    result: culprit_model::error::Result<T>,
 ) -> Option<T> {
     match result {
         Ok(value) => Some(value),
@@ -86,13 +86,16 @@ fn admit_shared_evidence<T>(
 
 /// Redact a checked snapshot and its plans under the same roster.
 /// Check each plan again as it enters the redaction code.
-pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Snapshot> {
+pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> culprit_model::error::Result<Snapshot> {
     redact_snapshot_with(snapshot.wire(), snapshot.engine().spec(), |plan| {
         redact_plan_in_roster(plan, snapshot.roster())
     })
 }
 
-fn redact_plan_in_roster(plan: &crate::Plan, roster: &crate::Roster) -> crate::Result<crate::Plan> {
+fn redact_plan_in_roster(
+    plan: &culprit_portable_roster::BuiltinPlan,
+    roster: &culprit_model::Roster,
+) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
     let engine = roster.require(&plan.engine)?;
     let view = crate::engines::PlanView::open(plan, engine.plan_policy())?;
     Ok(redact_plan_in(view))
@@ -100,8 +103,10 @@ fn redact_plan_in_roster(plan: &crate::Plan, roster: &crate::Roster) -> crate::R
 
 fn redact_snapshot_with<E>(
     snapshot: &Snapshot,
-    profile: &crate::Profile,
-    redact_nested_plan: impl Fn(&crate::Plan) -> std::result::Result<crate::Plan, E>,
+    profile: &culprit_model::Profile,
+    redact_nested_plan: impl Fn(
+        &culprit_portable_roster::BuiltinPlan,
+    ) -> std::result::Result<culprit_portable_roster::BuiltinPlan, E>,
 ) -> std::result::Result<Snapshot, E> {
     let mut s = snapshot.clone();
     let stamps = s.redaction_stamps.take().unwrap_or_default();
@@ -109,7 +114,10 @@ fn redact_snapshot_with<E>(
     let mut source_labels = SourceLabels::new(profile.id, &lookup);
     s.withdraw_declared_originals_for_sharing();
     if page_server_reads::redact(&mut s).is_err() {
-        s.record_unavailable_evidence(crate::source_id::QUERY_STORE, crate::message!("view.page_server_reads.invalid"));
+        s.record_unavailable_evidence(
+            crate::source_id::QUERY_STORE,
+            culprit_model::message!("view.page_server_reads.invalid"),
+        );
     }
     if !s.runtime_populations.as_ref().is_some_and(|catalog| catalog.is_valid() && !catalog.partitioned) {
         s.runtime_populations = None;
@@ -118,7 +126,7 @@ fn redact_snapshot_with<E>(
     s.resources = admit_shared_evidence(
         &mut s,
         crate::source_id::RESOURCES,
-        crate::message!("collection.invalid_source"),
+        culprit_model::message!("collection.invalid_source"),
         resources::redact(resources, &lookup),
     )
     .unwrap_or_default();
@@ -128,7 +136,7 @@ fn redact_snapshot_with<E>(
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::WAITS,
-            crate::message!("view.wait_counters.invalid"),
+            culprit_model::message!("view.wait_counters.invalid"),
             result,
         );
         if let Some(pressure) = &mut s.pressure {
@@ -139,13 +147,13 @@ fn redact_snapshot_with<E>(
     s.observations.retain_mut(|obs| match &mut obs.body {
         crate::ObservationBody::ProviderAcquisition(recorded) => {
             **recorded = crate::RecordedProviderAcquisition::Unavailable {
-                reason: crate::message!("view.provider_acquisition.sharing_withheld"),
+                reason: culprit_model::message!("view.provider_acquisition.sharing_withheld"),
             };
             true
         }
         crate::ObservationBody::SourceAcquisition(recorded) => {
             *recorded = crate::RecordedSourceAcquisition::Unavailable {
-                reason: crate::message!("view.source_overhead.sharing_withheld"),
+                reason: culprit_model::message!("view.source_overhead.sharing_withheld"),
             };
             true
         }
@@ -166,7 +174,7 @@ fn redact_snapshot_with<E>(
         let retained = admit_shared_evidence(
             &mut s,
             crate::telemetry::INSTANCE_RESOURCES_SOURCE,
-            crate::message!("view.instance_resources.invalid"),
+            culprit_model::message!("view.instance_resources.invalid"),
             culprit_mssql::redact::redact_instance_resources(read, &lookup),
         );
         if let Some(pressure) = &mut s.pressure {
@@ -180,7 +188,7 @@ fn redact_snapshot_with<E>(
         if !clerks.is_empty() {
             s.record_unavailable_evidence(
                 crate::source_id::MEMORY_CLERKS,
-                crate::message!("collected.memory_clerks.sharing_withheld"),
+                culprit_model::message!("collected.memory_clerks.sharing_withheld"),
             );
         }
         let result = resource_counters::redact(
@@ -191,7 +199,7 @@ fn redact_snapshot_with<E>(
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::PERFORMANCE_COUNTERS,
-            crate::message!("view.counter_ratios.invalid"),
+            culprit_model::message!("view.counter_ratios.invalid"),
             result,
         );
         if let Some(pressure) = &mut s.pressure {
@@ -211,7 +219,7 @@ fn redact_snapshot_with<E>(
         source_labels.outcome(source);
     }
     for missing in &mut s.server.missing {
-        missing.reason.set(crate::message!("core.redact.capability_omitted"));
+        missing.reason.set(culprit_model::message!("core.redact.capability_omitted"));
         missing.fix = None;
         missing.action = None;
     }
@@ -257,7 +265,7 @@ fn redact_snapshot_with<E>(
         let redacted = admit_shared_evidence(
             &mut s,
             crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
-            crate::message!("view.configured_log_rates.invalid"),
+            culprit_model::message!("view.configured_log_rates.invalid"),
             culprit_mssql::redact::redact_configured_log_rates(&mut evidence, &lookup).map(|()| evidence),
         );
         if let Some(pressure) = &mut s.pressure {
@@ -269,7 +277,7 @@ fn redact_snapshot_with<E>(
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::SESSIONS,
-            crate::message!("view.connection_outcomes.invalid"),
+            culprit_model::message!("view.connection_outcomes.invalid"),
             connection_outcomes::redact(evidence, &lookup),
         );
         if let Some(pressure) = &mut s.pressure {
@@ -283,7 +291,7 @@ fn redact_snapshot_with<E>(
             Box::new(crate::telemetry::StatementCounterSnapshot::unavailable(
                 &source,
                 error.code,
-                Some(crate::telemetry::CollectionStop::InvalidPage),
+                Some(culprit_model::error_detail::CollectionStop::InvalidPage),
             ))
         })
     });
@@ -468,7 +476,7 @@ fn redact_snapshot_with<E>(
                 match culprit_mssql::workload_advice::AutomaticTuningReason::classify(reason) {
                     culprit_mssql::workload_advice::AutomaticTuningReason::Code(code) => code.as_str().into(),
                     culprit_mssql::workload_advice::AutomaticTuningReason::Other(_) => {
-                        crate::t!("core.redact.failure_omitted")
+                        culprit_model::t!("core.redact.failure_omitted")
                     }
                 }
             });
@@ -476,7 +484,11 @@ fn redact_snapshot_with<E>(
         for recommendation in &mut tuning.recommendations {
             recommendation.script = recommendation.script.as_deref().map(redact_stmt);
             recommendation.reason = recommendation.reason.as_deref().map(|reason| {
-                if reason.is_empty() { String::new() } else { crate::t!("core.redact.recommendation_reason_omitted") }
+                if reason.is_empty() {
+                    String::new()
+                } else {
+                    culprit_model::t!("core.redact.recommendation_reason_omitted")
+                }
             });
         }
         for forced in &mut tuning.forced_plans {
@@ -484,7 +496,7 @@ fn redact_snapshot_with<E>(
                 match culprit_mssql::workload_advice::FailureReason::classify(reason) {
                     culprit_mssql::workload_advice::FailureReason::Code(code) => code.as_str().into(),
                     culprit_mssql::workload_advice::FailureReason::Other(_) => {
-                        crate::t!("core.redact.failure_omitted")
+                        culprit_model::t!("core.redact.failure_omitted")
                     }
                 }
             });
@@ -495,7 +507,7 @@ fn redact_snapshot_with<E>(
                 match culprit_mssql::workload_advice::FailureReason::classify(reason) {
                     culprit_mssql::workload_advice::FailureReason::Code(code) => code.as_str().into(),
                     culprit_mssql::workload_advice::FailureReason::Other(_) => {
-                        crate::t!("core.redact.failure_omitted")
+                        culprit_model::t!("core.redact.failure_omitted")
                     }
                 }
             });
@@ -514,7 +526,7 @@ fn redact_snapshot_with<E>(
             let redacted = admit_shared_evidence(
                 &mut s,
                 crate::telemetry::RetentionCoverage::SOURCE,
-                crate::message!("view.cleanup.invalid"),
+                culprit_model::message!("view.cleanup.invalid"),
                 result,
             );
             if let Some(pressure) = &mut s.pressure {
@@ -537,7 +549,7 @@ fn redact_snapshot_with<E>(
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::CURRENT_REQUEST_MEMORY,
-            crate::message!("view.request_memory.invalid_capture"),
+            culprit_model::message!("view.request_memory.invalid_capture"),
             result.map(|()| grants),
         );
         if let Some(pressure) = &mut s.pressure {
@@ -588,11 +600,12 @@ fn redact_snapshot_with<E>(
         report.source = culprit_model::plan::deadlock::disclosure::source(&report.source).to_owned();
         report.counted_since = report.counted_since.take().filter(|at| culprit_model::redact::is_valid_timestamp(at));
         for d in &mut report.deadlocks {
-            crate::deadlock::redact_in(d, profile);
+            culprit_model::deadlock::redact_in(d, profile);
         }
         if report.note.is_some() {
-            report.note =
-                Some(profile.deadlock_limitation().unwrap_or_else(|| crate::t!("core.redact.deadlock_omitted")));
+            report.note = Some(
+                profile.deadlock_limitation().unwrap_or_else(|| culprit_model::t!("core.redact.deadlock_omitted")),
+            );
         }
     }
     catalog::redact_namespaces(&mut s, grammar, &lookup);
@@ -610,7 +623,10 @@ use culprit_model::sql::redact_partition_bound_for_grammar;
 /// and removing its private receipts. Unresolved provenance requires every grammar in the roster.
 /// Display names can survive a literal-looking spelling when the admitted catalog corroborates
 /// them. Use the original for joins.
-pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
+pub fn redact_finding_in(
+    finding: &Finding,
+    snapshot: &crate::ResolvedSnapshot<'_>,
+) -> culprit_model::error::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
     let display_grammars: Vec<_> = snapshot.roster().engines().map(|owner| owner.grammar()).collect();
@@ -620,9 +636,9 @@ pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'
 fn add_finding_evidence_grammars(
     finding: &Finding,
     snapshot: &Snapshot,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
     grammars: &mut Vec<&'static GrammarProfile>,
-) -> crate::Result<()> {
+) -> culprit_model::error::Result<()> {
     use std::collections::BTreeSet;
 
     let mut add = |grammar: &'static GrammarProfile| {
@@ -651,8 +667,10 @@ fn add_finding_evidence_grammars(
     // QueryRef stores a node ID without the plan ID. A new plan may reuse the same node ID.
     let unbound_node = finding.queries.iter().any(|query| query.plan_node.is_some());
     // A timing comparison relates measurements, and neither ID binds the finding's text.
-    let timing_comparison =
-        matches!(finding.facts.runtime_variation, Some(crate::FindingRuntimeVariation::PlanAverages { .. }));
+    let timing_comparison = matches!(
+        finding.facts.runtime_variation,
+        Some(culprit_model::finding::FindingRuntimeVariation::PlanAverages { .. })
+    );
     let mut plan_ids: BTreeSet<_> = finding
         .facts
         .plan_change
@@ -702,7 +720,10 @@ fn add_finding_evidence_grammars(
     Ok(())
 }
 
-pub(crate) fn redact_finding_for_profile(finding: &Finding, profile: &crate::Profile) -> crate::Result<Finding> {
+pub(crate) fn redact_finding_for_profile(
+    finding: &Finding,
+    profile: &culprit_model::Profile,
+) -> culprit_model::error::Result<Finding> {
     let grammar = profile.grammar();
     redact_finding_with_grammars(finding, &[grammar], &[grammar], None, profile)
 }
@@ -761,7 +782,7 @@ fn redact_finding_with_grammars(
     display_grammars: &[&GrammarProfile],
     snapshot: Option<&Snapshot>,
     profile: &culprit_model::Profile,
-) -> crate::Result<Finding> {
+) -> culprit_model::error::Result<Finding> {
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
@@ -822,7 +843,7 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
 fn admitted_postgres_snapshot_redaction_matches_saved_output() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     stamp_snapshot_for_test(&mut snapshot);
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&admitted).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
@@ -846,7 +867,7 @@ fn admitted_mssql_snapshot_redaction_keeps_plan_identity_and_measurements() {
         Ok(())
     })
     .unwrap();
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&admitted).unwrap();
     let original = &snapshot.queries()[position];
@@ -856,7 +877,7 @@ fn admitted_mssql_snapshot_redaction_keeps_plan_identity_and_measurements() {
     assert_eq!(masked.total_time_ms, original.total_time_ms);
     assert_eq!(masked.text, "SELECT '?'");
     let plan = masked.plan.as_ref().unwrap();
-    assert_eq!(plan.engine, crate::engine_ids::MSSQL);
+    assert_eq!(plan.engine, culprit_portable_roster::engine_ids::MSSQL);
     assert_eq!(plan.root.id, original.plan.as_ref().unwrap().root.id);
     assert_eq!(plan.statement.as_deref(), Some("SELECT '?'"));
     let wire = serde_json::to_vec(&shared).unwrap();

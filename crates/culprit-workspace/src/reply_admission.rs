@@ -1,8 +1,11 @@
 //! Validate typed replies before surface-specific projection.
-use culprit_core::{
-    EngineId, Error, OwnerVisitor, QueryProgress, Result, Roster, WarehouseWindowReport,
-    derived_diagnosis::IncidentDatabaseSelector, telemetry::DeliveryProblem,
+use culprit_core::{QueryProgress, WarehouseWindowReport};
+use culprit_model::{
+    EngineId, OwnerVisitor, Roster,
+    error::{Error, Result},
+    error_detail::DeliveryProblem,
 };
+use culprit_protocol::IncidentDatabaseSelector;
 
 pub fn admit_progress_reply(roster: &Roster, expected: EngineId, progress: &QueryProgress) -> Result<()> {
     if let Some(plan) = &progress.plan {
@@ -13,7 +16,7 @@ pub fn admit_progress_reply(roster: &Roster, expected: EngineId, progress: &Quer
     let route_evidence =
         (&progress.engine, &progress.current_work, &progress.current_work_report, &progress.session_context);
     OwnerVisitor::walk(&route_evidence, &mut |owner| *owner == expected)
-        .map_err(|_| Error::invalid(culprit_core::t!("collection.invalid_source")))
+        .map_err(|_| Error::invalid(culprit_model::t!("collection.invalid_source")))
 }
 
 pub fn admit_window_reply(

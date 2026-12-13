@@ -82,6 +82,10 @@ name = "mysql_snapshot"
 required-features = ["mysql"]
 
 [dependencies]
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
+culprit-clickhouse-portable = { path = "../engines/clickhouse/portable", default-features = false }
+culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false }
+culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-checks.workspace = true
 culprit-store-registry = { workspace = true, optional = true }
 culprit-check-kit.workspace = true
@@ -151,6 +155,7 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false, features = ["plan-codecs"] }
 culprit-warehouse = { workspace = true, features = ["test-support"] }
 culprit-mssql-provider = { workspace = true, features = ["native-test-support"] }
 culprit-postgres-provider = { workspace = true, features = ["native-test-support"] }

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
 
 #[test]
 fn holder_analysis_reads_only_operational_facts_with_one_explicit_recovery_allowance() {
@@ -24,7 +25,7 @@ fn holder_analysis_reads_only_operational_facts_with_one_explicit_recovery_allow
 
 #[tokio::test]
 async fn holders_cannot_borrow_unrelated_parents_or_populations_before_configuration_is_opened() {
-    let range = culprit_core::telemetry::digest(b"unrelated-capture");
+    let range = culprit_model::plan::digest(b"unrelated-capture");
     for (extra, key) in [
         (vec!["--activity-range", range.as_str()], "evidence.cli.activity_page_waits_only"),
         (vec!["--compilation-baseline", range.as_str()], "evidence.cli.compilation_baseline_only"),
@@ -40,7 +41,7 @@ async fn holders_cannot_borrow_unrelated_parents_or_populations_before_configura
         )
         .await
         .unwrap_err();
-        assert_eq!(error.message, culprit_core::i18n::t(key, &[]));
+        assert_eq!(error.message, culprit_model::i18n::t(key, &[]));
     }
 }
 
@@ -62,6 +63,6 @@ async fn invalid_archive_locator_or_budget_is_rejected_without_opening_a_source_
         .await
         .unwrap_err();
         let problem = if invalid_range { DeliveryProblem::InvalidContract } else { DeliveryProblem::Capacity };
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(problem)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(problem)));
     }
 }

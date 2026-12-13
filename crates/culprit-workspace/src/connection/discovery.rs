@@ -1,8 +1,13 @@
 //! Convert discovered Azure and RDS resources into locally saved connection profiles and static collector targets.
+
 use super::*;
 use culprit_core::connection_security::ConnectionReview;
-#[cfg(test)]
-use culprit_core::engine_ids;
+use culprit_model::{
+    AuthKind, Roster,
+    cloud::aws,
+    error::{Error, Result},
+    t,
+};
 
 use crate::ImportSelection;
 
@@ -16,7 +21,7 @@ pub(crate) struct ResolvedCloudTarget {
 /// Resolve authentication, default port, and verified TLS options for a cloud-discovered database without wildcards.
 pub(crate) fn resolve_cloud_target_in(
     d: &DiscoveredDatabase,
-    profile: &culprit_core::Profile,
+    profile: &culprit_model::Profile,
 ) -> Result<ResolvedCloudTarget> {
     let mut options = std::collections::BTreeMap::new();
     let default_port = profile.default_port();
@@ -25,7 +30,7 @@ pub(crate) fn resolve_cloud_target_in(
             "mssql" => (AuthKind::ENTRA, None),
             "postgres" | "mysql" => {
                 let auth = if d.auth == AuthKind::ENTRA
-                    && culprit_core::connection::entra_host_allowed_for_suffixes(
+                    && culprit_model::authentication_endpoint::entra_host_allowed_for_suffixes(
                         &d.host,
                         profile.entra_allowed_host_suffixes(),
                     ) {
@@ -39,7 +44,7 @@ pub(crate) fn resolve_cloud_target_in(
             "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_azure"))),
             "clickhouse" => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
             "sqlite" => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
-            _ => return Err(culprit_core::EngineRefusal::unknown(d.engine.as_str()).into()),
+            _ => return Err(culprit_model::EngineRefusal::unknown(d.engine.as_str()).into()),
         },
         discover::Cloud::Aws => {
             if let Some(region) = d.region.as_deref().filter(|r| aws::valid_region(r)) {
@@ -47,19 +52,19 @@ pub(crate) fn resolve_cloud_target_in(
             }
             let iam_allowed = d.auth == AuthKind::AWS_IAM
                 && matches!(d.engine.as_str(), "postgres" | "mysql")
-                && culprit_core::aws_iam_host_allowed(&d.host);
+                && culprit_model::authentication_endpoint::aws_iam_host_allowed(&d.host);
             let auth = if iam_allowed { AuthKind::AWS_IAM } else { AuthKind::PASSWORD };
             match d.engine.as_str() {
                 "postgres" | "mysql" | "mssql" => {}
                 "yugabyte" => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
                 "clickhouse" => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
                 "sqlite" => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
-                _ => return Err(culprit_core::EngineRefusal::unknown(d.engine.as_str()).into()),
+                _ => return Err(culprit_model::EngineRefusal::unknown(d.engine.as_str()).into()),
             }
             (auth, d.user.clone())
         }
     };
-    let security = profile.connection_security().ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+    let security = profile.connection_security().ok_or(culprit_model::EngineRefusal::InvalidSource)?;
     options.insert(security.mode_option, security.default_mode);
     if d.cloud == discover::Cloud::Aws {
         options.insert(security.ca_option, aws::RDS_CA.into());
@@ -189,6 +194,9 @@ fn preview_changed() -> Error {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{AuthKind, Environment};
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
     use crate::Workspace;
     use culprit_core::connection_security::ReviewedTlsMode;
@@ -304,6 +312,8 @@ mod tests {
 
 #[cfg(test)]
 mod preview_tests {
+    use culprit_model::{AuthKind, Environment};
+
     use super::*;
     use crate::Workspace;
     use serde_json::json;

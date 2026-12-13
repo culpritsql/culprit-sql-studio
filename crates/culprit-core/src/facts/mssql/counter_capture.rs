@@ -1,9 +1,12 @@
 //! Frame the original SQL Server waits or memory failures with their selected scope and native coverage.
+
 use crate::{
-    Observation, Result,
+    Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
 };
+use culprit_model::error::Result;
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
 
 pub fn bind_counter_capture<W: Send + 'static>(

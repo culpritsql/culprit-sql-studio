@@ -4,7 +4,11 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use clap::Args;
-use culprit_core::{Error, Result, VerifyStatus, t};
+use culprit_core::VerifyStatus;
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 use culprit_workspace::Workspace;
 use culprit_workspace::export::{self, ExportFile, ExportFormat, ExportOptions};
 
@@ -116,7 +120,7 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
                     println!("              {}", paint("2", note));
                 }
             }
-            let (before, after) = culprit_core::changes::range_times(&v.before_taken_at, &v.after_taken_at);
+            let (before, after) = culprit_model::changes::range_times(&v.before_taken_at, &v.after_taken_at);
             println!("{}", paint("2", &t!("cli.verify.scans", before = before, after = after)));
         }
     }

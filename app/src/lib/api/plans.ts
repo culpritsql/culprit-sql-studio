@@ -17,7 +17,7 @@ export interface PlansApi {
   queryProgress(name: string, session: string, withPlan: boolean): Promise<QueryProgress>;
   parsePlan(text: string): Promise<Plan>;
   /** Each side can supply the report and query that recorded it for statistics-backed scenarios. */
-  diffPlans(a: Plan, b: Plan, nameA: string, nameB: string, sources?: [PlanSource | null, PlanSource | null] | null): Promise<PlanDiff>;
+  diffPlans(a: Plan, b: Plan, nameA: string, nameB: string, sources?: [PlanSource | null, PlanSource | null] | null, signal?: AbortSignal): Promise<PlanDiff>;
   exportPlan(plan: Plan, title: string, format: ExportFormat, options: ExportOptions): Promise<ExportFile>;
   exportDiff(a: Plan, b: Plan, nameA: string, nameB: string, format: ExportFormat, options: ExportOptions, sources?: [PlanSource | null, PlanSource | null] | null): Promise<ExportFile>;
   /** A plan of a query from the latest scan, with its original text when the engine keeps it (.sqlplan). */
@@ -31,8 +31,12 @@ export function desktopPlans(invoke: Invoke): PlansApi {
     lastActualPlan: (name, queryId, planId, reportId, askedFor) => invoke("last_actual_plan", { name, queryId, planId, reportId, askedFor }),
     queryProgress: (name, session, withPlan) => invoke("query_progress", { name, session, withPlan }),
     parsePlan: (text) => invoke("parse_plan", { text }),
-    diffPlans: (a, b, nameA, nameB, sources) =>
-      invoke("diff_plans", { a: { ...a, raw: null }, b: { ...b, raw: null }, nameA, nameB, sources: sources ?? null }),
+    diffPlans: async (a, b, nameA, nameB, sources, signal) => {
+      signal?.throwIfAborted();
+      const diff = await invoke<PlanDiff>("diff_plans", { a: { ...a, raw: null }, b: { ...b, raw: null }, nameA, nameB, sources: sources ?? null });
+      signal?.throwIfAborted();
+      return diff;
+    },
     exportPlan: (plan, title, format, options) => invoke("export_plan", { plan: format === "native" ? plan : { ...plan, raw: null }, title, format, options }),
     exportDiff: (a, b, nameA, nameB, format, options, sources) =>
       invoke("export_diff", { request: { a: { ...a, raw: null }, b: { ...b, raw: null }, nameA, nameB, format, options, sources: sources ?? null } }),

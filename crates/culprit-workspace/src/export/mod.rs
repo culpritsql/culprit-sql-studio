@@ -2,10 +2,12 @@
 mod html;
 mod markdown;
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
-pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
-use culprit_core::{Confidence, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t};
+use culprit_core::{Finding, Report, ResolvedSnapshot, engines::PlanView};
+pub use culprit_model::plan::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
+use culprit_model::{Severity, error::Result, finding::Confidence, t};
 pub use culprit_plans::export::{file_stem, native_extension};
 pub(crate) use culprit_plans::export::{node_label_for_grammar, rows_phrase};
+use culprit_portable_roster::BuiltinPlan as Plan;
 pub use html::{finding_html_in, report_html_in};
 pub(crate) use markdown::finding_detail_shared_in;
 pub use markdown::{finding_detail_in, finding_markdown_in, report_markdown_in, verification_markdown};
@@ -128,7 +130,7 @@ pub(crate) fn finding_file_in(
 
 fn finding_no_share_reason(
     export: &ReportExport<'_>,
-    node: &culprit_core::PlanNode,
+    node: &culprit_model::plan::PlanNode,
     query: &culprit_core::QueryStat,
 ) -> Option<String> {
     let snapshot = export.snapshot;
@@ -174,19 +176,19 @@ fn finding_line(export: &ReportExport<'_>, finding: &Finding, impact: String) ->
 pub(crate) fn stats_line(workload: &culprit_core::Workload, q: &culprit_core::QueryStat) -> String {
     let cost = workload.cost_of(q);
     // One run or two far apart: what they took, never an average that hides it (`QueryStat::few_runs`).
-    let share = culprit_core::format::percent(cost.share);
+    let share = culprit_model::format::percent(cost.share);
     match (q.few_runs_took(), cost.totals) {
         (None, None) => t!(
             "engine.export.stats.average",
             share = share,
             runs = cost.runs,
-            mean = culprit_core::format::duration(cost.mean_ms)
+            mean = culprit_model::format::duration(cost.mean_ms)
         ),
         (None, Some(totals)) => t!(
             "engine.export.stats.average_totals",
             share = share,
             runs = cost.runs,
-            mean = culprit_core::format::duration(cost.mean_ms),
+            mean = culprit_model::format::duration(cost.mean_ms),
             totals = totals
         ),
         (Some(took), None) => t!("engine.export.stats.took", share = share, runs = cost.runs, took = took),

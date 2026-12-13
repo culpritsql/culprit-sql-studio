@@ -1,13 +1,17 @@
 //! Compare qualified retained configuration reads through the existing history owner, never a timestamp detector.
 use super::{
-    DerivedChange, DerivedChangeEvaluation, DerivedContextIssue, DerivedDiagnosisDescription, DiagnosticEvidenceRef,
-    EngineAccess, EngineId, IncidentDatabaseSelector, OutputBudget, Result, RetainedAccess, Setting, SettingNature,
-    SnapshotDataset, TelemetryRecord, canonical_time, capacity, invalid,
+    DerivedChange, EngineAccess, EngineId, OutputBudget, Result, RetainedAccess, Setting, SettingNature,
+    SnapshotDataset, TelemetryRecord, capacity, invalid,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
+use culprit_model::{derived_diagnosis::DerivedContextIssue, time::canonical_time};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Configurations = BTreeMap<Vec<u8>, Setting>;

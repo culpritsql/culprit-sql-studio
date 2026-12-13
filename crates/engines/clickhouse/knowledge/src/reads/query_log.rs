@@ -78,6 +78,22 @@ impl WorkloadLog {
 
     /// Missing families have unknown coverage. The log can be sampled, flushed or expired independently
     /// of the native read cap.
+    pub async fn periods(
+        session: &impl Session,
+        baseline: &Period,
+        recent: &Period,
+        population: Option<&culprit_model::NativeIdentity>,
+    ) -> Result<ComparedPeriods> {
+        if population.is_some() {
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::message!("model.workload.population_unavailable"),
+            ));
+        }
+        let owner = Identity::read(session).await?;
+        Self::compare_periods(session, &owner, baseline, recent, session.endpoint_labels()).await
+    }
+
     pub async fn compare_periods(
         session: &impl Session,
         owner: &Identity,

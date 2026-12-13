@@ -1,5 +1,19 @@
 use crate::SnapshotDraft;
-use crate::{DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::{MeasurementScope, error::ErrorCode, identity::DatabaseIdentity, time::ResetMarker};
+use culprit_model::{
+    NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    native_counters::{
+        CounterNature, CounterRatioGap, CounterRatioIssue, CounterRatioKind, CounterRatioSupport, CounterUnit,
+        NativeCounterRatio, NativeCounterSample, NativeCounterSet,
+    },
+    replication::NativeReplicationSample,
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
 const PRIVATE: &str = "REPLICATION-PRIVATE";
@@ -7,13 +21,17 @@ const FROM: &str = "2026-11-16T10:00:00.123456Z";
 const UNTIL: &str = "2026-11-16T10:00:01.123456Z";
 const STARTED: &str = "2026-11-01T08:00:00.123456Z";
 
-fn snapshot(engine: crate::EngineId, read: ReplicationSnapshot) -> SnapshotDraft {
+fn snapshot(engine: culprit_model::EngineId, read: ReplicationSnapshot) -> SnapshotDraft {
     let text = match engine {
-        ref owner if *owner == crate::engine_ids::MSSQL => include_str!("../../../../../fixtures/mssql-demo.json"),
-        ref owner if *owner == crate::engine_ids::POSTGRES => {
+        ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => {
+            include_str!("../../../../../fixtures/mssql-demo.json")
+        }
+        ref owner if *owner == culprit_portable_roster::engine_ids::POSTGRES => {
             include_str!("../../../../../fixtures/postgres-demo.json")
         }
-        ref owner if *owner == crate::engine_ids::MYSQL => include_str!("../../../../../fixtures/mysql-demo.json"),
+        ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => {
+            include_str!("../../../../../fixtures/mysql-demo.json")
+        }
         _ => panic!("the test has no fixture for this engine"),
     };
     let mut snapshot: SnapshotDraft = serde_json::from_str(text).unwrap();
@@ -22,7 +40,7 @@ fn snapshot(engine: crate::EngineId, read: ReplicationSnapshot) -> SnapshotDraft
     snapshot
 }
 
-fn native_context(engine: crate::EngineId) -> ObservationReadContext {
+fn native_context(engine: culprit_model::EngineId) -> ObservationReadContext {
     let mut target = DatabaseIdentity::server(engine.clone(), "shop", "REPLICATION-PRIVATE-read.example", 15433, None);
     target.incarnation = Some("REPLICATION-PRIVATE-database-generation".into());
     ObservationReadContext::Native {
@@ -206,9 +224,9 @@ fn availability_and_geo_names_and_complete_urls_are_private_without_changing_nat
             )))),
         },
     ];
-    let read = carrier(native_context(crate::engine_ids::MSSQL), rows);
+    let read = carrier(native_context(culprit_portable_roster::engine_ids::MSSQL), rows);
     assert!(read.is_valid());
-    let original = snapshot(crate::engine_ids::MSSQL, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
     let before = serde_json::to_value(&original).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
@@ -352,10 +370,11 @@ fn native_links_rekey_consistently_without_losing_measurements_source_outcomes_o
         ],
     );
     native_sample_mut(&mut unresolved).unresolved_session_id = Some("REPLICATION-PRIVATE-unresolved".into());
-    let mut read = carrier(native_context(crate::engine_ids::POSTGRES), vec![sender, slot, unresolved]);
+    let mut read =
+        carrier(native_context(culprit_portable_roster::engine_ids::POSTGRES), vec![sender, slot, unresolved]);
     read.sources.push(StateSourceCoverage::unavailable("denied-family".into(), ErrorCode::PermissionDenied, None));
     assert!(read.is_valid());
-    let original = snapshot(crate::engine_ids::POSTGRES, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let input = shared_read(&original);
@@ -456,7 +475,7 @@ fn mysql_channel_files_and_filters_are_private_while_native_codes_clocks_and_cou
     let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
     let read = carrier(context, vec![row, default]);
     assert!(read.is_valid());
-    let original = snapshot(crate::engine_ids::MYSQL, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::MYSQL, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let input = shared_read(&original);
@@ -510,9 +529,9 @@ fn unknown_properties_and_counter_owner_labels_cannot_smuggle_endpoints_through_
     counter.native_instance = Some("REPLICATION-PRIVATE-instance".into());
     counter.native_type = Some("REPLICATION-PRIVATE-type".into());
     counter.native_name = "tcp://REPLICATION-PRIVATE-user@host".into();
-    let read = carrier(native_context(crate::engine_ids::POSTGRES), vec![row]);
+    let read = carrier(native_context(culprit_portable_roster::engine_ids::POSTGRES), vec![row]);
     assert!(read.is_valid());
-    let original = snapshot(crate::engine_ids::POSTGRES, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let read = shared_read(&shared);
@@ -544,7 +563,7 @@ fn unavailable_sources_and_missing_archive_rows_keep_their_original_counts_and_u
     read.sources[0].records = 2;
     read.sources.push(StateSourceCoverage::unavailable("denied-family".into(), ErrorCode::PermissionDenied, None));
     assert!(read.is_valid_read(false) && !read.is_valid());
-    let original = snapshot(crate::engine_ids::POSTGRES, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let read = shared_read(&shared);
@@ -558,7 +577,7 @@ fn unavailable_sources_and_missing_archive_rows_keep_their_original_counts_and_u
 #[test]
 fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_points_during_sharing() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut context = native_context(crate::engine_ids::MSSQL);
+    let mut context = native_context(culprit_portable_roster::engine_ids::MSSQL);
     let ObservationReadContext::Native { context: native } = &mut context else { panic!() };
     native.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
     native.database_writable = None;
@@ -572,7 +591,7 @@ fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_poin
         observations: vec![],
     };
     assert!(read.is_valid());
-    let original = snapshot(crate::engine_ids::MSSQL, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let read = shared_read(&shared);
@@ -589,9 +608,9 @@ fn an_invalid_original_native_key_is_withheld_instead_of_becoming_valid_through_
     let roster = culprit_portable_roster::builtin_roster();
     let mut row = native_row("pg_replication_slots", "REPLICATION-PRIVATE-slot", &[("kind", "slot")]);
     native_sample_mut(&mut row).key = "0".repeat(64);
-    let read = carrier(native_context(crate::engine_ids::POSTGRES), vec![row]);
+    let read = carrier(native_context(culprit_portable_roster::engine_ids::POSTGRES), vec![row]);
     assert!(!read.is_valid_read(false));
-    let original = snapshot(crate::engine_ids::POSTGRES, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().native.replication.is_none());
     assert_private_and_idempotent(&original, &shared);
@@ -601,7 +620,7 @@ fn an_invalid_original_native_key_is_withheld_instead_of_becoming_valid_through_
 #[test]
 fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preserving_other_replication_history() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut context = native_context(crate::engine_ids::MSSQL);
+    let mut context = native_context(culprit_portable_roster::engine_ids::MSSQL);
     let ObservationReadContext::Native { context: native } = &mut context else { panic!() };
     let local = "91487244-730d-4b83-8e49-d482241c7288";
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut native.partition else { panic!() };
@@ -645,7 +664,7 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
         scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: local.into() }),
     };
     assert!(read.is_valid());
-    let original = snapshot(crate::engine_ids::MSSQL, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let redacted = shared_read(&shared);
     assert!(redacted.is_valid());
@@ -656,7 +675,7 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
         ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(_)))
     ));
     let source = redacted.sources.iter().find(|source| source.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE).unwrap();
-    assert_eq!(source.state, crate::SourceState::Unavailable);
+    assert_eq!(source.state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(source.records, 0);
     assert!(!source.complete_scope);
     assert_private_and_idempotent(&original, &shared);
@@ -665,7 +684,7 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
 #[test]
 fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_turning_it_into_healthy_zero() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut context = native_context(crate::engine_ids::MSSQL);
+    let mut context = native_context(culprit_portable_roster::engine_ids::MSSQL);
     let ObservationReadContext::Native { context: native } = &mut context else { panic!() };
     let replica_id = "91487244-730d-4b83-8e49-d482241c7288";
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut native.partition else { panic!() };
@@ -697,13 +716,13 @@ fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_t
         scope: Box::new(MssqlReplicationScope { database_id: 7, replica_id: replica_id.into() }),
     };
     assert!(read.is_valid());
-    let original = snapshot(crate::engine_ids::MSSQL, read);
+    let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let read = shared_read(&shared);
     assert!(read.is_valid());
     assert!(read.context.topology_scope().is_none());
     assert!(read.observations.is_empty());
-    assert_eq!(read.sources[0].state, crate::SourceState::Unavailable);
+    assert_eq!(read.sources[0].state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(read.sources[0].records, 0);
     assert!(!read.sources[0].complete_scope);
     assert_private_and_idempotent(&original, &shared);
@@ -724,10 +743,10 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
         let mut read = carrier(context, vec![row]);
         read.sources.push(StateSourceCoverage::collected("REPLICATION-PRIVATE-no-rows".into(), 0));
         assert!(read.is_valid());
-        let mut original = snapshot(crate::engine_ids::POSTGRES, read);
-        original.sources.push(crate::SourceOutcome {
+        let mut original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
+        original.sources.push(culprit_model::coverage::SourceOutcome {
             source: culprit_model::SourceId::parse(source).unwrap(),
-            state: crate::SourceState::Partial,
+            state: culprit_model::coverage::SourceState::Partial,
             reason: None,
         });
         if !keyed {
@@ -737,9 +756,9 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
         assert_private_and_idempotent(&original, &shared);
         let read = shared_read(&shared);
         assert!(read.is_valid());
-        assert_eq!(read.sources[0].state, crate::SourceState::Partial);
+        assert_eq!(read.sources[0].state, culprit_model::coverage::SourceState::Partial);
         assert_eq!(read.sources[0].records, 1);
-        assert_eq!(read.sources[1].state, crate::SourceState::Empty);
+        assert_eq!(read.sources[1].state, culprit_model::coverage::SourceState::Empty);
         assert_ne!(read.sources[0].source, read.sources[1].source);
         let label = &read.sources[0].source;
         assert_eq!(culprit_model::RedactionToken::parse(label).is_ok(), keyed);
@@ -760,8 +779,8 @@ fn shared_replication_counter_labels_require_a_matching_registered_pair() {
     let pg = ("kept", "kept");
     let mysql = ("relay-log-bytes", "relay_log_space");
     for (engine, source, known, foreign) in [
-        (crate::engine_ids::POSTGRES, "pg_replication_slots", pg, mysql),
-        (crate::engine_ids::MYSQL, "replication-channels", mysql, pg),
+        (culprit_portable_roster::engine_ids::POSTGRES, "pg_replication_slots", pg, mysql),
+        (culprit_portable_roster::engine_ids::MYSQL, "replication-channels", mysql, pg),
     ] {
         for keyed in [false, true] {
             let mut row = native_row(source, "REPLICATION-PRIVATE-slot", &[]);
@@ -844,7 +863,7 @@ fn replication_ratio_gaps_keep_their_references_without_revealing_native_labels(
             let row = replication_with_rejected_ratio_input(declared);
             let context =
                 ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
-            let mut original = snapshot(crate::engine_ids::POSTGRES, carrier(context, vec![row]));
+            let mut original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, carrier(context, vec![row]));
             if !keyed {
                 original.redaction_stamps = None;
             }
@@ -917,7 +936,7 @@ fn detached_replication_ratios_cannot_gain_compatible_instances_or_reset_clocks(
         assert_eq!(issues.is_empty(), compatible);
         assert_eq!(issues.contains(&CounterRatioIssue::IncompatibleInputs), !compatible);
         let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
-        let mut original = snapshot(crate::engine_ids::POSTGRES, carrier(context, vec![row]));
+        let mut original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, carrier(context, vec![row]));
         original.redaction_stamps = None;
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert_private_and_idempotent(&original, &shared);

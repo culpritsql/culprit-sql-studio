@@ -59,7 +59,7 @@ fn render(
     policy: Option<SqlDisclosure>,
 ) -> Value {
     json!({"title":text(&report.title),"summary":text(&report.summary),"scope":"pool","source_state":report.source_state,
-        "target_scope":report.target.as_ref().map(|target|match target { culprit_core::telemetry::CollectionTarget::Database(_) => "database", culprit_core::telemetry::CollectionTarget::Shared(_) => "shared", culprit_core::telemetry::CollectionTarget::ConfiguredConnection(_) => "configured-connection" }),
+        "target_scope":report.target.as_ref().map(|target|match target { culprit_protocol::CollectionTarget::Database(_) => "database", culprit_protocol::CollectionTarget::Shared(_) => "shared", culprit_protocol::CollectionTarget::ConfiguredConnection(_) => "configured-connection" }),
         "elastic_pool_error":report.elastic_pool_error,"pool":pool,"member_database":member_database,"logical_server":logical_server,
         "native_source":report.native_source.as_ref().map(|source|json!({"source":text(&source.source),"state":source.state,"records":source.records,"complete_scope":source.complete_scope,"error_code":source.error_code,"stopped":source.stopped})),
         "native_rows":report.native_source.as_ref().map(|source|source.records),"observed_rows":report.observed_rows,"read_complete":report.read_complete,
@@ -71,7 +71,7 @@ fn render(
 #[cfg(test)]
 mod tests;
 
-pub fn captured(analysis: &crate::LocalPoolSettings) -> culprit_core::Result<Value> {
+pub fn captured(analysis: &crate::LocalPoolSettings) -> culprit_model::error::Result<Value> {
     captured_with(analysis, None, &IdentityMasker::unstamped())
 }
 
@@ -79,13 +79,14 @@ pub(crate) fn captured_with(
     analysis: &crate::LocalPoolSettings,
     policy: Option<SqlDisclosure>,
     masker: &IdentityMasker<'_>,
-) -> culprit_core::Result<Value> {
+) -> culprit_model::error::Result<Value> {
     let mut report = match policy {
         Some(policy) => value_with(analysis.report(), policy, masker),
         None => local_operator_value(analysis.report()),
     };
     for field in report["fields"].as_array_mut().into_iter().flatten() {
-        let name = field["key"].as_str().ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+        let name =
+            field["key"].as_str().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
         let reference = analysis.reference(name)?.key()?;
         let reference = match policy {
             Some(policy) if !policy.allows_original() => masker.mask(SensitiveKind::NativeIdentity, &reference),

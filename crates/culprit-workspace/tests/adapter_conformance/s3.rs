@@ -89,7 +89,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     )
     .unwrap();
     manifest.range_id =
-        culprit_core::telemetry::digest(&serde_json::to_vec(&(&manifest.contract, &manifest.capture)).unwrap());
+        culprit_model::plan::digest(&serde_json::to_vec(&(&manifest.contract, &manifest.capture)).unwrap());
     let store = Arc::new(ObjectRecoveryStore::create(objects.clone(), manifest.contract.clone()).await.unwrap());
     let owner = store.acquire().await.unwrap();
     let scratch = tempfile::tempdir().unwrap();

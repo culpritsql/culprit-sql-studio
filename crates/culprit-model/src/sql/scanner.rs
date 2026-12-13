@@ -553,7 +553,7 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
 
         // Dollar-quoted string literals (`$$...$$` or `$tag$...$tag$`) on dialects that support them.
         if b == b'$' && grammar.dollar_quote != DollarQuote::Disabled {
-            let dollar_span = if options.strict_redaction {
+            let dollar_span = if !options.archive_quotes {
                 grammar
                     .dollar_quote_tag(&bytes[i..])
                     .map(|tag| dollar_quoted_end(bytes, i, tag).map_or((text.len() - i, false), |end| (end - i, true)))
@@ -827,7 +827,10 @@ impl<'a, 'grammar> Scanner<'a, 'grammar> {
         if is_word(ch, true) {
             let mut end = i + ch.len_utf8();
             while end < bytes.len() {
-                if grammar.dollar_quote != DollarQuote::Disabled
+                // In editable SQL a dollar tag in an identifier is still part of the word,
+                // just as in the statement lexer. Redaction must still mask glued literals.
+                if (options.archive_quotes || options.strict_redaction)
+                    && grammar.dollar_quote != DollarQuote::Disabled
                     && bytes[end] == b'$'
                     && archive_dollar_tag(grammar, &bytes[end..]).is_some()
                 {

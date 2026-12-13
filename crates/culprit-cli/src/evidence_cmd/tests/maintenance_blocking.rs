@@ -1,8 +1,9 @@
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, t};
 
 #[test]
 fn maintenance_blocking_selects_explicit_distinct_ranges_without_expanding_recovery_allowance() {
-    let later = culprit_core::telemetry::digest(b"later-native-blocking");
+    let later = culprit_model::plan::digest(b"later-native-blocking");
     for (options, format) in [
         (vec!["--blocking-range", later.as_str()], Format::Text),
         (vec!["--blocking-range", later.as_str(), "--json"], Format::Json),
@@ -36,7 +37,7 @@ fn maintenance_blocking_selects_explicit_distinct_ranges_without_expanding_recov
 
 #[tokio::test]
 async fn missing_invalid_or_same_blocking_range_fails_before_configuration_and_credentials() {
-    let current = culprit_core::telemetry::digest(b"archive-population-capture");
+    let current = culprit_model::plan::digest(b"archive-population-capture");
     for range in [None, Some("../capture"), Some(""), Some(current.as_str())] {
         let mut options = Vec::new();
         if let Some(range) = range {
@@ -54,14 +55,17 @@ async fn missing_invalid_or_same_blocking_range_fails_before_configuration_and_c
         if range.is_none() {
             assert_eq!(error.message, t!("evidence.cli.maintenance_blocking_required"));
         } else {
-            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+            assert_eq!(
+                error.detail,
+                Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
+            );
         }
     }
 }
 
 #[tokio::test]
 async fn a_blocking_companion_cannot_be_borrowed_by_other_analysis_modes() {
-    let later = culprit_core::telemetry::digest(b"later-native-blocking");
+    let later = culprit_model::plan::digest(b"later-native-blocking");
     for mode in ["queries", "blocking", "maintenance", "maintenance-progress", "page-waits", "compilation"] {
         let mut args = analyze_args(mode, &["--blocking-range", &later]);
         args.common.config = std::env::temp_dir().join("culprit-unrelated-blocking-config-must-not-be-opened.json");
@@ -78,8 +82,8 @@ async fn a_blocking_companion_cannot_be_borrowed_by_other_analysis_modes() {
 
 #[tokio::test]
 async fn maintenance_blocking_cannot_substitute_a_workload_population_activity_parent_or_compilation_baseline() {
-    let later = culprit_core::telemetry::digest(b"later-native-blocking");
-    let unrelated = culprit_core::telemetry::digest(b"unrelated-original-range");
+    let later = culprit_model::plan::digest(b"later-native-blocking");
+    let unrelated = culprit_model::plan::digest(b"unrelated-original-range");
     for (extra, key) in [
         (vec!["--activity-range", unrelated.as_str()], "evidence.cli.activity_page_waits_only"),
         (vec!["--compilation-baseline", unrelated.as_str()], "evidence.cli.compilation_baseline_only"),
@@ -95,6 +99,6 @@ async fn maintenance_blocking_cannot_substitute_a_workload_population_activity_p
         )
         .await
         .unwrap_err();
-        assert_eq!(error.message, culprit_core::i18n::t(key, &[]));
+        assert_eq!(error.message, culprit_model::i18n::t(key, &[]));
     }
 }

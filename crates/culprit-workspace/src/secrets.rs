@@ -2,11 +2,14 @@
 //! device-code sign-in (account = `entra-refresh:<tenant>:<client>`). The OS keychain in normal use; memory for tests,
 //! embedders that keep state out of the global config, and `CULPRIT_KEYCHAIN=off`.
 
-use culprit_core::Secret;
+use culprit_model::Secret;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    t,
+};
 
 pub(crate) const KEYCHAIN_SERVICE: &str = "culprit";
 

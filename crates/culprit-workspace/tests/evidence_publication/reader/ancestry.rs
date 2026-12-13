@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
+use culprit_protocol::{DiagnosticAncestryRole, DiagnosticAncestryTarget};
 #[test]
 fn shared_canonical_history_uses_one_walk_for_temporary_answers_recovery_and_investigation_execution_owners() {
     let mut cases = culprit_workspace::capture_fixtures::incident_history::IncidentHistoryCase::ALL

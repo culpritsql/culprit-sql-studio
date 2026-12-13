@@ -1,7 +1,11 @@
-use super::{SourceOutcome, SourceState, source_id};
-use crate::{
-    RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership, SnapshotDraft as Snapshot, WorkloadKind,
-    i18n::Message, telemetry::NativeIdentity,
+use super::source_id;
+use crate::SnapshotDraft as Snapshot;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{
+    WorkloadKind,
+    i18n::Message,
+    identity::NativeIdentity,
+    workload::{RuntimePopulation, RuntimePopulationCatalog, RuntimePopulationMembership},
 };
 
 fn snapshot() -> Snapshot {
@@ -33,10 +37,10 @@ fn workload_semantics_choose_the_coverage_source_without_reading_the_display_nam
         (Some(WorkloadKind::IntervalHistory), source_id::QUERY_STORE),
         (Some(WorkloadKind::PlanCache), source_id::PLAN_CACHE),
         (Some(WorkloadKind::QueryLog), source_id::QUERY_LOG),
-        (Some(WorkloadKind::StatementStats), source_id::WORKLOAD),
-        (Some(WorkloadKind::PerformanceSchema), source_id::WORKLOAD),
-        (Some(WorkloadKind::SlowLog), source_id::WORKLOAD),
-        (None, source_id::WORKLOAD),
+        (Some(WorkloadKind::StatementStats), culprit_model::coverage::sources::WORKLOAD),
+        (Some(WorkloadKind::PerformanceSchema), culprit_model::coverage::sources::WORKLOAD),
+        (Some(WorkloadKind::SlowLog), culprit_model::coverage::sources::WORKLOAD),
+        (None, culprit_model::coverage::sources::WORKLOAD),
     ] {
         workload.kind = kind;
         assert_eq!(workload.evidence_source(), source);
@@ -51,9 +55,9 @@ fn recorded_failure_and_incomplete_membership_withhold_absence_without_inventing
     observed(&mut snapshot);
     assert!(snapshot.workload_absence_problem().is_some(), "explicit observed membership is not complete history");
     snapshot.sources.push(SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
-        reason: Some(crate::LocalizedText::raw("original native permission refusal")),
+        reason: Some(culprit_model::LocalizedText::raw("original native permission refusal")),
     });
     assert_eq!(snapshot.workload_absence_problem().as_deref(), Some("original native permission refusal"));
     snapshot.sources.clear();
@@ -71,9 +75,9 @@ fn independent_cache_workload_does_not_borrow_an_unrelated_observed_catalog_gap(
     workload.population = None;
     workload.kind = Some(WorkloadKind::PlanCache);
     snapshot.sources = vec![SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(crate::LocalizedText::raw("different source membership is incomplete")),
+        reason: Some(culprit_model::LocalizedText::raw("different source membership is incomplete")),
     }];
     assert!(snapshot.workload_absence_problem().is_none());
 }

@@ -1,9 +1,15 @@
 //! Real canonical originals feed the same native catalog projections; these are controlled facts, not native runs.
+
 use super::*;
 use crate::capture_fixtures::mssql_schema_catalogs::MssqlSchemaCatalogCase as Case;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::{
+    Capability,
+    coverage::SourceState,
+    derived_diagnosis::{DerivedContextIssue, DerivedInputRole},
+};
 
 async fn schemas(primary: &dyn OriginalProjection<NativeProjection>, case: Case) -> Vec<EvidenceCapture> {
     let mut originals = Vec::new();
@@ -72,10 +78,13 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
         snapshot
             .constraints
             .iter()
-            .any(|issue| issue.kind == culprit_core::ConstraintKind::ForeignKey && issue.disabled)
+            .any(|issue| issue.kind == culprit_model::catalog::ConstraintKind::ForeignKey && issue.disabled)
     );
     assert!(
-        snapshot.constraints.iter().any(|issue| issue.kind == culprit_core::ConstraintKind::Check && !issue.disabled)
+        snapshot
+            .constraints
+            .iter()
+            .any(|issue| issue.kind == culprit_model::catalog::ConstraintKind::Check && !issue.disabled)
     );
     assert!(options(&snapshot).iter().any(|option| option == "trigger=Audit:Documents:IU"));
     assert!(
@@ -240,7 +249,7 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
 #[tokio::test]
 async fn sealed_local_schema_originals_publish_one_source_free_diagnosis_through_the_real_writer() {
     use crate::collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     let query = query().await;
     let original = query.verified_original().unwrap();
     let (source, rows) = table_rows(&original, "2020-01-01T10:00:00Z", false);
@@ -313,7 +322,7 @@ async fn native_trusted_and_replication_only_constraints_match_the_ordinary_issu
         assert!(snapshot.constraints.is_empty(), "{case:?}");
         assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Empty);
         assert_eq!(snapshot.foreign_keys.len(), 1);
-        assert_eq!(state(&snapshot, source_id::TABLES), SourceState::Unavailable);
+        assert_eq!(state(&snapshot, culprit_model::coverage::sources::TABLES), SourceState::Unavailable);
         assert!(!snapshot.server.has(Capability::TableStats));
     }
 }

@@ -7,6 +7,10 @@ use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, collector_fleet::DiagnosticAnalysisIssue,
+};
 
 struct Fixture {
     root: tempfile::TempDir,

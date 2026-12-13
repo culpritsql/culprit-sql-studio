@@ -1,4 +1,5 @@
-use crate::{SnapshotDraft as Snapshot, SnapshotOptions, source_id};
+use crate::{SnapshotDraft as Snapshot, source_id};
+use culprit_model::snapshot_options::SnapshotOptions;
 
 macro_rules! snapshot_opt_ins {
     ($($kind:ident => ($field:ident, $source:ident)),+ $(,)?) => {
@@ -54,11 +55,11 @@ impl SnapshotOptIn {
         self.is_assessed_for(snapshot, snapshot.server.engine.clone())
     }
 
-    pub fn is_assessed_in(self, snapshot: &Snapshot, engine: crate::ResolvedEngine) -> bool {
+    pub fn is_assessed_in(self, snapshot: &Snapshot, engine: culprit_model::ResolvedEngine) -> bool {
         self.is_assessed_for(snapshot, engine.id())
     }
 
-    fn is_assessed_for(self, snapshot: &Snapshot, id: crate::EngineId) -> bool {
+    fn is_assessed_for(self, snapshot: &Snapshot, id: culprit_model::EngineId) -> bool {
         let spec = crate::engines::native_spec_for_id(&id);
         snapshot.sources.iter().any(|outcome| self.matches_source(spec, &outcome.source))
             || spec.snapshot_opt_in_has_evidence(self, snapshot)

@@ -1,6 +1,16 @@
 //! Exact native cache-entry fixtures; these are not a query-hash aggregate or native cost qualification.
+
 use crate::telemetry::MssqlDataset;
-use crate::{ResetMarker, SnapshotDraft as Snapshot, SourceState, source_id, telemetry::*};
+use crate::{SnapshotDraft as Snapshot, source_id, telemetry::*};
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::SourceContinuity,
+    workload::StatementOrigin,
+};
+use culprit_model::{coverage::SourceState, time::ResetMarker};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
     let statement = "SELECT value FROM dbo.grant_input";
@@ -22,10 +32,10 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             source_text_complete: true,
         },
         statement: {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(statement, owner.grammar())
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(statement, owner.grammar())
         },
         available_columns: [
             "execution_count",
@@ -60,7 +70,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             target: CollectionTarget::Database(snapshot.database_identity()),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MSSQL,
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("test-instance-namespace"),
                     native: NativeIdentity::new("native-member-a"),
@@ -86,9 +96,9 @@ pub(crate) fn install(snapshot: &mut Snapshot) {
     assert!(read.is_valid());
     snapshot.pressure.get_or_insert_default().native.grants = vec![read];
     snapshot.sources.retain(|source| source.source != source_id::GRANTS);
-    snapshot.sources.push(crate::SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
+    snapshot.sources.push(culprit_model::coverage::SourceOutcome {
+        source: culprit_model::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(crate::LocalizedText::raw("Bounded native cache selection")),
+        reason: Some(culprit_model::LocalizedText::raw("Bounded native cache selection")),
     });
 }

@@ -1,10 +1,22 @@
 use super::{
-    ActivityClient, ActivityWaitOwner, BTreeSet, DIAGNOSTICS_SOURCE, DefinitionPayload, DerivedAttributionStatus,
-    DerivedCaller, DerivedCausalRoleKind, DerivedChange, DerivedChangeEvaluation, DerivedDiagnosis,
-    DerivedDiagnosisCounts, DerivedDiagnosisDescription, DerivedDisplayContext, DerivedFinding, DerivedIncident,
-    DerivedIncidentQuery, DerivedQueryIdentity, DiagnosticEvidenceRef, IncidentDatabaseSelector, MAX_DERIVED_QUERIES,
-    MAX_DERIVED_RECORD_BYTES, MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES, NativeIdentity, NativeRecordIdentity,
-    ObservationBounds, Result, Serialize, SharedResourceKind, TelemetryStream, invalid, label, utc, valid_digest,
+    BTreeSet, DIAGNOSTICS_SOURCE, DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident,
+    DerivedIncidentQuery, DerivedQueryIdentity, Result, Serialize, invalid, label, utc,
+};
+use culprit_model::{
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedCausalRoleKind, DerivedDiagnosisCounts, DerivedDisplayContext,
+    },
+    identity::{NativeIdentity, SharedResourceKind},
+    plan::{ActivityClient, DefinitionPayload},
+    time::ObservationBounds,
+    valid_digest,
+};
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream,
+    derived_diagnosis::{
+        DerivedChangeEvaluation, DerivedDiagnosisDescription, MAX_DERIVED_QUERIES, MAX_DERIVED_RECORD_BYTES,
+        MAX_DERIVED_REFERENCES, MAX_DERIVED_SQL_BYTES,
+    },
 };
 
 fn references(references: &[DiagnosticEvidenceRef]) -> bool {
@@ -263,7 +275,7 @@ impl DerivedChange {
             && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
     }
     fn matches_replication_evaluation(&self, description: &DerivedDiagnosisDescription) -> bool {
-        if self.change.kind != crate::EventKind::Replication {
+        if self.change.kind != culprit_model::events::EventKind::Replication {
             return true;
         }
         let [previous, current] = self.inputs.as_slice() else { return false };
@@ -275,7 +287,7 @@ impl DerivedChange {
                 _ => None,
             }
         }
-        self.change.source == crate::EventSource::Scans
+        self.change.source == culprit_model::events::EventSource::Scans
             && self.database.is_none()
             && source(previous).is_some_and(|name| source(current) == Some(name))
             && previous.stream == current.stream

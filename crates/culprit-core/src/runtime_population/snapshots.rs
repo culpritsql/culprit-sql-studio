@@ -1,12 +1,15 @@
 //! One native acquisition can supply independent workloads without making the populations interchangeable.
-use super::{MAX_RUNTIME_POPULATIONS, RuntimePopulationCatalog};
-use crate::{
-    DatabaseIdentity, ResolvedEngine, Result, Roster, ServerInfo, Snapshot as CheckedSnapshot, SnapshotAcquisition,
-    SnapshotDraft as Snapshot, SnapshotOptions, WorkloadKind,
-    serialization::{JsonSizeError, json_size},
-    telemetry::CollectionStop,
-};
+use crate::{Snapshot as CheckedSnapshot, SnapshotAcquisition, SnapshotDraft as Snapshot};
 use culprit_model::NativeIdentity;
+use culprit_model::workload::{MAX_RUNTIME_POPULATIONS, RuntimePopulationCatalog};
+use culprit_model::{
+    ResolvedEngine, Roster, ServerInfo, WorkloadKind,
+    error::Result,
+    error_detail::CollectionStop,
+    identity::DatabaseIdentity,
+    plan::{JsonSizeError, json_size},
+    snapshot_options::SnapshotOptions,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -88,7 +91,7 @@ impl PopulationAcquisition {
 }
 
 impl TryFrom<PopulationSnapshots> for PopulationAcquisition {
-    type Error = crate::Error;
+    type Error = culprit_model::error::Error;
 
     fn try_from(batch: PopulationSnapshots) -> Result<Self> {
         if batch.populations.len() > MAX_RUNTIME_POPULATIONS {
@@ -302,7 +305,7 @@ fn workload_matches(
     }
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 

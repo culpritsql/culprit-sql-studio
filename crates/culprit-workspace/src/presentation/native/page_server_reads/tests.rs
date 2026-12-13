@@ -1,5 +1,15 @@
 use super::*;
-use culprit_core::{Metric, page_server_read_report::*, telemetry::*};
+use culprit_core::{page_server_read_report::*, telemetry::*};
+use culprit_model::Metric;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::SourceState,
+    identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
+    plan::{PayloadUnavailable, digest},
+    t,
+    workload::StatementOrigin,
+};
+use culprit_protocol::{DefinitionCoverage, ReferenceCoverage, TelemetryStream};
 
 fn report() -> PageServerReadReport {
     let entry = PageServerReadEntry {

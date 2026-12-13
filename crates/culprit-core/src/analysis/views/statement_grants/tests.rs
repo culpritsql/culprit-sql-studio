@@ -2,15 +2,14 @@ use super::{
     Message, MessageValue, SourceObservation, SourceOutcome, StatementGrantSnapshot, explain, explain_read, t,
 };
 use crate::analysis::statement_grant_fixture;
-use crate::{SourceState, telemetry::DefinitionPayload};
-use crate::{
-    source_id,
-    telemetry::{PayloadUnavailable, SourcePartition, StateSourceCoverage},
-};
+use crate::source_id;
 use culprit_model::ErrorCode;
+use culprit_model::{coverage::SourceState, plan::DefinitionPayload};
+use culprit_model::{coverage::StateSourceCoverage, plan::PayloadUnavailable};
+use culprit_protocol::SourcePartition;
 
 fn read() -> StatementGrantSnapshot {
-    statement_grant_fixture::read(&crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL))
+    statement_grant_fixture::read(&crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL))
 }
 
 #[test]
@@ -49,9 +48,9 @@ fn independent_failed_reads_and_partial_positive_rows_keep_their_own_coverage() 
     description.records = 0;
     description.sources = vec![StateSourceCoverage::unavailable(source, ErrorCode::PermissionDenied, None)];
     let outcome = SourceOutcome {
-        source: crate::coverage::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(source_id::GRANTS).expect("a valid source identifier"),
         state: SourceState::Partial,
-        reason: Some(crate::LocalizedText::raw("One native selection failed")),
+        reason: Some(culprit_model::LocalizedText::raw("One native selection failed")),
     };
     let report = explain(&[good, failed], std::slice::from_ref(&outcome)).unwrap();
     assert_eq!(report.entries.len(), 1);
@@ -164,8 +163,8 @@ fn inconsistent_or_conflicting_original_reads_are_rejected_before_derived_claims
 
 #[test]
 fn statement_titles_are_bounded_without_changing_the_original_complete_payload() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    let grammar = roster.require(&crate::engine_ids::MSSQL).unwrap().grammar();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
     // Every identifier must fit the byte budget independently of the title's character budget.
     let first = format!("SELECT [{}],", "éa".repeat(40));
     let exact = format!("{first} [{}b]", "éb".repeat(33));

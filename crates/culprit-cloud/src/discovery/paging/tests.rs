@@ -1,6 +1,11 @@
 use super::*;
-use culprit_core::Secret;
-use culprit_core::engine_ids;
+use culprit_model::Secret;
+use culprit_model::{
+    AuthKind,
+    error::{Error, ErrorCode, FailureClass, Result},
+    t,
+};
+use culprit_portable_roster::engine_ids;
 use std::{collections::VecDeque, sync::Mutex};
 
 #[derive(Default)]
@@ -502,7 +507,7 @@ async fn a_search_that_cannot_finish_says_why_in_english() {
 #[tokio::test]
 async fn arm_rejections_keep_existing_guidance_and_typed_http_facts() {
     use crate::{CloudHttp, JsonReply};
-    use culprit_core::error::HttpFailure;
+    use culprit_model::error::HttpFailure;
     use std::sync::Arc;
 
     struct RejectedArm {

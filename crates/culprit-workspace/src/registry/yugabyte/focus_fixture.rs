@@ -1,7 +1,15 @@
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
+};
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::NativeRead;
 use culprit_pgwire_host::QueryRead;
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, SourcePartition,
+    SourceShutdown,
+};
 use std::collections::VecDeque;
 
 pub(crate) const NODE: &str = "0123456789abcdef0123456789abcdef";
@@ -121,8 +129,8 @@ pub(crate) fn scripted_reader() -> Reader {
 }
 pub(crate) fn original_source() -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(
-            culprit_core::engine_ids::YUGABYTE,
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::YUGABYTE,
             "shop",
             "fixture.invalid",
             9,
@@ -138,7 +146,7 @@ pub(crate) fn original_source() -> CollectionDescription {
             observed_from: "2026-11-15T09:59:59Z".into(),
             observed_until: "2026-11-15T09:59:59Z".into(),
             at: "2026-11-15T09:59:59Z".into(),
-            scope: culprit_core::MeasurementScope::Node,
+            scope: culprit_model::MeasurementScope::Node,
             population: ActivityPopulation::NodeClientBackendsAndConnectionWorkers,
             native_rows: 1,
             observations: 1,

@@ -1,8 +1,10 @@
 //! Compare native queue gauges at two ordered observations. No rate, continuous ownership or query cause is inferred.
 use super::{
-    CollectionDescription, Deserialize, NativeIdentity, NativeReadContext, Serialize, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, TS, TelemetryRecord, TelemetryStream,
+    CollectionDescription, Deserialize, Serialize, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TS,
+    TelemetryRecord,
 };
+use culprit_model::identity::NativeIdentity;
+use culprit_protocol::{NativeReadContext, TelemetryStream};
 mod channels;
 mod member_history;
 pub use member_history::{
@@ -50,7 +52,7 @@ pub fn replication_trend_context(source: &CollectionDescription) -> Option<Nativ
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
 #[serde(rename_all = "kebab-case")]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum ReplicationGauge {
     RetainedWal,
     SenderReplayBytes,
@@ -78,10 +80,10 @@ impl ReplicationGauge {
         later.checked_sub(earlier).is_some_and(|growth| growth >= threshold)
     }
 
-    pub fn verification(self) -> crate::i18n::Message {
+    pub fn verification(self) -> culprit_model::i18n::Message {
         match self {
-            Self::RetainedWal => crate::message!("incident.trend.slot.verify"),
-            Self::SenderReplayBytes => crate::message!("incident.trend.sender.verify"),
+            Self::RetainedWal => culprit_model::message!("incident.trend.slot.verify"),
+            Self::SenderReplayBytes => culprit_model::message!("incident.trend.sender.verify"),
             Self::ChannelLag => mysql::Gauge::ChannelLag.verification(),
             Self::CertificationQueue => mysql::Gauge::CertificationQueue.verification(),
             Self::ApplierQueue => mysql::Gauge::ApplierQueue.verification(),
@@ -90,15 +92,15 @@ impl ReplicationGauge {
         }
     }
 
-    pub fn change(self, subject: &str, before: u64, after: u64) -> crate::i18n::Message {
+    pub fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message {
         match self {
-            Self::RetainedWal => crate::message!(
+            Self::RetainedWal => culprit_model::message!(
                 "incident.trend.slot",
                 name = subject,
                 before = self.typed_value(before),
                 after = self.typed_value(after)
             ),
-            Self::SenderReplayBytes => crate::message!(
+            Self::SenderReplayBytes => culprit_model::message!(
                 "incident.trend.sender",
                 name = subject,
                 before = self.typed_value(before),

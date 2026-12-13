@@ -1,4 +1,5 @@
 //! A diagnosis uses the same local capture, canonical files and Ready transaction as every other delivered range.
+
 use crate::collector::outbox::records::outputs;
 use crate::collector::outbox::repository::CaptureTx;
 use crate::collector::outbox::{Files, artifacts::ValidatedCapture, problem, repository as capture_journal};
@@ -8,6 +9,16 @@ use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::plan::{JsonSizeError, json_size};
+use culprit_model::{
+    error_detail::{DeliveryProblem, OutboxProblem},
+    plan::digest,
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
+    MAX_DERIVED_OUTPUT_BYTES, OutboxCaptureState, SourcePartition,
+    derived_diagnosis::{DERIVED_DIAGNOSIS_SOURCE, DerivedDiagnosisDescription, MAX_DERIVED_ROWS},
+};
 
 const OUTPUT_PAGE_BYTES: u32 = 512 * 1024;
 const OUTPUT_BYTES: u32 = MAX_DERIVED_OUTPUT_BYTES as u32;

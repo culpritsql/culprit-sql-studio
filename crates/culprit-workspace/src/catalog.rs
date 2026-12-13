@@ -1,7 +1,8 @@
 //! The live catalog for editor completion: databases, tables and views with their columns, read using the provider's
 //! catalog queries through the read-only run path. Cheap, and it works on connections that were never scanned.
 
-use culprit_core::{Provider, Result, ResultSet};
+use culprit_core::Provider;
+use culprit_model::{error::Result, interactive::ResultSet};
 use culprit_protocol::editor::EditorCatalogQueries;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -103,6 +104,8 @@ pub(crate) fn fold(columns: ResultSet, databases: Option<ResultSet>) -> Catalog 
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::interactive::ResultSet;
+
     use super::*;
     use serde_json::json;
 

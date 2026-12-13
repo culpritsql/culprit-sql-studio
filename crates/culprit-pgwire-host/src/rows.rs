@@ -63,7 +63,7 @@ async fn retain(
                 stopped = Some(CollectionStop::from_error(&error));
                 continue;
             }
-            rows.push(Row::from_native(row));
+            rows.push(culprit_pgwire::rows::from_native(row));
         }
     }
     Ok((rows, stopped))

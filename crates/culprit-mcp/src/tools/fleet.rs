@@ -1,12 +1,14 @@
 //! Source-free estate-wide triage across archived databases (`fleet_attention`).
+
 use super::{
     warehouse::{arguments, check},
     *,
 };
-use culprit_core::{
+use culprit_model::error::Error;
+use culprit_model::{error_detail::DeliveryProblem, format};
+use culprit_protocol::{
     DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS, PublishedResourceWindow,
-    WarehouseFleetCursor, WarehouseFleetFilter, WarehouseFleetRequest, WarehouseFleetSort, format,
-    telemetry::DeliveryProblem,
+    WarehouseFleetCursor, WarehouseFleetFilter, WarehouseFleetRequest, WarehouseFleetSort,
 };
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -26,13 +28,13 @@ pub(super) struct FleetAttentionArgs {
     #[schemars(schema_with = "super::warehouse::optional_window_schema")]
     window: Option<PublishedResourceWindow>,
     /// Maximum staleness age in seconds before a resource is flagged stale (default 1800).
-    #[schemars(range(min = 1, max = culprit_core::MAX_WAREHOUSE_FLEET_AGE_SECONDS))]
+    #[schemars(range(min = 1, max = culprit_protocol::MAX_WAREHOUSE_FLEET_AGE_SECONDS))]
     max_age_seconds: Option<u32>,
     /// Filter to a specific environment label (e.g. `production`, `staging`).
     environment: Option<String>,
     #[serde(default)]
     #[schemars(with = "Option<String>")]
-    engine: Option<culprit_core::EngineId>,
+    engine: Option<culprit_model::EngineId>,
     /// Return only databases with active/uncertain incidents, high findings, regressions, or collector staleness (default true).
     attention_only: Option<bool>,
     /// Filter to a shared-capacity group (Elastic Pool, Managed Instance, or RDS cluster label).
@@ -48,8 +50,8 @@ pub(super) struct FleetAttentionArgs {
     after: Option<WarehouseFleetCursor>,
 }
 
-pub(super) fn definition(roster: &culprit_core::Roster) -> Tool {
-    culprit_core::i18n::scope("en", || {
+pub(super) fn definition(roster: &culprit_model::Roster) -> Tool {
+    culprit_model::i18n::scope("en", || {
         let mut schema = super::ToolId::FleetAttention.input_schema().as_ref().clone();
         let properties = schema.get_mut("properties").and_then(Value::as_object_mut).expect("fleet arguments");
         let engines: Vec<_> = roster.engines().map(|engine| engine.id()).collect();
@@ -58,14 +60,14 @@ pub(super) fn definition(roster: &culprit_core::Roster) -> Tool {
             super::ToolId::FleetAttention.name(),
             format!(
                 "{}{DATA_NOTE}",
-                culprit_core::t!(
+                culprit_model::t!(
                     "mcp.fleet_attention.description",
                     limit = format::count(f64::from(MAX_WAREHOUSE_FLEET_PAGE_ROWS))
                 )
             ),
             schema,
         )
-        .with_title(culprit_core::t!("mcp.fleet_attention.title"))
+        .with_title(culprit_model::t!("mcp.fleet_attention.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
@@ -79,7 +81,7 @@ impl CulpritMcp {
         let args: FleetAttentionArgs = arguments(value)?;
         let page_rows = args.page_rows.unwrap_or(MAX_WAREHOUSE_FLEET_PAGE_ROWS);
         if !(1..=MAX_WAREHOUSE_FLEET_PAGE_ROWS).contains(&page_rows) || (args.after.is_some() && args.as_of.is_none()) {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
                 "mcp.warehouse.invalid_arguments"
             ))));
         }
@@ -99,7 +101,7 @@ impl CulpritMcp {
         };
         if request.as_of.len() > 64 || request.window.as_ref().is_some_and(|w| w.from.len() > 64 || w.until.len() > 64)
         {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
                 "mcp.warehouse.invalid_arguments"
             ))));
         }

@@ -1,41 +1,34 @@
 //! Read-only ClickHouse HTTP source. Warehouse delivery belongs to the engine's selected store.
-mod catalog;
 mod client;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use client::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
-mod collect;
 mod execution;
-mod identity;
-mod live;
-mod recorded_plans;
 mod safety;
 pub use safety::{DeclaredRecipe, RecipeKind, SAFETY_POLICY_VERSION, declared_recipes};
 pub mod sources;
-mod telemetry;
-mod workload;
 pub use culprit_clickhouse_knowledge::evidence::{
     CURRENT_REQUEST_WORK, CapturedFact, ClickHouseInvestigation, CurrentRequestBinding, CurrentRequestWork,
 };
 use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseQueryResources},
-    reads::{ComparedPeriods, LiveProcessesRead},
+    reads::{self, ComparedPeriods, Identity, LiveProcesses, LiveProcessesRead, Session, WorkloadLog},
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_model::{
-    ComponentVersion, DatabaseIdentity, Environment, Error, ErrorCode, NativeIdentity, ResolvedEngine, Result,
-    ServerInfo,
+    ComponentVersion, DatabaseIdentity, Environment, NativeIdentity, ResolvedEngine, Result, ServerInfo,
+    SharedResourceIdentity,
     interactive::{ExplainMode, ResultSet},
-    limits, message,
+    limits,
     plan::PlanWire,
     snapshot_options::SnapshotOptions,
 };
-use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
-use culprit_read::StatementObserver;
+use culprit_protocol::{CollectionBudget, SourceShutdown, connection::ConnectionSpec};
+use culprit_read::{ReadApproval, StatementObserver};
 pub use execution::EstimatedPlan;
 use std::sync::Arc;
-pub use telemetry::{
-    ActivityFocus, ActivityFrame, ActivitySamples, Capture, CaptureReader, CaptureSelection, FocusedSample,
-    OperationalCapture,
+pub type CaptureReader = reads::CaptureReader<client::Client>;
+pub use culprit_clickhouse_knowledge::reads::{
+    ActivityFocus, ActivityFrame, ActivitySamples, Capture, CaptureSelection, FocusedSample, OperationalCapture,
 };
 
 pub fn component_version() -> ComponentVersion {
@@ -77,17 +70,28 @@ impl ClickHouseProvider {
         query_id: &str,
         resources: &ClickHouseQueryResources,
     ) -> Result<Option<PlanWire<ClickHousePlanFacts>>> {
-        recorded_plans::sample_examples(self, target, query_id, &resources.examples).await
+        reads::sample_examples(&self.client, &self.host, self.port, target, query_id, &resources.examples).await
     }
 
-    fn require_settled(&self) -> Result<()> {
-        match self.client.shutdown() {
-            SourceShutdown::Quiescent => Ok(()),
-            SourceShutdown::Unconfirmed => Err(CollectionStop::CancellationUnconfirmed.error()),
-        }
+    pub fn capture_reader(
+        &self,
+        selection: CaptureSelection,
+        budget: &CollectionBudget,
+        approval: Option<ReadApproval>,
+    ) -> Result<CaptureReader> {
+        CaptureReader::new(
+            || self.client.with_budget(budget, approval),
+            self.host.clone(),
+            self.port,
+            selection,
+            budget,
+        )
     }
-}
-impl ClickHouseProvider {
+
+    pub async fn discover_node(&self, budget: &CollectionBudget) -> Result<(SharedResourceIdentity, String)> {
+        Identity::observed_node(&self.client.with_budget(budget, None)?).await
+    }
+
     pub fn engine(&self) -> ResolvedEngine {
         self.client.engine()
     }
@@ -97,11 +101,11 @@ impl ClickHouseProvider {
     }
 
     pub async fn probe(&self) -> Result<ServerInfo> {
-        Ok(identity::server(&identity::read(&self.client).await?))
+        Ok(Identity::read(&self.client).await?.server())
     }
 
     pub async fn acquire(&self, connection: &str, options: &SnapshotOptions) -> Result<ClickHouseAcquisition> {
-        collect::acquire(self, connection, options).await
+        reads::acquire(&self.client.session()?, &self.host, self.port, self.environment, connection, options).await
     }
 
     pub async fn period_stats(
@@ -110,14 +114,11 @@ impl ClickHouseProvider {
         recent: &culprit_model::Period,
         population: Option<&NativeIdentity>,
     ) -> Result<ComparedPeriods> {
-        if population.is_some() {
-            return Err(Error::new(ErrorCode::Unsupported, message!("model.workload.population_unavailable")));
-        }
-        workload::periods(&self.client, baseline, recent).await
+        WorkloadLog::periods(&self.client.session()?, baseline, recent, population).await
     }
 
     pub async fn live(&self) -> Result<LiveProcessesRead> {
-        live::read(&self.client).await
+        LiveProcesses::read(&self.client.session()?).await
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<EstimatedPlan> {

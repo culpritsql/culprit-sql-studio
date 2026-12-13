@@ -1,8 +1,14 @@
 use super::*;
 use culprit_core::{
-    InstanceResourceReport, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport, SourceState,
-    telemetry::*,
+    InstanceResourceReport, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport, telemetry::*,
 };
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    native_counters::{CounterNature, CounterUnit},
+};
+use culprit_protocol::{DiagnosticCaptureRef, ObservationReadContext};
 
 fn report() -> InstanceResourceReport {
     let field = SchedulerField {
@@ -14,7 +20,7 @@ fn report() -> InstanceResourceReport {
         explanation: None,
         unit: Some(CounterUnit::Count),
         nature: Some(CounterNature::Gauge),
-        reset: Some(culprit_core::ResetMarker::Unknown),
+        reset: Some(culprit_model::time::ResetMarker::Unknown),
     };
     InstanceResourceReport {
         numa_nodes: None,
@@ -32,7 +38,7 @@ fn report() -> InstanceResourceReport {
         limitations: vec![],
         groups: vec![],
         schedulers: Some(Box::new(SchedulerReport {
-            scope: culprit_core::MeasurementScope::Server,
+            scope: culprit_model::MeasurementScope::Server,
             population: "population".into(),
             context: Some(ObservationReadContext::Collector {
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -62,12 +68,14 @@ fn report() -> InstanceResourceReport {
 }
 
 fn granted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     super::super::granted_policy_for(engine)
 }
 
 fn redacted_policy() -> SqlDisclosure {
-    let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let engine =
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
 
@@ -95,7 +103,7 @@ fn compact_scheduler_values_preserve_exact_inputs_typed_unknowns_and_original_co
         explanation: None,
         unit: Some(CounterUnit::Count),
         nature: Some(CounterNature::Gauge),
-        reset: Some(culprit_core::ResetMarker::Unknown),
+        reset: Some(culprit_model::time::ResetMarker::Unknown),
     });
     let value = value(&report, granted_policy());
     let schedulers = &value["schedulers"];

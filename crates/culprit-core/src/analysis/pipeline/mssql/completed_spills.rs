@@ -6,12 +6,12 @@ use culprit_model::t;
 pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::CompletedSpillReport>> {
     crate::facts::mssql::cached_runtime(snapshot)?;
     let result = crate::analysis::completed_spills::explain_snapshot(snapshot).and_then(|report| {
-        report.map(Box::new).ok_or_else(|| crate::Error::invalid(t!("view.completed_spills.invalid")))
+        report.map(Box::new).ok_or_else(|| culprit_model::error::Error::invalid(t!("view.completed_spills.invalid")))
     });
     admit_explanation(
         snapshot,
         crate::telemetry::CACHED_RUNTIME_READ_SOURCE.into(),
-        crate::message!("view.completed_spills.invalid"),
+        culprit_model::message!("view.completed_spills.invalid"),
         result,
     )
 }

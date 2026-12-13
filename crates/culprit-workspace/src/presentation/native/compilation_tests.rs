@@ -6,6 +6,8 @@ use culprit_core::analysis::compilation::{
 };
 use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
+use culprit_model::{coverage::SourceOutcome, plan::digest, t};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
 fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     let case = compilation_definition_evidence_cases().into_iter().find(|case| case.name == name).unwrap();
@@ -13,7 +15,7 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     let SourceObservation::Snapshot { snapshot, .. } = &case.current.0.observation else { panic!() };
     let coverage = &snapshot.sources[0];
     let outcome = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&coverage.source).expect("a valid source identifier"),
         state: coverage.state,
         reason: None,
     };
@@ -59,7 +61,7 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     )
     .unwrap();
     culprit_core::analysis::compilation::explain(CompilationEvidence {
-        engine: culprit_core::EngineAccess::admitted(
+        engine: culprit_model::engine_access::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
         ),
         context: Some(&context),

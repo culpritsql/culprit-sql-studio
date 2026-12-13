@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::evidence::RecoveryRecords;
+use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_protocol::TelemetryStream;
 
 #[tokio::test]
 async fn object_definitions_reconstruct_exact_native_versions_contexts_and_payload_availability() {
@@ -67,7 +69,7 @@ fn generic_object_definitions_refuse_the_old_foreign_dataset() {
 
     let capture = CaptureIdentity { observation_id: "generic-definitions".into(), revision: None };
     let full = culprit_portable_roster::builtin_roster();
-    for id in [culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL] {
+    for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::MYSQL] {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
         let (source, records) =
             culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases()

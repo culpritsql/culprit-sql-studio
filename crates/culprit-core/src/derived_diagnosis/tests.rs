@@ -1,21 +1,34 @@
 use super::{
-    ActivityClient, ActivityKey, ActivityWaitOwner, CaptureIdentity, CaptureRevision, ChangeEvent,
-    CollectionDescription, DERIVED_DIAGNOSIS_SOURCE, DIAGNOSTICS_SOURCE, DatabaseIdentityExt, DefinitionPayload,
-    DerivedAttributionStatus, DerivedCaller, DerivedCatalogProvenance, DerivedCausalRole, DerivedCausalRoleKind,
-    DerivedChange, DerivedChangeEvaluation, DerivedCheckEvaluation, DerivedContextIssue, DerivedDiagnosis,
-    DerivedDiagnosisCounts, DerivedDiagnosisDescription, DerivedDisplayContext, DerivedFindingAssessment,
-    DerivedFindingEvaluations, DerivedFindingScope, DerivedIncident, DerivedIncidentMessages, DerivedIncidentQuery,
-    DerivedInputReference, DerivedInputRole, DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
-    DerivedQueryIdentity, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
-    DiagnosticEvidenceRef, DiagnosticLifecycle, ExportedRecord, IncidentDatabaseSelector, IncidentHistoryEntry,
-    NativeActivityIdentity, NativeIdentity, NativeRecordIdentity, PayloadUnavailable, REPRESENTATION_VERSION,
-    SharedResourceIdentity, SharedResourceKind, SourceContinuity, SourceObservation, SourcePartition,
-    TIMESCALE_JOB_RUNS_SOURCE, TelemetryCollection, TelemetryInterval, TelemetryRecord, TelemetryStream, batch_id,
-    digest,
+    ChangeEvent, CollectionDescription, DIAGNOSTICS_SOURCE, DatabaseIdentityExt, DerivedCaller, DerivedChange,
+    DerivedDiagnosis, DerivedIncident, DerivedIncidentMessages, DerivedIncidentQuery, DerivedQueryIdentity,
+    ExportedRecord, IncidentHistoryEntry, SourceObservation, TIMESCALE_JOB_RUNS_SOURCE, TelemetryCollection,
+    TelemetryRecord,
 };
-use crate::{
-    AnalysisOrigin, ComponentVersion, DatabaseIdentity, MeasurementScope,
+use culprit_model::{
+    ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedCatalogProvenance, DerivedCausalRole, DerivedCausalRoleKind,
+        DerivedCheckEvaluation, DerivedContextIssue, DerivedDiagnosisCounts, DerivedDisplayContext, DerivedInputRole,
+        DerivedOutputCoverage, DerivedOutputCoverageSet, DerivedOutputGap,
+    },
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest},
+    time::{SourceContinuity, TelemetryInterval},
+};
+use culprit_model::{
+    ComponentVersion, MeasurementScope,
+    analysis_provenance::AnalysisOrigin,
     events::{EventKind, EventSource},
+    identity::DatabaseIdentity,
+};
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    IncidentDatabaseSelector, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
+    collector_fleet::DiagnosticAnalysisIssue,
+    derived_diagnosis::{
+        DERIVED_DIAGNOSIS_SOURCE, DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedFindingAssessment,
+        DerivedFindingEvaluations, DerivedFindingScope, DerivedInputReference,
+    },
 };
 
 mod incident_wording;
@@ -91,7 +104,7 @@ fn display() -> DerivedDisplayContext {
     }
 }
 fn database() -> DatabaseIdentity {
-    DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
+    DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None)
 }
 pub(crate) fn incident() -> DerivedIncident {
     use culprit_model::i18n::MessageValue;
@@ -105,20 +118,24 @@ pub(crate) fn incident() -> DerivedIncident {
         scope_id: digest(b"scope"),
         source: "activity".into(),
         scope: MeasurementScope::Database,
-        scope_label: crate::message!("view.incident_history.native_scope", scope = MessageValue::keyword("database"))
-            .into(),
+        scope_label: culprit_model::message!(
+            "view.incident_history.native_scope",
+            scope = MessageValue::keyword("database")
+        )
+        .into(),
         revision: "2".into(),
         previous_revision: Some("1".into()),
         predecessor_selected: false,
         lifecycle: DiagnosticLifecycle::Active,
         analysis: DiagnosticAnalysisStatus::Partial,
-        title: crate::message!(
+        title: culprit_model::message!(
             "view.incident_history.revision",
-            condition = crate::message!("view.incident_history.condition", kind = MessageValue::keyword("blocked")),
+            condition =
+                culprit_model::message!("view.incident_history.condition", kind = MessageValue::keyword("blocked")),
             revision = MessageValue::Digits("2".into())
         )
         .into(),
-        phase: crate::message!(
+        phase: culprit_model::message!(
             "view.incident_history.phase",
             lifecycle = MessageValue::keyword("active"),
             analysis = MessageValue::keyword("partial")
@@ -134,10 +151,10 @@ pub(crate) fn incident() -> DerivedIncident {
         followup_recipe_version: None,
         issue: Some(DiagnosticAnalysisIssue::EvidenceUnavailable),
         reasons: vec![],
-        next_step: crate::message!("view.incident_history.next.incomplete").into(),
+        next_step: culprit_model::message!("view.incident_history.next.incomplete").into(),
     };
     let messages =
-        DerivedIncidentMessages::for_entry(&entry, None, None, None, crate::message!("view.synthesis.verify"));
+        DerivedIncidentMessages::for_entry(&entry, None, None, None, culprit_model::message!("view.synthesis.verify"));
     DerivedIncident {
         analysis_id: description().analysis_id,
         database: Some(IncidentDatabaseSelector::from_route(&database()).unwrap()),
@@ -203,8 +220,8 @@ fn capture_membership_does_not_claim_row_authentication_and_exact_manifest_chang
 #[test]
 fn recorded_limitation_messages_are_bound_to_their_own_reason() {
     let mut row = incident();
-    let message = crate::message!("view.transaction_metadata.continuation.unavailable");
-    let reason = crate::message!("view.incident_history.limit.predecessor");
+    let message = culprit_model::message!("view.transaction_metadata.continuation.unavailable");
+    let reason = culprit_model::message!("view.incident_history.limit.predecessor");
     row.entry.reasons = vec![reason.clone().into(), message.clone().into()];
     row.messages.reasons = vec![reason.clone(), message.clone()];
     assert!(row.is_valid());
@@ -323,7 +340,7 @@ fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_
     wrong_scope.entry.target_scope = MeasurementScope::Server;
     row.database = Some(
         IncidentDatabaseSelector::from_route(&DatabaseIdentity::server(
-            crate::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "foreign",
             "fixture.invalid",
             1433,
@@ -369,8 +386,9 @@ fn change_export_redacts_direct_words_without_changing_original_event_identity_o
     change.change.mark_id = Some("private-mark".into());
     let id = change.change.id.clone();
     let at = change.change.at.clone();
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    change.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
+    let redaction_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    change.redact_for_grammar(redaction_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar());
     assert_eq!(change.change.mark_id, None);
     assert!(!change.change.title.text().contains("private-change-canary"));
     assert_eq!(change.change.id, id);
@@ -418,21 +436,21 @@ fn unevaluated_zero_changes_and_capture_wide_finding_basis_remain_explicit() {
 
 #[test]
 fn zero_findings_keep_typed_locked_evaluations_and_independent_context_gaps() {
-    use crate::{CheckStatus, collected_analysis::CollectedQueryPopulation};
+    use culprit_model::{check_evidence::CheckStatus, derived_diagnosis::CollectedQueryPopulation};
     let mut header = description();
     header.finding_evaluations = DerivedFindingEvaluations {
         checks: vec![DerivedCheckEvaluation {
             check: "unused-index".into(),
             status: CheckStatus::Unavailable,
             reason: None,
-            missing: vec![crate::Capability::IndexUsage],
+            missing: vec![culprit_model::Capability::IndexUsage],
             assessed_queries: 0,
         }],
         assessments: vec![DerivedFindingAssessment {
             input: 0,
             scope: DerivedFindingScope::QueryHistory { population: CollectedQueryPopulation::Unknown },
             checks: vec![0],
-            limitations: vec![crate::collected_analysis::CollectedAnalysisLimit::MissingSchema],
+            limitations: vec![culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingSchema],
             catalog_inputs: vec![],
         }],
         assessment_count: 1,
@@ -479,7 +497,7 @@ fn missing_context_selection_changes_analysis_identity_without_turning_a_retry_i
 
 #[test]
 fn established_actor_roles_require_their_typed_native_identity_and_never_promote_observed_sql() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = ActivityWaitOwner::Session { id: "43".into(), generation: Some("native-owner-generation".into()) };
     let culprit = DerivedIncidentQuery {
         causal_role: Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner)),
@@ -497,9 +515,9 @@ fn established_actor_roles_require_their_typed_native_identity_and_never_promote
     assert_eq!(encoded["culprit_queries"][0]["causal_role"]["kind"], "native-blocking-owner");
     let decoded: DerivedIncident = serde_json::from_value(encoded).unwrap();
     assert_eq!(decoded, row);
-    row.culprit_queries[0].sql = crate::telemetry::DefinitionPayload::sql_with_grammar(
+    row.culprit_queries[0].sql = culprit_model::plan::DefinitionPayload::sql_with_grammar(
         "SELECT 'observed-current-only'",
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
     );
     assert!(!row.is_valid(), "a native blocking actor does not prove the statement that acquired the lock");
     row.culprit_queries = vec![culprit.clone()];
@@ -592,7 +610,7 @@ fn derived_change_redaction_preserves_saved_catalog_authority_and_raw_detail_whi
             EventSource::Scans,
             "MAXDOP",
             "2026-11-21T10:00:00Z",
-            crate::message!(
+            culprit_model::message!(
                 "engine.history.setting_changed",
                 name = "MAXDOP",
                 from = "N'private-event-canary'",
@@ -602,8 +620,9 @@ fn derived_change_redaction_preserves_saved_catalog_authority_and_raw_detail_whi
         .detail("native SELECT N'private-detail-canary'")
         .between("2026-11-21T09:00:00Z"),
     };
-    let redaction_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
-    row.redact_for_grammar(redaction_roster.require(&crate::engine_ids::MSSQL).unwrap().grammar());
+    let redaction_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    row.redact_for_grammar(redaction_roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar());
     let encoded = serde_json::to_vec(&row).unwrap();
     assert!(!String::from_utf8(encoded.clone()).unwrap().contains("private-event-canary"));
     assert!(!String::from_utf8(encoded.clone()).unwrap().contains("private-detail-canary"));
@@ -612,7 +631,7 @@ fn derived_change_redaction_preserves_saved_catalog_authority_and_raw_detail_whi
     let mut restored: DerivedChange = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(restored, row, "deserialization preserves saved bytes and English");
     let english = restored.change.title.text().to_owned();
-    crate::i18n::scope("fr", || restored.change.refresh_language());
+    culprit_model::i18n::scope("fr", || restored.change.refresh_language());
     assert_ne!(restored.change.title.text(), english);
     assert_eq!(restored.change.detail, row.change.detail);
     restored.change.clear_rendered_text();
@@ -624,16 +643,16 @@ fn derived_change_redaction_preserves_saved_catalog_authority_and_raw_detail_whi
 fn zero_job_events_keep_the_single_original_assessment_and_cannot_impersonate_a_settings_pair() {
     let mut header = description();
     header.inputs[0].role = DerivedInputRole::Observation;
-    let assessment = crate::JobExecutionAssessment {
+    let assessment = culprit_model::reports::jobs::JobExecutionAssessment {
         read_complete: true,
-        sources: vec![crate::JobExecutionSourceCoverage {
+        sources: vec![culprit_model::reports::jobs::JobExecutionSourceCoverage {
             source: TIMESCALE_JOB_RUNS_SOURCE.into(),
-            state: crate::SourceState::Unavailable,
+            state: culprit_model::coverage::SourceState::Unavailable,
             complete_scope: false,
             native_rows: 0,
             observed_rows: 0,
             stopped: None,
-            error_code: Some(crate::ErrorCode::PermissionDenied),
+            error_code: Some(culprit_model::error::ErrorCode::PermissionDenied),
         }],
         run_records: 0,
         step_records: 0,
@@ -666,14 +685,14 @@ fn zero_job_events_keep_the_single_original_assessment_and_cannot_impersonate_a_
 
 #[test]
 fn shared_worker_query_retains_member_and_native_database_label_without_target_or_sql_causal_authority() {
-    let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "native-login".into() },
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "native-request".into() }),
         transaction: None,
     };
     let member = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-server"),
         native: NativeIdentity::new("native-instance"),
@@ -695,9 +714,9 @@ fn shared_worker_query_retains_member_and_native_database_label_without_target_o
     let copy: DerivedIncidentQuery = serde_json::from_slice(&serde_json::to_vec(&query).unwrap()).unwrap();
     assert_eq!(copy, query);
     assert!(copy.identity.as_ref().unwrap().shared_scope_label().unwrap().contains("foreign <db>"));
-    query.sql = crate::telemetry::DefinitionPayload::sql_with_grammar(
+    query.sql = culprit_model::plan::DefinitionPayload::sql_with_grammar(
         "SELECT 1",
-        crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
+        crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
     );
     assert!(!query.is_valid(), "resource assignment never proves acquiring SQL");
     query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
@@ -745,7 +764,7 @@ fn statement_counter_assessment_binds_observation_input_without_claiming_query_h
             input: 0,
             scope: DerivedFindingScope::StatementCounters,
             checks: vec![],
-            limitations: vec![crate::collected_analysis::CollectedAnalysisLimit::MissingQueryDefinition],
+            limitations: vec![culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingQueryDefinition],
             catalog_inputs: vec![],
         }],
         assessment_count: 1,

@@ -15,6 +15,34 @@ use crate::{
 const AT: &str = "2026-03-01T10:00:00Z";
 
 #[test]
+fn native_metadata_reads_are_capped_by_the_file_policy_and_both_caller_deadlines() {
+    let read = reads::selected_read(FileDataset::Tables).unwrap();
+    let mut budget = CollectionBudget::upper_limits();
+    assert_eq!(read.statement_timeout_ms(&budget), 250);
+    budget.statement_timeout_ms = 25;
+    assert_eq!(read.statement_timeout_ms(&budget), 25);
+    budget.total_timeout_ms = 10;
+    assert_eq!(read.statement_timeout_ms(&budget), 10);
+    assert!(crate::selected::SelectedRead::new(FileDataset::Tables, &budget).is_err());
+}
+
+#[test]
+fn selected_capture_keeps_native_clock_rows_separate_from_the_publication_limit() {
+    use crate::selected::SelectedRead;
+
+    let budget = CollectionBudget::default();
+    let selected = SelectedRead::new(FileDataset::Operational, &budget).unwrap();
+    let read = reads::selected_read(FileDataset::Operational).unwrap();
+    assert_eq!(selected.source(), read.source);
+    let publication = read.budget(&budget).unwrap();
+    assert_eq!(publication.max_snapshot_rows, 1);
+    assert_eq!(selected.budget().max_snapshot_rows, budget.max_snapshot_rows);
+    assert_eq!(selected.budget().statement_timeout_ms, publication.statement_timeout_ms);
+    assert_eq!(selected.budget().total_bytes, budget.total_bytes);
+    assert!(SelectedRead::new(FileDataset::Integrity, &budget).is_err());
+}
+
+#[test]
 fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
     assert_eq!(
         reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),

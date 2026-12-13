@@ -1,10 +1,16 @@
 //! Bind Query Store wait-fragment captures to the owner's pure interpreter.
+
 use crate::{
     query_wait_report::{QueryWaitFragmentEntry, QueryWaitFragmentReport},
     telemetry::*,
 };
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::query_store::wait_fragments::{self as owner, WaitFragmentsPresentation};
+use culprit_protocol::{
+    TelemetryStream,
+    wait_semantics::{WaitCaptureCoverage, WaitCaptureState},
+};
 
 pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryWaitFragmentReport> {
     match original {
@@ -57,7 +63,7 @@ pub fn explain(read: &CapturedQueryHistoryRead) -> Result<QueryWaitFragmentRepor
     ))
 }
 
-pub fn unavailable(reason: &crate::i18n::Message) -> QueryWaitFragmentReport {
+pub fn unavailable(reason: &culprit_model::i18n::Message) -> QueryWaitFragmentReport {
     into_report(
         crate::source_id::QUERY_STORE.into(),
         None,

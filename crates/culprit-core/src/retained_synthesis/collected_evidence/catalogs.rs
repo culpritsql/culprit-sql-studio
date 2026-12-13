@@ -1,8 +1,11 @@
 //! Authenticated catalogs are acquisition-time context. They never reconstruct a historical execution schema.
+
 use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState};
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
-use crate::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo, TableStat, telemetry::*};
+use crate::{IndexStat, TableStat, telemetry::*};
+use culprit_model::catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef};
 mod bindings;
 mod mssql;
 mod projection;
@@ -23,12 +26,12 @@ pub struct CatalogContext {
     settings: Vec<Setting>,
     foreign_keys: Vec<ForeignKey>,
     constraints: Vec<ConstraintIssue>,
-    sequences: Vec<crate::operations::SequenceCapacity>,
+    sequences: Vec<culprit_model::resources::SequenceCapacity>,
     projected_datasets: Vec<SnapshotDataset>,
     sources: Vec<SourceOutcome>,
     upsert_sources: Vec<SourceOutcome>,
     inputs: Vec<u16>,
-    issues: Vec<crate::DerivedContextIssue>,
+    issues: Vec<culprit_model::derived_diagnosis::DerivedContextIssue>,
     settings_complete: bool,
     provenance: super::CatalogProvenance,
 }
@@ -53,7 +56,7 @@ impl CatalogContext {
         let selection = selection::heads(primary, originals, engine)?;
         let mut context = Self::project_selection(primary, selection, engine)?;
         if !context.inputs.is_empty() {
-            context.issue(crate::DerivedContextIssue::AcquisitionCatalogOnly);
+            context.issue(culprit_model::derived_diagnosis::DerivedContextIssue::AcquisitionCatalogOnly);
         }
         Ok(context)
     }
@@ -109,14 +112,14 @@ impl CatalogContext {
             let complete = complete(*original)
                 && (selection::dataset(*original) != Some(SnapshotDataset::Partitions)
                     || Self::partition_scope_is_complete(*original));
-            if !complete && !issues.contains(&crate::DerivedContextIssue::PartialCatalog) {
-                issues.push(crate::DerivedContextIssue::PartialCatalog);
+            if !complete && !issues.contains(&culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog) {
+                issues.push(culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog);
             }
             complete
         });
         if !Self::relational_subjects_are_coherent(&heads) {
             heads.retain(|(_, original)| selection::dataset(*original) == Some(SnapshotDataset::Settings));
-            issues.push(crate::DerivedContextIssue::ChangedCatalogSubject);
+            issues.push(culprit_model::derived_diagnosis::DerivedContextIssue::ChangedCatalogSubject);
         }
         heads.sort_by_key(|&(index, original)| (selection::dataset(original) == Some(SnapshotDataset::Indexes), index));
         let mut context = Self {
@@ -150,7 +153,7 @@ impl CatalogContext {
     pub fn projected_datasets(&self) -> &[SnapshotDataset] {
         &self.projected_datasets
     }
-    pub fn issues(&self) -> &[crate::DerivedContextIssue] {
+    pub fn issues(&self) -> &[culprit_model::derived_diagnosis::DerivedContextIssue] {
         &self.issues
     }
     pub fn settings_complete(&self) -> bool {
@@ -186,7 +189,7 @@ impl CatalogContext {
         // lacks module bodies/UTC DDL times and full current server/schema prerequisites remain absent.
         // No TableStats capability or fresh executable advice is granted by these projections.
     }
-    pub fn issue(&mut self, issue: crate::DerivedContextIssue) {
+    pub fn issue(&mut self, issue: culprit_model::derived_diagnosis::DerivedContextIssue) {
         if !self.issues.contains(&issue) {
             self.issues.push(issue);
         }

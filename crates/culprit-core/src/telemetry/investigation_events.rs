@@ -1,16 +1,15 @@
 //! Immutable owner events describe admission and attempt history; they never approve native source work.
 use super::diagnostics::digest_value;
-use super::{
-    CollectionStop, Deserialize, DiagnosticAnalysisIssue, DiagnosticCaptureRef, DiagnosticEpisode,
-    DiagnosticInvestigationIntent, Result, Serialize, SourceWorkState, TS,
-};
+use super::{Deserialize, DiagnosticEpisode, DiagnosticInvestigationIntent, Result, Serialize, TS};
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
 
-pub use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
+use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum DiagnosticInvestigationOutcome {
     Admitted,
     Stopped { issue: DiagnosticAnalysisIssue },
@@ -20,7 +19,7 @@ pub enum DiagnosticInvestigationOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct DiagnosticInvestigationEvent {
     pub intent: Box<DiagnosticInvestigationIntent>,
     pub attempt: Option<DiagnosticAttemptReceipt>,
@@ -57,7 +56,7 @@ impl DiagnosticInvestigationEvent {
     /// Exact immutable identity, including native accounting, outcome, attempt and the complete admitted intent.
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         digest_value(&("diagnostic-investigation-event-v1", self))
     }

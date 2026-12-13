@@ -1,4 +1,5 @@
 //! Parent evidence is pinned before canonical enrollment; journal acknowledgement precedes pin release.
+
 use super::*;
 use crate::collector::diagnostics::resolve_evidence;
 use crate::collector::fleet::FleetBackend;
@@ -9,7 +10,11 @@ use crate::collector::fleet::scheduler::Scheduler;
 use crate::collector::fleet::scheduler::state_failed;
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::outbox::DiagnosticInputState;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, time::Duration};
 

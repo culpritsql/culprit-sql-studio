@@ -1,6 +1,8 @@
 use super::*;
-use culprit_core::SourceState;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::CaptureIdentity;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 use culprit_workspace::capture_fixtures::backup_history::BackupHistoryCase;
 use culprit_workspace::capture_fixtures::backup_history::assert_backup_history_capture;
 use culprit_workspace::capture_fixtures::backup_history::backup_history_evidence;
@@ -50,7 +52,7 @@ async fn original_backup_profiles_keep_native_fields_retention_gaps_and_one_cano
         );
         assert_eq!(analysis.report.entries.len(), rows.len());
         if case == BackupHistoryCase::DamagedNative {
-            assert_eq!(analysis.report.entries[0].explanation, culprit_core::t!("view.backup_history.entry.damaged"));
+            assert_eq!(analysis.report.entries[0].explanation, culprit_model::t!("view.backup_history.entry.damaged"));
         }
         if case == BackupHistoryCase::NullableNative {
             let MssqlBackupRecord::Msdb(row) = &analysis.report.entries[0].native else { unreachable!() };
@@ -66,11 +68,11 @@ async fn backups_refuse_coherent_foreign_vendor_or_altered_original_scope_before
         match change {
             "vendor" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = culprit_core::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = culprit_core::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {

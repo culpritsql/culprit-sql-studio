@@ -43,13 +43,13 @@ fn each_positive_native_skip_reason_selects_only_its_qualified_follow_up() {
         let report = native_report(&[&row], &[source(&row.source, SourceState::Partial)]);
         let [entry] = report.entries.as_slice() else { panic!("one original native PVS row") };
         assert_eq!(entry.mechanisms, [CleanupMechanism::PersistentVersionStore, mechanism]);
-        assert_eq!(entry.investigation, crate::i18n::t(message, &[]));
+        assert_eq!(entry.investigation, culprit_model::i18n::t(message, &[]));
         assert_eq!(entry.reference, native_reference(&row));
         assert!(entry.explanation.contains("9007199254740993"));
         assert_eq!(entry.verify, t!("view.cleanup.pvs.verify"));
         assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.cleanup.limit.source_partial")));
         for (_, _, other) in reasons().into_iter().filter(|(_, _, key)| *key != message) {
-            assert!(!entry.investigation.contains(&crate::i18n::t(other, &[])));
+            assert!(!entry.investigation.contains(&culprit_model::i18n::t(other, &[])));
         }
     }
 }
@@ -79,7 +79,7 @@ fn competing_positive_reasons_keep_independent_actions_without_a_dominant_cause_
     }
     let report = native_report(&[&row], &[source(&row.source, SourceState::Collected)]);
     let entry = &report.entries[0];
-    let expected = reasons().into_iter().map(|(_, _, key)| crate::i18n::t(key, &[])).collect::<Vec<_>>();
+    let expected = reasons().into_iter().map(|(_, _, key)| culprit_model::i18n::t(key, &[])).collect::<Vec<_>>();
     assert_eq!(entry.investigation, expected.join(" "));
     assert_eq!(entry.mechanisms.len(), 6);
     let value = serde_json::to_value(&report).unwrap();
@@ -127,7 +127,7 @@ fn native_local_clocks_and_store_size_do_not_select_or_age_the_skip_reason_actio
     let mut row = persistent();
     pvs(&mut row).pages_skipped_for_oldest_aborted_transaction = Some("4".into());
     for language in ["en", "es", "fr", "de"] {
-        crate::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             let report = native_report(&[&row], &[source(&row.source, SourceState::Collected)]);
             assert_eq!(report.entries[0].investigation, t!("view.cleanup.pvs.investigate.aborted"));
             assert_eq!(report.entries[0].verify, t!("view.cleanup.pvs.verify"));

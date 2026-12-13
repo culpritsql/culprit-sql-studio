@@ -4,6 +4,11 @@ use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::publication;
 use culprit_model::DatabaseIdentity;
+use culprit_model::{
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, REDACTION_VERSION, digest},
+};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 use serde_json::{Map, Value, json};
 
 fn project(
@@ -267,7 +272,7 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
         culprit_workspace::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::Complete,
     );
     source.target = DatabaseIdentity::server(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         "private-cache-database",
         "private-cache-endpoint.invalid",
         1433,

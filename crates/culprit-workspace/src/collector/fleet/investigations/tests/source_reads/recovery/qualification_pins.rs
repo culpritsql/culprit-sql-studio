@@ -1,6 +1,9 @@
 //! Cost rows are sealed originals; the controlled counters grant no production qualification.
+
 use super::*;
 use culprit_core::evidence::CommittedRange;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_protocol::{DiagnosticEvidenceRef, SourceWorkState};
 use culprit_read::cancellation::CollectionCancellation;
 
 async fn enrolled_question(fence: &Fence, history: bool) -> (Runtime, DiagnosticInvestigationIntent) {

@@ -1,9 +1,9 @@
 //! Composed full-scan qualification against an owned database on disposable loopback SQL Server.
 use super::super::MssqlBinding;
-use culprit_core::{
-    ConstraintKind, Provider, SnapshotDraft as Snapshot, SnapshotOptions, SourceState, telemetry::SourceShutdown,
-};
+use culprit_core::{Provider, SnapshotDraft as Snapshot};
+use culprit_model::{catalog::ConstraintKind, coverage::SourceState, snapshot_options::SnapshotOptions};
 use culprit_mssql_provider::{native_test_support::FullScanFixture, sources};
+use culprit_protocol::SourceShutdown;
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]

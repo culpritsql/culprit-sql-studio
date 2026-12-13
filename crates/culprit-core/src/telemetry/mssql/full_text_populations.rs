@@ -35,7 +35,7 @@ fn original(source: &CollectionDescription) -> Result<FullTextPopulationRead<'_>
         scope: Some(EngineFact::Mssql(MssqlFact::FullTextPopulationsScope { target, metadata, database_writable })),
     } = &source.observation
     else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -48,7 +48,7 @@ fn original(source: &CollectionDescription) -> Result<FullTextPopulationRead<'_>
         || source.continuity != SourceContinuity::Unverified
         || !full_text_population_header_is_valid(snapshot, metadata)
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     FullTextPopulationRead::from_original(context, target, metadata, &snapshot.sources[0])
 }
@@ -59,7 +59,7 @@ pub fn full_text_point_fits_source(point: &MssqlFullTextPopulation, source: &Col
 
 pub fn full_text_populations_from_capture(read: &CapturedOperationalRead) -> Result<FullTextPopulationReport> {
     if !read.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     full_text_populations_from_original(
         &read.description,
@@ -80,12 +80,12 @@ pub fn full_text_populations_from_original(
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlFullTextPopulation(point))) if row.is_valid() => {
                 Ok((row.key.as_str(), point.as_ref()))
             }
-            _ => Err(crate::locate_error!(invalid())),
+            _ => Err(culprit_model::locate_error!(invalid())),
         })
         .collect::<Result<Vec<_>>>()?;
     read.explain(points, read_complete)
 }
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 #[cfg(test)]

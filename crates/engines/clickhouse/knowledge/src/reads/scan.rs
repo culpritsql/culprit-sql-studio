@@ -1,0 +1,102 @@
+//! One database-scoped observation bounded by the identity of the held session.
+use super::{DeclaredRead, Identity, LogTimeline, Session, Window, WorkloadLog, instant, scan_health_reads};
+use crate::evidence::{ClickHouseAcquisition, ClickHouseNodePressure};
+use culprit_model::{
+    Coverage, Result, UtcInstant, message,
+    snapshot::{SnapshotBase, SnapshotBaseFields},
+    snapshot_options::SnapshotOptions,
+};
+use std::time::Instant;
+
+pub async fn acquire(
+    client: &impl Session,
+    host: &str,
+    port: u16,
+    environment: culprit_model::Environment,
+    connection: &str,
+    options: &SnapshotOptions,
+) -> Result<ClickHouseAcquisition> {
+    options.require_default_workload_population()?;
+    let started = Instant::now();
+    let owner = Identity::read(client).await?;
+    let taken = owner.clock()?;
+    let window = Window::ending(taken, options.window_in_minutes())?;
+    let mut coverage = Coverage::default();
+    let (tables, columns) = super::catalog::read(client, &owner, &mut coverage).await;
+    culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
+    let workload_read = WorkloadLog::READ;
+    let mut workload = coverage.read(
+        &workload_read.source,
+        WorkloadLog::capture(
+            client,
+            &owner,
+            &window,
+            options.top_queries,
+            options.window_in_minutes(),
+            client.endpoint_labels(),
+        )
+        .await,
+    );
+    if let Some(data) = &mut workload {
+        coverage
+            .read(&LogTimeline::READ.source, LogTimeline::attach(client, &owner, &window, &mut data.workload).await);
+        for &capability in workload_read.source.delivers {
+            coverage.delivered(capability);
+        }
+    }
+    coverage.note(workload_read.source.name, message!("provider.clickhouse.scope"));
+    let mut points = Vec::new();
+    for read in scan_health_reads() {
+        let source = &read.source;
+        if let Some(capture) = coverage.read(source, read.capture_health(client, &owner, &window, read.row_limit).await)
+        {
+            coverage.completed(source, capture.rows.len());
+            if !capture.complete {
+                coverage.partial(source, message!("provider.clickhouse.truncated"));
+            }
+            points.extend(capture.rows);
+        }
+        culprit_protocol::confirm_shutdown(client.shutdown(), Ok(()))?;
+    }
+    points.extend(ClickHouseNodePressure::latest(&points, taken.timestamp(), owner.uptime_s));
+    let target = owner.target(host, port);
+    if Identity::read(client).await?.target(host, port) != target {
+        return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+    }
+
+    let taken_at = instant(taken);
+    let base = SnapshotBase::assemble(
+        SnapshotBaseFields {
+            id: taken_at.replace(['-', ':'], ""),
+            taken_at: UtcInstant::parse(&taken_at)?,
+            connection: connection.into(),
+            environment,
+            duration_ms: started.elapsed().as_secs_f64() * 1000.0,
+            server: owner.server(),
+            identity: Some(target),
+            scan_request: Some(options.summary()),
+            workload: None,
+            tables,
+            columns,
+            runtime_populations: None,
+            query_families: vec![],
+            indexes: vec![],
+            foreign_keys: vec![],
+            missing_indexes: vec![],
+            statistics: vec![],
+            constraints: vec![],
+            histograms: None,
+            settings: vec![],
+            waits: vec![],
+            resources: vec![],
+            pressure: None,
+            deadlocks: None,
+            evictions_before: None,
+            sizes_before: None,
+            notes: vec![],
+            sources: vec![],
+        },
+        coverage,
+    )?;
+    ClickHouseAcquisition::new(base, workload, points)
+}

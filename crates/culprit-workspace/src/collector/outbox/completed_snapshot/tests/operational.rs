@@ -1,6 +1,14 @@
 use super::*;
 use crate::collector::outbox::CompletedCaptureLookup;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_model::{
+    error_detail::{CollectionStop, DeliveryProblem, OutboxProblem},
+    plan::digest,
+};
+use culprit_protocol::{
+    CollectionStatus, CollectionTarget, DiagnosticCaptureRef, OutboxCaptureState, SourceShutdown,
+    collector_fleet::DiagnosticAttemptReceipt,
+};
 use culprit_read::cancellation::CollectionCancellation;
 mod hyperscale_log_components;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;

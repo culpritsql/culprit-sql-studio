@@ -1,5 +1,7 @@
 use super::*;
 use culprit_core::telemetry::*;
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, t};
+use culprit_protocol::{DefinitionCoverage, ReferenceCoverage, TelemetryStream};
 
 fn report(missing_body: bool) -> PageServerReadReport {
     let mut case = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases()

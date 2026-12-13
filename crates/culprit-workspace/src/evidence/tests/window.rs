@@ -1,7 +1,24 @@
 //! Existing archive staging/projection/EOF proofs exercise the actual resource+window service; no native source runs.
+
 use super::lifecycle::fixture::Fixture;
 use super::*;
 use culprit_core::{telemetry::*, *};
+use culprit_model::plan::digest;
+use culprit_model::{
+    MeasurementScope, Roster,
+    derived_diagnosis::DerivedDisplayContext,
+    error::{ErrorDetail, Result},
+    error_detail::{CollectionStop, DeliveryProblem},
+    native_counters::{CounterUnit, NativeCounterSample},
+    resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
+    time::{SourceContinuity, canonical_time},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, DiagnosticLifecycle, IncidentEvidenceAvailability, PublishedResourceRequest,
+    PublishedResourceWindow, SampleHistoryDescription, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
+    WindowNativeClock, WindowPublishedRules, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+};
 use std::sync::atomic::Ordering;
 
 async fn fixture() -> (Fixture, WarehouseWindowQuery) {
@@ -483,18 +500,18 @@ async fn concurrent_caller_languages_reach_the_same_owned_cpu_boundary_without_p
     async fn render(code: &str) -> (String, String) {
         let (fixture, _) = fixture().await;
         let cancellation = CollectionCancellation::default();
-        culprit_core::i18n::scope_async(code, async {
+        culprit_model::i18n::scope_async(code, async {
             let mut session = fixture.service.session(EvidenceReadBudget::default(), &cancellation).unwrap();
             session
                 .analyze(|_| {
-                    Ok((culprit_core::i18n::current().code.clone(), culprit_core::t!("core.changes.unavailable")))
+                    Ok((culprit_model::i18n::current().code.clone(), culprit_model::t!("core.changes.unavailable")))
                 })
                 .await
                 .unwrap()
         })
         .await
     }
-    let expected = |code| culprit_core::i18n::scope(code, || culprit_core::t!("core.changes.unavailable"));
+    let expected = |code| culprit_model::i18n::scope(code, || culprit_model::t!("core.changes.unavailable"));
     let (french, english) = tokio::join!(render("fr"), render("en"));
     assert_ne!(expected("fr"), expected("en"), "this catalog pin must exercise translated text");
     assert_eq!(french, ("fr".into(), expected("fr")));

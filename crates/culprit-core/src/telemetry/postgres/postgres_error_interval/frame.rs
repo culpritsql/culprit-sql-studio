@@ -1,9 +1,10 @@
 //! Bind verified operational rows to PostgreSQL counters and require the adjacent source read.
 use super::{PostgresErrorInterval, postgres_error_history_source, postgres_error_predecessor};
 use crate::{
-    ObservationBody, Result,
+    ObservationBody,
     telemetry::{CollectionDescription, DiagnosticOriginalRow, TelemetryRecord},
 };
+use culprit_model::error::Result;
 use culprit_postgres_knowledge::replication_errors::{PostgresErrorReadings, PostgresErrorRow};
 use culprit_protocol::DiagnosticEvidenceRef;
 

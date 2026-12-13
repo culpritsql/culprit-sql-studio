@@ -1,13 +1,17 @@
 //! Indexed, authenticated endpoints yield replayable replication changes. No source connection is involved.
 use super::{
-    ChangeEvent, DerivedChange, DerivedChangeEvaluation, DerivedDiagnosisDescription, EventKind, EventSource,
-    LocalizedText, NativeReadContext, OriginalProjection, OutputBudget, ReplicationHistory, ReplicationReadings,
-    Result, RetainedAccess, canonical_time, capacity, digest, invalid, replication_scope_complete,
+    ChangeEvent, DerivedChange, EventKind, EventSource, LocalizedText, OriginalProjection, OutputBudget,
+    ReplicationHistory, ReplicationReadings, Result, RetainedAccess, capacity, invalid, replication_scope_complete,
     replication_trend_context,
 };
 use crate::evidence::NativeProjection;
-use crate::t;
 use culprit_model::locate_error;
+use culprit_model::t;
+use culprit_model::{plan::digest, time::canonical_time};
+use culprit_protocol::{
+    NativeReadContext,
+    derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription},
+};
 
 pub(super) struct ReplicationComparison<'a> {
     before: &'a dyn OriginalProjection<NativeProjection>,

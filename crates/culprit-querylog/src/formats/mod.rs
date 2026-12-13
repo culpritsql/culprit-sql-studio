@@ -72,7 +72,7 @@ pub(crate) fn leading_timestamp(line: &str) -> Option<(Moment, &str)> {
             zoned = true;
         }
     }
-    let epoch = culprit_core::format::epoch_seconds(&stamp)?;
+    let epoch = culprit_model::format::epoch_seconds(&stamp)?;
     Some((Moment { epoch, zoned }, rest))
 }
 

@@ -1,8 +1,9 @@
 //! Register the portable log-request rule on the admitted scan.
 
 use crate::Finding;
-use crate::analysis::evidence::{Observation, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::Observation;
 use culprit_checks::repeated_request::RepeatedRequestDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Capability, CheckId, t};
@@ -30,7 +31,7 @@ check!(
     evidence = &[Evidence::Observed(Observation::RequestCounts, &[])],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&bind()])?.into_iter().map(Finding::from).collect())
 }
 
@@ -88,10 +89,10 @@ mod tests {
         );
         let zero = live(snapshot.clone());
         assert!(findings(&zero).is_empty());
-        assert_eq!(assessment(&zero), crate::CheckStatus::Assessed);
+        assert_eq!(assessment(&zero), culprit_model::check_evidence::CheckStatus::Assessed);
         updates(&mut snapshot, None);
         let absent = replay(snapshot);
         assert!(findings(&absent).is_empty());
-        assert_eq!(assessment(&absent), crate::CheckStatus::InsufficientEvidence);
+        assert_eq!(assessment(&absent), culprit_model::check_evidence::CheckStatus::InsufficientEvidence);
     }
 }

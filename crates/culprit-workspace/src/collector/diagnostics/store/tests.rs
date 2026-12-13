@@ -1,5 +1,19 @@
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_evidence::delivery::{mutations::Fence, recovery::RecoveryOrder};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::OutboxProblem,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget,
+    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    NativeRecordIdentity, OutboxCaptureState, OutboxLimits, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 mod canonical_rows;
 mod events;
 mod focus;
@@ -58,9 +72,9 @@ pub(super) fn baseline(
     let identity = reservation.entry.identity.clone();
     files.journal.source_work(&reservation.entry, SourceWorkState::Active).unwrap();
     let source = CollectionDescription {
-        partition: culprit_core::telemetry::SourcePartition::Target,
+        partition: culprit_protocol::SourcePartition::Target,
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,
@@ -587,8 +601,8 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
         episode.signal = DiagnosticSignal::PageWait {
             key: episode.signal.activity_key().unwrap().clone(),
             statement_identity: None,
-            resource: culprit_core::ObservedWaitResource {
-                kind: culprit_core::WaitResourceKind::MemoryPage,
+            resource: culprit_model::wait_resources::ObservedWaitResource {
+                kind: culprit_model::wait_resources::WaitResourceKind::MemoryPage,
                 native: NativeIdentity::new(format!("native-resource-{number}")),
             },
         };

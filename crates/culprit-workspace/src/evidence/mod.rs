@@ -37,8 +37,6 @@ pub fn builtin_runtime(roster: std::sync::Arc<culprit_model::Roster>) -> Evidenc
 pub use culprit_store_registry::{builtin_recovery_registry, builtin_store_registry};
 
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
-use culprit_core::Result;
-#[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
 use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
 use culprit_read::cancellation::CollectionCancellation;

@@ -2,6 +2,9 @@ use super::*;
 use crate::capture_fixtures::diagnostic_originals::DiagnosticOriginalCase as Case;
 use crate::capture_fixtures::diagnostic_originals::diagnostic_original_evidence;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_model::plan::digest;
+use culprit_model::{derived_diagnosis::DerivedAttributionStatus, t, time::SourceContinuity};
+use culprit_protocol::SourcePartition;
 
 fn observe_all(capture: &EvidenceCapture, at: &str) -> Vec<DiagnosticEpisode> {
     let original = capture.verified_original().unwrap();

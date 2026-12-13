@@ -1,10 +1,9 @@
 //! Row names, native clocks and visibility come from the same authorized catalog.
 use crate::presentation::text::compact_label;
-use culprit_core::telemetry::DeliveryProblem;
-use culprit_core::{
-    IndexStat, ResolvedEngine, Result, SnapshotDraft, SourceState, TableFullTextEntry, TableStat, engine_ids,
-    source_id, t,
-};
+use culprit_core::{IndexStat, SnapshotDraft, TableFullTextEntry, TableStat};
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{ResolvedEngine, coverage::SourceState, error::Result, t};
+use culprit_portable_roster::engine_ids;
 use serde_json::{Value, json};
 
 const MAX_COLUMNS: usize = 16;
@@ -31,7 +30,8 @@ impl<'a> NativeCatalog<'a> {
             .as_ref()
             .and_then(|m| m.columnstore.as_ref())
             .filter(|value| value.is_for_index(&index.schema, &index.table, &index.name))?;
-        let source = self.snapshot.sources.iter().find(|source| source.source == source_id::INDEXES);
+        let source =
+            self.snapshot.sources.iter().find(|source| source.source == culprit_model::coverage::sources::INDEXES);
         if source.is_some_and(|source| source.state == SourceState::Unavailable) {
             return None;
         }
@@ -54,7 +54,8 @@ impl<'a> NativeCatalog<'a> {
     }
 
     fn table_source(&self) -> Option<CatalogSource> {
-        let source = self.snapshot.sources.iter().find(|source| source.source == source_id::TABLES);
+        let source =
+            self.snapshot.sources.iter().find(|source| source.source == culprit_model::coverage::sources::TABLES);
         if source.is_some_and(|source| !matches!(source.state, SourceState::Collected | SourceState::Partial)) {
             return None;
         }

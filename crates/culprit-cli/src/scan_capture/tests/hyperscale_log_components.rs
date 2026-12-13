@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error_detail::CollectionStop;
 use culprit_workspace::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 
 #[test]
@@ -66,9 +67,9 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        culprit_core::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         ProviderRegistration::new(
-            culprit_core::engine_ids::MSSQL,
+            culprit_portable_roster::engine_ids::MSSQL,
             Arc::new(|_, _context| panic!("offline reanalysis opens no provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],

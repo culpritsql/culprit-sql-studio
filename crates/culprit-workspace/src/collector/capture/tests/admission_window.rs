@@ -1,4 +1,9 @@
 use super::*;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, SourceWorkState,
+    TelemetryStream,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Mutex,

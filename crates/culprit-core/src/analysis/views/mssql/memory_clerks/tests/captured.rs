@@ -1,15 +1,21 @@
 use super::{
-    CaptureIdentity, CaptureRevision, CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription,
-    CollectionTarget, DiagnosticCaptureRef, MeasurementValue, NativeIdentity, SharedResourceIdentity,
-    SharedResourceKind, Snapshot, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition, SourceState,
-    StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, digest, explain_snapshot, field,
-    observation, sample, snapshot,
+    CapturedOperationalRead, CapturedSnapshotPosition, CollectionDescription, Snapshot, SnapshotDataset,
+    SourceObservation, SourceState, StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context,
+    explain_snapshot, field, observation, sample, snapshot,
 };
 use crate::analysis::views::mssql::memory_clerks::explain_captured;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
 
 fn captured() -> CapturedOperationalRead {
     let resource = SharedResourceIdentity {
-        engine: crate::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("original-private-clerk-namespace"),
         native: NativeIdentity::new("original-private-clerk-instance"),

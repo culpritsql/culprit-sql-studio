@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{RuntimePopulationMembership, collected_analysis::CollectedQueryPopulation};
+use culprit_model::check_evidence::CheckStatus;
+use culprit_model::{derived_diagnosis::CollectedQueryPopulation, workload::RuntimePopulationMembership};
 use culprit_workspace::capture_fixtures::query_populations::query_population_evidence;
 
 #[tokio::test]

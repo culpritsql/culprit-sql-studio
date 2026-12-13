@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::plan::DefinitionPayload;
+use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value, json};
 
 #[tokio::test]
@@ -102,7 +104,7 @@ async fn a_truncated_activity_statement_stays_recovery_required_instead_of_becom
     let TelemetryRecord::Activity(row) = &mut records[0] else { panic!() };
     row.statement = DefinitionPayload::sql_with_grammar(
         &culprit_workspace::capture_fixtures::compilation_definitions::short_unicode_select(),
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
     );
     records.truncate(1);
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };

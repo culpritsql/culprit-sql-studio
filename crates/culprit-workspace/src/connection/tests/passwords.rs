@@ -1,6 +1,10 @@
 use super::super::*;
 use crate::{Workspace, secrets};
-use culprit_core::engine_ids;
+use culprit_model::{
+    AuthKind, EngineId, Environment, Secret,
+    error::{Error, ErrorCode, Result},
+};
+use culprit_portable_roster::engine_ids;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -280,7 +284,7 @@ fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
     }));
 
     let error = workspace.connections().set_password("orders", &"fixture-new-password".into()).unwrap_err();
-    let expected = culprit_core::SessionActionTarget::changed();
+    let expected = culprit_protocol::SessionActionTarget::changed();
     assert_eq!((error.code, error.message), (expected.code, expected.message));
     let saved = workspace.store.get("orders").unwrap();
     assert_eq!(saved.id, replacement_id);
@@ -301,7 +305,7 @@ fn password_edit_preserves_the_prior_secret_when_the_same_routes_revision_change
     }));
 
     let error = workspace.connections().set_password("orders", &"fixture-new-password".into()).unwrap_err();
-    assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+    assert_eq!(error.message, culprit_protocol::SessionActionTarget::changed().message);
     let saved = workspace.store.get("orders").unwrap();
     assert_eq!(saved.id, original.id);
     assert_eq!(saved.environment, Environment::Production);
@@ -459,7 +463,7 @@ fn rng_failure_refuses_to_stage_or_publish_a_password() {
     store::DENY_ID_RANDOMNESS.set(false);
     for error in [add.unwrap_err(), edit.unwrap_err()] {
         assert_eq!(error.code, ErrorCode::Internal);
-        assert_eq!(error.message, culprit_core::t!("engine.agent.no_randomness"));
+        assert_eq!(error.message, culprit_model::t!("engine.agent.no_randomness"));
     }
     assert!(!touched.load(Ordering::SeqCst));
     assert_eq!(std::fs::read(workspace.paths().connections_file()).unwrap(), bytes);
@@ -652,11 +656,11 @@ async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation
 async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_remove_cleans_orphans() {
     use culprit_core::ConnectionSecurity;
 
-    static NO_DRIVER_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-order-nodriver");
-    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    static NO_DRIVER_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("fixture-order-nodriver");
+    static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
     let nodriver_profile = *NO_DRIVER_PROFILE.get_or_init(|| {
         let base = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().spec();
-        Box::leak(Box::new(culprit_core::Profile {
+        Box::leak(Box::new(culprit_model::Profile {
             id: &NO_DRIVER_ID,
             debug_name: "FixtureOrderNoDriver",
             products: base.products,
@@ -672,7 +676,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 
     let home = tempfile::tempdir().unwrap();
     let keychain = Arc::new(Refusing::default());
-    let nodriver_roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
+    let nodriver_roster = Arc::new(culprit_model::Roster::new([nodriver_profile], &[&NO_DRIVER_ID]).unwrap());
     let seeder = Workspace::open_in(home.path(), nodriver_roster.clone())
         .with_secrets(keychain.clone())
         .unwrap()
@@ -702,7 +706,8 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 
     // Workspace with NO driver installed for NO_DRIVER_ID.
     let ws = Workspace::open_in(home.path(), nodriver_roster).with_secrets(keychain.clone()).unwrap();
-    let bad_ssh = culprit_core::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
+    let bad_ssh =
+        culprit_protocol::connection::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
     let bad_security = ConnectionSecurity { ca_certificate: Some("/nonexistent/ca.pem".into()), ..Default::default() };
 
     // 1. Draft paths must fail on missing driver (Unsupported) BEFORE password-vs-kind, TLS, or SSH (InvalidInput).
@@ -791,7 +796,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 
     // 4. set_ssh and set_connection_settings must check driver AND auth kind BEFORE SSH/TLS validation.
     let bad_settings = crate::ConnectionSettings {
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         security: Some(bad_security.clone()),
     };
     assert_eq!(
@@ -846,11 +851,11 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_target_and_order() {
     use culprit_core::ConnectionSecurity;
 
-    static NO_DRIVER_4A_ID: culprit_core::EngineId = culprit_core::EngineId::from_static("fixture-4a-nodriver");
-    static NO_DRIVER_4A_PROFILE: std::sync::OnceLock<&'static culprit_core::Profile> = std::sync::OnceLock::new();
+    static NO_DRIVER_4A_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("fixture-4a-nodriver");
+    static NO_DRIVER_4A_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
     let nodriver_profile = *NO_DRIVER_4A_PROFILE.get_or_init(|| {
         let base = culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().spec();
-        Box::leak(Box::new(culprit_core::Profile {
+        Box::leak(Box::new(culprit_model::Profile {
             id: &NO_DRIVER_4A_ID,
             debug_name: "Fixture4aNoDriver",
             products: base.products,
@@ -866,7 +871,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
 
     // 1. import_connections must check driver & auth support BEFORE host/TLS validation and saving.
     let home = tempfile::tempdir().unwrap();
-    let nodriver_roster = Arc::new(culprit_core::Roster::new([nodriver_profile], &[&NO_DRIVER_4A_ID]).unwrap());
+    let nodriver_roster = Arc::new(culprit_model::Roster::new([nodriver_profile], &[&NO_DRIVER_4A_ID]).unwrap());
     let nodriver_ws = Workspace::open_in(home.path(), nodriver_roster);
     let nodriver_candidate = crate::import::ImportCandidate {
         candidate_id: None,
@@ -875,7 +880,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         origin: "imp-nodriver".into(),
         file: "settings.json".into(),
         engine: NO_DRIVER_4A_ID.clone(),
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         host: " ".into(), // invalid host must NOT mask missing driver
         port: Some(1433),
         database: Some("shop".into()),
@@ -901,7 +906,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         origin: "imp-bad-auth".into(),
         file: "settings.json".into(),
         engine: engine_ids::MSSQL,
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         host: " ".into(),
         port: Some(1433),
         database: Some("shop".into()),
@@ -923,7 +928,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         id: String::new(),
         generation: String::new(),
         engine: engine_ids::POSTGRES,
-        environment: culprit_core::Environment::Production,
+        environment: culprit_model::Environment::Production,
         host: "db.example.invalid".into(),
         port: Some(5432),
         database: Some("shop".into()),
@@ -991,7 +996,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
         id: "id-pg-route".into(),
         generation: String::new(),
         engine: engine_ids::POSTGRES,
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         host: "db.example.invalid".into(),
         port: Some(5432),
         database: Some("shop".into()),
@@ -1018,7 +1023,8 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
     assert_eq!(err.code, ErrorCode::ConnectionFailed);
 
     // 3. Draft validators must validate connection name and (for password draft) password auth BEFORE TLS/SSH.
-    let bad_ssh = culprit_core::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
+    let bad_ssh =
+        culprit_protocol::connection::SshConfig { destination: "host;bad".into(), port: None, identity_file: None };
     let bad_security = ConnectionSecurity {
         mode: Some("disable".into()),
         ca_certificate: Some("/test/ca.pem".into()),
@@ -1050,7 +1056,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
     let pw_err = full.connections().validate_password_draft(&entra_with_bad_tls_and_ssh).unwrap_err();
     assert_eq!(
         pw_err.message,
-        culprit_core::t!("engine.connection.not_password_auth", name = "pg-entra-bad-tls"),
+        culprit_model::t!("engine.connection.not_password_auth", name = "pg-entra-bad-tls"),
         "validate_connection_password_draft_in must reject non-password auth before TLS/SSH checks"
     );
 }
@@ -1066,7 +1072,7 @@ fn import_connections_never_coerces_aws_iam_and_refuses_unsupported_engine_auth(
         origin: alias.into(),
         file: "data-sources.json".into(),
         engine,
-        environment: culprit_core::Environment::Development,
+        environment: culprit_model::Environment::Development,
         host: host.into(),
         port: None,
         database: Some("shop".into()),

@@ -76,7 +76,7 @@ pub async fn collect(
     .await;
     let Some(sizes) = hypertable_sizes(&hypertables) else {
         if hypertables.complete().is_some() {
-            let error = culprit_pgwire_host::helpers::invalid();
+            let error = culprit_postgres_knowledge::family::row_helpers::invalid();
             coverage.source_failed(&culprit_postgres_knowledge::PostgresRead::Hypertables.source(), &error);
         }
         // Empty-parent counters must not become positive evidence when the extension's real catalog is unavailable.

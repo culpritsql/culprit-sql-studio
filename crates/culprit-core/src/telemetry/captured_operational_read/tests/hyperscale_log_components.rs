@@ -2,9 +2,10 @@ use super::{CapturedOperationalRead, CollectionDescription, SourceState, StateSo
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::{
     HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, digest,
+    StateSnapshotDescription,
 };
 use culprit_model::SourceContinuity;
+use culprit_model::plan::digest;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn component_read() -> CapturedOperationalRead {
@@ -13,7 +14,13 @@ fn component_read() -> CapturedOperationalRead {
         "/../../fixtures/retained/hyperscale_log_component.json"
     )))
     .unwrap();
-    let mut database = crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "app", "fixture.invalid", 1433, None);
+    let mut database = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        "app",
+        "fixture.invalid",
+        1433,
+        None,
+    );
     database.incarnation = Some(point.database_incarnation.clone());
     let source = CollectionDescription {
         target: database.into(),

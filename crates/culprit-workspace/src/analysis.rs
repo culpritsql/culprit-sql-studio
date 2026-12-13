@@ -1,13 +1,14 @@
 //! One boundary for replaying a report without turning its prepared view into collected evidence.
 
-#[cfg(test)]
-use culprit_core::engine_ids;
 use std::sync::Arc;
 
-use culprit_core::{
-    AnalysisOrigin, BaselinePurpose, BaselineReference, ChangeEvent, Check, CollectionProvenance, ComponentVersion,
-    EngineRefusal, OwnerVisitor, OwnerWalkError, Report, SnapshotDraft as Snapshot,
-    telemetry::{ObservationBounds, parse_utc_instant},
+use culprit_core::{ChangeEvent, Check, Report, SnapshotDraft as Snapshot};
+use culprit_model::{
+    ComponentVersion, EngineRefusal, OwnerVisitor, OwnerWalkError,
+    analysis_provenance::{AnalysisOrigin, CollectionProvenance},
+    identity::{BaselinePurpose, BaselineReference},
+    parse_utc_instant,
+    time::ObservationBounds,
 };
 
 pub(crate) struct Input {
@@ -30,7 +31,7 @@ pub(crate) struct RetainedReplay {
 }
 
 impl RetainedReplay {
-    fn validate_binding(&self, snapshot: &Snapshot) -> culprit_core::Result<()> {
+    fn validate_binding(&self, snapshot: &Snapshot) -> culprit_model::error::Result<()> {
         if self.rejected_binding
             || self
                 .collected
@@ -52,7 +53,7 @@ impl RetainedReplay {
         self.validate_baselines(snapshot)
     }
 
-    fn validate_baselines(&self, snapshot: &Snapshot) -> culprit_core::Result<()> {
+    fn validate_baselines(&self, snapshot: &Snapshot) -> culprit_model::error::Result<()> {
         let database = snapshot.database_identity();
         let taken_at = clock(&snapshot.taken_at);
         for reference in self.index_age_baselines() {
@@ -75,7 +76,11 @@ impl RetainedReplay {
         self.baselines.iter().filter(|reference| reference.purpose == BaselinePurpose::IndexAge)
     }
 
-    fn admit(&self, roster: &culprit_core::Roster, engine: culprit_core::ResolvedEngine) -> culprit_core::Result<()> {
+    fn admit(
+        &self,
+        roster: &culprit_model::Roster,
+        engine: culprit_model::ResolvedEngine,
+    ) -> culprit_model::error::Result<()> {
         if let Some(collected) = &self.collected {
             culprit_core::ResolvedSnapshot::open(collected, roster, engine)?;
         }
@@ -104,10 +109,13 @@ impl RetainedReplay {
 }
 
 pub(crate) fn requires_native_job_receipt(change: &ChangeEvent) -> bool {
-    change.kind == culprit_core::EventKind::JobExecution || change.job_execution.is_some()
+    change.kind == culprit_model::events::EventKind::JobExecution || change.job_execution.is_some()
 }
 
-pub(crate) fn validate_recorded_changes(snapshot: &Snapshot, changes: &[ChangeEvent]) -> culprit_core::Result<()> {
+pub(crate) fn validate_recorded_changes(
+    snapshot: &Snapshot,
+    changes: &[ChangeEvent],
+) -> culprit_model::error::Result<()> {
     if OwnerVisitor::walk(changes, &mut |id| *id == snapshot.server.engine).is_err() {
         return Err(EngineRefusal::InvalidSource.into());
     }
@@ -134,11 +142,11 @@ fn collection_matches(collection: &CollectionProvenance, snapshot: &Snapshot) ->
 pub(crate) struct Acquisition<'a> {
     pub id: &'a str,
     pub taken_at: &'a str,
-    pub engine: &'a culprit_core::EngineId,
+    pub engine: &'a culprit_model::EngineId,
     pub database: &'a str,
-    pub identity: Option<&'a culprit_core::DatabaseIdentity>,
-    pub requested_population: Option<&'a culprit_core::telemetry::NativeIdentity>,
-    pub observed_population: Option<&'a culprit_core::telemetry::NativeIdentity>,
+    pub identity: Option<&'a culprit_model::identity::DatabaseIdentity>,
+    pub requested_population: Option<&'a culprit_model::identity::NativeIdentity>,
+    pub observed_population: Option<&'a culprit_model::identity::NativeIdentity>,
 }
 
 impl Acquisition<'_> {
@@ -161,7 +169,8 @@ impl Acquisition<'_> {
         match (self.identity, other.identity) {
             (Some(a), Some(b)) => a == b,
             (Some(identity), None) | (None, Some(identity)) => {
-                identity.location == culprit_core::DatabaseLocation::Unknown && identity.incarnation.is_none()
+                identity.location == culprit_model::identity::DatabaseLocation::Unknown
+                    && identity.incarnation.is_none()
             }
             (None, None) => true,
         }
@@ -243,11 +252,11 @@ impl Input {
         self.retained.rejected_binding = true;
     }
 
-    pub(crate) fn validate_retained_binding(&self) -> culprit_core::Result<()> {
+    pub(crate) fn validate_retained_binding(&self) -> culprit_model::error::Result<()> {
         self.retained.validate_binding(&self.snapshot)
     }
 
-    pub(crate) fn admit_history_inputs(&self, roster: &culprit_core::Roster) -> culprit_core::Result<()> {
+    pub(crate) fn admit_history_inputs(&self, roster: &culprit_model::Roster) -> culprit_model::error::Result<()> {
         crate::reports::admit_history(
             &(&self.snapshot, &self.retained.collected, &self.retained.recorded_changes),
             roster,
@@ -258,7 +267,7 @@ impl Input {
         std::mem::take(&mut self.retained.recorded_changes)
     }
 
-    pub(crate) fn validate_retained_baselines(&self) -> culprit_core::Result<()> {
+    pub(crate) fn validate_retained_baselines(&self) -> culprit_model::error::Result<()> {
         self.retained.validate_baselines(&self.snapshot)
     }
 
@@ -276,7 +285,10 @@ impl Input {
         input
     }
 
-    pub(crate) fn with_provenance(mut self, provenance: Option<culprit_core::AnalysisProvenance>) -> Self {
+    pub(crate) fn with_provenance(
+        mut self,
+        provenance: Option<culprit_model::analysis_provenance::AnalysisProvenance>,
+    ) -> Self {
         if let Some(p) = provenance {
             self.retained.collection = p.collection;
             self.last_analyzer = Some(p.analyzer);
@@ -290,9 +302,9 @@ impl Input {
 pub(crate) fn admitted(
     input: Input,
     extra: &[Arc<dyn Check>],
-    roster: &culprit_core::Roster,
-    engine: culprit_core::ResolvedEngine,
-) -> culprit_core::Result<Report> {
+    roster: &culprit_model::Roster,
+    engine: culprit_model::ResolvedEngine,
+) -> culprit_model::error::Result<Report> {
     input.validate_retained_binding()?;
     input.retained.admit(roster, engine)?;
     run_with(input, |snapshot| culprit_core::analysis::analyze_admitted(snapshot, extra, roster, engine), |_, _| Ok(()))
@@ -302,10 +314,10 @@ pub(crate) fn admitted(
 pub(crate) fn admitted_selection<T>(
     input: Input,
     extra: &[Arc<dyn Check>],
-    roster: &culprit_core::Roster,
-    engine: culprit_core::ResolvedEngine,
-    select: impl FnOnce(crate::ReportSelection<'_>) -> culprit_core::Result<T>,
-) -> culprit_core::Result<(Report, T)> {
+    roster: &culprit_model::Roster,
+    engine: culprit_model::ResolvedEngine,
+    select: impl FnOnce(crate::ReportSelection<'_>) -> culprit_model::error::Result<T>,
+) -> culprit_model::error::Result<(Report, T)> {
     run_with(
         input,
         |snapshot| culprit_core::analysis::analyze_admitted(snapshot, extra, roster, engine),
@@ -321,9 +333,9 @@ pub(crate) fn admitted_selection<T>(
 pub(crate) fn shared_in(
     input: Input,
     extra: &[Arc<dyn Check>],
-    roster: &culprit_core::Roster,
-    engine: culprit_core::ResolvedEngine,
-) -> culprit_core::Result<Report> {
+    roster: &culprit_model::Roster,
+    engine: culprit_model::ResolvedEngine,
+) -> culprit_model::error::Result<Report> {
     input.validate_retained_baselines()?;
     let snapshot = culprit_core::ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
     let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
@@ -334,9 +346,9 @@ pub(crate) fn admitted_shared(
     input: Input,
     redacted: Snapshot,
     extra: &[Arc<dyn Check>],
-    roster: &culprit_core::Roster,
-    engine: culprit_core::ResolvedEngine,
-) -> culprit_core::Result<Report> {
+    roster: &culprit_model::Roster,
+    engine: culprit_model::ResolvedEngine,
+) -> culprit_model::error::Result<Report> {
     admitted(share_input(input, redacted), extra, roster, engine)
 }
 
@@ -388,9 +400,9 @@ impl Input {
 
 fn run_with<T>(
     input: Input,
-    analyze: impl FnOnce(Snapshot) -> culprit_core::Result<Report>,
-    before_attach: impl FnOnce(&Report, &RetainedReplay) -> culprit_core::Result<T>,
-) -> culprit_core::Result<(Report, T)> {
+    analyze: impl FnOnce(Snapshot) -> culprit_model::error::Result<Report>,
+    before_attach: impl FnOnce(&Report, &RetainedReplay) -> culprit_model::error::Result<T>,
+) -> culprit_model::error::Result<(Report, T)> {
     let mut report = analyze(*input.snapshot)?;
     if let Some(ingress) = input.finding_ingress {
         crate::redaction_ingress::stamp_finding_ids(&mut report, &ingress);
@@ -411,8 +423,11 @@ fn run_with<T>(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{EngineRefusal, identity::BaselineReference};
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
-    use culprit_core::{BaselinePurpose, ScanReference};
+    use culprit_model::identity::{BaselinePurpose, ScanReference};
 
     #[test]
     fn admitted_replay_refuses_a_foreign_baseline_outside_both_snapshots() {
@@ -431,9 +446,9 @@ mod tests {
         assert!(report.provenance.unwrap().baselines.contains(&baseline));
 
         let other_database =
-            culprit_core::DatabaseIdentity::file(engine_ids::SQLITE, "other.db", "/data/other.db".into());
+            culprit_model::identity::DatabaseIdentity::file(engine_ids::SQLITE, "other.db", "/data/other.db".into());
         let foreign_owner =
-            culprit_core::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.test", 3306, None);
+            culprit_model::identity::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.test", 3306, None);
         let full = culprit_portable_roster::builtin_roster();
         for (database, roster) in [(other_database, &full), (foreign_owner, &roster)] {
             let mut input = Input::from(snapshot.clone());
@@ -443,7 +458,7 @@ mod tests {
             input.retained.baselines.push(foreign);
             let engine = roster.require(&engine_ids::SQLITE).unwrap();
             let error = admitted(input, &[], roster, engine).unwrap_err();
-            assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+            assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
             assert!(error.hint.is_none());
         }
     }
@@ -466,12 +481,12 @@ mod tests {
         assert!(retained.validate_baselines(&snapshot).is_ok());
 
         let reference = retained.baselines.last_mut().unwrap();
-        let conflicting = culprit_core::DatabaseIdentity { database: "another-database".into(), ..database };
+        let conflicting = culprit_model::identity::DatabaseIdentity { database: "another-database".into(), ..database };
         reference.scan.database = Some(conflicting);
         let error = retained.validate_baselines(&snapshot).unwrap_err();
         assert_eq!(
             serde_json::to_vec(&error).unwrap(),
-            serde_json::to_vec(&culprit_core::Error::from(EngineRefusal::InvalidSource)).unwrap()
+            serde_json::to_vec(&culprit_model::error::Error::from(EngineRefusal::InvalidSource)).unwrap()
         );
     }
 
@@ -486,15 +501,17 @@ mod tests {
         let Err(error) = admitted(input, &[], &roster, engine) else {
             panic!("the collected copy must share the replay owner");
         };
-        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+        assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
         assert!(error.hint.is_none());
     }
 
     #[test]
     fn admitted_replay_checks_native_owners_in_recorded_changes() {
-        use culprit_core::{
-            EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
-            JobExecutionReference, JobExecutionStatus,
+        use culprit_core::{JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
+        use culprit_model::{
+            JobExecutionStatus,
+            events::{EventKind, EventSource},
+            reports::jobs::JobAcquisitionReference,
         };
 
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
@@ -529,7 +546,7 @@ mod tests {
         let Err(error) = admitted(input, &[], &roster, engine) else {
             panic!("excluded native job history must refuse");
         };
-        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+        assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
         assert!(error.hint.is_none());
     }
 }

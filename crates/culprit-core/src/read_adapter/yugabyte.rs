@@ -1,7 +1,19 @@
 //! Attach YSQL row identities, settings and QPM counters to the selected host dataset.
+
 use super::{PageBinding, SnapshotRecord};
-use crate::{Observation, ObservationBody, Result, telemetry::*};
+use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::MeasurementScope;
+use culprit_model::error::Result;
+use culprit_model::{
+    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+    error_detail::CollectionStop,
+    identity::NativeIdentity,
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    plan::DefinitionPayload,
+    runtime_measurement::MeasurementValue,
+    time::SourceContinuity,
+};
+use culprit_protocol::SourcePartition;
 use culprit_read::{ClientReadMetrics, NativePagedCapture};
 use culprit_yugabyte_knowledge::paged_capture::{
     PLAN_CACHE, PageHeader, PageRead, PageRow, PlanBody, RetainedPlanRow, SchemaRead,
@@ -191,7 +203,7 @@ fn progress_focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> 
     else {
         return Err(CollectionStop::InvalidPage.error());
     };
-    if !focus.is_valid() || focus.target.engine() != crate::engine_ids::YUGABYTE {
+    if !focus.is_valid() || focus.target.engine() != culprit_portable_roster::engine_ids::YUGABYTE {
         return Err(CollectionStop::InvalidPage.error());
     }
     if focus.original.key.session.id.split_once('/').is_none() {

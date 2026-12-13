@@ -1,5 +1,5 @@
 use crate::HttpResponse;
-use culprit_core::{Error, t};
+use culprit_model::{error::Error, t};
 use std::{
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},

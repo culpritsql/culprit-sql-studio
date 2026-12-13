@@ -1,10 +1,12 @@
 use super::*;
 use crate::registry::postgres::fixtures::{self as fixture, AT, BACKEND, REQUEST};
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_postgres_provider::native_test_support::inspection::{
     self,
     metadata::{self, Metadata},
     read_recovery_endpoint as read,
 };
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription};
 use serde_json::json;
 
 pub(crate) fn actor_row() -> Row {
@@ -44,7 +46,7 @@ pub(crate) async fn request_and_metadata() -> (ActivityRequestFocus, Metadata) {
             observed_from: AT.into(),
             observed_until: AT.into(),
             at: AT.into(),
-            scope: culprit_core::MeasurementScope::Database,
+            scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ClientBackends,
             native_rows: 1,
             observations: 1,

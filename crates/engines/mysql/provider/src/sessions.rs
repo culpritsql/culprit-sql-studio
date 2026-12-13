@@ -3,6 +3,7 @@
 mod tests;
 
 use crate::native::local_context::{self as context, Context};
+use crate::rows::Value;
 use crate::{
     connect::{Connector, Scope, TAG},
     native,
@@ -12,7 +13,6 @@ use crate::{
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, Result, SessionAction, session_number, t};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SessionActionOutcome, SessionActionTarget};
-use mysql_async::Value;
 use std::sync::Arc;
 
 // Seven setup phases +five at either native source bound +one prepared target (two phases) +one KILL.
@@ -56,8 +56,8 @@ async fn signal_from<R: QueryRead>(
     if id == 0 || id.to_string() != target.activity.session.id {
         return Err(SessionActionTarget::unavailable());
     }
-    let before = Context::read(reader, connector).await?.ok_or_else(SessionActionTarget::unavailable)?;
-    let after = Context::read(reader, connector).await?.ok_or_else(SessionActionTarget::unavailable)?;
+    let before = Context::read(reader, connector.target()).await?.ok_or_else(SessionActionTarget::unavailable)?;
+    let after = Context::read(reader, connector.target()).await?.ok_or_else(SessionActionTarget::unavailable)?;
     let mut context = before.completed(&after).ok_or_else(SessionActionTarget::changed)?;
     let rows = reader
         .read(
@@ -132,7 +132,7 @@ pub(crate) async fn live_rows<R: QueryRead>(
     production: bool,
     flavor: crate::connect::Flavor,
 ) -> Result<LiveRows> {
-    let before = if production { None } else { Context::read(reader, connector).await? };
+    let before = if production { None } else { Context::read(reader, connector.target()).await? };
     let rows = reader
         .read(
             &culprit_mysql_knowledge::activity::live_query(flavor, before.is_some()),
@@ -159,7 +159,7 @@ pub(crate) async fn live_rows<R: QueryRead>(
     };
     let instrumented = before.as_ref().is_some_and(|context| context.instrumented);
     let context = match before {
-        Some(before) => Context::read(reader, connector).await?.and_then(|after| before.completed(&after)),
+        Some(before) => Context::read(reader, connector.target()).await?.and_then(|after| before.completed(&after)),
         None => None,
     };
     Ok(LiveRows { rows, context, instrumented })

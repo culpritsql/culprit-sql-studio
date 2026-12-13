@@ -1,12 +1,15 @@
 mod instance;
 use super::{ActivityFrameEvidence, ActivityFrameRow};
 use crate::telemetry::{
-    ActivityObservation, ActivityPopulation, ActivityScopeBasis, ActivitySnapshotDescription, CaptureIdentity,
-    CaptureRevision, CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, MssqlIdleSessionConnection,
-    SessionNativeContext, SourceContinuity, SourceObservation, SourcePartition, StateSourceCoverage, TelemetryRecord,
-    digest,
+    ActivityObservation, CollectionDescription, ExportedRecord, MssqlIdleSessionConnection, SessionNativeContext,
+    SourceObservation, TelemetryRecord,
 };
-use crate::{DatabaseIdentity, MeasurementScope};
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest,
+    time::SourceContinuity,
+};
+use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
+use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, DiagnosticEvidenceRef, SourcePartition};
 pub(crate) use instance::instance_source;
 
 pub(crate) fn request(id: &str) -> ActivityObservation {
@@ -15,7 +18,14 @@ pub(crate) fn request(id: &str) -> ActivityObservation {
 
 pub(crate) fn source(rows: usize) -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "sample",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: "original-activity".into(),
         continuity: SourceContinuity::Unverified,
@@ -118,7 +128,7 @@ fn read_gaps_preserve_original_counts_but_never_accept_a_false_complete_read() {
     let frame = ActivityFrameEvidence::new(&source, &borrowed, false).unwrap();
     assert!(!frame.read_complete());
     assert_eq!(frame.native().observations, 2);
-    assert_eq!(frame.native().coverage.state, crate::SourceState::Collected);
+    assert_eq!(frame.native().coverage.state, culprit_model::coverage::SourceState::Collected);
 }
 
 #[test]
@@ -146,8 +156,14 @@ fn original_header_and_complete_record_receipts_are_validated_without_authentica
         };
         match field {
             "database" => {
-                changed.target =
-                    DatabaseIdentity::server(crate::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None).into()
+                changed.target = DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::MSSQL,
+                    "other",
+                    "fixture.invalid",
+                    1433,
+                    None,
+                )
+                .into()
             }
             "bounds" => native.observed_until = "2026-11-13T09:00:00Z".into(),
             "source" => changed.source = "another-source".into(),

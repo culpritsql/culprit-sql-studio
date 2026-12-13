@@ -3,6 +3,7 @@
 //! bad estimates vs legitimate volume, concurrent modest reservations + workload-group governance,
 //! PVS/ADR retention vs tempdb data/log capacity vs XTP metadata memory vs shared PFS/GAM/SGAM,
 //! missing task generations, request reuse, and recovery before enrichment.
+
 use super::*;
 use crate::capture_fixtures::{
     cleanup::{CleanupCase, cleanup_evidence},
@@ -17,10 +18,19 @@ use crate::capture_fixtures::{
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{
-    SourceOutcome, SourceState, TaskAllocationActivity, collected_analysis::EvidenceGapReason, source_id,
-};
+use culprit_core::{TaskAllocationActivity, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::plan::digest;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::DerivedAttributionStatus,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    t,
+    time::SourceContinuity,
+};
+use culprit_protocol::EvidenceGapReason;
+use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, SourceReadHeader};
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
     capture.verified_original().unwrap().reference(position).unwrap()
@@ -113,7 +123,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 task.internal_deallocated_pages = Some("0".into());
                 task.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
                     "SELECT customer_id, SUM(total) FROM dbo.orders GROUP BY customer_id ORDER BY SUM(total) DESC",
-                    crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+                    crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
                 );
             }
             TaskFollowupCase::UserTempObjectsLaterWaitfor => {
@@ -124,7 +134,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
                 // Current SQL is a later WAITFOR DELAY statement in the batch after earlier #temp allocation.
                 task.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
                     "WAITFOR DELAY '00:00:10'",
-                    crate::fixture_admission::fixture_engine(culprit_core::engine_ids::MSSQL).grammar(),
+                    crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).grammar(),
                 );
             }
             TaskFollowupCase::MixedAllocations => {
@@ -367,7 +377,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         let explanation = explanations::mssql::request_memory(
             &orig,
             waiter_pos,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
             &roster,
         )
         .unwrap();
@@ -429,7 +439,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         })
         .unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter, owner, &roster).unwrap();
     assert!(
         gov_exp
@@ -611,7 +621,7 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     assert!(bad_rules.contains("spill") && bad_rules.contains("misestimate"));
     assert!(legit_rules.contains("spill") && !legit_rules.contains("misestimate"));
     let _ = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(source_id::TASK_SPACE).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(source_id::TASK_SPACE).expect("a valid source identifier"),
         state: SourceState::Collected,
         reason: None,
     };

@@ -30,15 +30,21 @@ check!(
     evidence = &[Evidence::IndexCatalog, Evidence::IndexHistory],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> culprit_model::error::Result<Vec<Finding>> {
     catalog_check(source, scan, CatalogRule::Overlapping, overlapping_index_declaration())
 }
 
-pub(crate) fn overlapping_index_finding_id(index: &IndexStat) -> Option<crate::FindingId> {
-    crate::FindingId::new(&overlapping_index_declaration().id, &index_subject_key(index)).ok()
+pub(crate) fn overlapping_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
+    culprit_model::FindingId::new(&overlapping_index_declaration().id, &index_subject_key(index)).ok()
 }
 
-pub(crate) fn overlapping_pairs_in(snapshot: &Snapshot, access: crate::EngineAccess) -> Vec<(&IndexStat, &IndexStat)> {
+pub(crate) fn overlapping_pairs_in(
+    snapshot: &Snapshot,
+    access: culprit_model::engine_access::EngineAccess,
+) -> Vec<(&IndexStat, &IndexStat)> {
     use crate::analysis::checks::indexes::diagnosis::{search_rows, usage};
     let rows = search_rows(snapshot);
     let usage = usage(snapshot, access.profile());

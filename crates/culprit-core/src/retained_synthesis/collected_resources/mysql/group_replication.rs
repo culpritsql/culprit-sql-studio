@@ -16,7 +16,7 @@ pub fn group_replication(capture: &EvidenceCapture) -> Result<CollectedGroupRepl
         },
     )?;
     Ok(CollectedGroupReplicationAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

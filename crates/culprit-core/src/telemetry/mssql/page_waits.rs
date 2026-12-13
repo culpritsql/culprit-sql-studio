@@ -1,10 +1,11 @@
 //! Bind the native page evidence to the exact host capture.
 use super::{CollectionDescription, SnapshotDataset};
-#[cfg(test)]
-use crate::WaitResourceKind;
 use crate::telemetry::ActivityObservation;
-use crate::{ObservedWaitResource, telemetry::MssqlDataset};
+use crate::telemetry::MssqlDataset;
 use culprit_model::ObservationBounds;
+use culprit_model::wait_resources::ObservedWaitResource;
+#[cfg(test)]
+use culprit_model::wait_resources::WaitResourceKind;
 use culprit_protocol::CollectionTarget;
 
 mod holders;

@@ -1,10 +1,9 @@
 //! Adapt a concrete captured source to SQL Server's statement input.
-use crate::{
-    Plan,
-    telemetry::{CachedStatementContext, MssqlModuleParameters, MssqlRelationalInputProof, NativeReadContext},
-};
+use crate::telemetry::{CachedStatementContext, MssqlModuleParameters, MssqlRelationalInputProof};
 use culprit_model::Result;
 use culprit_mssql::plan_capture as owner;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::NativeReadContext;
 
 pub use owner::OriginalStatementEvidence;
 

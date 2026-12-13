@@ -1,9 +1,10 @@
 //! One operation's file inventory. Every decoded input is admitted before it reaches history preparation.
 use culprit_checks::history::{HistoryReader, HistoryWindow, trends::Counters};
 use culprit_core::{
-    Result, Roster, SnapshotDraft as Snapshot,
+    SnapshotDraft as Snapshot,
     analysis::history::{DatedScan, EventHistory, OverviewScan, ScanHistory},
 };
+use culprit_model::{Roster, error::Result};
 use std::{cell::OnceCell, path::Path};
 
 pub struct SavedHistory<'a> {

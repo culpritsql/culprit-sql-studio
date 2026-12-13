@@ -2,12 +2,15 @@ use super::{associated, observation};
 use crate::MemoryParticipantsReport;
 use crate::analysis::views::mssql::request_memory::RequestMemoryEvidence;
 use crate::telemetry::ExecutionGrantObservation;
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::coverage::SourceOutcome;
+use culprit_model::coverage::SourceState;
 use culprit_model::identity::NativeIdentity;
+use culprit_model::identity::{SessionLifecycle, SharedResourceKind};
 use culprit_model::t;
 use culprit_mssql::request_work::memory::{ExecutionGrantState, GrantStatementRelationship, RequestGrantAssociation};
 use culprit_protocol::NativeReadContext;
+use culprit_protocol::SourcePartition;
 
 fn row(id: &str) -> ExecutionGrantObservation {
     let mut row = observation(id, ExecutionGrantState::Granted);
@@ -43,12 +46,12 @@ fn report(rows: &[&ExecutionGrantObservation]) -> MemoryParticipantsReport {
     super::super::explain_in(
         RequestMemoryEvidence { context: &context(), observations: rows },
         Some(&SourceOutcome {
-            source: crate::coverage::SourceId::parse(crate::source_id::CURRENT_REQUEST_MEMORY)
+            source: culprit_model::SourceId::parse(crate::source_id::CURRENT_REQUEST_MEMORY)
                 .expect("a valid source identifier"),
             state: SourceState::Partial,
             reason: None,
         }),
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap()
 }
@@ -175,6 +178,6 @@ fn an_unavailable_new_feature_keeps_previous_words_and_saved_group_facts_replay_
     let observed = row("two");
     let restored: ExecutionGrantObservation = serde_json::from_slice(&serde_json::to_vec(&observed).unwrap()).unwrap();
     for language in ["en", "es", "fr", "de"] {
-        crate::i18n::scope(language, || assert_eq!(report(&[&observed]), report(&[&restored])));
+        culprit_model::i18n::scope(language, || assert_eq!(report(&[&observed]), report(&[&restored])));
     }
 }

@@ -1,6 +1,9 @@
-use culprit_core::telemetry::protocol::ArchiveOutbox;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
 use culprit_model::{ErrorDetail, limits::OperationGuard};
+use culprit_model::{error_detail::OutboxProblem, plan::digest};
+use culprit_protocol::ArchiveOutbox;
+use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxCaptureState};
 use culprit_workspace::collector::{
     analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase, fixture_capture_route},
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup, InspectedCaptureManifest, Outbox},

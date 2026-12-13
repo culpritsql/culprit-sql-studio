@@ -1,4 +1,5 @@
 //! Local byte authentication uses the existing Outbox owner. It never opens a database or grants cost approval.
+
 use super::{
     OutboxDelivery,
     completed_capture::{CaptureLookup, CaptureRoute, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
@@ -6,7 +7,11 @@ use super::{
 };
 #[cfg(test)]
 use super::{artifacts, completed_capture::ReadControl};
+use culprit_model::error_detail::{DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
+};
 mod runtime;
 use culprit_core::telemetry::*;
 use culprit_model::{Error, Result, limits::OperationHandle};

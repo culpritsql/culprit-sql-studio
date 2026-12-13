@@ -3,7 +3,9 @@ use crate::{progress::test_support::*, read::test_support::Read};
 use culprit_model::time::canonical_time;
 
 async fn context() -> Context {
-    Context::capture_live(&mut Read::with(without_performance_schema(BEFORE, "8.4.0")), &connector()).await.unwrap()
+    Context::capture_live(&mut Read::with(without_performance_schema(BEFORE, "8.4.0")), connector().target())
+        .await
+        .unwrap()
 }
 fn bounds(context: &Context) -> NativeReadContext {
     NativeReadContext { observed_until: canonical_time(AFTER).unwrap(), ..context.current_context().unwrap() }
@@ -47,8 +49,8 @@ async fn absent_foreign_and_unsupported_command_points_do_not_become_completed_r
     }
     let mut io = Read::with(vec![Ok(vec![session_point(&[
         ("command", "Sleep".into()),
-        ("sql_text", Value::NULL),
-        ("sql_text_bytes", Value::NULL),
+        ("sql_text", Value::Null),
+        ("sql_text_bytes", Value::Null),
     ])])]);
     assert_eq!(
         read(&mut io, 7, &context, 16 * 1024).await.unwrap().project("7", bounds(&context)).running,

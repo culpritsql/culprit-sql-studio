@@ -1,18 +1,26 @@
 //! Whole compatible native intervals become one real workload through the existing preparation/rules owner.
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
+
 use super::{
-    AnalysisPolicy, CollectedQueryPopulation, DeliveryProblem, EvidenceCapture, JsonSizeError, PreparedPopulation,
-    Result, RetainedAccess, Roster, catalogs, finish_population, invalid, output_size_error, populations,
-    prepare_population, validation,
+    AnalysisPolicy, DeliveryProblem, EvidenceCapture, JsonSizeError, PreparedPopulation, Result, RetainedAccess,
+    Roster, catalogs, finish_population, invalid, output_size_error, populations, prepare_population, validation,
 };
 use crate::evidence::NativeProjection;
 use crate::{
     Changes, CollectedComparisonGap, CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowGap,
     CollectedWindowInput, CollectedWindowSection, CollectedWindowSupersession, MAX_COLLECTED_WINDOW_INPUT_BYTES,
-    MAX_COLLECTED_WINDOW_INPUTS, MAX_COLLECTED_WINDOW_ROWS, PlanVariant, PublishedResourceWindow, QueryStat,
-    TimelineSource, locate_error, telemetry::*,
+    MAX_COLLECTED_WINDOW_ROWS, PlanVariant, QueryStat, telemetry::*,
 };
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::derived_diagnosis::CollectedQueryPopulation;
+use culprit_model::{
+    derived_diagnosis::{DerivedCatalogProvenance, DerivedCatalogTime, DerivedInputRole},
+    plan::digest,
+    time::canonical_time,
+};
+use culprit_model::{locate_error, workload::TimelineSource};
+use culprit_protocol::{MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow};
+use culprit_protocol::{MAX_DERIVED_OUTPUT_BYTES, TelemetryStream, derived_diagnosis::DerivedInputReference};
 use std::{collections::BTreeMap, sync::Arc};
 mod comparison;
 mod merge;
@@ -142,7 +150,7 @@ pub fn analyze_originals(
         output.gaps.push(CollectedWindowGap::NoNativeIntervals);
     }
     check()?;
-    crate::serialization::json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(output_size_error)?;
+    culprit_model::plan::json_size(&output, MAX_DERIVED_OUTPUT_BYTES).map_err(output_size_error)?;
     Ok(output)
 }
 struct Part<'a> {
@@ -189,7 +197,7 @@ fn section(
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
-        origin: crate::AnalysisOrigin::ArchivedTelemetry,
+        origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
         catalogs: catalog.as_ref(),
     };
     let database = validation::capture(original)?;
@@ -252,7 +260,7 @@ fn uncovered(
 mod tests;
 
 fn admit_input(value: &impl serde::Serialize, remaining: &mut usize) -> Result<()> {
-    let bytes = crate::serialization::json_size(value, *remaining).map_err(|error| match error {
+    let bytes = culprit_model::plan::json_size(value, *remaining).map_err(|error| match error {
         JsonSizeError::LimitExceeded => DeliveryProblem::Capacity.error(),
         JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
     })?;

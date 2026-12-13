@@ -3,11 +3,9 @@ use crate::{
     LocalCaptureAnalysisKind, LocalSnapshotReport,
     local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport},
     retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection},
-    telemetry::{
-        CollectionStop, TelemetryRecord, retained_suspect_pages, retained_suspect_pages_from_captured,
-        suspect_page_context,
-    },
+    telemetry::{TelemetryRecord, retained_suspect_pages, retained_suspect_pages_from_captured, suspect_page_context},
 };
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::suspect_pages;
 
 pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {

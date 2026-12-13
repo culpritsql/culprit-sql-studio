@@ -1,6 +1,12 @@
 use super::{MemoryParticipantsReport, RequestMemoryEvidence, Result, SourceOutcome};
-use crate::{SourceState, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
 use culprit_model::{MeasurementScope, t};
+use culprit_model::{
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 use serde_json::json;
 mod admission;
 mod maintenance;
@@ -28,10 +34,10 @@ pub(crate) fn associated(row: &mut ExecutionGrantObservation) {
     row.request_association = RequestGrantAssociation::GenerationChecked;
     row.statement_relationship = GrantStatementRelationship::ObservedCurrentStatement;
     row.scope = Some(MeasurementScope::Database);
-    let engine_id = crate::engine_ids::MSSQL;
+    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
     let owner = roster.require(&engine_id).unwrap();
-    let statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+    let statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE customer_id=9264",
         owner.grammar(),
     );
@@ -47,10 +53,17 @@ pub(crate) fn associated(row: &mut ExecutionGrantObservation) {
 
 pub(crate) fn context() -> NativeReadContext {
     NativeReadContext {
-        target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
+        target: culprit_model::identity::DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::MSSQL,
+            "db",
+            "fixture.invalid",
+            1433,
+            None,
+        )
+        .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("synthetic-logical-db"),
                 native: NativeIdentity::new("synthetic-native-member"),
@@ -69,13 +82,13 @@ fn explain_read(
     super::explain_in(
         RequestMemoryEvidence { context: &context(), observations: rows },
         source,
-        crate::analysis::test_access(&crate::engine_ids::MSSQL),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
 }
 
 fn coverage(state: SourceState) -> SourceOutcome {
     SourceOutcome {
-        source: crate::coverage::SourceId::parse("current request memory").expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse("current request memory").expect("a valid source identifier"),
         state,
         reason: None,
     }
@@ -117,7 +130,7 @@ fn missing_changed_and_unqualified_requests_remain_distinct_from_observed_curren
         let mut row = observation("unowned", ExecutionGrantState::Granted);
         row.request_association = association;
         let report = explain_read(&[&row], None).unwrap();
-        assert!(report.entries[0].explanation.contains(&crate::i18n::t(message, &[])));
+        assert!(report.entries[0].explanation.contains(&culprit_model::i18n::t(message, &[])));
         assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.limit.unowned")));
         assert_eq!(row.scope, None);
     }
@@ -244,7 +257,7 @@ fn missing_owner_resource_or_request_proof_keeps_native_positives_but_cannot_lin
         let explained = super::explain_in(
             RequestMemoryEvidence { context: &native, observations: &rows },
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert!(explained.admission_resources.is_empty(), "{missing}");
@@ -272,7 +285,7 @@ fn admission_context_rejects_cross_database_cross_point_or_nonlocal_reads() {
             super::explain_in(
                 RequestMemoryEvidence { context: &native, observations: &rows },
                 None,
-                crate::analysis::test_access(&crate::engine_ids::MSSQL)
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
             )
             .is_err(),
             "{mutation}"
@@ -291,7 +304,7 @@ fn all_native_candidate_states_remain_distinct_and_do_not_compare_queue_position
         row.queue.next_candidate = next;
         row.queue.position = Some("0".into());
         let explained = explain_read(&[&row], None).unwrap();
-        assert!(explained.entries[0].explanation.contains(&crate::i18n::t(message, &[])));
+        assert!(explained.entries[0].explanation.contains(&culprit_model::i18n::t(message, &[])));
         assert!(explained.entries[0].explanation.contains(&t!("view.request_memory.queue.position", position = "0")));
     }
 }

@@ -1,14 +1,17 @@
 //! Authenticated resource observations need neither a live provider nor invented query ownership.
+
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::{
-    SourceOutcome, collected_resource_analysis::CollectedRetainedFailureAnalysis, locate_error,
-    operations::MemoryFailureSnapshot, telemetry::*,
+    collected_resource_analysis::CollectedRetainedFailureAnalysis, operations::MemoryFailureSnapshot, telemetry::*,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
+use culprit_model::{coverage::SourceOutcome, locate_error};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 mod incident_history;
 mod mssql;
 mod mysql;
@@ -16,8 +19,8 @@ pub use incident_history::{incident_history, incident_history_in};
 mod source_overhead;
 pub use source_overhead::{source_overhead, source_overhead_in};
 pub mod state;
+use culprit_model::coverage::read_outcome;
 use state::CapturedState;
-pub use state::read_outcome;
 mod activity;
 mod blocking;
 pub mod references;
@@ -86,7 +89,7 @@ pub use mysql::runtime_distributions::runtime_distributions;
 pub use statement_work::statement_work_in;
 
 /// Catalog details from the same verified original used for historical analysis.
-pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<crate::GenericSection> {
+pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<culprit_model::GenericSection> {
     let source = capture.source();
     let owner = roster.require(&source.target.engine())?;
     let dataset = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?.dataset;
@@ -134,14 +137,14 @@ pub fn native_failures(capture: &EvidenceCapture) -> Result<CollectedRetainedFai
 
 pub fn native_failures_in(
     capture: &EvidenceCapture,
-    roster: &crate::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<CollectedRetainedFailureAnalysis> {
     native_failures_impl(capture, Some(roster))
 }
 
 fn native_failures_impl(
     capture: &EvidenceCapture,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedRetainedFailureAnalysis> {
     if !capture.families().contains(&EvidenceFamily::OperationalSamples) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
@@ -150,7 +153,7 @@ fn native_failures_impl(
     let original = capture.verified_original()?;
     let report = native_failures_from_original_impl(&original, roster)?;
     Ok(CollectedRetainedFailureAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }
@@ -163,7 +166,7 @@ pub fn native_failures_from_original(
 
 fn native_failures_from_original_impl(
     original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<crate::RetainedFailureReport> {
     let source = original.source();
     let (native, resource) = native_failures_target(source)?;
@@ -213,15 +216,15 @@ fn native_failures_from_original_impl(
     Ok(report)
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
 
-fn admit_selected(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<()> {
+fn admit_selected(capture: &EvidenceCapture, roster: &culprit_model::Roster) -> Result<()> {
     admit_captures_in(std::iter::once(capture), roster)
 }
 
-pub use culprit_evidence::original_projection::admit_captures_in;
+use culprit_evidence::original_projection::admit_captures_in;
 
 /// Project the selected operational original with the same registered meaning used by retained analysis.
 pub fn explain_operational_in(
@@ -230,7 +233,7 @@ pub fn explain_operational_in(
     roster: &Roster,
     meaning: &crate::retained_synthesis::collected_evidence::native_operations::NativeMeaning,
 ) -> Result<(crate::collected_analysis::CollectedEvidenceContext, crate::LocalSnapshotReport)> {
-    let (context, original) = crate::retained_synthesis::collected_context::verified_in(capture, roster)?;
+    let (context, original) = culprit_evidence::original_projection::context::verified_in(capture, roster)?;
     let owner = roster.require(&original.source().target.engine())?;
     let read = crate::retained_synthesis::original_projection::operational_read(&original)?;
     let report = crate::retained_synthesis::operational_reports::explain_in(kind, &read, owner, roster, meaning)?;

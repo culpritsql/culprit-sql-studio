@@ -67,11 +67,16 @@ for (const model of report.models) {
 const parser = await import(new URL("../pkg/index.js", import.meta.url));
 assert.deepEqual(
   Object.keys(parser).sort(),
-  ["ParserError", "diffPlans", "exportPlan", "init", "parseDeadlock", "parseExtendedEventsXml", "parsePlan", "parseXel"],
+  ["ParserError", "diffPlans", "editorPreview", "exportPlan", "init", "parseDeadlock", "parseExtendedEventsXml", "parsePlan", "parseXel", "prepareCapturedQuery", "prepareEditorSql"],
 );
 
 const wasmBytes = await readFile(path.join(root, "pkg/native/culprit_wasm_bg.wasm"));
 await parser.init({ module_or_path: wasmBytes });
+
+assert.deepEqual(parser.prepareEditorSql("mssql", "SELECT [a;b]\nGO\nSELECT 2;").statements, ["SELECT [a;b]", "SELECT 2"]);
+assert.equal(parser.prepareCapturedQuery("mssql", "SELECT @P1", null, "@p1=(2)").body, "SELECT 2");
+assert.equal(parser.editorPreview("postgres", { schema: "app", table: "orders", filter: null, order: null, limit: 3 }).sql,
+  'SELECT * FROM "app"."orders" LIMIT 3');
 
 const canary = "smoke-secret-token";
 const mssqlXml = `<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence><Batch><Statements><StmtSimple StatementType="SELECT" StatementText="SELECT '${canary}' AS token" StatementSubTreeCost="1" StatementEstRows="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Constant Scan" LogicalOp="Constant Scan" EstimateRows="1" EstimatedTotalSubtreeCost="1"><ConstantScan/></RelOp><ParameterList><ColumnReference Column="@p0" ParameterDataType="nvarchar(30)" ParameterCompiledValue="N'${canary}'"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>`;

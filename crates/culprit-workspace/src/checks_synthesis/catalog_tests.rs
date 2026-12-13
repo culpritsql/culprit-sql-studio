@@ -1,10 +1,29 @@
 use super::*;
 use crate::collected_evidence::{RetainedEvidenceFixture as Fixture, catalogs::CatalogContext};
 use culprit_core::SnapshotDraft;
-#[cfg(test)]
-use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::{
+    Capability, MeasurementScope,
+    catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{
+        DerivedCatalogTime, DerivedContextIssue, DerivedGuidance, DerivedInputRole, DerivedOutputCoverage,
+    },
+    error::ErrorCode,
+    error_detail::DeliveryProblem,
+    events::EventSource,
+    finding::CheckInfo,
+    identity::{DatabaseIdentity, NativeIdentity},
+    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    time::{SourceContinuity, canonical_time},
+};
+#[cfg(test)]
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionStatus, CollectionTarget, DiagnosticCaptureRef, SourcePartition, TelemetryStream,
+    derived_diagnosis::{DerivedChangeEvaluation, DerivedFindingScope},
+};
 
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -33,7 +52,7 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
     let result = policy.analyze_originals(&[&primary], "2020-01-01T12:02:00Z", &display(), vec![]);
     assert!(matches!(
         result.unwrap_err().detail,
-        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
     ));
 }
 
@@ -45,8 +64,8 @@ impl Check for PopulationDependentFinding {
     fn run_in(
         &self,
         snapshot: &SnapshotDraft,
-        engine: culprit_core::EngineAccess,
-        plans: culprit_core::CheckPlans<'_>,
+        engine: culprit_model::engine_access::EngineAccess,
+        plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<Finding> {
         let mut findings = Check::run_in(&super::test_support::CaptureFinding { many: false }, snapshot, engine, plans);
         findings[0].summary = format!(
@@ -82,13 +101,13 @@ async fn retained_catalogs_feed_the_installed_pipeline_once_without_current_sche
     assert!(entered.load(Ordering::SeqCst));
     assert!(output.description.finding_evaluations.assessments.iter().all(|population| {
         population.catalog_inputs == [1, 2, 3, 4, 5]
-            && population.limitations.contains(&culprit_core::collected_analysis::CollectedAnalysisLimit::MissingSchema)
+            && population.limitations.contains(&culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingSchema)
             && population
                 .limitations
-                .contains(&culprit_core::collected_analysis::CollectedAnalysisLimit::MissingCurrentServerMetadata)
+                .contains(&culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingCurrentServerMetadata)
             && !population
                 .limitations
-                .contains(&culprit_core::collected_analysis::CollectedAnalysisLimit::MissingSettings)
+                .contains(&culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingSettings)
     }));
     assert!(output.description.context_issues.contains(&DerivedContextIssue::AcquisitionCatalogOnly));
     assert!(output.description.inputs.iter().skip(1).all(|input| input.role == DerivedInputRole::Catalog));
@@ -114,9 +133,9 @@ impl culprit_core::analysis::pipeline::Prepare for CatalogWitness {
     fn prepare_in_roster(
         &self,
         snapshot: &mut SnapshotDraft,
-        _: culprit_core::EngineAccess,
-        _: &culprit_core::Roster,
-    ) -> culprit_core::Result<()> {
+        _: culprit_model::engine_access::EngineAccess,
+        _: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()> {
         self.0.store(true, Ordering::SeqCst);
         assert_eq!(snapshot.tables.len(), 1);
         assert_eq!(snapshot.indexes.len(), 1);
@@ -148,7 +167,8 @@ async fn foreign_scope_future_partial_and_changed_generation_catalogs_remain_raw
                 else {
                     panic!()
                 };
-                header.sources[0] = StateSourceCoverage::observed(source_id::TABLES.into(), 1, false);
+                header.sources[0] =
+                    StateSourceCoverage::observed(culprit_model::coverage::sources::TABLES.into(), 1, false);
             }
             "changed-generation" => {
                 let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
@@ -275,7 +295,8 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                     panic!()
                 };
                 header.records = 0;
-                header.sources[0] = StateSourceCoverage::not_applicable(source_id::SETTINGS.into());
+                header.sources[0] =
+                    StateSourceCoverage::not_applicable(culprit_model::coverage::sources::SETTINGS.into());
             }
             "denied" => {
                 rows.clear();
@@ -285,8 +306,11 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                     panic!()
                 };
                 header.records = 0;
-                header.sources[0] =
-                    StateSourceCoverage::unavailable(source_id::SETTINGS.into(), ErrorCode::PermissionDenied, None);
+                header.sources[0] = StateSourceCoverage::unavailable(
+                    culprit_model::coverage::sources::SETTINGS.into(),
+                    ErrorCode::PermissionDenied,
+                    None,
+                );
             }
             "partial" => {
                 let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
@@ -294,7 +318,8 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 else {
                     panic!()
                 };
-                header.sources[0] = StateSourceCoverage::observed(source_id::SETTINGS.into(), 1, false);
+                header.sources[0] =
+                    StateSourceCoverage::observed(culprit_model::coverage::sources::SETTINGS.into(), 1, false);
             }
             "ambiguous" => {
                 let TelemetryRecord::Setting(setting) = &rows[0] else { panic!() };
@@ -307,7 +332,8 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                     panic!()
                 };
                 header.records = 2;
-                header.sources[0] = StateSourceCoverage::collected(source_id::SETTINGS.into(), 2);
+                header.sources[0] =
+                    StateSourceCoverage::collected(culprit_model::coverage::sources::SETTINGS.into(), 2);
             }
             "scope" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
@@ -410,7 +436,7 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
     changed.name = "another_native_column".into();
     rows[0] = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
-            source_id::COLUMNS.into(),
+            culprit_model::coverage::sources::COLUMNS.into(),
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlColumn(changed),
             )),
@@ -433,7 +459,7 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
 #[tokio::test]
 async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_changes_with_zero_native_work() {
     use crate::collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
-    use culprit_core::limits::OperationGuard;
+    use culprit_model::limits::OperationGuard;
     let query = query().await;
     let primary = query.verified_original().unwrap();
     let (source, records) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("0"), false);
@@ -826,10 +852,11 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
     )
     .await;
 
+    use culprit_postgres_knowledge::family::catalog::{CatalogRow, DefinitionIdentity};
+    let columns = culprit_protocol::CatalogDefinitionKind::Columns;
     let pg_col = |name: &str, ord: &str| {
-        let def = NativeCatalogDefinition {
-            identity: NativeIdentity::new(format!("50000:{ord}")).qualified("database_oid", "16384"),
-            object_type: "pg_attribute".into(),
+        let raw = CatalogRow {
+            native_id: format!("50000:{ord}"),
             properties: std::collections::BTreeMap::from([
                 ("relation_oid".into(), "50000".into()),
                 ("schema_name".into(), "public".into()),
@@ -840,15 +867,16 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
                 ("ordinal".into(), ord.into()),
             ]),
             definition: None,
-            predicate: None,
+            has_definition: false,
         };
+        let def = culprit_core::telemetry::bind_family_catalog(columns, raw, "16384").unwrap();
         TelemetryRecord::ObjectDefinition(
-            ObjectDefinitionRecord::new("pg_attribute".into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
+            ObjectDefinitionRecord::new(columns.source().into(), ObjectDefinitionFact::NativeCatalog(Box::new(def)))
                 .unwrap(),
         )
     };
     let col_cap = capture(
-        pg_snap(SnapshotDataset::Columns, "pg_attribute", 2),
+        pg_snap(SnapshotDataset::Columns, columns.source(), 2),
         vec![pg_col("email", "1"), pg_col("tenant", "2")],
         311,
         "2020-01-01T10:00:00Z",
@@ -987,6 +1015,14 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
 #[tokio::test]
 async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexes_and_exact_fk_refs() {
     use culprit_core::telemetry::*;
+    use culprit_model::{
+        catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+        coverage::StateSourceCoverage,
+        identity::NativeIdentity,
+        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+        time::SourceContinuity,
+    };
+    use culprit_protocol::{CollectionTarget, SourcePartition};
     let db = DatabaseIdentity::server(engine_ids::MYSQL, "shop", "mysql.example.invalid", 3306, None);
     let my_snap = |dataset: SnapshotDataset, src: &str, records: u32| CollectionDescription {
         target: CollectionTarget::Database(db.clone()),
@@ -1215,6 +1251,15 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
 #[tokio::test]
 async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalidated_constraints() {
     use culprit_core::telemetry::*;
+    use culprit_model::{
+        catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+        coverage::StateSourceCoverage,
+        identity::NativeIdentity,
+        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+        runtime_measurement::MeasurementValue,
+        time::SourceContinuity,
+    };
+    use culprit_protocol::{CollectionTarget, SourcePartition};
     let db = DatabaseIdentity::server(engine_ids::YUGABYTE, "shop", "yb.example.invalid", 5433, None);
     let yb_snap = |dataset: SnapshotDataset, src: &str, records: u32| CollectionDescription {
         target: CollectionTarget::Database(db.clone()),
@@ -1447,7 +1492,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
     );
     assert_eq!(
         retained.report.assessments.iter().find(|a| a.check == "duplicate-index").unwrap().status,
-        culprit_core::CheckStatus::Unavailable,
+        culprit_model::check_evidence::CheckStatus::Unavailable,
         "without yb_table_properties sharding metadata, index checks must report Unavailable rather than Assessed"
     );
     assert!(retained.report.findings.iter().any(|f| f.check == "untrusted-constraint"));
@@ -1456,6 +1501,13 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
 #[tokio::test]
 async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_through_shared_catalog_context() {
     use culprit_core::telemetry::*;
+    use culprit_model::{
+        coverage::StateSourceCoverage,
+        derived_diagnosis::DerivedOutputCoverage,
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        time::SourceContinuity,
+    };
+    use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
     // 1. PostgreSQL SnapshotAcquisition Settings comparison + companion CatalogContext
     let pg_db = DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "pg.example.invalid", 5432, None);

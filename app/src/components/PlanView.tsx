@@ -1,8 +1,7 @@
 import "../lib/i18n";
-export { NodeProps, planKindLabel, predicateLabel, shortPredicate } from "../../../packages/culprit-plan-viewer/src/PlanView";
 
 import type { ComponentProps } from "react";
-import { PlanView as Viewer } from "../../../packages/culprit-plan-viewer/src/PlanView";
+import { PlanView as Viewer } from "@culpritsql/plan-viewer";
 import { EngineBoundary, EngineContent } from "./EngineBoundary";
 
 type Props = ComponentProps<typeof Viewer>;

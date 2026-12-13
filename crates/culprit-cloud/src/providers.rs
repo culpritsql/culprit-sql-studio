@@ -1,6 +1,11 @@
 //! Native Azure and AWS cloud adapters implement the same independent discovery and metrics contracts.
+
 use crate::*;
 use culprit_auth::{BearerTokenProvider, CommandClient, CommandRunner};
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 
 pub struct AzureCloud {
     pub(crate) commands: Arc<dyn CommandRunner>,
@@ -49,7 +54,7 @@ impl MetricsProvider for AzureCloud {
         };
         serde_json::to_value((target, resource)).map_err(|_| invalid())
     }
-    async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals> {
+    async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals> {
         let (target, resource): (metrics::Target, metrics::Resource) =
             serde_json::from_value(metadata.clone()).map_err(|_| invalid())?;
         if !matches!(target, metrics::Target::AzureSql { .. } | metrics::Target::AzureFlexible { .. }) {
@@ -73,7 +78,7 @@ impl MetricsProvider for AwsCloud {
         let resource = metrics::aws::resolve_rds(self, &region, &id, cluster, reader).await?;
         serde_json::to_value(resource).map_err(|_| invalid())
     }
-    async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_core::CloudSignals> {
+    async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals> {
         let resource: metrics::Resource = serde_json::from_value(metadata.clone()).map_err(|_| invalid())?;
         metrics::aws::rds_signals(self, &resource, start, end).await
     }
@@ -86,7 +91,7 @@ impl PostureProvider for AzureCloud {
     fn recognizes(&self, connection: &CloudConnection) -> bool {
         MetricsProvider::recognizes(self, connection)
     }
-    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_core::PostureSnapshot> {
+    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_model::posture::PostureSnapshot> {
         posture::read_azure_posture(self, connection).await
     }
 }
@@ -98,7 +103,7 @@ impl PostureProvider for AwsCloud {
     fn recognizes(&self, connection: &CloudConnection) -> bool {
         MetricsProvider::recognizes(self, connection)
     }
-    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_core::PostureSnapshot> {
+    async fn read_posture(&self, connection: &CloudConnection) -> Result<culprit_model::posture::PostureSnapshot> {
         posture::read_aws_posture(self, connection).await
     }
 }

@@ -1,10 +1,14 @@
 //! A real refused loopback acquisition keeps its admission charge and uses the ordinary control/archive owners.
+
 use super::MssqlBinding;
-use culprit_core::{Provider, Result, TelemetryProvider, telemetry::*};
+use culprit_core::{Provider, TelemetryProvider, telemetry::*};
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_provider::native_test_support::{
     finish_case, receipt_directory, refused_loopback_reader, require_active, save_cost_receipt,
 };
+use culprit_protocol::SourceShutdown;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, path::Path, sync::Arc, time::Duration};

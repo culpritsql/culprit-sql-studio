@@ -1,8 +1,9 @@
 use culprit_core::evidence::Envelope;
 
-use culprit_core::telemetry::{ExportedRecord, SourceObservation, TelemetryStream};
+use culprit_core::telemetry::{ExportedRecord, SourceObservation};
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_protocol::TelemetryStream;
 use serde_json::{Value, json};
 
 #[test]
@@ -133,11 +134,12 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     let roster = culprit_portable_roster::builtin_roster();
     let (mut source, mut output) =
         culprit_workspace::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
-    assert_eq!(output.incidents[0].entry.analysis, culprit_core::telemetry::DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(output.incidents[0].entry.analysis, culprit_protocol::DiagnosticAnalysisStatus::Unresolved);
     let original = output.incidents[0].entry.evidence[0].reference.clone().unwrap();
     let revision = output.incidents[0].revision_reference.clone();
     output.description.inputs.retain(|input| input.capture == revision.capture_ref());
-    output.description.counts = culprit_core::DerivedDiagnosisCounts { incidents: 1, findings: 0, changes: 0 };
+    output.description.counts =
+        culprit_model::derived_diagnosis::DerivedDiagnosisCounts { incidents: 1, findings: 0, changes: 0 };
     output.description.analysis_id = output.description.expected_analysis_id().unwrap();
     output.findings.clear();
     output.changes.clear();
@@ -162,8 +164,8 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     output.incidents[0].affected_queries.push(culprit_core::DerivedIncidentQuery {
         causal_role: None,
         identity: None,
-        sql: culprit_core::telemetry::DefinitionPayload::Unavailable {
-            reason: culprit_core::telemetry::PayloadUnavailable::NotCollected,
+        sql: culprit_model::plan::DefinitionPayload::Unavailable {
+            reason: culprit_model::plan::PayloadUnavailable::NotCollected,
         },
         caller: None,
         evidence: vec![original],
@@ -177,12 +179,14 @@ fn capture_wide_findings_keep_mandatory_capture_authority_without_dummy_rows_or_
         culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     output.findings[0].inputs.clear();
     assert!(output.validate().is_ok(), "the fully authenticated input captures remain declared in the header");
-    output.findings[0].cause = Some(culprit_core::DerivedCause { summary: "Unproved cause".into(), evidence: vec![] });
+    output.findings[0].cause =
+        Some(culprit_protocol::derived_diagnosis::DerivedCause { summary: "Unproved cause".into(), evidence: vec![] });
     assert!(output.validate().is_err(), "capture-wide basis does not establish a cause without its own evidence");
     output.findings[0].cause = None;
-    output.description.output_coverage.changes = culprit_core::DerivedOutputCoverage::ContextUnavailable {
-        reason: culprit_core::DerivedOutputGap::CatalogComparisonUnavailable,
-    };
+    output.description.output_coverage.changes =
+        culprit_model::derived_diagnosis::DerivedOutputCoverage::ContextUnavailable {
+            reason: culprit_model::derived_diagnosis::DerivedOutputGap::CatalogComparisonUnavailable,
+        };
     assert!(output.validate().is_err(), "unavailable comparison cannot carry a manufactured change row");
     output.changes.clear();
     output.description.counts.changes = 0;
@@ -201,7 +205,8 @@ fn an_incident_entry_original_is_the_revision_receipt_not_its_native_ancestry() 
 
 #[tokio::test]
 async fn zero_finding_rows_retain_locked_and_partial_evaluation_in_the_same_authenticated_range_header() {
-    use culprit_core::{DerivedContextIssue, DerivedFindingEvaluations};
+    use culprit_model::derived_diagnosis::DerivedContextIssue;
+    use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
     let (mut source, mut output) =
         culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     output.incidents.clear();
@@ -235,10 +240,10 @@ async fn zero_finding_rows_retain_locked_and_partial_evaluation_in_the_same_auth
 
 #[tokio::test]
 async fn zero_change_rows_retain_settings_only_evaluation_through_the_same_range_header() {
-    use culprit_core::{
-        DerivedCatalogProvenance, DerivedChangeEvaluation, DerivedDiagnosisCounts, DerivedInputRole,
-        DerivedOutputCoverage,
+    use culprit_model::derived_diagnosis::{
+        DerivedCatalogProvenance, DerivedDiagnosisCounts, DerivedInputRole, DerivedOutputCoverage,
     };
+    use culprit_protocol::derived_diagnosis::DerivedChangeEvaluation;
     let (mut source, mut output) =
         culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     output.incidents.clear();

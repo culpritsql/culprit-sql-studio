@@ -65,7 +65,8 @@ pub fn append(
                     proof.bindings.iter().any(|binding| {
                         binding.node_id == node.id
                             && node.facts().relational_input == Some(binding.input)
-                            && binding.input.qualified_kind() != crate::plan_facts::RelationalInputKind::Unknown
+                            && binding.input.qualified_kind()
+                                != culprit_model::plan::facts::RelationalInputKind::Unknown
                     })
                 })
                 .map(|node| node.id)

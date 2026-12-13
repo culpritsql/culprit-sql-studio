@@ -26,21 +26,42 @@ impl ExpectedQuery {
     }
 }
 
-struct Script(Mutex<VecDeque<ExpectedQuery>>);
+struct Script {
+    queries: Mutex<VecDeque<ExpectedQuery>>,
+    version: Mutex<Option<String>>,
+    shutdown: culprit_protocol::SourceShutdown,
+}
 
 impl Script {
     fn new(queries: impl IntoIterator<Item = ExpectedQuery>) -> Self {
-        Self(Mutex::new(queries.into_iter().collect()))
+        Self {
+            queries: Mutex::new(queries.into_iter().collect()),
+            version: Mutex::default(),
+            shutdown: culprit_protocol::SourceShutdown::Quiescent,
+        }
     }
 
     fn assert_drained(&self) {
-        assert!(self.0.lock().unwrap().is_empty());
+        assert!(self.queries.lock().unwrap().is_empty());
     }
 }
 
 impl Session for Script {
+    fn endpoint_labels(&self) -> &str {
+        "frontend"
+    }
+    fn profiled(&self) -> bool {
+        false
+    }
+    fn remember_version(&self, version: &str) {
+        *self.version.lock().unwrap() = Some(version.into());
+    }
+    fn shutdown(&self) -> culprit_protocol::SourceShutdown {
+        self.shutdown
+    }
+
     async fn query(&self, statement: &'static str, parameters: Parameters) -> Result<Vec<u8>> {
-        let expected = self.0.lock().unwrap().pop_front().expect("unexpected native dispatch");
+        let expected = self.queries.lock().unwrap().pop_front().expect("unexpected native dispatch");
         assert_eq!(statement, expected.statement);
         assert_eq!(parameters, expected.parameters);
         Ok(expected.response)
@@ -51,6 +72,101 @@ fn complete<T>(future: impl Future<Output = T>) -> T {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("scripted native reply must be ready"),
+    }
+}
+
+fn identity_reply(owner: Identity) -> ExpectedQuery {
+    ExpectedQuery::new(IDENTITY_SQL, vec![], [owner])
+}
+
+#[test]
+fn the_held_session_remembers_only_a_single_valid_identity() {
+    for rows in [vec![], vec![fixture(), fixture()]] {
+        let session = Script::new([ExpectedQuery::new(IDENTITY_SQL, vec![], rows)]);
+        assert_eq!(complete(Identity::read(&session)).unwrap_err().code, ErrorCode::QueryFailed);
+        assert!(session.version.lock().unwrap().is_none());
+        session.assert_drained();
+    }
+    let session = Script::new([identity_reply(fixture())]);
+    assert_eq!(complete(Identity::read(&session)).unwrap(), fixture());
+    assert_eq!(*session.version.lock().unwrap(), Some(fixture().version));
+    session.assert_drained();
+}
+
+fn smallest_capture_budget() -> CollectionBudget {
+    CollectionBudget { max_queries: IDENTITY_READS + 1, max_snapshot_rows: 1, ..CollectionBudget::default() }
+}
+
+#[test]
+fn the_final_verification_must_fit_before_a_session_is_opened() {
+    let budget = CollectionBudget { max_queries: IDENTITY_READS, ..smallest_capture_budget() };
+    let result = CaptureReader::<Script>::new(
+        || panic!("a rejected capture opened a session"),
+        "localhost".into(),
+        8123,
+        CaptureSelection::Operational(None),
+        &budget,
+    );
+    let error = result.err().expect("insufficient allowance");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+}
+
+fn baseline_queries(after: Identity) -> [ExpectedQuery; 3] {
+    [identity_reply(fixture()), family_reply("2026-01-02 02:49:00.000000", CLOCK, "2", vec![]), identity_reply(after)]
+}
+
+fn operational_reader(script: Script) -> CaptureReader<Script> {
+    CaptureReader::new(
+        || Ok(script),
+        "localhost".into(),
+        8123,
+        CaptureSelection::Operational(None),
+        &smallest_capture_budget(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_new_database_incarnation_invalidates_both_capture_and_final_verification() {
+    let replacement = Identity { database_uuid: "another".into(), ..fixture() };
+    let mut during = operational_reader(Script::new(baseline_queries(replacement.clone())));
+    let error = complete(during.observe()).err().expect("database was replaced");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert!(complete(during.verify(&SourcePartition::Target)).is_err());
+    assert_eq!(during.query_count(), 3);
+
+    for (final_owner, valid) in [(replacement, false), (fixture(), true)] {
+        let script = Script::new(baseline_queries(fixture()).into_iter().chain([identity_reply(final_owner)]));
+        let mut reader = operational_reader(script);
+        let Capture::Operational(observation) = complete(reader.observe()).unwrap() else {
+            panic!("operational capture")
+        };
+        assert_eq!(observation.target, CollectionTarget::Database(fixture().target("localhost", 8123)));
+        assert_eq!(observation.sources.len(), scan_health_reads().len() + 1);
+        assert_eq!(complete(reader.verify(&observation.partition)).unwrap(), valid);
+        assert!(complete(reader.verify(&observation.partition)).is_err());
+        assert!(complete(reader.observe()).is_err());
+        assert_eq!(reader.query_count(), smallest_capture_budget().max_queries);
+    }
+}
+
+#[test]
+fn a_malformed_optional_response_is_unavailable_only_after_settlement() {
+    use culprit_protocol::SourceShutdown;
+    for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
+        let mut queries = baseline_queries(fixture());
+        queries[1].response = b"{}".to_vec();
+        let mut reader = operational_reader(Script { shutdown, ..Script::new(queries) });
+        let result = complete(reader.observe());
+        if shutdown == SourceShutdown::Quiescent {
+            let Capture::Operational(observation) = result.unwrap() else { panic!("operational capture") };
+            let source = Availability::Refused(ErrorCode::QueryFailed).coverage(&QueryFamilies::READ);
+            assert!(observation.sources.contains(&source));
+            assert!(observation.records.is_empty());
+        } else {
+            assert!(result.is_err());
+            assert_eq!(reader.query_count(), 2);
+        }
     }
 }
 

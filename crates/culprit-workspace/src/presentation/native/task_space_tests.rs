@@ -2,6 +2,11 @@ use super::*;
 use crate::capture_fixtures::task_space::task_space_evidence_cases;
 use culprit_core::{TaskAllocationActivity, telemetry::*};
 use culprit_model::i18n::ReportText;
+use culprit_model::{
+    coverage::{SourceOutcome, SourceState},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    t,
+};
 
 fn observation() -> TaskSpaceObservation {
     let (_, records) = task_space_evidence_cases().remove(0);
@@ -21,16 +26,15 @@ fn observation() -> TaskSpaceObservation {
 
 fn report(rows: &[TaskSpaceObservation], state: SourceState) -> TaskSpaceReport {
     let source = SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(culprit_core::source_id::TASK_SPACE)
-            .expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(culprit_core::source_id::TASK_SPACE).expect("a valid source identifier"),
         state,
         reason: None,
     };
     culprit_core::analysis::task_space::explain(
         &rows.iter().collect::<Vec<_>>(),
         Some(&source),
-        culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        culprit_model::engine_access::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
     )
     .unwrap()
@@ -83,7 +87,7 @@ fn changed_or_missing_current_request_context_does_not_displace_recorded_allocat
         let report = report(&[row], SourceState::Partial);
         assert_eq!(report.entries[0].activity, TaskAllocationActivity::UserObjects);
         let output = task_space(&report);
-        assert!(output.contains(&culprit_core::i18n::t(context_key, &[])));
+        assert!(output.contains(&culprit_model::i18n::t(context_key, &[])));
         assert!(output.contains(&t!("view.task_space.activity.user")));
         assert!(output.contains(&t!("view.task_space.entry.summary")));
         assert!(!output.contains(&t!("view.task_space.context.checked")));
@@ -201,7 +205,10 @@ fn long_unicode_statement_and_client_context_are_bounded_without_hiding_verifica
     let raw = format!("SELECT {} FROM dbo.orders WHERE id=9264", "長".repeat(1000));
     row.request.as_mut().unwrap().statement = DefinitionPayload::sql_with_grammar(
         &raw,
-        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster()
+            .require(&culprit_portable_roster::engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     );
     row.request.as_mut().unwrap().client =
         Some(ActivityClient { application: Some("界".repeat(100)), user: None, host: None });

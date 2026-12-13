@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::commit_pipeline::{CommitPipelineCase as Case, commit_pipeline_fixture};
+use culprit_model::error_detail::DeliveryProblem;
 
 fn family(source: &CollectionDescription) -> EvidenceFamily {
     if source.observation.collection() == TelemetryCollection::Activity {

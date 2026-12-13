@@ -1,13 +1,12 @@
 use culprit_core::evidence::NativePublication;
 use culprit_core::evidence::{Envelope, capture_context};
-use culprit_core::telemetry::{
-    CollectionDescription, CollectionTarget, ExportedRecord, SharedResourceIdentity, SharedResourceKind,
-    TelemetryRecord,
-};
+use culprit_core::telemetry::{CollectionDescription, ExportedRecord, TelemetryRecord};
 use culprit_evidence::analytical::envelope::COMMON;
 use culprit_evidence::analytical::schema::LogicalSchema;
 use culprit_model::NativeIdentity;
 use culprit_model::Result;
+use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::CollectionTarget;
 use culprit_workspace::capture_fixtures::fixture;
 use serde_json::Value;
 
@@ -21,7 +20,7 @@ fn shared_capture_context_keeps_resource_identity_and_kind_without_exporting_pri
     ] {
         let (mut manifest, _) = fixture();
         manifest.source.target = CollectionTarget::Shared(SharedResourceIdentity {
-            engine: culprit_core::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             kind,
             namespace: NativeIdentity::new("private-namespace-canary"),
             native: NativeIdentity::new("private-resource-canary"),
@@ -172,7 +171,8 @@ fn suspect_page_envelope_uses_original_current_clock_scope_without_private_histo
 fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_current_database_label() {
     let roster = culprit_portable_roster::builtin_roster();
 
-    use culprit_core::telemetry::{SourceObservation, SourcePartition};
+    use culprit_core::telemetry::SourceObservation;
+    use culprit_protocol::SourcePartition;
     use culprit_workspace::capture_fixtures::Recovery;
     use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     let (template, _) = fixture();

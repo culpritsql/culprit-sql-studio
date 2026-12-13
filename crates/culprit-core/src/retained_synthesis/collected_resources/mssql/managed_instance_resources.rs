@@ -1,12 +1,13 @@
 //! Original resource intervals use the same canonical interpreter as local and saved reads.
 use super::super::{
-    CapturedManagedInstanceResourceRead, CapturedSnapshotPosition, DiagnosticCaptureRef, EvidenceCapture,
-    ResourceSampleRecord, Result, SampleHistoryHeader, SourceObservation, TelemetryRecord, TelemetryStream, invalid,
+    CapturedManagedInstanceResourceRead, CapturedSnapshotPosition, EvidenceCapture, ResourceSampleRecord, Result,
+    SourceObservation, TelemetryRecord, invalid,
 };
 use crate::collected_resource_analysis::CollectedManagedInstanceResourceAnalysis;
 use culprit_model::locate_error;
+use culprit_protocol::{DiagnosticCaptureRef, SampleHistoryHeader, TelemetryStream};
 pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<CollectedManagedInstanceResourceAnalysis> {
-    super::super::references::validate_capture(capture)?;
+    culprit_evidence::original_projection::references::validate_capture(capture)?;
     let SourceObservation::SampleHistory {
         header: SampleHistoryHeader::BoundedSource { .. },
         scope:
@@ -27,7 +28,7 @@ pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<Collected
     let mut positions = Vec::new();
     let mut observations = Vec::new();
     for record in selected {
-        let reference = super::super::references::from_record(capture, record)?;
+        let reference = culprit_evidence::original_projection::references::from_record(capture, record)?;
         let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(row)) = &record.row().record else {
             return Err(locate_error!(invalid()));
         };
@@ -50,7 +51,7 @@ pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<Collected
     )?;
     let report = culprit_core::analysis::managed_instance_resources::explain_captured(&read)?;
     Ok(CollectedManagedInstanceResourceAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report: Box::new(report),
     })
 }

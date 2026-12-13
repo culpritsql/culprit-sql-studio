@@ -1,6 +1,9 @@
 //! Bind the two pgwire owners' metadata-only activity frames to the host record stream.
+
 use super::FrozenObservation;
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_postgres_knowledge::family::activity_point::BackendPoint;
 use culprit_protocol::activity::ActivityFrame;
 

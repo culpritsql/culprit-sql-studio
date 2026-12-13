@@ -3,6 +3,8 @@ use super::*;
 pub(crate) use crate::collector::outbox::repository::is_pinned;
 pub(crate) use crate::collector::outbox::repository::pin;
 use culprit_model::locate_error;
+use culprit_model::{error_detail::DeliveryProblem, time::ObservationBounds};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES};
 #[cfg(test)]
 pub(super) use stored::input_bytes;
 

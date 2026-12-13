@@ -1,8 +1,11 @@
 //! The existing supervisor fixture supplies real recorded native identity; no application SQL is executed here.
+
 use super::*;
-use culprit_core::{RecordedStatement, SnapshotOptions, telemetry::*};
+use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_pgwire_host::{ApplicationReadScope, INTERACTIVE, ReadSession};
 use culprit_postgres_provider::native_test_support::{self, case};
+use culprit_protocol::RecordedStatement;
+use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
 

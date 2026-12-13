@@ -1,5 +1,8 @@
 //! Bind CPU-profile observation rows to the owner's pure multi-population interpreter.
-use crate::{SourceState, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::instance::report::{
     ProcessCpuReport,

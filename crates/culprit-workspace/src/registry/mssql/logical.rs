@@ -1,10 +1,10 @@
 use super::{MssqlBinding, bind_source_metrics, builtin_guard};
 use culprit_core::{
-    Result,
     facts::mssql::LogicalBinding,
     read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
     telemetry::{CollectionRequest, SourceProfileAdmission, TelemetrySource},
 };
+use culprit_model::error::Result;
 use culprit_mssql_provider::LogicalRead;
 
 impl MssqlBinding {

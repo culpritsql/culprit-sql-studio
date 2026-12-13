@@ -1,10 +1,24 @@
 //! Presentation selects bounded original fields. It performs no attribution, native classification or arithmetic.
+
 use super::*;
 use culprit_core::{
-    DerivedCaller, DerivedCausalRoleKind, DerivedIncident, DerivedIncidentQuery, DerivedQueryIdentity,
-    IncidentAnalysisContext, IncidentDatabaseSelector, IncidentEvidenceRelationship, IncidentHistoryEntry,
-    IncidentHistoryEvidence, IncidentReadGap, IncidentReadReport, collected_analysis::CollectedEvidenceMetrics,
-    telemetry::*,
+    DerivedCaller, DerivedIncident, DerivedIncidentQuery, DerivedQueryIdentity, IncidentAnalysisContext,
+    IncidentEvidenceRelationship, IncidentReadReport,
+};
+use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
+use culprit_model::{
+    error::Result,
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    time::TelemetryInterval,
+};
+use culprit_protocol::{
+    CollectedEvidenceMetrics, IncidentDatabaseSelector, IncidentReadGap,
+    reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryEvidence},
+};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 use serde::Serialize;
 
@@ -57,7 +71,7 @@ impl<'a> Presentation<'a> {
             recorded_before: &report.recorded_before,
             discovery_complete: report.discovery_complete,
             presentation_complete: false,
-            source_context: culprit_core::t!("mcp.incident.source_context"),
+            source_context: culprit_model::t!("mcp.incident.source_context"),
             incidents_available: report.incidents.len(),
             incidents_omitted: 0,
             incidents: report.incidents.iter().take(INCIDENT_LIMIT).map(Incident::new).collect(),
@@ -106,9 +120,9 @@ impl<'a> Presentation<'a> {
 }
 #[derive(Serialize)]
 struct History<'a> {
-    provenance: culprit_core::IncidentHistoryProvenance,
+    provenance: culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance,
     selected_read_complete: bool,
-    source_state: Option<culprit_core::SourceState>,
+    source_state: Option<culprit_model::coverage::SourceState>,
     source_reason: Option<String>,
     title: String,
     summary: String,
@@ -121,7 +135,7 @@ struct History<'a> {
     text_truncated: bool,
 }
 impl<'a> History<'a> {
-    fn new(report: &'a culprit_core::IncidentHistoryReport) -> Self {
+    fn new(report: &'a culprit_protocol::reports::incident_history_report::IncidentHistoryReport) -> Self {
         Self {
             provenance: report.provenance,
             selected_read_complete: report.selected_read_complete,
@@ -162,9 +176,9 @@ struct HistoryEntry<'a> {
     analysis: DiagnosticAnalysisStatus,
     source: &'a str,
     target_id: &'a str,
-    target_scope: culprit_core::MeasurementScope,
+    target_scope: culprit_model::MeasurementScope,
     scope_id: &'a str,
-    scope: culprit_core::MeasurementScope,
+    scope: culprit_model::MeasurementScope,
     scope_label: String,
     title: String,
     phase: String,
@@ -267,7 +281,7 @@ struct Incident<'a> {
     candidate_queries: Vec<Query<'a>>,
     candidate_queries_available: usize,
     candidate_queries_omitted: usize,
-    attribution_status: culprit_core::DerivedAttributionStatus,
+    attribution_status: culprit_model::derived_diagnosis::DerivedAttributionStatus,
     mechanism: Option<String>,
     developer_action: String,
     verification: String,
@@ -391,8 +405,8 @@ impl<'a> Sql<'a> {
     }
 }
 pub(in crate::tools) fn preview(text: &str) -> String {
-    culprit_core::format::escaped_preview(text, TEXT_CHARS).text
+    culprit_model::format::escaped_preview(text, TEXT_CHARS).text
 }
 pub(in crate::tools) fn truncated(text: &str) -> bool {
-    culprit_core::format::escaped_preview(text, TEXT_CHARS).truncated
+    culprit_model::format::escaped_preview(text, TEXT_CHARS).truncated
 }

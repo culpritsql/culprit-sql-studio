@@ -1,10 +1,12 @@
 //! Observer handles record existing owner transitions; they dispatch and authorize no native work.
 use super::{
-    CollectionStop, EngineId, MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary,
-    ProviderAttempt, ProviderCall, ProviderFactorySpan, ProviderReadCoverage, ProviderReadDisposition,
-    ProviderReadFailure, ProviderReadGap, ProviderReadKind, ProviderReaderDisposition, ProviderReaderSummary,
-    ProviderSetupAccounting, Result, SourceAdmissionRoute, invalid, settled_work, valid_id,
+    EngineId, MAX_PROVIDER_ACQUISITION_BYTES, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderAttempt,
+    ProviderCall, ProviderFactorySpan, ProviderReadCoverage, ProviderReadDisposition, ProviderReadFailure,
+    ProviderReadGap, ProviderReadKind, ProviderReaderDisposition, ProviderReaderSummary, ProviderSetupAccounting,
+    Result, invalid, settled_work, valid_id,
 };
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::SourceAdmissionRoute;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -22,7 +24,7 @@ pub struct ProviderReadObservation {
 #[derive(Clone, Default)]
 pub struct ProviderReadContext {
     state: Option<Arc<Mutex<State>>>,
-    engine: Option<crate::ResolvedEngine>,
+    engine: Option<culprit_model::ResolvedEngine>,
 }
 struct State {
     id: String,
@@ -223,7 +225,7 @@ fn freeze(state: &mut State, failure: Option<ProviderReadFailure>) -> ProviderAc
     if !summary.has_ordered_client_clocks() {
         add_gap(&mut summary, ProviderReadGap::ClientClockChanged);
     }
-    if crate::serialization::json_size(&summary, MAX_PROVIDER_ACQUISITION_BYTES).is_err() {
+    if culprit_model::plan::json_size(&summary, MAX_PROVIDER_ACQUISITION_BYTES).is_err() {
         summary.omitted_readers = summary.omitted_readers.saturating_add(summary.readers.len() as u32);
         summary.readers.clear();
         summary.coverage = ProviderReadCoverage::Unavailable { reason: ProviderReadGap::Oversized };
@@ -237,16 +239,16 @@ impl ProviderReadContext {
         Self::default()
     }
     /// Supply the grammar selected by the operation that opened this reader.
-    pub fn with_admitted_template_grammar(mut self, engine: crate::ResolvedEngine) -> Self {
+    pub fn with_admitted_template_grammar(mut self, engine: culprit_model::ResolvedEngine) -> Self {
         self.engine = Some(engine);
         self
     }
 
-    pub fn template_grammar(&self) -> Option<&'static crate::dialect::GrammarProfile> {
+    pub fn template_grammar(&self) -> Option<&'static culprit_model::dialect::grammar::GrammarProfile> {
         self.engine.map(|owner| owner.grammar())
     }
 
-    pub fn admitted_engine(&self) -> Option<crate::ResolvedEngine> {
+    pub fn admitted_engine(&self) -> Option<culprit_model::ResolvedEngine> {
         self.engine
     }
 

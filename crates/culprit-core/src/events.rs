@@ -9,17 +9,17 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::LocalizedText;
-use crate::changes::{Changes, epoch};
+use crate::changes::Changes;
+use culprit_model::LocalizedText;
+use culprit_model::changes::epoch;
 
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_model::events::{EventAction, EventKind, EventLink, EventSource};
+use culprit_model::events::{EventAction, EventKind, EventSource};
 
 /// One thing that changed, and when.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct ChangeEvent {
     /// Opaque identity for matching an event across reads.
     pub id: String,
@@ -59,7 +59,7 @@ impl ChangeEvent {
         source: EventSource,
         subject: &str,
         at: &str,
-        title: impl Into<crate::i18n::Message>,
+        title: impl Into<culprit_model::i18n::Message>,
     ) -> ChangeEvent {
         ChangeEvent {
             id: format!("{}:{}:{at}", kind.slug(), subject.to_ascii_lowercase()),
@@ -117,7 +117,7 @@ impl ChangeEvent {
         self
     }
 
-    pub fn detail(mut self, detail: impl Into<crate::i18n::Message>) -> ChangeEvent {
+    pub fn detail(mut self, detail: impl Into<culprit_model::i18n::Message>) -> ChangeEvent {
         self.detail = Some(LocalizedText::new(detail));
         self
     }
@@ -180,22 +180,23 @@ impl ChangeEvent {
         }
         match &job.reference.native {
             crate::JobExecutionIdentity::TimescaleHistory { started_at, .. } => {
-                crate::telemetry::canonical_time(&self.at).ok() == crate::telemetry::canonical_time(started_at).ok()
+                culprit_model::time::canonical_time(&self.at).ok()
+                    == culprit_model::time::canonical_time(started_at).ok()
                     && self
                         .until
                         .as_deref()
-                        .is_none_or(|until| crate::telemetry::ObservationBounds::new(&self.at, until).is_some())
+                        .is_none_or(|until| culprit_model::time::ObservationBounds::new(&self.at, until).is_some())
             }
             crate::JobExecutionIdentity::MssqlAgentActive { started_without_offset, .. } => {
                 let Some(until) = self.until.as_deref() else {
                     return false;
                 };
-                job.status == crate::JobExecutionStatus::InProgress
+                job.status == culprit_model::JobExecutionStatus::InProgress
                     && chrono::DateTime::parse_from_rfc3339(started_without_offset).is_err()
-                    && crate::telemetry::ObservationBounds::new(&self.at, until).is_some()
-                    && crate::telemetry::ObservationBounds::new(&job.reference.acquisition.observed_from, &self.at)
+                    && culprit_model::time::ObservationBounds::new(&self.at, until).is_some()
+                    && culprit_model::time::ObservationBounds::new(&job.reference.acquisition.observed_from, &self.at)
                         .is_some()
-                    && crate::telemetry::ObservationBounds::new(until, &job.reference.acquisition.observed_until)
+                    && culprit_model::time::ObservationBounds::new(until, &job.reference.acquisition.observed_until)
                         .is_some()
             }
             _ => false,
@@ -303,14 +304,18 @@ impl EventSelection {
 pub fn correlate_in(
     changes: &mut Changes,
     events: Vec<ChangeEvent>,
-    engine: crate::ResolvedEngine,
-) -> crate::Result<()> {
-    crate::EngineAccess::admitted(engine).require_owner(&changes.engine)?;
+    engine: culprit_model::ResolvedEngine,
+) -> culprit_model::error::Result<()> {
+    culprit_model::engine_access::EngineAccess::admitted(engine).require_owner(&changes.engine)?;
     correlate_for_grammar(changes, events, engine.grammar());
     Ok(())
 }
 
-fn correlate_for_grammar(changes: &mut Changes, events: Vec<ChangeEvent>, grammar: &crate::dialect::GrammarProfile) {
+fn correlate_for_grammar(
+    changes: &mut Changes,
+    events: Vec<ChangeEvent>,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
+) {
     let (Some(b0), Some(_r0), Some(r1)) =
         (epoch(&changes.baseline.start), epoch(&changes.recent.start), epoch(&changes.recent.end))
     else {
@@ -333,18 +338,19 @@ mod tests {
 
     use culprit_model::events::{around_then, link};
 
-    use super::{ChangeEvent, Changes, EventAction, EventKind, EventSource, correlate_for_grammar, correlate_in};
-    use crate::changes::{
+    use super::{ChangeEvent, Changes, correlate_for_grammar, correlate_in};
+    use culprit_model::changes::{
         ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryChange, QueryPeriods,
     };
-    use crate::model::TimelineSource;
+    use culprit_model::events::{EventAction, EventKind, EventSource};
+    use culprit_model::workload::TimelineSource;
 
     fn stats(runs: f64, mean: f64) -> PeriodStats {
         PeriodStats::measured(runs, runs * mean)
     }
 
     fn changes(queries: Vec<QueryPeriods>) -> Changes {
-        let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let mut recent_total = PeriodStats::measured(0.0, 0.0);
         let mut baseline_total = PeriodStats::measured(0.0, 0.0);
         for q in &queries {
@@ -366,7 +372,7 @@ mod tests {
         };
         crate::changes::compare_in(
             "shop",
-            crate::test_support::engine(&roster, &crate::engine_ids::POSTGRES),
+            crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::POSTGRES),
             data,
             &CompareOptions::default(),
         )
@@ -423,10 +429,10 @@ mod tests {
             r#"Changes { connection: "shop", engine: EngineId("mssql"), source: Scans, population: None, baseline: Period { start: "2026-10-11T08:00:00Z", end: "2026-10-11T12:00:00Z" }, recent: Period { start: "2026-10-11T12:00:00Z", end: "2026-10-11T16:00:00Z" }, baseline_total: PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower. Around then: an index change.", queries: [QueryChange { query_id: "orders", text: "SELECT id FROM [shop].[orders]", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: Some(100.0), total_ms: Some(200.0), mean_ms: Some(2.0), min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: Some(100.0), total_ms: Some(8000.0), mean_ms: Some(80.0), min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run). Around then: Index ix was dropped from shop.orders between the Sun 11:00 UTC and 12:15 UTC scans (this query uses shop.orders).", reason: None, context: [EventLink { event: "index:shop.orders.ix:2026-10-11T12:15:00Z", why: "this query uses shop.orders", strong: true }] }], unchanged: 0, notes: [], periods_from_scans: None, events: [ChangeEvent { id: "index:shop.orders.ix:2026-10-11T12:15:00Z", kind: Index, source: Scans, action: Some(Dropped), at: "2026-10-11T12:15:00Z", after: Some("2026-10-11T11:00:00Z"), until: None, title: LocalizedText { text: "Index ix was dropped from shop.orders", source: None }, detail: None, table: Some("shop.orders"), object: None, minor: false, by: None, mark_id: None, job_execution: None }] }"#,
         ].into_iter();
         let roster = culprit_portable_roster::builtin_roster();
-        let foreign = roster.require(&crate::engine_ids::POSTGRES).unwrap();
+        let foreign = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         for (engine, text) in [
-            (crate::engine_ids::MYSQL, "SELECT id FROM `shop`.`orders`"),
-            (crate::engine_ids::MSSQL, "SELECT id FROM [shop].[orders]"),
+            (culprit_portable_roster::engine_ids::MYSQL, "SELECT id FROM `shop`.`orders`"),
+            (culprit_portable_roster::engine_ids::MSSQL, "SELECT id FROM [shop].[orders]"),
         ] {
             let owner = roster.require(&engine).unwrap();
             let mut initial = changes(vec![query("orders", text, Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0)))]);
@@ -441,7 +447,8 @@ mod tests {
             assert_eq!(scoped.queries[0].context.len(), 1);
             assert_eq!(format!("{:?}", scoped), expected.next().unwrap());
 
-            let expected = crate::EngineAccess::admitted(foreign).require_owner(engine).unwrap_err();
+            let expected =
+                culprit_model::engine_access::EngineAccess::admitted(foreign).require_owner(engine).unwrap_err();
             let before = serde_json::to_vec(&initial).unwrap();
             let error = correlate_in(&mut initial, events.clone(), foreign).unwrap_err();
             assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
@@ -585,7 +592,7 @@ mod tests {
                                 ratio: None,
                                 impact_ms: 0.0,
                                 recent_share: 0.0,
-                                plan_switch: switched.then(|| crate::changes::PlanSwitch {
+                                plan_switch: switched.then(|| culprit_model::changes::PlanSwitch {
                                     from: "a".into(),
                                     to: "b".into(),
                                     from_label: None,
@@ -711,7 +718,7 @@ Database time per hour rose 4.5×: 50 ms → 225 ms. 1 query got slower. Around 
             EventSource::ImportedArtifact,
             "artifact:0",
             "2026-10-11T11:55:00Z",
-            crate::message!("native_logs.mssql.attention.title"),
+            culprit_model::message!("native_logs.mssql.attention.title"),
         );
         imported.table = Some("orders".into());
         assert!(link(&imported, &changes.queries[0], &["orders".into()], None, (0.0, f64::MAX)).is_none());

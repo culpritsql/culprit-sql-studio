@@ -1,11 +1,10 @@
 //! Plan enrichment boundary: binds engine-supplied `AnalysisPolicies` to `culprit_checks::plan_catalog`.
 
-use crate::plan::Plan;
 use culprit_check_kit::engine_policy::AnalysisPolicies;
-// bridge(core-cut): removed by the Core re-export sweep
-pub use culprit_checks::plan_catalog::{CatalogColumn, CatalogIndex, CatalogTable, apply_index_methods};
+use culprit_checks::plan_catalog::{CatalogColumn, CatalogIndex};
 use culprit_checks::plan_catalog::{CatalogContext, mark_table_indexes_for};
 use culprit_model::EngineId;
+use culprit_portable_roster::BuiltinPlan as Plan;
 use std::collections::HashMap;
 
 /// The recorded operation is authoritative when an engine captures its internal scan/sort instead of the
@@ -16,35 +15,39 @@ pub fn statistics_maintenance_note(engine: EngineId, statement: &str) -> Option<
 }
 
 pub fn statistics_maintenance_note_for_policy(
-    policy: crate::PlanPolicy,
+    policy: culprit_model::PlanPolicy,
     statement: &str,
     policies: &AnalysisPolicies,
 ) -> Option<String> {
     policies
         .plan_for_policy(policy)
         .statistics_maintenance_operation(statement)
-        .map(|_| crate::t!("insight.note.statistics_maintenance"))
+        .map(|_| culprit_model::t!("insight.note.statistics_maintenance"))
 }
 
 /// Mark a statement under the admitted owner of the plan it describes.
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
-pub fn mark_query_in(plan: &mut Plan, statement: &str, policy: crate::PlanPolicy) -> crate::Result<()> {
+pub fn mark_query_in(
+    plan: &mut Plan,
+    statement: &str,
+    policy: culprit_model::PlanPolicy,
+) -> culprit_model::error::Result<()> {
     mark_query_with(plan, statement, policy, crate::engines::builtin_analysis_policies())
 }
 
 pub fn mark_query_with(
     plan: &mut Plan,
     statement: &str,
-    policy: crate::PlanPolicy,
+    policy: culprit_model::PlanPolicy,
     policies: &AnalysisPolicies,
-) -> crate::Result<()> {
+) -> culprit_model::error::Result<()> {
     let _ = crate::engines::PlanView::open(plan, policy)?;
     mark_query_for(plan, statement, policy, policies);
     Ok(())
 }
 
-fn mark_query_for(plan: &mut Plan, statement: &str, policy: crate::PlanPolicy, policies: &AnalysisPolicies) {
+fn mark_query_for(plan: &mut Plan, statement: &str, policy: culprit_model::PlanPolicy, policies: &AnalysisPolicies) {
     let operation = policies.plan_for_policy(policy).statistics_maintenance_operation(statement);
     culprit_checks::plan_catalog::mark_statistics_maintenance(plan, operation);
 }
@@ -55,7 +58,7 @@ pub use snapshot::{
     mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
 };
 
-fn apply_catalog_for(plan: &mut Plan, context: CatalogContext<'_>, policy: crate::PlanPolicy) {
+fn apply_catalog_for(plan: &mut Plan, context: CatalogContext<'_>, policy: culprit_model::PlanPolicy) {
     culprit_checks::plan_catalog::apply_catalog_for(plan, context, policy);
 }
 
@@ -68,7 +71,7 @@ pub fn apply_changed_columns(plan: &mut Plan, columns: &[CatalogColumn<'_>]) {
 pub fn apply_changed_columns_with(
     plan: &mut Plan,
     columns: &[CatalogColumn<'_>],
-    policy: crate::PlanPolicy,
+    policy: culprit_model::PlanPolicy,
     policies: &AnalysisPolicies,
 ) {
     if policies.plan_for_policy(policy).checks_changed_columns {
@@ -87,7 +90,7 @@ pub fn apply_possible_keys(plan: &mut Plan, indexes: &[CatalogIndex<'_>]) {
 fn apply_possible_keys_for(
     plan: &mut Plan,
     indexes: &[CatalogIndex<'_>],
-    policy: crate::PlanPolicy,
+    policy: culprit_model::PlanPolicy,
     policies: &AnalysisPolicies,
 ) {
     if policies.plan_for_policy(policy).expands_possible_keys {

@@ -5,10 +5,10 @@ pub(crate) mod output;
 
 use crate::collector::outbox::repository::CaptureTx;
 use crate::collector::outbox::{artifacts::ValidatedCapture, records::outputs, repository::Capture};
-use culprit_core::telemetry::{
-    DiagnosticCaptureRef, OutboxProblem, counter_history_barrier, diagnostic_custody::eligible_manifest,
-};
+use culprit_core::telemetry::{counter_history_barrier, diagnostic_custody::eligible_manifest};
+use culprit_model::error_detail::OutboxProblem;
 use culprit_model::{Result, locate_error};
+use culprit_protocol::DiagnosticCaptureRef;
 
 pub(crate) fn pin_diagnostic_history_for_commit(
     tx: &CaptureTx<'_>,

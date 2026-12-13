@@ -1,5 +1,8 @@
 //! One explicit host grant for read-only access to the injected reader's configured archive namespace.
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_model::{
+    error::{Error, ErrorCode, Result},
+    t,
+};
 use culprit_workspace::{WarehouseFleetReader, WarehouseIncidentReader};
 use std::sync::{
     Arc,

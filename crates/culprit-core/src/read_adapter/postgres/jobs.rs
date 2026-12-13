@@ -1,6 +1,9 @@
 //! Bind one original PostgreSQL scheduler read to the retained job stream.
+
 use crate::read_adapter::FrozenObservation;
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_postgres_knowledge::timescale::jobs::acquisition::JobRead;
 pub fn bind_postgres_jobs(read: JobRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let captured = crate::facts::postgres::bind_timescale_job_read(read, request.budget.total_bytes as usize)?;

@@ -2,9 +2,16 @@ use super::*;
 use crate::capture_fixtures::blocking::BlockingCase;
 use crate::capture_fixtures::blocking::blocking_evidence;
 use crate::capture_fixtures::blocking::blocking_evidence_cases;
-use culprit_core::SourceState;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    limits::OperationGuard,
+};
 #[cfg(test)]
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{NativeRecordIdentity, SourcePartition, SourceShutdown};
 
 async fn analyze(reader: &OutboxCaptureReader, id: &str) -> Result<LocalBlockingAnalysis> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -91,7 +98,7 @@ async fn unavailable_owner_context_and_native_request_end_remain_explicit_after_
         match case {
             BlockingCase::IdleOwner => {
                 let chain = &report.blocking.as_ref().unwrap().chains[0];
-                assert_eq!(chain.head_kind, culprit_core::blocking::HeadKind::IdleInTransaction);
+                assert_eq!(chain.head_kind, culprit_protocol::blocking::HeadKind::IdleInTransaction);
                 assert!(
                     chain.tree.context.as_ref().unwrap().sql.is_none(),
                     "previous SQL cannot identify the idle transaction owner"
@@ -212,7 +219,7 @@ async fn scoped_blocking_checks_the_frame_owner_against_the_saved_engine() {
         if accepted {
             assert!(matches!(result, Ok(LocalCapturedAnalysis::Blocking(_))));
         } else {
-            assert_eq!(result.unwrap_err().message, culprit_core::t!("collection.invalid_source"));
+            assert_eq!(result.unwrap_err().message, culprit_model::t!("collection.invalid_source"));
         }
     }
 }
@@ -276,7 +283,7 @@ async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
             name: name.into(),
             input: "postgres://reader@fixture.example.test/orders".into(),
             engine: Some(engine.clone()),
-            auth: Some(culprit_core::AuthKind::NONE),
+            auth: Some(culprit_model::AuthKind::NONE),
             ..Default::default()
         })
         .unwrap();

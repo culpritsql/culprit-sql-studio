@@ -1,9 +1,20 @@
 //! Actual canonical capture/publication/index/body proofs exercise details; no source/native connection runs.
+
 use super::*;
-use crate::collected_resources::references;
 use crate::evidence::EvidenceService;
-use culprit_core::telemetry::{StatementReferencesExt, digest};
+use culprit_core::telemetry::StatementReferencesExt;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
+use culprit_model::plan::digest;
+use culprit_model::{
+    error::ErrorDetail,
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::{
+    CollectionTarget, DefinitionContentKind, MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS, PublishedResourceRequest,
+    PublishedResourceWindow, WarehouseArtifactGap, WarehouseArtifactQuery, WarehouseArtifactText,
+    WarehouseArtifactTextRead, WarehouseWindowView, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
+};
 
 async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
     let (source, mut rows) = crate::capture_fixtures::window::case(6, Some("artifact-native-epoch"));
@@ -31,7 +42,7 @@ async fn long_sql() -> (Fixture, WarehouseArtifactQuery, String) {
     let capture = session.read(&fixture.request.range_id, &[EvidenceFamily::QueryRuntime]).await.unwrap();
     let row =
         capture.records().iter().find(|row| matches!(row.row().record, TelemetryRecord::QueryRuntime(_))).unwrap();
-    let reference = references::from_record(&capture, row).unwrap();
+    let reference = culprit_evidence::original_projection::references::from_record(&capture, row).unwrap();
     let resources = fixture
         .service
         .resources(&PublishedResourceRequest::default(), EvidenceReadBudget::default(), &token)

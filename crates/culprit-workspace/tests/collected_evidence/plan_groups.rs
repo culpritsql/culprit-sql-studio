@@ -1,10 +1,13 @@
 use super::fixture::Fixture;
-use culprit_core::engine_ids;
-use culprit_core::{
-    QueryStat,
-    collected_analysis::{CollectedAnalysisLimit, CollectedQueryAnalysis},
-    telemetry::*,
+use culprit_core::{QueryStat, collected_analysis::CollectedQueryAnalysis, telemetry::*};
+use culprit_model::derived_diagnosis::CollectedAnalysisLimit;
+use culprit_model::{
+    plan::DefinitionPayload,
+    runtime_measurement::{MeasurementValue, NativeDefinitionReference, RuntimeMetricKey},
+    waits::WaitClass,
 };
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::CollectionTarget;
 use culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase;
 use culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence;
 

@@ -1,20 +1,31 @@
 //! Composed holder binding, evidence compatibility and identity-receipt conformance over `MssqlBinding`.
+
 use super::{capture_activity, capture_page_waits, holder_focus};
+use crate::capture_fixtures::{
+    compatible_read::{require_readable_source, require_successful_reads},
+    page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
+};
 use crate::registry::mssql::MssqlBinding;
+use culprit_core::{
+    Observation, ObservationBody, TelemetryProvider,
+    facts::{EngineFact, MssqlFact},
+    telemetry::*,
+};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::StateSourceCoverage,
+    error_detail::CollectionStop,
+    identity::SessionLifecycle,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_model::{error::ErrorCode, wait_resources::WaitResourceKind};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native, replace};
-use std::collections::BTreeMap;
-use {
-    crate::capture_fixtures::{
-        compatible_read::{require_readable_source, require_successful_reads},
-        page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
-    },
-    culprit_core::{
-        ErrorCode, Observation, ObservationBody, TelemetryProvider, WaitResourceKind,
-        facts::{EngineFact, MssqlFact},
-        telemetry::*,
-    },
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeReadContext, ReadQueryMetrics, SourceShutdown,
+    TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
 };
+use std::collections::BTreeMap;
 
 struct RetainedScenario {
     activity_source: CollectionDescription,

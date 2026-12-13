@@ -1,20 +1,25 @@
 //! A source-owned proof may honestly lack runtime values. Its canonical XML preserves attribute presence
 //! after value redaction; STATISTICS XML from another acquisition never fills those absent attributes.
+
+use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
 #[cfg(feature = "collector")]
 use crate::collector::{
     analytical::test_support::LocalCaptureFixture,
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup},
 };
-#[cfg(feature = "collector")]
-use culprit_core::{Plan, Result, limits::OperationGuard};
+use culprit_core::telemetry::*;
+use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterValueState};
+use culprit_model::{
+    error_detail::DeliveryProblem,
+    plan::{DefinitionPayload, digest},
+};
+use culprit_protocol::{ActivityWaitOwner, TelemetryStream};
 #[cfg(feature = "collector")]
 use std::time::Duration;
+#[cfg(feature = "collector")]
 use {
-    crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence},
-    culprit_core::{
-        plan_facts::{PlanParameterComparison, PlanParameterValueState},
-        telemetry::*,
-    },
+    culprit_model::{error::Result, limits::OperationGuard},
+    culprit_portable_roster::BuiltinPlan as Plan,
 };
 
 #[cfg(feature = "mssql-native-tests")]
@@ -53,7 +58,7 @@ fn owned_snapshot_request(dataset: SnapshotDataset) -> CollectionRequest {
         selection: CollectionSelection::plain_snapshot(dataset),
         budget: CollectionBudget::default(),
     };
-    let recipe = crate::registry::registration(culprit_core::engine_ids::MSSQL)
+    let recipe = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
         .unwrap()
         .telemetry_recipes()
         .to_vec()
@@ -216,7 +221,7 @@ fn borrowed_runtime_claim_is_refused_even_if_a_structural_proof_digest_is_recomp
     assert!(definition.is_valid(), "a content digest alone is not native attribute evidence");
     let error =
         culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[test]
@@ -232,7 +237,7 @@ fn borrowed_compiled_claim_is_rejected_by_the_production_parser_even_with_a_reco
     assert!(definition.is_valid());
     let error =
         culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
 #[test]
@@ -252,7 +257,7 @@ fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
         assert!(definition.is_valid());
         let error =
             culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&definition, &source).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
 
@@ -260,7 +265,8 @@ fn a_false_absence_claim_cannot_hide_either_present_native_value_attribute() {
 #[tokio::test]
 async fn sealed_scalar_blocking_projection_requires_the_original_blocker_generation() {
     use crate::capture_fixtures::activity::scalar_blocking_activity_evidence;
-    use culprit_core::blocking::{HeadKind, analyze_activity_in};
+    use culprit_core::blocking::analyze_activity_in;
+    use culprit_protocol::blocking::HeadKind;
 
     for reused_session in [false, true] {
         let (source, mut rows) = scalar_blocking_activity_evidence();

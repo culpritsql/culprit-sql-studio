@@ -6,7 +6,7 @@ pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::page_server_
     admit_explanation(
         snapshot,
         crate::source_id::QUERY_STORE.into(),
-        crate::message!("view.page_server_reads.invalid"),
+        culprit_model::message!("view.page_server_reads.invalid"),
         result,
     )
     .flatten()

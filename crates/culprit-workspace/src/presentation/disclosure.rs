@@ -12,10 +12,9 @@ use culprit_core::page_server_read_report::{
 use culprit_core::reports::query_store_statement_report::QueryStoreStatementExplanation;
 use culprit_core::telemetry::TaskSpaceIdentity;
 use culprit_core::{
-    CheckAssessment, CompilationExplanation, CompilationReport, LockedCheck, NativeDetail, ObservedWaitResource,
-    PageWaitActivityReference, PageWaitBlockingContext, PageWaitBlockingParticipation, PageWaitExplanation,
-    PageWaitReport, PageWaitTaskReference, RefinementDecision, RefinementOutcome, Report, ReportSection,
-    ResolvedReport, Result, SectionSet, SharedDetail, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
+    CompilationExplanation, CompilationReport, NativeDetail, PageWaitActivityReference, PageWaitBlockingContext,
+    PageWaitBlockingParticipation, PageWaitExplanation, PageWaitReport, PageWaitTaskReference, Report, ReportSection,
+    ResolvedReport, SectionSet, SharedDetail, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
@@ -24,6 +23,13 @@ use culprit_model::plan::DefinitionPayload;
 use culprit_model::server::typed_numeric_version;
 use culprit_model::workload::{StatementActivity, StatementCost};
 use culprit_model::{NativeQueryIdentity, SensitiveKind};
+use culprit_model::{
+    check_evidence::CheckAssessment,
+    error::Result,
+    finding::LockedCheck,
+    refinement::{RefinementDecision, RefinementOutcome},
+    wait_resources::ObservedWaitResource,
+};
 
 use crate::presentation::findings::{self, FixSql};
 use crate::presentation::mask::{
@@ -100,14 +106,14 @@ fn project_definition(payload: &mut DefinitionPayload, policy: SqlDisclosure) {
         DefinitionPayload::Available { text, sha256, redaction_version, recompile_on_execution: _ } => {
             *text = policy.sql(text).into_owned();
             *sha256 = culprit_model::Digest::sha256(text.as_bytes());
-            *redaction_version = culprit_core::telemetry::REDACTION_VERSION;
+            *redaction_version = culprit_model::plan::REDACTION_VERSION;
         }
         DefinitionPayload::Unavailable { reason: _ } => {}
     }
 }
 
-fn project_metrics(metrics: &mut [culprit_core::Metric], policy: SqlDisclosure) {
-    for culprit_core::Metric { label, value: _, unit: _, text, key: _ } in metrics {
+fn project_metrics(metrics: &mut [culprit_model::Metric], policy: SqlDisclosure) {
+    for culprit_model::Metric { label, value: _, unit: _, text, key: _ } in metrics {
         mask_string(label, policy);
         mask_opt_string(text, policy);
     }
@@ -417,7 +423,7 @@ fn project_summary(
         if let Some(finding_id) = finding {
             let mapped = mask_finding_id_str(finding_id.as_str(), policy, masker, Some(finding_ids));
             *finding = (mapped != culprit_model::REDACTED_PLACEHOLDER)
-                .then(|| culprit_core::FindingId::parse(&mapped).ok())
+                .then(|| culprit_model::FindingId::parse(&mapped).ok())
                 .flatten();
         }
     }
@@ -500,8 +506,8 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
     });
 }
 
-fn project_provenance(provenance: &mut culprit_core::AnalysisProvenance, policy: SqlDisclosure) {
-    let culprit_core::AnalysisProvenance {
+fn project_provenance(provenance: &mut culprit_model::analysis_provenance::AnalysisProvenance, policy: SqlDisclosure) {
+    let culprit_model::analysis_provenance::AnalysisProvenance {
         analyzer: _,
         pipeline: _,
         extensions: _,
@@ -511,8 +517,8 @@ fn project_provenance(provenance: &mut culprit_core::AnalysisProvenance, policy:
         baselines,
     } = provenance;
     for baseline in baselines {
-        let culprit_core::BaselineReference { purpose: _, scan, measurement, redaction_stamps } = baseline;
-        let culprit_core::ScanReference { id, taken_at: _, database } = scan;
+        let culprit_model::identity::BaselineReference { purpose: _, scan, measurement, redaction_stamps } = baseline;
+        let culprit_model::identity::ScanReference { id, taken_at: _, database } = scan;
         mask_opt_string(id, policy);
         *database = None;
         *measurement = None;
@@ -644,7 +650,7 @@ pub fn sanitize_relation_identifier(
 pub fn sanitized_server_header(
     product: &str,
     version: &str,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     policy: SqlDisclosure,
 ) -> String {
     if policy.allows_original() {
@@ -657,16 +663,17 @@ pub fn sanitized_server_header(
 
 /// Sanitize a server-reported product banner to an engine-declared product label (plus optional pure numeric version),
 /// derived strictly from `engine.spec().products()`.
-pub fn sanitize_product_label(product: &str, engine: culprit_core::ResolvedEngine) -> String {
+pub fn sanitize_product_label(product: &str, engine: culprit_model::ResolvedEngine) -> String {
     culprit_model::server::sanitize_product_label(product, engine.spec())
 }
 
 fn drift_summary_from_items(
     drift: &culprit_core::Drift,
-    engine_a: culprit_core::ResolvedEngine,
-    engine_b: culprit_core::ResolvedEngine,
+    engine_a: culprit_model::ResolvedEngine,
+    engine_b: culprit_model::ResolvedEngine,
 ) -> String {
-    use culprit_core::{DriftKind, DriftPresence, format, i18n, key, t};
+    use culprit_core::{DriftKind, DriftPresence};
+    use culprit_model::{format, i18n, key, t};
     if drift.a.engine != drift.b.engine {
         return t!(
             "view.drift.engines_differ",
@@ -713,11 +720,12 @@ pub fn drift(
     b: SqlDisclosure,
     masker_a: &IdentityMasker<'_>,
     masker_b: &IdentityMasker<'_>,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<()> {
-    use culprit_core::{DriftKind, DriftPresence, t};
+    use culprit_core::{DriftKind, DriftPresence};
     use culprit_model::REDACTED_PLACEHOLDER;
     use culprit_model::disclosure::SqlFragment;
+    use culprit_model::t;
 
     if a.allows_original() && b.allows_original() {
         return Ok(());
@@ -1005,7 +1013,7 @@ pub fn changes(
     changes: &mut culprit_core::Changes,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<()> {
     let owner = roster.require(&changes.engine)?;
     let policy = policy.for_owner(owner);
@@ -1046,7 +1054,7 @@ pub fn changes(
     mask_opt_string(periods_from_scans, policy);
 
     for query in queries {
-        let culprit_core::changes::QueryChange {
+        let culprit_model::changes::QueryChange {
             query_id: _,
             text,
             object_name,
@@ -1066,7 +1074,7 @@ pub fn changes(
         if let Some(object) = object_name {
             *object = sanitize_relation_identifier(object, grammar, 4, keep_parts);
         }
-        if let Some(culprit_core::changes::PlanSwitch { from: _, to: _, from_label, to_label, at, what }) = plan_switch
+        if let Some(culprit_model::changes::PlanSwitch { from: _, to: _, from_label, to_label, at, what }) = plan_switch
         {
             mask_opt_string(from_label, policy);
             mask_opt_string(to_label, policy);
@@ -1075,7 +1083,7 @@ pub fn changes(
         }
         mask_string(headline, policy);
         mask_opt_string(reason, policy);
-        for culprit_core::events::EventLink { event, why, strong: _ } in context {
+        for culprit_model::events::EventLink { event, why, strong: _ } in context {
             *event = masker.mask_if(policy, SensitiveKind::NativeIdentity, event);
             mask_string(why, policy);
         }
@@ -1093,7 +1101,7 @@ pub fn query_progress(
     progress: &mut culprit_core::QueryProgress,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-    roster: &culprit_core::Roster,
+    roster: &culprit_model::Roster,
 ) -> Result<()> {
     let owner = roster.require(&progress.engine)?;
     let policy = policy.for_owner(owner);
@@ -1161,6 +1169,8 @@ pub fn query_progress(
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::finding::IndexNote;
+
     use super::*;
     use crate::redaction_ingress::RedactionIngress;
 
@@ -1170,7 +1180,7 @@ mod tests {
         use culprit_model::workload::StatementOrigin;
 
         let roster = culprit_portable_roster::builtin_roster();
-        let policy = SqlDisclosure::redacted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
+        let policy = SqlDisclosure::redacted(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());
         let masker = IdentityMasker::unstamped();
         let mut statement = QueryStoreStatementExplanation {
             binding: QueryStoreStatementBinding::Captured,
@@ -1198,14 +1208,17 @@ mod tests {
     #[test]
     fn disclosure_bounds_timestamps_counts_and_closed_progress_text() {
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let policy = SqlDisclosure::redacted(owner);
         let masker = IdentityMasker::unstamped();
         let kept_at = "2026-10-11T12:00:00Z";
         let rows_basis = "Rows each operator has produced against the optimizer's estimate, weighted by cost";
 
-        let mut progress =
-            culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, "not-a-time".into());
+        let mut progress = culprit_core::QueryProgress::unobserved(
+            "42",
+            culprit_portable_roster::engine_ids::MSSQL,
+            "not-a-time".into(),
+        );
         progress.page_server_reads = Some("1".repeat(21));
         progress.state = Some("CANARY_STATE".into());
         progress.wait = Some("CANARY_WAIT".into());
@@ -1221,7 +1234,8 @@ mod tests {
         assert_eq!(progress.percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
         assert_eq!(progress.phase_percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
 
-        let mut kept = culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, kept_at.into());
+        let mut kept =
+            culprit_core::QueryProgress::unobserved("42", culprit_portable_roster::engine_ids::MSSQL, kept_at.into());
         kept.page_server_reads = Some("9007199254740993".into());
         kept.state = Some("active".into());
         kept.percent_basis = Some(rows_basis.into());
@@ -1232,11 +1246,11 @@ mod tests {
         assert_eq!(kept.percent_basis.as_deref(), Some(rows_basis));
 
         let mut event = culprit_core::ChangeEvent::new(
-            culprit_core::EventKind::Restart,
-            culprit_core::EventSource::Database,
+            culprit_model::events::EventKind::Restart,
+            culprit_model::events::EventSource::Database,
             "subject",
             kept_at,
-            culprit_core::message!("engine.history.restarted"),
+            culprit_model::message!("engine.history.restarted"),
         );
         event.mark_id = Some("private-mark".into());
         event.at = "not-a-time".into();
@@ -1244,28 +1258,31 @@ mod tests {
         event.until = Some(kept_at.into());
         let mut changes = culprit_core::Changes {
             connection: "shop".into(),
-            engine: culprit_core::engine_ids::MSSQL,
-            source: culprit_core::TimelineSource::IntervalHistory,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
+            source: culprit_model::workload::TimelineSource::IntervalHistory,
             population: None,
-            baseline: culprit_core::Period { start: "not-a-time".into(), end: kept_at.into() },
-            recent: culprit_core::Period { start: kept_at.into(), end: "2026-10-11T14:00:00Z".into() },
-            baseline_total: culprit_core::PeriodStats::measured(1.0, 1.0),
-            recent_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            baseline: culprit_model::changes::Period { start: "not-a-time".into(), end: kept_at.into() },
+            recent: culprit_model::changes::Period { start: kept_at.into(), end: "2026-10-11T14:00:00Z".into() },
+            baseline_total: culprit_model::changes::PeriodStats::measured(1.0, 1.0),
+            recent_total: culprit_model::changes::PeriodStats::measured(1.0, 1.0),
             baseline_coverage: 1.0,
             min_executions: 1.0,
             threshold: 1.5,
             summary: String::new(),
-            queries: vec![culprit_core::QueryChange {
+            queries: vec![culprit_model::changes::QueryChange {
                 query_id: "q".into(),
                 text: "SELECT 1".into(),
                 object_name: None,
-                status: culprit_core::ChangeStatus::Unchanged,
+                status: culprit_model::changes::ChangeStatus::Unchanged,
                 baseline: None,
                 recent: None,
                 ratio: None,
                 impact_ms: 0.0,
                 recent_share: 0.0,
-                plan_switch: Some(culprit_core::PlanSwitch { at: Some("not-a-time".into()), ..Default::default() }),
+                plan_switch: Some(culprit_model::changes::PlanSwitch {
+                    at: Some("not-a-time".into()),
+                    ..Default::default()
+                }),
                 same_plan: false,
                 headline: String::new(),
                 reason: None,
@@ -1287,7 +1304,7 @@ mod tests {
         assert_eq!(changes.events[0].until.as_deref(), Some(kept_at));
 
         let mut advice = culprit_core::IndexAdvice {
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             taken_at: "not-a-time".into(),
             ..Default::default()
         };
@@ -1298,7 +1315,7 @@ mod tests {
     #[test]
     fn advisor_projects_the_entire_query_before_clipping_qualified_names() {
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let (engine, plans) = crate::reporting::scope(owner, &roster);
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
@@ -1333,7 +1350,7 @@ mod tests {
 
     #[test]
     fn advisor_relation_projection_keeps_schemas_and_builtin_namespaces_without_database_labels() {
-        use culprit_core::engine_ids;
+        use culprit_portable_roster::engine_ids;
         let roster = culprit_portable_roster::builtin_roster();
         for (engine, raw, expected) in [
             (engine_ids::MYSQL, "tenant43", culprit_model::REDACTED_PLACEHOLDER),
@@ -1359,17 +1376,17 @@ mod tests {
     #[test]
     fn index_advice_binds_the_advice_owner_before_keeping_original_sql() {
         let roster = culprit_portable_roster::builtin_roster();
-        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let postgres = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         struct Grant;
         impl culprit_model::disclosure::QueryAccess for Grant {
-            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
-                owner == &culprit_core::engine_ids::POSTGRES
+            fn allows_original_sql(&self, owner: &culprit_model::EngineId) -> bool {
+                owner == &culprit_portable_roster::engine_ids::POSTGRES
             }
         }
         let policy = SqlDisclosure::at_publication(postgres, &Grant);
         assert!(policy.allows_original());
         let mut advice = culprit_core::IndexAdvice {
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_portable_roster::engine_ids::MSSQL),
             candidates: vec![culprit_core::IndexCandidate {
                 schema: "shop".into(),
                 table: "orders".into(),
@@ -1406,14 +1423,14 @@ mod tests {
         );
     }
 
-    fn mssql_original_grant(roster: &culprit_core::Roster) -> SqlDisclosure {
+    fn mssql_original_grant(roster: &culprit_model::Roster) -> SqlDisclosure {
         struct Grant;
         impl culprit_model::disclosure::QueryAccess for Grant {
-            fn allows_original_sql(&self, owner: &culprit_core::EngineId) -> bool {
-                owner == &culprit_core::engine_ids::MSSQL
+            fn allows_original_sql(&self, owner: &culprit_model::EngineId) -> bool {
+                owner == &culprit_portable_roster::engine_ids::MSSQL
             }
         }
-        let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         SqlDisclosure::at_publication(owner, &Grant)
     }
 
@@ -1427,22 +1444,25 @@ mod tests {
 
         let mut changes = culprit_core::Changes {
             connection: "shop".into(),
-            engine: culprit_core::engine_ids::MSSQL,
-            source: culprit_core::TimelineSource::IntervalHistory,
+            engine: culprit_portable_roster::engine_ids::MSSQL,
+            source: culprit_model::workload::TimelineSource::IntervalHistory,
             population: None,
-            baseline: culprit_core::Period { start: "not-a-time".into(), end: "2026-10-11T12:00:00Z".into() },
-            recent: culprit_core::Period { start: "2026-10-11T12:00:00Z".into(), end: "2026-10-11T14:00:00Z".into() },
-            baseline_total: culprit_core::PeriodStats::measured(1.0, 1.0),
-            recent_total: culprit_core::PeriodStats::measured(1.0, 1.0),
+            baseline: culprit_model::changes::Period { start: "not-a-time".into(), end: "2026-10-11T12:00:00Z".into() },
+            recent: culprit_model::changes::Period {
+                start: "2026-10-11T12:00:00Z".into(),
+                end: "2026-10-11T14:00:00Z".into(),
+            },
+            baseline_total: culprit_model::changes::PeriodStats::measured(1.0, 1.0),
+            recent_total: culprit_model::changes::PeriodStats::measured(1.0, 1.0),
             baseline_coverage: 1.0,
             min_executions: 1.0,
             threshold: 1.5,
             summary: "CANARY_CHANGES_SUMMARY".into(),
-            queries: vec![culprit_core::QueryChange {
+            queries: vec![culprit_model::changes::QueryChange {
                 query_id: "q".into(),
                 text: sql.into(),
                 object_name: None,
-                status: culprit_core::ChangeStatus::Unchanged,
+                status: culprit_model::changes::ChangeStatus::Unchanged,
                 baseline: None,
                 recent: None,
                 ratio: None,
@@ -1464,8 +1484,11 @@ mod tests {
         assert_eq!(changes.baseline.start, "not-a-time");
         assert_eq!(changes.summary, "CANARY_CHANGES_SUMMARY");
 
-        let mut progress =
-            culprit_core::QueryProgress::unobserved("42", culprit_core::engine_ids::MSSQL, "not-a-time".into());
+        let mut progress = culprit_core::QueryProgress::unobserved(
+            "42",
+            culprit_portable_roster::engine_ids::MSSQL,
+            "not-a-time".into(),
+        );
         progress.statement = Some(sql.into());
         progress.state = Some("CANARY_STATE".into());
         query_progress(&mut progress, policy, &masker, &roster).unwrap();
@@ -1586,16 +1609,16 @@ mod tests {
         .unwrap();
         let long_check = "a".repeat(480);
         let raw_id = format!("{long_check}:secret_idx_target");
-        let long_id = culprit_core::FindingId::parse(&raw_id).unwrap();
+        let long_id = culprit_model::FindingId::parse(&raw_id).unwrap();
         report.summary.index_notes.push(IndexNote {
             schema: "shop".into(),
             table: "orders".into(),
             index: "ix_orders_secret".into(),
-            tone: culprit_core::Severity::Low,
+            tone: culprit_model::Severity::Low,
             text: "Unused index".into(),
             finding: Some(long_id),
         });
-        let ingress = RedactionIngress::from_test_secret(&culprit_core::Secret::from("42".repeat(32))).unwrap();
+        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("42".repeat(32))).unwrap();
         let mut entries = BTreeMap::new();
         entries.insert(
             (SensitiveKind::NativeIdentity, "secret_idx_target".into()),
@@ -1617,14 +1640,14 @@ mod tests {
     #[test]
     fn drift_product_label_uses_engine_declared_products_and_rejects_raw_banners() {
         let roster = culprit_portable_roster::builtin_roster();
-        let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        let mysql = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let masker = IdentityMasker::unstamped();
 
         let make_side =
-            |conn: &str, engine: culprit_core::EngineId, product: &str, version: &str| culprit_core::DriftSide {
+            |conn: &str, engine: culprit_model::EngineId, product: &str, version: &str| culprit_core::DriftSide {
                 connection: conn.into(),
-                environment: culprit_core::Environment::Staging,
+                environment: culprit_model::Environment::Staging,
                 engine,
                 product: product.into(),
                 version: version.into(),
@@ -1637,13 +1660,13 @@ mod tests {
         let mut pg_drift = culprit_core::Drift {
             a: make_side(
                 "primary",
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 "TimescaleDB 2.15",
                 "16.4 (Ubuntu secret-host)",
             ),
             b: make_side(
                 "staging",
-                culprit_core::engine_ids::POSTGRES,
+                culprit_portable_roster::engine_ids::POSTGRES,
                 "PostgreSQL on prod-billing-01.corp.internal",
                 "16.4",
             ),
@@ -1658,8 +1681,18 @@ mod tests {
 
         // Declared engine product variant MariaDB on MySQL also survives via engine.spec().products().
         let mut mysql_drift = culprit_core::Drift {
-            a: make_side("primary", culprit_core::engine_ids::MYSQL, "MariaDB 11.4", "11.4.2-MariaDB-secret"),
-            b: make_side("staging", culprit_core::engine_ids::MYSQL, "MySQL on prod-mysql-01.corp.internal", "8.0.36"),
+            a: make_side(
+                "primary",
+                culprit_portable_roster::engine_ids::MYSQL,
+                "MariaDB 11.4",
+                "11.4.2-MariaDB-secret",
+            ),
+            b: make_side(
+                "staging",
+                culprit_portable_roster::engine_ids::MYSQL,
+                "MySQL on prod-mysql-01.corp.internal",
+                "8.0.36",
+            ),
             summary: String::new(),
             items: vec![],
         };
@@ -1673,8 +1706,8 @@ mod tests {
     #[test]
     fn native_compatibility_labels_require_a_known_product_and_two_complete_versions() {
         let roster = culprit_portable_roster::builtin_roster();
-        let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        let yb = roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap();
+        let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let yb = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap();
         for (engine, product) in
             [(pg, "TimescaleDB 2.31.0 (PostgreSQL 17.11)"), (yb, "YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12)")]
         {
@@ -1690,8 +1723,8 @@ mod tests {
     #[test]
     fn sanitized_server_header_and_product_label_enforce_narrow_numeric_version_grammar() {
         let roster = culprit_portable_roster::builtin_roster();
-        let pg = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
-        let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+        let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let pg_policy = SqlDisclosure::redacted(pg);
         let mssql_policy = SqlDisclosure::redacted(mssql);
 

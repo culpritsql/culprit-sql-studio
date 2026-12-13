@@ -1,5 +1,6 @@
 //! Canonical warehouse originals exercise Track 6.1 parameter sensitivity, healthy PSP variants,
 //! competing causes, recycled incarnations and Query Store compilation follow-ups into Gold.
+
 use super::*;
 use crate::capture_fixtures::{
     object_definitions::{
@@ -12,18 +13,28 @@ use crate::capture_fixtures::{
     },
     relational_input_question::relational_input_question_fixture,
 };
-use culprit_core::engine_ids;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{
-    Actionability, FindingRuntimeVariation, Severity,
-    collected_analysis::EvidenceGapReason,
-    plan_facts::{
+use culprit_model::plan::digest;
+use culprit_model::{
+    Severity,
+    finding::{Actionability, FindingRuntimeVariation},
+    plan::facts::{
         PlanParameter, PlanParameterComparison, PlanParameterContext, PlanParameterIssue, PlanParameterUse,
         PlanParameterUseKind, PlanParameterValueState,
     },
 };
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedOutputCoverage},
+    plan::DefinitionPayload,
+    t,
+    time::SourceContinuity,
+};
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::EvidenceGapReason;
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, SourcePartition, SourceReadHeader};
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
     capture.verified_original().unwrap().reference(position).unwrap()
@@ -363,7 +374,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         snapshot.sources = vec![if case == ScalarCase::Evidence(ParameterEvidenceCase::SourceUnavailable) {
             StateSourceCoverage::unavailable(
                 culprit_core::source_id::RETAINED_PLANS.into(),
-                culprit_core::ErrorCode::PermissionDenied,
+                culprit_model::error::ErrorCode::PermissionDenied,
                 None,
             )
         } else {

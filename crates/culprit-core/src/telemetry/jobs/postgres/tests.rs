@@ -6,15 +6,16 @@ use super::{
     TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState, TimescaleJobsMetadata,
     TimescaleJobsSnapshot, TimescaleReportedJobProcedure, TimescaleReportedJobState, timescale_jobs_from_source,
 };
-use crate::DatabaseIdentity;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, DiagnosticSignal, ExportedRecord,
-    PostgresFailureKind, TelemetryRecord, digest,
+    PostgresFailureKind, TelemetryRecord,
 };
-use crate::{ErrorCode, SourceState};
+use culprit_model::identity::DatabaseIdentity;
+use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
+use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 mod continuous_aggregates;
 
@@ -66,7 +67,14 @@ fn run() -> TimescaleJobRun {
 }
 fn source(rows: &[crate::Observation]) -> CollectionDescription {
     CollectionDescription {
-        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "owned-db", "owned.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "owned-db",
+            "owned.invalid",
+            5432,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
@@ -378,7 +386,7 @@ fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_rea
     );
     request.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: crate::engine_ids::POSTGRES,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("owned"),
             native: NativeIdentity::new("instance"),

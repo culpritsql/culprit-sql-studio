@@ -1,9 +1,17 @@
 use super::*;
-use culprit_core::ConnectionSpec;
-use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
+use culprit_model::{
+    error::ErrorCode,
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::inspection;
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, SourceShutdown, request_work::MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
+};
 
 fn driver() -> PostgresProvider {
     PostgresProvider::new(&ConnectionSpec {

@@ -1,7 +1,8 @@
 use culprit_core::facts::EngineFact;
 #[test]
 fn owner_batches_reopen_in_native_order_and_refuse_duplicate_or_foreign_rows() {
-    use culprit_core::telemetry::{CollectionTarget, TelemetryRecord};
+    use culprit_core::telemetry::TelemetryRecord;
+    use culprit_protocol::CollectionTarget;
     use culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases;
 
     let rows = |records: &[TelemetryRecord]| {

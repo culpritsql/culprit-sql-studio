@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::TelemetryStream;
 pub async fn mi_interval_projection_preserves_original_scope_wide_values_and_partial_or_unavailable_coverage<
     H: StoreEvidenceHarness,
 >() {

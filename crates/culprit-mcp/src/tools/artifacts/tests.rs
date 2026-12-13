@@ -1,7 +1,15 @@
 //! Delegated interface/lifetime/presentation controls only; Engine tests own canonical authentication.
+
 use super::super::incidents::tests::{Host, body, report, zero_work};
 use super::*;
-use culprit_core::{telemetry::*, *};
+use culprit_core::*;
+use culprit_model::plan::digest;
+use culprit_model::{error_detail::DeliveryProblem, plan::DefinitionPayload, t};
+use culprit_protocol::{
+    DefinitionContentKind, MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS, PublishedResourceRequest, PublishedResourceSelector,
+    WarehouseArtifactGap, WarehouseArtifactQuery, WarehouseArtifactScope, WarehouseArtifactText,
+    WarehouseArtifactTextCursor, WarehouseArtifactTextRead, WarehouseWindowQuery, WindowNativeClock,
+};
 use culprit_workspace::{
     WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
 };
@@ -162,7 +170,7 @@ async fn malformed_private_arguments_and_foreign_output_are_refused_without_echo
 fn record(request: &WarehouseArtifactQuery, payload: WarehouseArtifactText) -> WarehouseArtifactRecord {
     WarehouseArtifactRecord {
         reference: request.references[0].clone(),
-        engine: culprit_core::engine_ids::MSSQL,
+        engine: culprit_portable_roster::engine_ids::MSSQL,
         scope: WarehouseArtifactScope::Database {
             database: request.resource.database.clone(),
             label: "presentation original".into(),
@@ -239,7 +247,10 @@ async fn an_injected_inventory_cannot_smuggle_a_complete_body_as_a_chunk_or_plan
         WarehouseArtifactText::Complete {
             payload: DefinitionPayload::sql_with_grammar(
                 "SELECT private_inventory_body",
-                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster()
+                    .require(&culprit_portable_roster::engine_ids::MSSQL)
+                    .unwrap()
+                    .grammar(),
             ),
         },
     ));

@@ -1,9 +1,14 @@
 use super::fixture::Fixture;
 use culprit_core::analysis::memory_clerks::MemoryClerkEvidence;
+use culprit_model::{
+    error_detail::DeliveryProblem, identity::SharedResourceKind, runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::{CollectionTarget, ObservationReadContext, TelemetryStream};
 
-use culprit_core::{MeasurementScope, SourceState, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_workspace::capture_fixtures::memory_clerks::MemoryClerkCase;
 use culprit_workspace::collected_resources;
 use culprit_workspace::reports::fixtures::ReportFixture;
@@ -146,7 +151,7 @@ async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report
             }
             "representation" => set.counters[1].value = MeasurementValue::Real(42.0),
             "native-object" => set.counters[1].native_object = "another-native-view".into(),
-            _ => set.counters[1].reset = culprit_core::ResetMarker::Generation("foreign-generation".into()),
+            _ => set.counters[1].reset = culprit_model::time::ResetMarker::Generation("foreign-generation".into()),
         }
         assert!(set.is_valid());
         let fixture = Fixture::new(source, records).await;
@@ -169,7 +174,7 @@ async fn an_operational_capture_without_clerk_coverage_is_not_a_successful_empty
     let opened = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let error = collected_resources::memory_clerks(&capture).unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     assert_eq!(fixture.recovery_object_reads(), opened);
 }
 
@@ -183,7 +188,7 @@ async fn controlled_database_clerk_captures_cannot_be_promoted_to_shared_instanc
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete());
         let error = collected_resources::memory_clerks(&capture).unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert_eq!(fixture.recovery_object_reads(), opened);
     }
 }

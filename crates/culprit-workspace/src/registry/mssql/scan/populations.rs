@@ -1,10 +1,13 @@
 use super::harness::{binding, compose_populations, denied, extend, route_probe};
-use culprit_core::{DatabaseIdentity, Provider, SnapshotOptions, engine_ids, telemetry::SourceShutdown};
+use culprit_core::Provider;
+use culprit_model::{identity::DatabaseIdentity, snapshot_options::SnapshotOptions};
 use culprit_mssql::{
     query_store::identity::query_identity,
     row::{NativeRow, Val},
 };
 use culprit_mssql_provider::native_test_support::scripted::{self, compilation_row, replace};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::SourceShutdown;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},

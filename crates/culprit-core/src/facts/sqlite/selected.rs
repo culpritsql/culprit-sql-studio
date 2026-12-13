@@ -1,11 +1,12 @@
 //! Bind selected file observations to the host's current record envelopes.
 use crate::{
-    MeasurementScope, Observation, ObservationBody, Result,
+    Observation, ObservationBody,
     telemetry::{
-        CollectionDescription, CollectionStop, NativeCounterSet, ObjectDefinitionFact, ObjectDefinitionRecord,
-        SettingDefaultSource, SettingNature, SettingObservation, SnapshotDataset, SourceObservation, TelemetryRecord,
+        CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SettingDefaultSource, SettingNature,
+        SettingObservation, SnapshotDataset, SourceObservation, TelemetryRecord,
     },
 };
+use culprit_model::{MeasurementScope, error::Result, error_detail::CollectionStop, native_counters::NativeCounterSet};
 use culprit_protocol::MeaningKey;
 use culprit_sqlite_knowledge::{
     reads::{self, FileDataset},
@@ -75,7 +76,7 @@ fn bind_row(row: SelectedRow) -> Result<TelemetryRecord> {
     })
 }
 
-fn invalid() -> crate::Error {
+fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
@@ -112,7 +113,10 @@ pub(crate) fn check_description(source: &CollectionDescription) -> Result<()> {
     dataset(source).map(drop)
 }
 
-pub(crate) fn project_setting(row: &SettingObservation, for_checks: bool) -> Result<Option<crate::Setting>> {
+pub(crate) fn project_setting(
+    row: &SettingObservation,
+    for_checks: bool,
+) -> Result<Option<culprit_model::catalog::Setting>> {
     let nature = match row.nature {
         SettingNature::Configuration => RetainedSettingNature::Configuration,
         SettingNature::State => RetainedSettingNature::State,
@@ -166,7 +170,7 @@ pub(crate) fn catalog_section(
     source: &CollectionDescription,
     records: &[&TelemetryRecord],
     read_complete: bool,
-) -> Result<Option<crate::GenericSection>> {
+) -> Result<Option<culprit_model::GenericSection>> {
     use culprit_model::{SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SourceState};
     use culprit_sqlite_knowledge::catalog_section::{self, CatalogObject, CatalogRows};
 
@@ -208,7 +212,7 @@ pub(crate) fn catalog_section(
     };
     let native = source.observation.snapshot().ok_or_else(invalid)?;
     let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
-    let outcome = crate::retained_synthesis::collected_resources::read_outcome(coverage, records.len(), read_complete)?;
+    let outcome = culprit_model::coverage::read_outcome(coverage, records.len(), read_complete)?;
     let status = match outcome.state {
         SourceState::Collected => SectionStatus::Collected,
         SourceState::Empty => SectionStatus::Empty,
@@ -251,7 +255,7 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
         &self,
         read: &crate::telemetry::CapturedOperationalRead,
         snapshot: &mut crate::SnapshotDraft,
-        roster: &crate::Roster,
+        roster: &culprit_model::Roster,
     ) -> Result<()> {
         roster.require(&read.description.target.engine())?;
         check_description(&read.description)?;
@@ -263,7 +267,7 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
         if measurements.next().is_some() {
             return Err(invalid());
         }
-        let mut coverage = crate::Coverage::default();
+        let mut coverage = culprit_model::coverage::Coverage::default();
         if health.is_some() {
             coverage.completed(&reads::WAL_SOURCE, 1);
         }
@@ -281,7 +285,7 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
         &self,
         _original: &dyn culprit_evidence::original_projection::OriginalProjection<crate::evidence::NativeProjection>,
         _finding: &crate::Finding,
-    ) -> Result<Option<crate::DerivedQuery>> {
+    ) -> Result<Option<culprit_protocol::derived_diagnosis::DerivedQuery>> {
         Ok(None)
     }
 }
@@ -294,10 +298,8 @@ fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
 #[cfg(test)]
 mod tests {
     use super::{SETTINGS_CONTEXT, SETTINGS_NAMESPACE, project_setting, reads};
-    use crate::{
-        MeasurementScope,
-        telemetry::{CollectionStop, SettingDefaultSource, SettingNature, SettingObservation},
-    };
+    use crate::telemetry::{SettingDefaultSource, SettingNature, SettingObservation};
+    use culprit_model::{MeasurementScope, error_detail::CollectionStop};
 
     fn setting_row(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
         SettingObservation {

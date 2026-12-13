@@ -1,11 +1,14 @@
 //! Test collection over an explicitly provided scripted native reader with no possibility of re-open.
+
 use crate::collector::{
     capture::{self, CaptureAdmission, SourceFactory},
     outbox::Outbox,
 };
 use culprit_admission::SourceGate;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::Result;
 use culprit_mssql::row::invalid_data;
+use culprit_protocol::OutboxLimits;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
     path::PathBuf,

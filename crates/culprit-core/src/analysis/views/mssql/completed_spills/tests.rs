@@ -1,6 +1,16 @@
 use super::{CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, explain, explain_read};
-use crate::{CompletedSpillState, CompletedSpillStatementBinding, SourceState, telemetry::*};
+use crate::{CompletedSpillState, CompletedSpillStatementBinding, telemetry::*};
+use culprit_model::coverage::SourceState;
 use culprit_model::t;
+use culprit_model::{
+    CaptureIdentity,
+    coverage::StateSourceCoverage,
+    error_detail::DeliveryProblem,
+    identity::NativeIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    workload::StatementOrigin,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 pub(crate) mod fixture;
 use fixture::{Evidence, report};
 
@@ -50,7 +60,8 @@ fn native_cache_incarnation_not_sql_text_or_query_hash_binds_the_definition() {
 fn canonical_native_keys_and_known_database_incarnation_allow_an_endpoint_alias() {
     let mut definition = Evidence::definition();
     let CollectionTarget::Database(database) = &mut definition.source.target else { panic!() };
-    database.location = crate::DatabaseLocation::Server { host: "alias.invalid".into(), port: 1433, instance: None };
+    database.location =
+        culprit_model::identity::DatabaseLocation::Server { host: "alias.invalid".into(), port: 1433, instance: None };
     definition.change_definition(|row| {
         row.context.identity.plan_handle.make_ascii_uppercase();
         row.context.identity.plan_handle.replace_range(..2, "0x");
@@ -142,10 +153,10 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
             source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
             native_sha256: Some(digest(raw.as_bytes())),
             payload: {
-                let engine_id = crate::engine_ids::MSSQL;
+                let engine_id = culprit_portable_roster::engine_ids::MSSQL;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
                 let owner = roster.require(&engine_id).unwrap();
-                crate::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar())
+                culprit_model::plan::DefinitionPayload::sql_with_grammar(raw, owner.grammar())
             },
         };
     });
@@ -171,7 +182,10 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
     let runtime_rows = runtime.rows();
     let definition_rows = definition.rows();
     let result = explain(runtime.view(&runtime_rows), Some(definition.view(&definition_rows)));
-    assert_eq!(result.unwrap_err().detail, Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(
+        result.unwrap_err().detail,
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
+    );
 }
 
 #[test]

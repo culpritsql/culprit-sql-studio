@@ -1,9 +1,10 @@
 //! Qualify indexable lock-wait attribution with the admitted grammar and native timing source.
 
+use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::{Finding, signal_id};
 use culprit_check_kit::Scan;
 use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::resources::signal_id;
 use culprit_model::{CheckId, SnapshotBase, t};
 use culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis;
 
@@ -12,7 +13,7 @@ pub fn row_lock_waits_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: CheckId::parse("row-lock-waits").expect("declared check ID"),
         title: t!("check.row_lock_waits.info.title"),
         category: Category::Queries,
-        engines: vec![crate::engine_ids::MYSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MYSQL],
         requires: vec![],
         description: t!("check.row_lock_waits.info.description"),
     })
@@ -33,7 +34,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 

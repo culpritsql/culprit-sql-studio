@@ -1,12 +1,16 @@
 //! The demo and UI controls consume the same structural artifact reader as the real desktop workflow.
-use culprit_core::{limits::OperationGuard, telemetry::*};
+
+use culprit_core::telemetry::*;
+use culprit_model::limits::OperationGuard;
+use culprit_model::{CaptureIdentity, CaptureRevision};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::incident_history::IncidentHistoryCase;
 use culprit_workspace::capture_fixtures::incident_history::incident_history_evidence;
 use culprit_workspace::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
 use culprit_workspace::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    culprit_core::i18n::scope("en", generate)
+    culprit_model::i18n::scope("en", generate)
 }
 fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut cases = BTreeMap::new();

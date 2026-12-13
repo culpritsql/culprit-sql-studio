@@ -1,14 +1,16 @@
 use super::{
     COLLECTOR_CONNECTION_SOURCE, CaptureIdentity, CollectionDescription, CollectionStatus, CollectionStop,
     CollectionTarget, CollectorCaptureOutcome, CollectorConnectionDescription, CollectorConnectionObservation,
-    CollectorConnectionOriginalEvidence, CollectorConnectionOutcome, DiagnosticAttemptReceipt, ErrorCode,
-    OutboxCaptureState, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
-    SourceContinuity, SourceObservation, SourcePartition, SourceWorkState, digest,
+    CollectorConnectionOriginalEvidence, DiagnosticAttemptReceipt, ErrorCode, OutboxCaptureState,
+    ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, SourceContinuity,
+    SourceObservation, SourcePartition, SourceWorkState, digest,
 };
-use crate::telemetry::{CollectionRequest, CollectionSelection, ReadConnectionRecorder};
+use crate::telemetry::{CollectionRequest, CollectionSelection};
 use crate::telemetry::{ConfiguredConnectionIdentityExt, NativeQueryIdentityExt};
 use culprit_model::{CaptureRevision, ConfiguredConnectionIdentity, NativeQueryIdentity};
+use culprit_protocol::CollectorConnectionOutcome;
 use culprit_protocol::{CollectionSubject, NativeReadContext, TelemetrySemantics, TelemetryStream};
+use culprit_read::ReadConnectionRecorder;
 
 fn observation(connections: Option<ReadConnectionWork>) -> CollectorConnectionObservation {
     CollectorConnectionObservation {
@@ -54,7 +56,7 @@ fn source(row: &CollectorConnectionObservation) -> CollectionDescription {
                 "collector",
                 &digest(b"route"),
                 "configured-alias",
-                crate::engine_ids::MSSQL,
+                culprit_portable_roster::engine_ids::MSSQL,
             )
             .unwrap(),
         ),
@@ -79,7 +81,7 @@ fn success_requires_real_completed_connection_and_first_source_query_without_cla
     assert!(source.partition_is_consistent());
     assert!(!source.is_partition_qualified());
     assert!(source.target.database().is_none());
-    assert_eq!(source.target.measurement_scope(), crate::MeasurementScope::Unknown);
+    assert_eq!(source.target.measurement_scope(), culprit_model::MeasurementScope::Unknown);
     assert_eq!(TelemetryStream::CollectorConnections.semantics(), TelemetrySemantics::Control);
     assert!(
         NativeQueryIdentity { query_id: "1".into(), qualifiers: Default::default() }.definition_id(&source).is_err()
@@ -163,8 +165,8 @@ fn configured_control_cannot_be_rebound_to_database_native_rows_or_other_subject
     request.selection = CollectionSelection::CollectorConnection { attempt: row.original.capture.clone() };
     request.subject = CollectionSubject::Database;
     assert!(request.validate().is_err());
-    source.target = CollectionTarget::Database(crate::DatabaseIdentity::server(
-        crate::engine_ids::MSSQL,
+    source.target = CollectionTarget::Database(culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
         "invented",
         "host.invalid",
         1433,

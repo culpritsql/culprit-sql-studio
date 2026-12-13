@@ -1,10 +1,9 @@
 //! Native finding/report pages reuse the pure escaped page/SVG primitives.
 use super::markdown::metric_text;
-use super::{
-    ExportOptions, ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line,
-    stats_line,
-};
-use culprit_core::{Finding, Report, Severity, Unit, format, t};
+use super::{ReportExport, exported_at, finding_line, node_label_for_grammar, rows_phrase, server_line, stats_line};
+use culprit_core::{Finding, Report};
+use culprit_model::plan::export::ExportOptions;
+use culprit_model::{Severity, Unit, format, t};
 use culprit_plans::export::html::{notes_html_for, page};
 use culprit_plans::export::svg::{diagram_in, escape};
 use std::collections::HashMap;
@@ -28,7 +27,7 @@ fn finding_body(
     finding: &Finding,
     level: &str,
     index: usize,
-) -> culprit_core::Result<()> {
+) -> culprit_model::error::Result<()> {
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
@@ -177,11 +176,11 @@ pub fn finding_html_in(
     report: &culprit_core::ResolvedReport<'_>,
     finding: &Finding,
     options: &ExportOptions,
-) -> culprit_core::Result<String> {
+) -> culprit_model::error::Result<String> {
     finding_page(ReportExport::new(report.wire(), *report.snapshot(), options)?, finding)
 }
 
-pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
+pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culprit_model::error::Result<String> {
     let mut body = String::new();
     let title = export.finding(finding)?;
     finding_body(&mut body, &export, finding, "h1", 0)?;
@@ -192,7 +191,7 @@ pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culpr
 pub fn report_html_in(
     report: &culprit_core::ResolvedReport<'_>,
     options: &ExportOptions,
-) -> culprit_core::Result<String> {
+) -> culprit_model::error::Result<String> {
     report_page(report.wire(), *report.snapshot(), options)
 }
 
@@ -200,7 +199,7 @@ fn report_page(
     report: &Report,
     snapshot: culprit_core::ResolvedSnapshot<'_>,
     options: &ExportOptions,
-) -> culprit_core::Result<String> {
+) -> culprit_model::error::Result<String> {
     let export = ReportExport::new(report, snapshot, options)?;
     let n = report.findings.len();
     let mut body = format!(

@@ -24,7 +24,7 @@ pub(crate) mod transaction_metadata;
 pub(crate) use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids};
 
 pub fn project(record: &ActivityRecord) -> culprit_protocol::Session {
-    shared::project(record, culprit_pgwire_host::helpers::leading_keyword)
+    shared::project(record, culprit_model::sql::leading_keyword)
 }
 
 pub fn decode_row(row: Row, database_oid: &str) -> Result<ActivityRecord> {

@@ -4,7 +4,7 @@ fn only_the_sql_server_profile_applies_to_the_native_counter_inventory() {
     for engine in roster.engines() {
         assert_eq!(
             culprit_mssql::resources::performance::profile_for_owner(engine.spec()).is_some(),
-            engine.id() == crate::engine_ids::MSSQL
+            engine.id() == culprit_portable_roster::engine_ids::MSSQL
         );
     }
 }

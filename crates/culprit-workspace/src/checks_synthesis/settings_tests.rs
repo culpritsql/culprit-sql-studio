@@ -1,8 +1,20 @@
 //! Authenticated native Settings inputs use the same pure and canonical Gold path without a provider feature.
+
 use super::*;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
+use culprit_model::plan::digest;
+use culprit_model::{
+    MeasurementScope,
+    check_evidence::CheckStatus,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage},
+    identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    platform::Platform,
+    time::SourceContinuity,
+};
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, derived_diagnosis::DerivedFindingScope};
 
 use crate::capture_fixtures::ReadOnlyFixture;
 use crate::capture_fixtures::settings_findings::SettingsFindingCase as Case;
@@ -58,8 +70,8 @@ async fn canonical_server_setting_reaches_existing_config_check_and_gold_without
     let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     output.validate().unwrap();
     let finding = autovacuum(&output).expect("actual builtin ConfigCheck finding");
-    assert_eq!(finding.finding.title, culprit_core::t!("check.config.autovacuum.title"));
-    assert_eq!(finding.finding.summary, culprit_core::t!("check.config.autovacuum.summary"));
+    assert_eq!(finding.finding.title, culprit_model::t!("check.config.autovacuum.title"));
+    assert_eq!(finding.finding.summary, culprit_model::t!("check.config.autovacuum.summary"));
     assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
     assert!(finding.query.is_none() && finding.cause.is_none());
@@ -97,7 +109,7 @@ async fn enabled_null_session_partial_empty_and_unknown_native_values_keep_expli
             assert!(
                 inventory.assessments[0]
                     .limitations
-                    .contains(&culprit_core::collected_analysis::CollectedAnalysisLimit::MissingSettings)
+                    .contains(&culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingSettings)
             );
         }
         assert!(output.description.input_read_complete, "native population coverage is independent of selected EOF");
@@ -112,9 +124,9 @@ impl culprit_core::analysis::pipeline::Prepare for SettingsWitness {
     fn prepare_in_roster(
         &self,
         snapshot: &mut SnapshotDraft,
-        _engine: culprit_core::EngineAccess,
-        _: &culprit_core::Roster,
-    ) -> culprit_core::Result<()> {
+        _engine: culprit_model::engine_access::EngineAccess,
+        _: &culprit_model::Roster,
+    ) -> culprit_model::error::Result<()> {
         assert!(snapshot.workload.is_none());
         assert!(snapshot.tables.is_empty() && snapshot.indexes.is_empty());
         assert!(snapshot.server.capabilities.is_empty());
@@ -177,14 +189,14 @@ async fn settings_output_stays_english_restores_reader_locale_and_does_not_publi
     snapshot.records = 2;
     snapshot.sources[0] = StateSourceCoverage::collected("pg_settings".into(), 2);
     let capture = read(source, records, EvidenceFamily::SettingObservations).await;
-    let output = culprit_core::i18n::scope("fr", || {
-        let before = culprit_core::i18n::current().code.clone();
+    let output = culprit_model::i18n::scope("fr", || {
+        let before = culprit_model::i18n::current().code.clone();
         let result = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
-        assert_eq!(culprit_core::i18n::current().code, before);
+        assert_eq!(culprit_model::i18n::current().code, before);
         result
     });
     assert_eq!(output.description.language, "en");
-    let english = culprit_core::i18n::scope("en", || culprit_core::t!("check.config.autovacuum.title"));
+    let english = culprit_model::i18n::scope("en", || culprit_model::t!("check.config.autovacuum.title"));
     assert_eq!(autovacuum(&output).unwrap().finding.title, english);
     assert!(!serde_json::to_string(&output).unwrap().contains("raw-session-private-canary"));
     assert!(serde_json::to_string(&capture.records()[1].row().record).unwrap().contains("raw-session-private-canary"));
@@ -256,7 +268,7 @@ async fn a_settings_capture_cannot_erase_or_supply_unresolved_original_query_his
     assert!(after.description.finding_evaluations.assessments.iter().any(|assessment| {
         assessment
             .limitations
-            .contains(&culprit_core::collected_analysis::CollectedAnalysisLimit::MissingQueryDefinition)
+            .contains(&culprit_model::derived_diagnosis::CollectedAnalysisLimit::MissingQueryDefinition)
     }));
 }
 
@@ -269,7 +281,7 @@ async fn native_readonly_role_stays_visible_and_never_becomes_a_primary_autovacu
     assert!(autovacuum(&output).is_none());
     assert!(output.description.context_issues.contains(&DerivedContextIssue::MaintenanceInactiveInRecovery));
     assert!(
-        output.description.limitations().contains(&culprit_core::t!("engine.collected_analysis.recovery_settings"))
+        output.description.limitations().contains(&culprit_model::t!("engine.collected_analysis.recovery_settings"))
     );
     assert!(output.description.finding_evaluations.checks.iter().any(|state| state.check == "config"
         && matches!(state.status, CheckStatus::Unavailable | CheckStatus::InsufficientEvidence)));
@@ -329,10 +341,11 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         [(NativeSettingsFormat::MssqlSettings, "16"), (NativeSettingsFormat::AzureSqlManagedInstanceSettings, "12")]
     {
         let target: CollectionTarget =
-            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into();
+            DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None)
+                .into();
         let partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-mssql-host"),
                 native: NativeIdentity::new("native-mssql-instance"),
@@ -488,7 +501,10 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         let mut live_finding = query_store(&live);
         assert!(live_finding.fix.as_mut().unwrap().sql.take().is_some());
         assert_eq!(retained_finding, live_finding);
-        assert_eq!(report.provenance.as_ref().unwrap().origin, culprit_core::AnalysisOrigin::RetainedInput);
+        assert_eq!(
+            report.provenance.as_ref().unwrap().origin,
+            culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput
+        );
         let compatibility_summary = |report: &culprit_core::Report| {
             report
                 .findings

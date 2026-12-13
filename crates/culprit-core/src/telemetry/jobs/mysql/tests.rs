@@ -32,11 +32,17 @@ fn read() -> MysqlEventsSnapshot {
     );
     MysqlEventsSnapshot {
         context: NativeReadContext {
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None)
-                .into(),
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MYSQL,
+                "shop",
+                "fixture.invalid",
+                3306,
+                None,
+            )
+            .into(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: crate::engine_ids::MYSQL,
+                    engine: culprit_portable_roster::engine_ids::MYSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("mysql-server")
                         .qualified("server_uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
@@ -84,8 +90,9 @@ fn source(read: &MysqlEventsSnapshot) -> CollectionDescription {
 #[test]
 fn retained_event_capture_rejects_the_whole_original_when_the_wire_budget_is_too_small() {
     use crate::read_adapter::bind_mysql_frozen;
-    use crate::telemetry::{CollectionBudget, CollectionRequest, CollectionSelection, CollectionSubject};
+    use crate::telemetry::{CollectionRequest, CollectionSelection};
     use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, jobs::EventAcquisition};
+    use culprit_protocol::{CollectionBudget, CollectionSubject};
     use culprit_protocol::{CollectionStop, Sample};
 
     let original = read();
@@ -150,11 +157,11 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
         match wrong {
             "vendor" => {
                 let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
-                database.engine = crate::engine_ids::POSTGRES;
+                database.engine = culprit_portable_roster::engine_ids::POSTGRES;
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
                     unreachable!()
                 };
-                member.engine = crate::engine_ids::POSTGRES;
+                member.engine = culprit_portable_roster::engine_ids::POSTGRES;
             }
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else {
@@ -243,7 +250,7 @@ fn unproven_visibility_unknown_native_states_and_denial_remain_distinct_from_kno
     assert!(!read.is_valid_read(true));
     read.sources[0] = StateSourceCoverage::unavailable(
         MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-        crate::ErrorCode::PermissionDenied,
+        culprit_model::error::ErrorCode::PermissionDenied,
         None,
     );
     assert!(read.is_valid_read(true));

@@ -1,8 +1,9 @@
 //! Bind MariaDB thread pool evidence to the exact original observation.
 use crate::{
-    Observation, Result,
+    Observation,
     telemetry::{StateSnapshotDescription, TelemetryRecord},
 };
+use culprit_model::error::Result;
 pub use culprit_mysql_knowledge::thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup};
 
 pub fn bind_mariadb_thread_group(point: MariadbThreadGroup) -> Result<TelemetryRecord> {

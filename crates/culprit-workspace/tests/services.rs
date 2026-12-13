@@ -1,16 +1,19 @@
-use culprit_core::Secret;
-use culprit_core::coverage::CoverageExt as _;
-use culprit_core::engine_ids;
+use culprit_model::Secret;
+use culprit_portable_roster::engine_ids;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 use async_trait::async_trait;
-use culprit_core::{
-    AuthKind, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions,
+use culprit_core::{LiveState, Provider};
+use culprit_model::{
+    AuthKind, Environment, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{
     EventsRequest, NewConnection, Workspace,
     secrets::{Memory, SecretStore},
@@ -27,8 +30,9 @@ fn home(tag: &str) -> PathBuf {
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_native_workspace_session_progress_and_cancel() {
-    use culprit_core::{ConnectionSpec, SessionAction};
+    use culprit_model::SessionAction;
     use culprit_pgwire_host::{INTERACTIVE, query_one};
+    use culprit_protocol::connection::ConnectionSpec;
     let dir = home("native-session-routing");
     let port: u16 = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
@@ -66,7 +70,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
     .unwrap()
     .unwrap();
     let original_id = format!("{}/{}/{}", row.string("node"), row.string("pid"), row.string("started"));
-    let (node, pid, generation) = culprit_core::ysql_session_target(&original_id).unwrap();
+    let (node, pid, generation) = culprit_yugabyte_portable::session_target(&original_id).unwrap();
     let id = owner.spec().live_session_id(&format!("{node}/{pid}"), &generation);
     let ws = Workspace::create_in(&dir, Arc::new(roster), Arc::new(Memory::default())).unwrap();
     ws.connections()
@@ -97,7 +101,10 @@ async fn live_native_workspace_session_progress_and_cancel() {
             SessionAction::Cancel,
             crate::fixture_admission::fixture_roster(),
         )?;
-        assert_eq!(ws.execution().interrupt_session(&original).await?, culprit_core::SessionActionOutcome::SignalSent);
+        assert_eq!(
+            ws.execution().interrupt_session(&original).await?,
+            culprit_protocol::SessionActionOutcome::SignalSent
+        );
         Ok::<_, Error>(progress)
     }
     .await;
@@ -120,12 +127,12 @@ struct ParserProvider {
     types: Vec<String>,
     reject_read: bool,
     calls: Arc<Mutex<Vec<(String, usize)>>>,
-    period_population: Arc<Mutex<Option<Option<culprit_core::telemetry::NativeIdentity>>>>,
+    period_population: Arc<Mutex<Option<Option<culprit_model::identity::NativeIdentity>>>>,
 }
 
 #[async_trait]
 impl Provider for ParserProvider {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -154,25 +161,25 @@ impl Provider for ParserProvider {
                 .collect(),
         ))
     }
-    fn session_actions(&self) -> Vec<culprit_core::SessionAction> {
-        vec![culprit_core::SessionAction::Terminate]
+    fn session_actions(&self) -> Vec<culprit_model::SessionAction> {
+        vec![culprit_model::SessionAction::Terminate]
     }
     async fn interrupt_session(
         &self,
-        _: &culprit_core::SessionActionTarget,
-        _: culprit_core::SessionAction,
-    ) -> Result<culprit_core::SessionActionOutcome> {
+        _: &culprit_protocol::SessionActionTarget,
+        _: culprit_model::SessionAction,
+    ) -> Result<culprit_protocol::SessionActionOutcome> {
         Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
     }
     async fn period_stats(
         &self,
-        baseline: &culprit_core::Period,
-        recent: &culprit_core::Period,
-        population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<culprit_core::changes::PeriodData>> {
+        baseline: &culprit_model::changes::Period,
+        recent: &culprit_model::changes::Period,
+        population: Option<&culprit_model::identity::NativeIdentity>,
+    ) -> Result<Option<culprit_model::changes::PeriodData>> {
         self.calls.lock().unwrap().push((format!("periods:{population:?}"), 0));
-        Ok(Some(culprit_core::changes::PeriodData {
-            source: culprit_core::TimelineSource::IntervalHistory,
+        Ok(Some(culprit_model::changes::PeriodData {
+            source: culprit_model::workload::TimelineSource::IntervalHistory,
             population: self.period_population.lock().unwrap().clone().unwrap_or_else(|| population.cloned()),
             baseline: baseline.clone(),
             recent: recent.clone(),
@@ -188,7 +195,7 @@ impl Provider for ParserProvider {
     async fn recorded_changes_in(
         &self,
         _: &str,
-        _engine: culprit_core::EngineAccess,
+        _engine: culprit_model::engine_access::EngineAccess,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
     }
@@ -237,7 +244,7 @@ fn workspace_with_secrets(
 
 #[tokio::test]
 async fn period_comparisons_preserve_exact_source_population_and_reject_substitutes() {
-    use culprit_core::telemetry::{CollectionStop, NativeIdentity};
+    use culprit_model::{error_detail::CollectionStop, identity::NativeIdentity};
     use culprit_workspace::changes::ChangeRequest;
     let (ws, provider, dir) = workspace("period-population", &["SELECT"], false);
     add(&ws, "shop", None);
@@ -256,7 +263,7 @@ async fn period_comparisons_preserve_exact_source_population_and_reject_substitu
 
 #[tokio::test]
 async fn invalid_period_population_is_rejected_before_connection_or_provider_work() {
-    use culprit_core::telemetry::NativeIdentity;
+    use culprit_model::identity::NativeIdentity;
     use culprit_workspace::changes::ChangeRequest;
     let (ws, provider, dir) = workspace("invalid-period-population", &["SELECT"], false);
     let request =
@@ -390,7 +397,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
                 .view()
                 .action_request_in(
                     "123",
-                    culprit_core::SessionAction::Terminate,
+                    culprit_model::SessionAction::Terminate,
                     crate::fixture_admission::fixture_roster(),
                 )
                 .unwrap();
@@ -406,6 +413,8 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
 #[cfg(any(feature = "mssql", feature = "mysql", feature = "postgres"))]
 #[test]
 fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_lock() {
+    use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
+
     let groups = [
         #[cfg(feature = "postgres")]
         (include_str!("../../../fixtures/postgres-demo.json"), culprit_postgres_provider::sources::MISC, "config"),
@@ -425,12 +434,15 @@ fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_l
     for (fixture, sources, check) in groups {
         let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
         // The session that would have read them was lost: none of its sources was recorded before it failed.
-        snapshot.sources.retain(|o| !sources.iter().any(|s| culprit_core::same_source(&o.source, s.name)));
-        let mut coverage = culprit_core::Coverage::default();
+        snapshot.sources.retain(|o| !sources.iter().any(|s| culprit_model::coverage::same_source(&o.source, s.name)));
+        let mut coverage = culprit_model::coverage::Coverage::default();
         coverage.sources_failed(sources, &Error::internal("auxiliary session was lost"));
         coverage.append_to(&mut snapshot);
         for source in sources {
-            assert_eq!(snapshot.source_outcome(source.name).unwrap().state, culprit_core::SourceState::Unavailable);
+            assert_eq!(
+                snapshot.source_outcome(source.name).unwrap().state,
+                culprit_model::coverage::SourceState::Unavailable
+            );
         }
         let engine = snapshot.server.engine.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -463,7 +475,8 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
 
 #[test]
 fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
-    use culprit_core::{SnapshotOptIn, Source, same_source, source_id};
+    use culprit_core::{SnapshotOptIn, source_id};
+    use culprit_model::coverage::{Source, same_source};
     for (key, id) in source_id::exported_catalog() {
         assert!(source_id::ALL.contains(&id), "UI source {key} has no canonical ID {id}");
     }
@@ -541,7 +554,7 @@ fn each_provider_source_has_its_own_description_key() {
 #[tokio::test]
 async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
     use crate::plugin::{CloudPostureStub, Replay};
-    use culprit_core::{POSTURE_SOURCE, SourceState};
+    use culprit_model::{coverage::SourceState, posture::POSTURE_SOURCE};
     for (fail, state) in [(false, SourceState::Collected), (true, SourceState::Unavailable)] {
         let home = tempfile::tempdir().unwrap();
         let replay = culprit_workspace::ProviderRegistration::new(
@@ -615,25 +628,25 @@ fn sql_server_lists_the_native_replication_families() {
 #[cfg(feature = "mssql")]
 #[test]
 fn native_request_memory_and_the_unsupported_request_share_an_id_but_describe_their_own_reads() {
-    let unsupported = culprit_core::Source::CURRENT_REQUEST_MEMORY;
+    let unsupported = culprit_model::coverage::Source::CURRENT_REQUEST_MEMORY;
     let native = culprit_workspace::registry::sources(engine_ids::MSSQL)
         .iter()
         .find(|source| source.name == unsupported.name)
         .expect("SQL Server lists its native request memory read");
-    assert_eq!(native.reads, culprit_core::key!("provider.mssql.source.current_request_memory"));
-    assert_eq!(unsupported.reads, culprit_core::key!("provider.request_memory.details"));
+    assert_eq!(native.reads, culprit_model::key!("provider.mssql.source.current_request_memory"));
+    assert_eq!(unsupported.reads, culprit_model::key!("provider.request_memory.details"));
 }
 
 #[cfg(feature = "clickhouse")]
 #[test]
 fn denied_clickhouse_table_statistics_name_the_native_table() {
-    let mut coverage = culprit_core::Coverage::default();
+    let mut coverage = culprit_model::coverage::Coverage::default();
     coverage.source_failed(
         &culprit_clickhouse_provider::sources::TABLES,
         &Error::new(ErrorCode::PermissionDenied, "denied"),
     );
     let (_, missing, _) = coverage.finish();
     let [lock] = missing.as_slice() else { panic!("expected one locked capability") };
-    assert_eq!(lock.capability, culprit_core::Capability::TableStats);
+    assert_eq!(lock.capability, culprit_model::Capability::TableStats);
     assert_eq!(lock.reason.text(), "This login lacks the permission to read table statistics (system.tables).");
 }

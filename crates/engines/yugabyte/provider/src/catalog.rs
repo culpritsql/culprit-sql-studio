@@ -7,10 +7,10 @@ use culprit_model::{
 };
 use culprit_yugabyte_knowledge::catalog_scan;
 
-use culprit_pgwire_host::helpers::invalid;
 use culprit_yugabyte_knowledge::family::catalog::{
     self as family_catalog, DefinitionKind, DefinitionRead, DefinitionText,
 };
+use culprit_yugabyte_knowledge::family::row_helpers::invalid;
 
 fn incomplete_catalog() -> culprit_model::Error {
     culprit_model::Error::invalid(culprit_model::t!("provider.yugabyte.error.incomplete_catalog"))

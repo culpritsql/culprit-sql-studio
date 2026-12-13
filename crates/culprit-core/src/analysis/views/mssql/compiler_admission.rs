@@ -1,6 +1,7 @@
 //! Bind compiler-admission snapshot observations to the owner's pure interpreter.
 use super::source_coverage;
-use crate::{CompilerAdmissionReport, SourceOutcome, telemetry::CompilerAdmissionSnapshot};
+use crate::{CompilerAdmissionReport, telemetry::CompilerAdmissionSnapshot};
+use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::request_work::compiler::report::{self as owner, CompilerAdmissionRow};
 

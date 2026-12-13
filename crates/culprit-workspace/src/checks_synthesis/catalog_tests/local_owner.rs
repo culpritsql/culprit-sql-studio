@@ -1,7 +1,16 @@
 //! Canonical retained captures prove read ownership; these controlled facts are not native admission/cost tests.
+
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::plan::digest;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedCatalogTime, DerivedContextIssue, DerivedInputRole},
+    identity::SharedResourceKind,
+    time::canonical_time,
+};
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 async fn primary(known_role: bool) -> EvidenceCapture {
     let (mut source, records) = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases().remove(0);
@@ -103,7 +112,8 @@ async fn canonical_local_catalogs_with_changed_identity_role_missing_role_partia
                 else {
                     panic!()
                 };
-                snapshot.sources[0] = StateSourceCoverage::observed(source_id::TABLES.into(), 1, false);
+                snapshot.sources[0] =
+                    StateSourceCoverage::observed(culprit_model::coverage::sources::TABLES.into(), 1, false);
             }
             "future" => {
                 let SourceObservation::Snapshot {

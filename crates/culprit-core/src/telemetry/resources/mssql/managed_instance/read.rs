@@ -2,8 +2,9 @@
 use super::{
     CollectionDescription, MssqlManagedInstanceResourceHistory, MssqlManagedInstanceResourceSample, SourceObservation,
 };
-use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, SampleHistoryHeader, TelemetryRecord};
-use crate::{Error, Result};
+use crate::telemetry::{CapturedSnapshotOrigin, CapturedSnapshotPosition, TelemetryRecord};
+use culprit_model::error::{Error, Result};
+use culprit_protocol::SampleHistoryHeader;
 use culprit_protocol::{CollectionStop, DiagnosticCaptureRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -16,9 +17,11 @@ impl CollectionDescription {
                 Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history))),
         } = &self.observation
         else {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         };
-        self.partition_is_consistent().then_some(history.as_ref()).ok_or_else(|| crate::locate_error!(invalid()))
+        self.partition_is_consistent()
+            .then_some(history.as_ref())
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 }
 
@@ -35,7 +38,7 @@ fn validate_managed_instance_resource_rows<'a>(
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedManagedInstanceResourceRead {
     pub origin: CapturedSnapshotOrigin,
     pub description: CollectionDescription,
@@ -53,7 +56,7 @@ impl CapturedManagedInstanceResourceRead {
     ) -> Result<Self> {
         let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
         let read = Self { origin, description, observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
+        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         validate_managed_instance_resource_rows(&self.description, &self.observations, self.read_complete).is_ok()
@@ -72,10 +75,10 @@ impl CapturedManagedInstanceResourceRead {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecordedManagedInstanceResourceRead {
     Captured { read: Box<CapturedManagedInstanceResourceRead> },
-    Unavailable { reason: crate::i18n::Message },
+    Unavailable { reason: culprit_model::i18n::Message },
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

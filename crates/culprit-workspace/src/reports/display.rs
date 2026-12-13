@@ -14,13 +14,13 @@ pub struct DisplayReport<'a> {
 struct DisplayFields<'a> {
     snapshot: &'a culprit_core::SnapshotDraft,
     findings: &'a [culprit_core::Finding],
-    locked: &'a [culprit_core::LockedCheck],
-    summary: &'a culprit_core::Summary,
-    assessments: &'a [culprit_core::CheckAssessment],
-    #[serde(skip_serializing_if = "<[culprit_core::RefinementDecision]>::is_empty")]
-    refinement: &'a [culprit_core::RefinementDecision],
+    locked: &'a [culprit_model::finding::LockedCheck],
+    summary: &'a culprit_model::finding::Summary,
+    assessments: &'a [culprit_model::check_evidence::CheckAssessment],
+    #[serde(skip_serializing_if = "<[culprit_model::refinement::RefinementDecision]>::is_empty")]
+    refinement: &'a [culprit_model::refinement::RefinementDecision],
     #[serde(skip_serializing_if = "Option::is_none")]
-    provenance: &'a Option<culprit_core::AnalysisProvenance>,
+    provenance: &'a Option<culprit_model::analysis_provenance::AnalysisProvenance>,
 }
 
 /// Replay inputs and retained originals stay in the report store.

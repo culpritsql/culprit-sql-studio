@@ -1,9 +1,10 @@
 //! Original Activity receipts are derived once for maintenance and page participation, without another read.
 use super::{
-    ActivityFrameEvidence, ActivityFrameRow, DeliveryProblem, DiagnosticEvidenceRef, EvidenceCapture, EvidenceFamily,
-    Result, TelemetryRecord, invalid,
+    ActivityFrameEvidence, ActivityFrameRow, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, TelemetryRecord,
+    invalid,
 };
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticEvidenceRef;
 use std::collections::BTreeSet;
 
 pub(super) struct CapturedActivity<'a> {
@@ -18,13 +19,13 @@ impl<'a> CapturedActivity<'a> {
         {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
-        super::references::validate_capture(capture)?;
+        culprit_evidence::original_projection::references::validate_capture(capture)?;
         let mut positions = BTreeSet::new();
         let references = capture
             .records()
             .iter()
             .map(|record| {
-                let reference = super::references::from_record(capture, record)?;
+                let reference = culprit_evidence::original_projection::references::from_record(capture, record)?;
                 if !matches!(record.row().record, TelemetryRecord::Activity(_))
                     || !positions.insert((record.batch_id(), reference.row_ordinal))
                 {

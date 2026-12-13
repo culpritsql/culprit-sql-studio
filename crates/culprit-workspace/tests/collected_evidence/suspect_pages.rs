@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
 use culprit_workspace::capture_fixtures::suspect_pages::assert_suspect_page_history_capture;
 use culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_evidence;

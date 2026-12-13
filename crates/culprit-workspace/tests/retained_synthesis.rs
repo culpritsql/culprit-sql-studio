@@ -1,11 +1,27 @@
 //! Controlled canonical source/rows are sealed before the existing warehouse proof reader opens them.
 //! These are source-free interpretation controls, not native cost/readiness qualification.
+
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::retained_synthesis::collected_evidence::{
     analyze_in, analyze_window_with_in, window::analyze_originals,
 };
-use culprit_core::{collected_analysis::*, telemetry::*, *};
+use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::{
+    MeasurementScope,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{
+        CollectedAnalysisLimit, CollectedQueryPopulation, CollectedRuntimeTimeTotal, DerivedCatalogTime,
+        DerivedContextIssue,
+    },
+    error::Result,
+    error_detail::{CollectionStop, DeliveryProblem},
+    plan::DefinitionPayload,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+    time::canonical_time,
+    waits::WaitClass,
+};
+use culprit_protocol::{CollectionTarget, MAX_COLLECTED_WINDOW_INPUTS, PublishedResourceWindow};
 use culprit_workspace::capture_fixtures::{
     ReadOnlyFixture,
     window::{case, move_interval, rebind, window},
@@ -344,10 +360,10 @@ fn setting_source(primary: &CollectionDescription, complete: bool) -> (Collectio
         observed_from: "2020-01-01T03:00:00Z".into(),
         observed_until: "2020-01-01T03:00:01Z".into(),
         records: 1,
-        sources: vec![StateSourceCoverage::observed(source_id::SETTINGS.into(), 1, complete)],
+        sources: vec![StateSourceCoverage::observed(culprit_model::coverage::sources::SETTINGS.into(), 1, complete)],
     });
     let rows = vec![TelemetryRecord::Setting(SettingObservation {
-        source: source_id::SETTINGS.into(),
+        source: culprit_model::coverage::sources::SETTINGS.into(),
         namespace: "sys.database_scoped_configurations".into(),
         name: "MAXDOP".into(),
         scope: MeasurementScope::Database,

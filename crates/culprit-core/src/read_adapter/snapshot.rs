@@ -1,7 +1,12 @@
 //! One paged snapshot lifecycle for every native provider. Drivers supply facts and completion evidence only.
-use super::{SourceProgress as Progress, invalid_source};
-use crate::{Result, telemetry::*};
+
+use super::invalid_source;
+use crate::telemetry::*;
+use culprit_model::error::Result;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_protocol::{NativeRecordIdentity, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
+use culprit_read::SourceProgress as Progress;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -10,7 +15,7 @@ mod tests;
 pub type SnapshotRecord = culprit_read::SnapshotRecord<TelemetryRecord>;
 pub type SnapshotBuffer = culprit_read::SnapshotBuffer<TelemetryRecord>;
 pub type SnapshotRecheck = culprit_read::SnapshotRecheck<NativeSettingsContext>;
-pub use culprit_read::SnapshotScope;
+use culprit_read::SnapshotScope;
 #[async_trait::async_trait]
 pub trait SnapshotReader: Send {
     type Row: Send;

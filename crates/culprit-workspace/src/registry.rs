@@ -16,6 +16,13 @@ mod sqlite;
 mod yugabyte;
 
 use crate::ProviderRegistration;
+use culprit_core::Provider;
+use culprit_model::{
+    EngineId,
+    coverage::Source,
+    error::{Error, Result},
+    t,
+};
 #[cfg(any(
     test,
     feature = "mssql",
@@ -25,8 +32,8 @@ use crate::ProviderRegistration;
     feature = "sqlite",
     feature = "clickhouse"
 ))]
-use culprit_core::engine_ids;
-use culprit_core::{ConnectionSpec, EngineId, Error, Provider, Result, Source, t};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::connection::ConnectionSpec;
 #[cfg(any(
     feature = "mssql",
     feature = "postgres",
@@ -75,7 +82,7 @@ pub fn registration(engine: EngineId) -> Result<ProviderRegistration> {
 
 #[derive(Debug)]
 pub enum DriverAdmissionError {
-    Refused(culprit_core::EngineRefusal),
+    Refused(culprit_model::EngineRefusal),
     Registration(Error),
 }
 
@@ -89,7 +96,7 @@ impl From<DriverSelectionError> for DriverAdmissionError {
     fn from(error: DriverSelectionError) -> Self {
         match error {
             DriverSelectionError::NotInstalled(id) => {
-                Self::Refused(culprit_core::EngineRefusal::DriverNotInstalled { id })
+                Self::Refused(culprit_model::EngineRefusal::DriverNotInstalled { id })
             }
             DriverSelectionError::Registration(error) => Self::Registration(error),
         }
@@ -101,16 +108,17 @@ impl DriverSelectionError {
         self.for_label(|| engine.to_string())
     }
 
-    pub(crate) fn for_admitted_engine(self, engine: culprit_core::ResolvedEngine) -> Error {
+    pub(crate) fn for_admitted_engine(self, engine: culprit_model::ResolvedEngine) -> Error {
         self.for_label(|| engine.to_string())
     }
 
     fn for_label(self, label: impl FnOnce() -> String) -> Error {
         match self {
             Self::Registration(error) => error,
-            Self::NotInstalled(_) => {
-                Error::new(culprit_core::ErrorCode::Unsupported, t!("engine.registry.unsupported", engine = label()))
-            }
+            Self::NotInstalled(_) => Error::new(
+                culprit_model::error::ErrorCode::Unsupported,
+                t!("engine.registry.unsupported", engine = label()),
+            ),
         }
     }
 }
@@ -251,8 +259,12 @@ fn mssql_registration() -> Result<ProviderRegistration> {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::EngineId;
+    use culprit_portable_roster::engine_ids;
+    use culprit_protocol::connection::ConnectionSpec;
+
     use super::*;
-    use culprit_core::ErrorCode;
+    use culprit_model::error::ErrorCode;
 
     #[test]
     fn builtins_declare_only_the_selected_feature_gated_provider_catalog() {
@@ -342,7 +354,11 @@ mod tests {
                 host: "db.example.com".into(),
                 database: Some("shop".into()),
                 user: Some("reader".into()),
-                ssh: Some(culprit_core::SshConfig { destination: "bastion".into(), port: None, identity_file: None }),
+                ssh: Some(culprit_protocol::connection::SshConfig {
+                    destination: "bastion".into(),
+                    port: None,
+                    identity_file: None,
+                }),
                 ..Default::default()
             };
             assert!(provider(&spec).is_err(), "{engine:?} ignored an unresolved SSH route");
@@ -386,6 +402,9 @@ mod tests {
 
 #[cfg(all(test, feature = "postgres", feature = "collector"))]
 mod builtin_safety_tests {
+    use culprit_model::plan::digest;
+    use culprit_protocol::CollectionSubject;
+
     use super::*;
     use culprit_core::telemetry::*;
     #[test]
@@ -493,6 +512,10 @@ mod builtin_safety_tests {
 
 #[cfg(all(test, feature = "mysql", feature = "collector"))]
 mod mysql_safety_tests {
+    use culprit_model::plan::digest;
+    use culprit_portable_roster::engine_ids;
+    use culprit_protocol::{CollectionSubject, connection::ConnectionSpec};
+
     use super::*;
     use culprit_core::telemetry::*;
     #[test]
@@ -564,6 +587,9 @@ mod mysql_safety_tests {
 
 #[cfg(test)]
 mod driver_admission_tests {
+    use culprit_model::error::Error;
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
 
     #[test]
@@ -575,11 +601,11 @@ mod driver_admission_tests {
         let failure = DriverSelectionError::NotInstalled(id.clone());
         assert!(matches!(
             DriverAdmissionError::from(failure),
-            DriverAdmissionError::Refused(culprit_core::EngineRefusal::DriverNotInstalled { id }) if id == engine_ids::SQLITE
+            DriverAdmissionError::Refused(culprit_model::EngineRefusal::DriverNotInstalled { id }) if id == engine_ids::SQLITE
         ));
         assert_eq!(
             DriverSelectionError::NotInstalled(id.clone()).for_engine(&id).code,
-            culprit_core::ErrorCode::Unsupported
+            culprit_model::error::ErrorCode::Unsupported
         );
     }
 }

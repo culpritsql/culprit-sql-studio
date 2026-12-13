@@ -1,10 +1,16 @@
 use super::*;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_protocol::{NativeReadContext, SourcePartition};
 
 #[test]
 fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority() {
     let context = NativeReadContext {
         target: culprit_model::DatabaseIdentity::server(
-            culprit_core::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::POSTGRES,
             "private-db-canary",
             "private-route.invalid",
             5432,
@@ -13,7 +19,7 @@ fn ordinary_snapshot_public_context_cannot_restore_private_acquisition_authority
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::engine_ids::POSTGRES,
+                engine: culprit_portable_roster::engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("private-cluster-canary"),
                 native: NativeIdentity::new("private-member-canary"),

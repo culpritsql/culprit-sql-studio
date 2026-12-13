@@ -8,10 +8,11 @@ use super::{
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
 use crate::telemetry::{
-    BlockingRequestState, MAX_TRANSACTION_METADATA_OBSERVATIONS, PostgresAnswer, PostgresPrerequisite,
-    SourceReadAnswer, TransactionMetadataAnswer, TransactionMetadataWait,
+    MAX_TRANSACTION_METADATA_OBSERVATIONS, PostgresAnswer, PostgresPrerequisite, SourceReadAnswer,
+    TransactionMetadataAnswer, TransactionMetadataWait,
 };
 use crate::telemetry::{MssqlQuestion, PostgresQuestion};
+use culprit_model::identity::BlockingRequestState;
 mod fixture;
 use fixture::*;
 
@@ -31,7 +32,7 @@ fn the_single_transaction_metadata_receipt_keeps_its_source_ordinal_and_nullable
     empty.observation = None;
     empty.request_end = None;
     empty.overflowed_backends.clear();
-    empty.source_state = crate::SourceState::Empty;
+    empty.source_state = culprit_model::coverage::SourceState::Empty;
     let empty = serde_json::from_slice::<TransactionMetadataAnswer>(&serde_json::to_vec(&empty).unwrap()).unwrap();
     assert!(empty.is_valid());
     let mut another_row = answer.clone();
@@ -226,7 +227,9 @@ fn prior_point_authentication_cannot_be_replaced_by_another_canonical_source_or_
         [(&continuation.previous, point), (&continuation.previous, point)]
     ));
     let mut wrong = trial.point_source.clone();
-    wrong.target = DatabaseIdentity::server(crate::engine_ids::POSTGRES, "other", "fixture.invalid", 5432, None).into();
+    wrong.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "other", "fixture.invalid", 5432, None)
+            .into();
     assert!(!focus.matches_prerequisite_input(&source, &row, &wrong, [(&continuation.previous, point)]));
 }
 

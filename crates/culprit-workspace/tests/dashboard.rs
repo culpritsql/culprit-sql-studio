@@ -1,10 +1,14 @@
 //! Desktop polling uses the same live projection as the CLI, without reading another window's report.
 use async_trait::async_trait;
-use culprit_core::engine_ids;
-use culprit_core::{
-    AuthKind, Dashboard, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet,
-    ServerInfo, SnapshotDraft as Snapshot, SnapshotOptions, TileKey, TileStatus,
+use culprit_core::{Dashboard, LiveState, Provider, Report, SnapshotDraft as Snapshot, TileKey, TileStatus};
+use culprit_model::{
+    AuthKind, EngineId, ServerInfo,
+    error::{Error, ErrorCode, Result},
+    interactive::{ExplainMode, ResultSet},
+    snapshot_options::SnapshotOptions,
 };
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids;
 use culprit_workspace::{NewConnection, Workspace};
 use std::sync::{
     Arc,
@@ -23,7 +27,7 @@ struct Reader {
 
 #[async_trait]
 impl Provider for Reader {
-    fn engine(&self) -> culprit_core::ResolvedEngine {
+    fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -86,7 +90,7 @@ fn fixture_in(
     tag: &str,
     response: Result<LiveState>,
     locks: Vec<culprit_core::LockWait>,
-    roster: culprit_core::Roster,
+    roster: culprit_model::Roster,
 ) -> Fixture {
     let home = std::env::temp_dir().join(format!("culprit-dashboard-{tag}-{}", std::process::id()));
     let reads = Arc::new(AtomicUsize::new(0));
@@ -125,8 +129,8 @@ fn fixture_in(
     Fixture { ws, home, reads, factories }
 }
 
-fn actor(id: &str) -> culprit_core::telemetry::ActivityKey {
-    use culprit_core::telemetry::{ActivityKey, NativeActivityIdentity};
+fn actor(id: &str) -> culprit_model::ActivityKey {
+    use culprit_model::{ActivityKey, NativeActivityIdentity};
     ActivityKey {
         session: NativeActivityIdentity { id: id.into(), generation: "fixture-generation".into() },
         request: Some(NativeActivityIdentity { id: "1".into(), generation: "fixture-request".into() }),
@@ -134,17 +138,18 @@ fn actor(id: &str) -> culprit_core::telemetry::ActivityKey {
     }
 }
 
-fn nested_session(live: &mut LiveState) -> &mut culprit_core::Session {
+fn nested_session(live: &mut LiveState) -> &mut culprit_protocol::Session {
     live.blocking.as_mut().unwrap().chains[0].tree.children[0].children[0].context.as_mut().unwrap()
 }
 
 fn with_nested_target(engine: EngineId) -> LiveState {
     let mut live = recorded();
     let session = nested_session(&mut live);
-    session.action_target = Some(culprit_core::SessionActionTarget {
-        context: culprit_core::telemetry::NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(engine, REPLAY_DATABASE, REPLAY_HOST, 5432, None).into(),
-            partition: culprit_core::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None },
+    session.action_target = Some(culprit_protocol::SessionActionTarget {
+        context: culprit_protocol::NativeReadContext {
+            target: culprit_model::identity::DatabaseIdentity::server(engine, REPLAY_DATABASE, REPLAY_HOST, 5432, None)
+                .into(),
+            partition: culprit_protocol::SourcePartition::InstanceLocal { member: None, epoch: None },
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             database_writable: None,
@@ -154,8 +159,14 @@ fn with_nested_target(engine: EngineId) -> LiveState {
     });
     let mut frame: culprit_core::telemetry::ActivityCensusRead =
         serde_json::from_str(include_str!("../../../fixtures/session-census.native.json")).unwrap();
-    frame.source.target =
-        culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, REPLAY_DATABASE, REPLAY_HOST, 5432, None).into();
+    frame.source.target = culprit_model::identity::DatabaseIdentity::server(
+        engine_ids::POSTGRES,
+        REPLAY_DATABASE,
+        REPLAY_HOST,
+        5432,
+        None,
+    )
+    .into();
     for row in &mut frame.observations {
         row.session_context = None;
     }
@@ -180,7 +191,7 @@ async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_roste
         assert!(reply.live.is_none());
         let error = reply.error.unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+        assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
         for tile in before.tiles.iter().filter(|tile| tile.key != TileKey::Now) {
             assert_eq!(reply.dashboard.tile(tile.key), Some(tile));
         }
@@ -206,14 +217,14 @@ async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
     let f = fixture_in("fallback-lock", Ok(live), vec![lock], culprit_portable_roster::builtin_roster());
     let error = f.ws.execution().live("replayed").await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
 
 #[tokio::test]
 async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_target() {
     let mut live = with_nested_target(engine_ids::POSTGRES);
     let f = fixture("production-blocking", Ok(live.clone()));
-    f.ws.connections().set_environment("replayed", culprit_core::Environment::Production).unwrap();
+    f.ws.connections().set_environment("replayed", culprit_model::Environment::Production).unwrap();
     nested_session(&mut live).action_target = None;
     let reply = f.ws.execution().live("replayed").await.unwrap().into_live();
     assert_eq!(reply.blocking, live.blocking);
@@ -283,7 +294,7 @@ async fn a_foreign_activity_frame_fails_the_live_slot_before_projection() {
     assert!(reply.live.is_none());
     let error = reply.error.unwrap();
     assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     assert_eq!(reply.dashboard.report_id, before.report_id);
 }
 
@@ -344,7 +355,7 @@ async fn reassigned_alias_cannot_refresh_an_older_dashboard() {
     report.snapshot.id = dashboard.report_id.clone();
     culprit_workspace::reports::save(&f.ws.reports().directory("replayed").unwrap(), &report).unwrap();
     let result = f.ws.execution().dashboard_live("replayed", &dashboard.report_id, binding.as_deref().unwrap()).await;
-    assert_eq!(result.unwrap_err().message, culprit_core::t!("engine.execution.live_elsewhere"));
+    assert_eq!(result.unwrap_err().message, culprit_model::t!("engine.execution.live_elsewhere"));
     assert_eq!(f.factories.load(Ordering::Acquire), 0);
     assert_eq!(f.reads.load(Ordering::Acquire), 0);
 }
@@ -355,14 +366,14 @@ async fn editing_the_saved_route_invalidates_its_dashboard_even_with_the_same_re
     let (selected, binding) =
         f.ws.execution().select_dashboard("replayed", culprit_workspace::ReportTarget::Exact(CHOSEN_REPORT)).unwrap();
     let id = f.ws.connections().id("replayed").unwrap();
-    f.ws.connections().set_environment("replayed", culprit_core::Environment::Production).unwrap();
+    f.ws.connections().set_environment("replayed", culprit_model::Environment::Production).unwrap();
     assert_eq!(f.ws.connections().id("replayed").unwrap(), id);
     let refusal =
         f.ws.execution()
             .dashboard_live("replayed", &selected.report_id, binding.as_deref().unwrap())
             .await
             .unwrap_err();
-    assert_eq!(refusal.message, culprit_core::t!("engine.execution.live_elsewhere"));
+    assert_eq!(refusal.message, culprit_model::t!("engine.execution.live_elsewhere"));
     assert_eq!(f.factories.load(Ordering::Acquire), 0);
     assert_eq!(f.reads.load(Ordering::Acquire), 0);
 
@@ -432,8 +443,8 @@ async fn a_dashboard_is_pinned_to_the_displayed_report_when_another_window_finis
     newer.snapshot.options = Some(SnapshotOptions::default().with_window_minutes(60).unwrap());
     let w = newer.snapshot.workload.as_mut().unwrap();
     w.window_hours = Some(1.0);
-    let end = culprit_core::format::epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();
-    w.window_start = Some(culprit_core::format::iso_from_epoch(end - 3600.0));
+    let end = culprit_model::format::epoch_seconds(w.window_end.as_deref().unwrap()).unwrap();
+    w.window_start = Some(culprit_model::format::iso_from_epoch(end - 3600.0));
     let directory = f.ws.reports().directory("windowed").unwrap();
     culprit_workspace::reports::save(&directory, &selected).unwrap();
     culprit_workspace::reports::save(&directory, &newer).unwrap();
@@ -478,7 +489,7 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
     for (name, cases) in samples {
         let report = culprit_workspace::reading::open_in(&root.join(format!("{name}.report.json")), &roster).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-        let access = culprit_core::EngineAccess::admitted(admitted.snapshot().engine());
+        let access = culprit_model::engine_access::EngineAccess::admitted(admitted.snapshot().engine());
         let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
         for (key, sample) in cases {
             let result = if key == "unavailable" {

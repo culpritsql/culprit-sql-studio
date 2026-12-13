@@ -1,5 +1,16 @@
 //! Composed SQL Server pool-settings tests driven through the installed SQL Server binding.
+
 use super::*;
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream,
+};
 
 const MEMBER: &str = "2020-01-01T06:00:00Z";
 const FROM: &str = "2020-01-01T06:00:01Z";

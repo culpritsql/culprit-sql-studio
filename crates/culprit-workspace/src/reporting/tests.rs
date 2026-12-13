@@ -1,11 +1,12 @@
 use super::*;
-#[cfg(test)]
-use culprit_core::engine_ids;
 use culprit_core::telemetry::DatabaseIdentityExt;
-use culprit_core::{SnapshotOptions, telemetry::NativeIdentity};
+use culprit_model::{EngineRefusal, Roster, error::Error, t};
+use culprit_model::{identity::NativeIdentity, snapshot_options::SnapshotOptions};
+#[cfg(test)]
+use culprit_portable_roster::engine_ids;
 use std::path::{Path, PathBuf};
 
-fn fixture_scope(snapshot: &Snapshot) -> (culprit_core::ResolvedEngine, &'static Roster) {
+fn fixture_scope(snapshot: &Snapshot) -> (culprit_model::ResolvedEngine, &'static Roster) {
     let roster = crate::fixture_admission::fixture_roster();
     (roster.require(&snapshot.server.engine).unwrap(), roster)
 }
@@ -44,7 +45,7 @@ fn save(paths: &Paths, at: &str, population: Option<NativeIdentity>) -> (PathBuf
         Some(SnapshotOptions { workload_population: population.clone(), ..SnapshotOptions::default() });
     report.snapshot.workload.as_mut().unwrap().population = population;
     let ingress =
-        crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_core::Secret::new("7".repeat(64)))
+        crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_model::Secret::new("7".repeat(64)))
             .unwrap();
     crate::redaction_ingress::stamp_snapshot_with(&mut report.snapshot, &ingress);
     let directory = paths.reports_dir("shop");
@@ -106,7 +107,7 @@ fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
     let error = service
         .digest(crate::DigestOptions { name: Some("shop"), report: None, since: None, top: 5, top_queries: 5 })
         .unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
     let explicit = service
         .digest(crate::DigestOptions { name: Some("shop"), report: Some(&path), since: None, top: 5, top_queries: 5 })
         .unwrap();
@@ -353,7 +354,7 @@ fn a_mistyped_digest_does_not_repeat_its_text() {
     )
     .unwrap();
     let error = read_digest(&path).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput, "{error}");
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput, "{error}");
     assert!(!error.message.contains(canary), "{error}");
 }
 
@@ -396,7 +397,7 @@ fn report_views_and_digest_refuse_an_excluded_owner() {
             .unwrap_err(),
         crate::drift_reports_in(&report, &report, &roster).unwrap_err(),
     ] {
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
     }
@@ -425,7 +426,7 @@ fn report_admission_checks_a_nested_plans_own_engine() {
     report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
     let error = resolve_report(&report, &roster).err().unwrap();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("postgres"));
 }
@@ -485,7 +486,7 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     };
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let error = digest(&sqlite).unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("mysql"));
     assert_eq!(digest(&full).unwrap().taken_at, snapshot.taken_at);
@@ -495,7 +496,7 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     for roster in [&sqlite, &full] {
         let (error, lookups, native, profiles) = observe_policy(|| digest(roster).unwrap_err());
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "The telemetry source returned missing, invalid or unsupported fields.");
         assert_eq!(error.hint, None);
         assert_eq!((lookups, native, profiles), (0, 0, 0));
@@ -575,12 +576,12 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
     let service = report_reader(&paths, &store, &roster, None);
     let mut report: Report =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
-    report.provenance.as_mut().unwrap().baselines.push(culprit_core::BaselineReference {
-        purpose: culprit_core::BaselinePurpose::IndexAge,
-        scan: culprit_core::ScanReference {
+    report.provenance.as_mut().unwrap().baselines.push(culprit_model::identity::BaselineReference {
+        purpose: culprit_model::identity::BaselinePurpose::IndexAge,
+        scan: culprit_model::identity::ScanReference {
             id: Some("previous".into()),
             taken_at: "2026-10-14T21:01:15Z".into(),
-            database: Some(culprit_core::DatabaseIdentity::server(
+            database: Some(culprit_model::identity::DatabaseIdentity::server(
                 engine_ids::MYSQL,
                 "shop",
                 "fixture.invalid",
@@ -642,7 +643,7 @@ fn report_selection_binds_collected_copy_after_the_selection_succeeds() {
 
 #[test]
 fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_the_engine() {
-    use culprit_core::DatabaseIdentity;
+    use culprit_model::identity::DatabaseIdentity;
 
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
@@ -724,7 +725,8 @@ fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
 
 #[test]
 fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
-    use culprit_core::{JobExecutionIdentity, JobExecutionStatus};
+    use culprit_core::JobExecutionIdentity;
+    use culprit_model::JobExecutionStatus;
 
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
@@ -738,8 +740,11 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot.clone()));
     let directory = paths.reports_dir("shop");
     let path = directory.join(format!("{}.json", report.snapshot.id));
-    let other_target =
-        culprit_core::DatabaseIdentity { incarnation: None, database: "another-database".into(), ..database };
+    let other_target = culprit_model::identity::DatabaseIdentity {
+        incarnation: None,
+        database: "another-database".into(),
+        ..database
+    };
     let expected_error = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
     let above_nanoseconds = format!("{}1Z", event.at.strip_suffix('Z').unwrap());
     // Chrono alone truncates the extra digit to the genuine instant.
@@ -792,8 +797,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     }
 
     let offset = chrono::FixedOffset::east_opt(3600).unwrap();
-    let equivalent =
-        |clock: &str| culprit_core::telemetry::parse_utc_instant(clock).unwrap().with_timezone(&offset).to_rfc3339();
+    let equivalent = |clock: &str| culprit_model::parse_utc_instant(clock).unwrap().with_timezone(&offset).to_rfc3339();
     let evidence = report.evidence.as_mut().unwrap();
     evidence.collected.as_mut().unwrap().taken_at = equivalent(&snapshot.taken_at);
     let mut event = event;
@@ -804,8 +808,8 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     event.until = event.until.as_deref().map(equivalent);
     evidence.recorded_changes = vec![event.clone()];
 
-    let collector = culprit_core::ComponentVersion::package("fixture-collector", "1", None);
-    let collection = |completed_at| culprit_core::CollectionProvenance {
+    let collector = culprit_model::ComponentVersion::package("fixture-collector", "1", None);
+    let collection = |completed_at| culprit_model::analysis_provenance::CollectionProvenance {
         collector: collector.clone(),
         started_at: equivalent(&snapshot.taken_at),
         completed_at,
@@ -833,8 +837,8 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
         let key = &event.job_execution.as_ref().unwrap().reference.observation_key;
         let run = section.rows.iter().find(|row| row.observation_key == *key).unwrap();
         assert_eq!(
-            culprit_core::telemetry::parse_utc_instant(run.occurred_at.as_ref().unwrap().as_str()).unwrap(),
-            culprit_core::telemetry::parse_utc_instant(&event.at).unwrap(),
+            culprit_model::parse_utc_instant(run.occurred_at.as_ref().unwrap().as_str()).unwrap(),
+            culprit_model::parse_utc_instant(&event.at).unwrap(),
         );
         assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, [event.clone()]);
         assert!(reopened.provenance.unwrap().collection.unwrap().completed_at.is_none());
@@ -843,7 +847,8 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
 
 #[test]
 fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
-    use culprit_core::{ChangeEvent, EventKind, EventSource};
+    use culprit_core::ChangeEvent;
+    use culprit_model::events::{EventKind, EventSource};
 
     let (snapshot, mut event) = timescale_replay_event();
     let mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "orders", &event.at, "Fixture mark");
@@ -869,7 +874,7 @@ fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
 
 #[test]
 fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_pruned() {
-    use culprit_core::{BaselinePurpose, ScanReference};
+    use culprit_model::identity::{BaselinePurpose, ScanReference};
 
     let home = tempfile::tempdir().unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
@@ -918,15 +923,19 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
 fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let engine = roster.require(&engine_ids::SQLITE).unwrap();
-    use culprit_core::{BaselinePurpose, BaselineReference, ChangeEvent, EventKind, EventSource, ScanReference};
+    use culprit_core::ChangeEvent;
+    use culprit_model::{
+        events::{EventKind, EventSource},
+        identity::{BaselinePurpose, BaselineReference, ScanReference},
+    };
 
     let home = tempfile::tempdir().unwrap();
     let directory = home.path();
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let mut report = culprit_core::analysis::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
     let provenance = report.provenance.as_mut().unwrap();
-    provenance.collection = Some(culprit_core::CollectionProvenance {
-        collector: culprit_core::ComponentVersion::package("fixture-collector", "1", None),
+    provenance.collection = Some(culprit_model::analysis_provenance::CollectionProvenance {
+        collector: culprit_model::ComponentVersion::package("fixture-collector", "1", None),
         started_at: collected.taken_at.clone(),
         completed_at: None,
     });
@@ -940,7 +949,7 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     let mut superseded = baseline.clone();
     superseded.purpose = BaselinePurpose::WorkloadTrend;
     superseded.scan.database =
-        Some(culprit_core::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.test", 3306, None));
+        Some(culprit_model::identity::DatabaseIdentity::server(engine_ids::MYSQL, "shop", "fixture.test", 3306, None));
     provenance.baselines.extend([baseline.clone(), superseded.clone()]);
     let change = ChangeEvent::new(EventKind::Table, EventSource::Database, "orders", at, "Fixture table changed");
     let evidence = report.evidence.as_mut().unwrap();
@@ -986,8 +995,8 @@ fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
     point.focus.original.session_context = census.observations[0].session_context.clone();
     snapshot.observations.push(observation);
     assert_eq!(
-        culprit_core::OwnerVisitor::walk(snapshot, &mut |_| true),
-        Err(culprit_core::OwnerWalkError::InvalidContext),
+        culprit_model::OwnerVisitor::walk(snapshot, &mut |_| true),
+        Err(culprit_model::OwnerWalkError::InvalidContext),
     );
 }
 
@@ -1116,7 +1125,7 @@ fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     assert!(
         results
             .into_iter()
-            .all(|result| result.is_err_and(|error| error.code == culprit_core::ErrorCode::InvalidInput))
+            .all(|result| result.is_err_and(|error| error.code == culprit_model::error::ErrorCode::InvalidInput))
     );
     std::fs::write(&cfg, good).unwrap();
     assert!(service.latest("shop", Default::default()).unwrap().is_some());

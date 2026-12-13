@@ -31,12 +31,15 @@ check!(
     evidence = &[Evidence::IndexCatalog],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+) -> culprit_model::error::Result<Vec<Finding>> {
     catalog_check(source, scan, CatalogRule::Duplicate, duplicate_index_declaration())
 }
 
-pub(crate) fn duplicate_index_finding_id(index: &IndexStat) -> Option<crate::FindingId> {
-    crate::FindingId::new(&duplicate_index_declaration().id, &index_subject_key(index)).ok()
+pub(crate) fn duplicate_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
+    culprit_model::FindingId::new(&duplicate_index_declaration().id, &index_subject_key(index)).ok()
 }
 
 /// The duplicate-index findings of `snapshot`: its cases, each worded.
@@ -49,7 +52,7 @@ pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
         crate::analysis::checks::indexes::diagnosis::run_registered(
             "duplicate-index",
             snapshot,
-            crate::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
         )
     }
@@ -63,7 +66,7 @@ mod tests {
     fn docdb_hash_groups_are_not_equivalent_to_ranges_or_longer_hash_groups() {
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
-        snapshot.server.engine = crate::engine_ids::YUGABYTE;
+        snapshot.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;
         let mut a = snapshot.indexes[0].clone();
         a.kind = "lsm".into();
         a.columns = vec!["tenant_id".into()];
@@ -82,7 +85,10 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::checks::indexes::redundant_indexes_in(snapshot, crate::EngineAccess::admitted(owner))
+                crate::analysis::checks::indexes::redundant_indexes_in(
+                    snapshot,
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .is_empty(),
             "HASH and ASC serve different access paths"
@@ -95,7 +101,10 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::checks::indexes::redundant_indexes_in(snapshot, crate::EngineAccess::admitted(owner))
+                crate::analysis::checks::indexes::redundant_indexes_in(
+                    snapshot,
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .is_empty(),
             "the entire composite hash needs equality"
@@ -109,7 +118,10 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::checks::indexes::redundant_indexes_in(snapshot, crate::EngineAccess::admitted(owner))
+                crate::analysis::checks::indexes::redundant_indexes_in(
+                    snapshot,
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .len(),
             1,
@@ -122,7 +134,10 @@ mod tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::checks::indexes::redundant_indexes_in(snapshot, crate::EngineAccess::admitted(owner))
+                crate::analysis::checks::indexes::redundant_indexes_in(
+                    snapshot,
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .is_empty(),
             "missing native metadata cannot prove equivalence"

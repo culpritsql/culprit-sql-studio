@@ -1,12 +1,22 @@
 //! Presentation of the existing native Activity/graph evidence, without another blocking classifier.
+
+use culprit_model::{
+    error_detail::CollectionStop,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
 use culprit_model::{
     i18n::{MessageValue, ReportText},
     message,
 };
+use culprit_protocol::{
+    ActivitySnapshotDescription, ActivityWaitOwner, BlockingObservation, TransactionWaitOwner,
+    activity::BlockingClosureStatus,
+};
 mod metadata_queue;
 mod output_retention;
-use crate::{BlockingReport, EngineAccess, SourceState, telemetry::*};
+use crate::{BlockingReport, telemetry::*};
 use culprit_model::{EngineId, ResolvedEngine, Result, Roster, locate_error, t};
+use culprit_model::{coverage::SourceState, engine_access::EngineAccess};
 
 pub fn explain_in(
     source: &CollectionDescription,
@@ -72,8 +82,8 @@ fn focused_membership<'a>(
     }
 }
 
-#[derive(crate::EngineOwners)]
-#[engine_owners(api = culprit_core, owner = Self::engine)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, owner = Self::engine)]
 struct FocusedActivityOwner<'a> {
     engine: EngineId,
     observation: &'a ActivityObservation,
@@ -88,7 +98,7 @@ impl FocusedActivityOwner<'_> {
 fn validate_activity_owners(engine: EngineId, frame: &ActivityFrameEvidence<'_>) -> Result<()> {
     for row in frame.rows() {
         let bound = FocusedActivityOwner { engine: engine.clone(), observation: row.observation };
-        crate::OwnerVisitor::walk(&bound, &mut |id| *id == engine)
+        culprit_model::OwnerVisitor::walk(&bound, &mut |id| *id == engine)
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
     }
     Ok(())
@@ -124,7 +134,7 @@ fn explain_with(
     if !read_complete {
         limitations.push(ReportText::from(message!("view.blocking.limit.read")));
     }
-    if snapshot.coverage.error_code == Some(crate::ErrorCode::PermissionDenied) {
+    if snapshot.coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied) {
         limitations.push(ReportText::from(message!("view.blocking.limit.visibility")));
     }
     if result.closure.is_limited() {

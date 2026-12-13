@@ -1,5 +1,6 @@
-use culprit_core::changes::{Period, short_time};
-use culprit_core::{ChangeStatus, Changes, Drift, DriftKind, DriftPresence, format, t};
+use culprit_core::{Changes, Drift, DriftKind, DriftPresence};
+use culprit_model::changes::{Period, short_time};
+use culprit_model::{changes::ChangeStatus, format, t};
 use culprit_plans::{ChangeKind, PlanDiff};
 use serde_json::json;
 
@@ -7,7 +8,7 @@ use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, environment_word};
 
 const CHANGE_QUERY_CHARS: usize = 100;
 
-pub(super) fn changes_json(c: &Changes) -> culprit_core::Result<serde_json::Value> {
+pub(super) fn changes_json(c: &Changes) -> culprit_model::error::Result<serde_json::Value> {
     let projected = super::disclosure::changes(c, None)?;
     Ok(json!(projected))
 }
@@ -49,7 +50,7 @@ impl Out {
         }
     }
 
-    pub fn drift(&self, drift: &Drift) -> culprit_core::Result<()> {
+    pub fn drift(&self, drift: &Drift) -> culprit_model::error::Result<()> {
         let drift = &super::disclosure::drift(drift)?;
         let roster = culprit_portable_roster::builtin_roster();
         let policy = culprit_model::AdvicePresentation::redacted_for(roster.require(&drift.a.engine)?);
@@ -110,7 +111,7 @@ impl Out {
         Ok(())
     }
 
-    pub fn changes(&self, c: &Changes) -> culprit_core::Result<()> {
+    pub fn changes(&self, c: &Changes) -> culprit_model::error::Result<()> {
         if self.format == Format::Json {
             self.json(&changes_json(c)?);
             return Ok(());

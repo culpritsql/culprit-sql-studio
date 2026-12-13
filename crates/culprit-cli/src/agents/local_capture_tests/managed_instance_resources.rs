@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::telemetry::SourceShutdown;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_case;

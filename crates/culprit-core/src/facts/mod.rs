@@ -33,17 +33,15 @@ pub use yugabyte::YugabyteFact;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::operations::{
-    ClusterHealth, FreezeAge, IndexUsageScope, LoggedFailure, OperationalCounter, SequenceCapacity, SpaceUsage,
-    SqliteFileHealth,
-};
-use crate::telemetry::DefinitionReference;
+use crate::operations::{ClusterHealth, FreezeAge, IndexUsageScope, LoggedFailure, SpaceUsage, SqliteFileHealth};
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
+use culprit_model::resources::{OperationalCounter, SequenceCapacity};
+use culprit_protocol::DefinitionReference;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "engine", content = "fact", rename_all = "lowercase")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum EngineFact {
     Mssql(MssqlFact),
@@ -93,7 +91,7 @@ impl From<SqliteFact> for EngineFact {
 fn native_failure_rows<T: Clone>(
     observations: &[crate::Observation],
     point: impl Fn(&EngineFact) -> Option<&T>,
-) -> crate::Result<Vec<T>> {
+) -> culprit_model::error::Result<Vec<T>> {
     observations
         .iter()
         .map(|observation| {
@@ -106,7 +104,7 @@ impl EngineFact {
     /// Only a native failure point from the admitted owner can become an original incident.
     pub(crate) fn original_failure(
         &self,
-        owner: &crate::EngineId,
+        owner: &culprit_model::EngineId,
     ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
         use crate::telemetry::DiagnosticOriginalCondition as Condition;
 
@@ -126,7 +124,7 @@ impl EngineFact {
     pub(crate) fn original_resource_condition(
         &self,
         source: crate::telemetry::DiagnosticSourceKind,
-        owner: &crate::EngineId,
+        owner: &culprit_model::EngineId,
     ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
         match self {
             Self::Mssql(fact) => source.mssql_resource_condition(fact, owner),
@@ -134,16 +132,16 @@ impl EngineFact {
         }
     }
 
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.engine())
     }
 
-    pub(crate) fn definition_key(&self) -> crate::Result<String> {
+    pub(crate) fn definition_key(&self) -> culprit_model::error::Result<String> {
         match self {
             Self::Mssql(fact) => fact.definition_key(),
-            Self::Mysql(_) | Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) | Self::Postgres(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
         }
     }
@@ -162,12 +160,12 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_definition(&mut self, profile: &crate::Profile) -> crate::Result<()> {
+    pub(crate) fn redact_definition(&mut self, profile: &culprit_model::Profile) -> culprit_model::error::Result<()> {
         match self {
             Self::Mssql(fact) => fact.redact_definition(profile),
-            Self::Mysql(_) | Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) | Self::Postgres(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
         }
     }
@@ -188,14 +186,14 @@ impl EngineFact {
         }
     }
 
-    pub fn engine(&self) -> crate::EngineId {
+    pub fn engine(&self) -> culprit_model::EngineId {
         match self {
-            Self::Mssql(_) => crate::engine_ids::MSSQL,
-            Self::Postgres(_) => crate::engine_ids::POSTGRES,
-            Self::Mysql(_) => crate::engine_ids::MYSQL,
-            Self::Yugabyte(_) => crate::engine_ids::YUGABYTE,
-            Self::Clickhouse(_) => crate::engine_ids::CLICKHOUSE,
-            Self::Sqlite(_) => crate::engine_ids::SQLITE,
+            Self::Mssql(_) => culprit_portable_roster::engine_ids::MSSQL,
+            Self::Postgres(_) => culprit_portable_roster::engine_ids::POSTGRES,
+            Self::Mysql(_) => culprit_portable_roster::engine_ids::MYSQL,
+            Self::Yugabyte(_) => culprit_portable_roster::engine_ids::YUGABYTE,
+            Self::Clickhouse(_) => culprit_portable_roster::engine_ids::CLICKHOUSE,
+            Self::Sqlite(_) => culprit_portable_roster::engine_ids::SQLITE,
         }
     }
 
@@ -232,7 +230,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
+    pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
         let grammar = profile.grammar();
         match self {
             Self::Mssql(fact) => fact.redact_sample(grammar, |point| point.redact_for_grammar(grammar)),
@@ -258,21 +256,21 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn default_sample_scope(&self) -> crate::MeasurementScope {
+    pub(crate) fn default_sample_scope(&self) -> culprit_model::MeasurementScope {
         match self {
             Self::Mssql(fact) => fact.default_sample_scope(),
             Self::Postgres(fact) => fact.default_sample_scope(),
             Self::Mysql(fact) => fact.default_sample_scope(),
             Self::Yugabyte(fact) => fact.default_sample_scope(),
             Self::Clickhouse(fact) => fact.default_sample_scope(),
-            Self::Sqlite(_) => crate::MeasurementScope::Database,
+            Self::Sqlite(_) => culprit_model::MeasurementScope::Database,
         }
     }
 
     pub fn recovery_reader(
         &self,
         source: &crate::telemetry::CollectionDescription,
-    ) -> Option<(crate::telemetry::FocusedRequestMembership, &crate::telemetry::ActivityObservation)> {
+    ) -> Option<(culprit_model::identity::FocusedRequestMembership, &crate::telemetry::ActivityObservation)> {
         match self {
             Self::Postgres(fact) => fact.recovery_reader(source),
             Self::Mssql(fact) => fact.recovery_reader(source),
@@ -293,8 +291,9 @@ impl EngineFact {
         source: &crate::telemetry::CollectionDescription,
         observations: Vec<crate::Observation>,
         read_complete: bool,
-    ) -> crate::Result<Self> {
-        use crate::telemetry::{CollectionStop, SourceObservation};
+    ) -> culprit_model::error::Result<Self> {
+        use crate::telemetry::SourceObservation;
+        use culprit_model::error_detail::CollectionStop;
         let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &source.observation else {
             return Err(CollectionStop::InvalidPage.error());
         };
@@ -303,7 +302,7 @@ impl EngineFact {
             Self::Postgres(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Postgres),
             Self::Mysql(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Mysql),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
         }
     }
@@ -317,7 +316,7 @@ impl EngineFact {
         }
     }
 
-    pub fn jobs_context(&self) -> Option<&crate::telemetry::NativeReadContext> {
+    pub fn jobs_context(&self) -> Option<&culprit_protocol::NativeReadContext> {
         match self {
             Self::Mssql(fact) => fact.jobs_context(),
             Self::Postgres(fact) => fact.jobs_context(),
@@ -327,17 +326,17 @@ impl EngineFact {
     }
 
     pub fn native_failures_from_observations(
-        engine: crate::EngineId,
+        engine: culprit_model::EngineId,
         source: String,
         observed_from: String,
         observed_until: String,
-        resource: Option<crate::telemetry::SharedResourceIdentity>,
+        resource: Option<culprit_model::identity::SharedResourceIdentity>,
         observations: &[crate::Observation],
-    ) -> crate::Result<Self> {
+    ) -> culprit_model::error::Result<Self> {
         use crate::telemetry::{MssqlExtendedEventsSnapshot, MysqlErrorLogSnapshot, PostgresLogFailuresSnapshot};
 
         match engine {
-            ref owner if *owner == crate::engine_ids::MSSQL => {
+            ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => {
                 let rows = native_failure_rows(observations, Self::mssql_failure_point)?;
                 let snapshot = MssqlExtendedEventsSnapshot::from_observations(
                     source,
@@ -348,7 +347,7 @@ impl EngineFact {
                 )?;
                 Ok(snapshot.into())
             }
-            ref owner if *owner == crate::engine_ids::POSTGRES => {
+            ref owner if *owner == culprit_portable_roster::engine_ids::POSTGRES => {
                 let rows = native_failure_rows(observations, Self::postgres_failure_point)?;
                 let snapshot = PostgresLogFailuresSnapshot::from_observations(
                     source,
@@ -359,22 +358,22 @@ impl EngineFact {
                 )?;
                 Ok(snapshot.into())
             }
-            ref owner if *owner == crate::engine_ids::MYSQL => {
+            ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => {
                 let rows = native_failure_rows(observations, Self::mysql_failure_point)?;
                 let snapshot =
                     MysqlErrorLogSnapshot::from_observations(source, observed_from, observed_until, resource, rows)?;
                 Ok(snapshot.into())
             }
-            ref owner if *owner == crate::engine_ids::YUGABYTE => {
-                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+            ref owner if *owner == culprit_portable_roster::engine_ids::YUGABYTE => {
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
-            ref owner if *owner == crate::engine_ids::CLICKHOUSE => {
-                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => {
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
-            ref owner if *owner == crate::engine_ids::SQLITE => {
-                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+            ref owner if *owner == culprit_portable_roster::engine_ids::SQLITE => {
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
-            _ => Err(crate::Error::invalid(crate::t!("collection.invalid_source"))),
+            _ => Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"))),
         }
     }
 
@@ -488,7 +487,7 @@ impl EngineFact {
         }
     }
 
-    pub fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
+    pub fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
         match self {
             Self::Mssql(fact) => fact.singleton_envelope(),
             Self::Postgres(fact) => fact.singleton_envelope(),
@@ -499,28 +498,28 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn is_sample_history_scope(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
+    pub(crate) fn is_sample_history_scope(&self, header: &culprit_protocol::SampleHistoryHeader) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_sample_history_scope(header),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
-    pub(crate) fn is_valid_sample_header(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
+    pub(crate) fn is_valid_sample_header(&self, header: &culprit_protocol::SampleHistoryHeader) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_sample_header(header),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
-    pub(crate) fn sample_covers_request(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
+    pub(crate) fn sample_covers_request(&self, header: &culprit_protocol::SampleHistoryHeader) -> bool {
         match self {
             Self::Mssql(fact) => fact.sample_covers_request(header),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
-    pub(crate) fn sample_identity_is_capture_local(&self, header: &crate::telemetry::SampleHistoryHeader) -> bool {
+    pub(crate) fn sample_identity_is_capture_local(&self, header: &culprit_protocol::SampleHistoryHeader) -> bool {
         match self {
             Self::Mssql(fact) => fact.sample_identity_is_capture_local(header),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
@@ -530,7 +529,7 @@ impl EngineFact {
     pub fn is_valid_sample_scope(
         &self,
         source: &crate::telemetry::CollectionDescription,
-        header: &crate::telemetry::SampleHistoryHeader,
+        header: &culprit_protocol::SampleHistoryHeader,
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_sample_scope(source, header),
@@ -540,14 +539,14 @@ impl EngineFact {
 
     pub(crate) fn sample_coverage_state(
         &self,
-        header: &crate::telemetry::SampleHistoryHeader,
-    ) -> crate::Result<crate::SourceState> {
+        header: &culprit_protocol::SampleHistoryHeader,
+    ) -> culprit_model::error::Result<culprit_model::coverage::SourceState> {
         match self {
             Self::Mssql(fact) => fact.sample_coverage_state(header),
-            Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
+            Self::Postgres(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
         }
     }
@@ -555,7 +554,7 @@ impl EngineFact {
     pub(crate) fn accepts_resource_sample(
         &self,
         source: &crate::telemetry::CollectionDescription,
-        header: &crate::telemetry::SampleHistoryHeader,
+        header: &culprit_protocol::SampleHistoryHeader,
         row: &crate::telemetry::ResourceMeasurement,
     ) -> bool {
         match self {
@@ -566,7 +565,7 @@ impl EngineFact {
 
     pub(crate) fn is_valid_focused_blocking_scope(
         &self,
-        snapshot: &crate::telemetry::ActivitySnapshotDescription,
+        snapshot: &culprit_protocol::ActivitySnapshotDescription,
         result: &crate::telemetry::ActivityBlockingFocusResult,
     ) -> bool {
         match self {
@@ -578,8 +577,8 @@ impl EngineFact {
 
     pub(crate) fn is_valid_activity_source_read_header(
         &self,
-        snapshot: &crate::telemetry::ActivitySnapshotDescription,
-        header: &crate::telemetry::SourceReadHeader,
+        snapshot: &culprit_protocol::ActivitySnapshotDescription,
+        header: &culprit_protocol::SourceReadHeader,
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_activity_source_read_header(snapshot, header),
@@ -591,8 +590,8 @@ impl EngineFact {
     pub(crate) fn is_valid_activity_source_read_source(
         &self,
         source: &crate::telemetry::CollectionDescription,
-        snapshot: &crate::telemetry::ActivitySnapshotDescription,
-        header: &crate::telemetry::SourceReadHeader,
+        snapshot: &culprit_protocol::ActivitySnapshotDescription,
+        header: &culprit_protocol::SourceReadHeader,
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.is_valid_activity_source_read_source(source, snapshot, header),
@@ -646,7 +645,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn scope_focus_key(&self) -> crate::Result<Option<String>> {
+    pub(crate) fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>> {
         match self {
             Self::Mssql(fact) => fact.scope_focus_key(),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => Ok(None),
@@ -727,7 +726,7 @@ impl EngineFact {
 
     pub(crate) fn is_valid_snapshot_selection(
         &self,
-        subject: &crate::telemetry::CollectionSubject,
+        subject: &culprit_protocol::CollectionSubject,
         dataset: crate::telemetry::SnapshotDataset,
     ) -> bool {
         match self {
@@ -800,7 +799,7 @@ impl EngineFact {
         source: &crate::telemetry::CollectionDescription,
         snapshot: &crate::telemetry::StateSnapshotDescription,
         row: &crate::Observation,
-    ) -> crate::Result<Option<bool>> {
+    ) -> culprit_model::error::Result<Option<bool>> {
         match self {
             Self::Mssql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Postgres(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
@@ -824,7 +823,7 @@ impl EngineFact {
         &self,
         source: &crate::telemetry::CollectionDescription,
         dataset: crate::telemetry::SnapshotDataset,
-        execution: &crate::telemetry::NativeReadContext,
+        execution: &culprit_protocol::NativeReadContext,
     ) -> bool {
         match self {
             Self::Mssql(fact) => fact.fits_restricted_source_read(source, dataset, execution),
@@ -889,9 +888,9 @@ impl EngineFact {
 
     pub(crate) fn redact_for_sharing(
         &mut self,
-        grammar: &crate::dialect::GrammarProfile,
+        grammar: &culprit_model::dialect::grammar::GrammarProfile,
         database: &str,
-        obs_source: &mut crate::SourceId,
+        obs_source: &mut culprit_protocol::ObservedSourceId,
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
     ) -> FactShareDisposition {
@@ -918,18 +917,18 @@ impl EngineFact {
     pub(crate) fn redact_replication_for_sharing(
         &mut self,
         lookup: &culprit_model::StampLookup<'_>,
-    ) -> crate::Result<()> {
+    ) -> culprit_model::error::Result<()> {
         match self {
             Self::Mssql(fact) => fact.redact_replication_for_sharing(lookup),
-            Self::Postgres(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
-            Self::Mysql(_) => Err(crate::telemetry::CollectionStop::InvalidPage.error()),
+            Self::Postgres(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
+            Self::Mysql(_) => Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                Err(crate::telemetry::CollectionStop::InvalidPage.error())
+                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
             }
         }
     }
 
-    pub fn current_request_statement(&self) -> Option<&crate::telemetry::DefinitionPayload> {
+    pub fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
         match self {
             Self::Mssql(fact) => fact.current_request_statement(),
             Self::Postgres(fact) => fact.current_request_statement(),
@@ -957,7 +956,7 @@ impl EngineFact {
     pub(crate) fn matches_current_request_work_snapshot(
         &self,
         profile: crate::telemetry::CurrentRequestWorkProfile,
-        context: &crate::telemetry::NativeReadContext,
+        context: &culprit_protocol::NativeReadContext,
         result: &crate::telemetry::FocusedRequestResult,
     ) -> bool {
         match self {
@@ -990,7 +989,7 @@ impl EngineFact {
 
     pub(crate) fn matches_maintenance_progress_snapshot(
         &self,
-        context: &crate::telemetry::NativeReadContext,
+        context: &culprit_protocol::NativeReadContext,
         result: &crate::telemetry::FocusedRequestResult,
     ) -> bool {
         match self {
@@ -1001,7 +1000,10 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_maintenance_statement(&mut self, redact_fn: &dyn Fn(&mut crate::telemetry::NativeIdentity)) {
+    pub(crate) fn redact_maintenance_statement(
+        &mut self,
+        redact_fn: &dyn Fn(&mut culprit_model::identity::NativeIdentity),
+    ) {
         match self {
             Self::Postgres(fact) => fact.redact_maintenance_statement(redact_fn),
             Self::Yugabyte(fact) => fact.redact_maintenance_statement(redact_fn),
@@ -1009,7 +1011,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn maintenance_statement(&self) -> Option<&crate::telemetry::NativeIdentity> {
+    pub(crate) fn maintenance_statement(&self) -> Option<&culprit_model::identity::NativeIdentity> {
         match self {
             Self::Postgres(fact) => fact.maintenance_statement(),
             Self::Yugabyte(fact) => fact.maintenance_statement(),
@@ -1061,7 +1063,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    pub(crate) fn redact_tuning(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         match self {
             Self::Mssql(fact) => fact.redact_tuning(grammar),
             Self::Mysql(_) | Self::Postgres(_) => (),
@@ -1184,7 +1186,7 @@ impl Snapshot {
 mod tests;
 
 impl crate::telemetry::SourceReadQuestion {
-    pub fn snapshot_scope(self, engine: crate::EngineId) -> Option<EngineFact> {
+    pub fn snapshot_scope(self, engine: culprit_model::EngineId) -> Option<EngineFact> {
         use crate::telemetry::SourceReadQuestion;
         if self.admission_owner().is_some_and(|owner| owner != engine) {
             return None;
@@ -1192,10 +1194,12 @@ impl crate::telemetry::SourceReadQuestion {
         Some(match self {
             SourceReadQuestion::Mssql(question) => question.into(),
             SourceReadQuestion::Postgres(question) => question.into(),
-            SourceReadQuestion::ReadableSecondaryRecovery if engine == crate::engine_ids::MSSQL => {
+            SourceReadQuestion::ReadableSecondaryRecovery if engine == culprit_portable_roster::engine_ids::MSSQL => {
                 EngineFact::mssql_secondary_recovery_scope()
             }
-            SourceReadQuestion::ReadableSecondaryRecovery if engine == crate::engine_ids::POSTGRES => {
+            SourceReadQuestion::ReadableSecondaryRecovery
+                if engine == culprit_portable_roster::engine_ids::POSTGRES =>
+            {
                 EngineFact::postgres_secondary_recovery_scope()
             }
             _ => return None,
@@ -1225,7 +1229,7 @@ impl EngineFact {
         }
     }
 
-    fn log_file_reset(&self) -> Option<&crate::ResetMarker> {
+    fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker> {
         match self {
             Self::Mssql(fact) => fact.log_file_reset(),
             _ => None,
@@ -1268,13 +1272,18 @@ impl EngineFact {
         }
     }
 
-    fn request_work_entry(&self) -> crate::Result<crate::CurrentRequestWorkEntry> {
+    fn request_work_entry(
+        &self,
+    ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>
+    {
         match self {
             Self::Clickhouse(fact) => fact.request_work_entry(),
             Self::Mysql(fact) => fact.request_work_entry(),
             Self::Postgres(fact) => fact.request_work_entry(),
             Self::Mssql(fact) => fact.request_work_entry(),
-            _ => Err(crate::locate_error!(crate::Error::invalid(crate::t!("view.current_request_work.invalid")))),
+            _ => Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
+                "view.current_request_work.invalid"
+            )))),
         }
     }
 
@@ -1285,11 +1294,13 @@ impl EngineFact {
         }
     }
 
-    fn maintenance_progress_entry(&self) -> crate::Result<crate::MaintenanceProgressEntry> {
+    fn maintenance_progress_entry(&self) -> culprit_model::error::Result<crate::MaintenanceProgressEntry> {
         match self {
             Self::Postgres(fact) => fact.maintenance_progress_entry(),
             Self::Yugabyte(fact) => fact.maintenance_progress_entry(),
-            _ => Err(crate::locate_error!(crate::Error::invalid(crate::t!("view.maintenance_progress.invalid")))),
+            _ => Err(culprit_model::locate_error!(culprit_model::error::Error::invalid(culprit_model::t!(
+                "view.maintenance_progress.invalid"
+            )))),
         }
     }
 
@@ -1311,11 +1322,11 @@ impl EngineFact {
         &self,
         answer: &crate::telemetry::ReadableSecondaryRecoveryAnswer,
         report: &mut crate::telemetry::ReadableSecondaryRecoveryReport,
-    ) -> crate::Result<crate::telemetry::BlockingRequestState> {
+    ) -> culprit_model::error::Result<culprit_model::identity::BlockingRequestState> {
         match self {
             Self::Postgres(fact) => fact.secondary_recovery_context(answer, report),
             Self::Mssql(fact) => fact.secondary_recovery_context(answer, report),
-            _ => Err(crate::locate_error!(crate::telemetry::CollectionStop::InvalidPage.error())),
+            _ => Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error())),
         }
     }
 }

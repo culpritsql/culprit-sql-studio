@@ -1,7 +1,14 @@
 //! Actual canonical replay reaches the same typed report and Gold role adapter, without a provider.
+
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
-use culprit_core::blocking::{MetadataQueueIssue, MetadataQueueStatus};
+use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
+use culprit_model::{
+    CaptureIdentity,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    plan::DefinitionPayload,
+};
+use culprit_protocol::{ActivityWaitOwner, TelemetryStream};
 
 use crate::capture_fixtures::metadata_queue::MetadataQueueCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -138,7 +145,7 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
         .clone();
     holder.sql = DefinitionPayload::sql_with_grammar(
         "SELECT unrelated_current_work",
-        crate::fixture_admission::fixture_engine(culprit_core::engine_ids::POSTGRES).grammar(),
+        crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::POSTGRES).grammar(),
     );
     assert!(!holder.is_valid());
     let mut gate = actors

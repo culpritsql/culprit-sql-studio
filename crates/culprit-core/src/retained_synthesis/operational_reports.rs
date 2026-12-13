@@ -1,13 +1,13 @@
 //! Family adapters borrow the one canonical original read; native acquisition and local ownership are elsewhere.
 
+use culprit_model::coverage::StateSourceCoverage;
+
 mod mssql;
 mod mysql;
 use crate::retained_synthesis::collected_evidence::native_operations::NativeMeaning;
-use crate::{
-    ConnectionOutcomeSnapshot, EngineAccess, Error, LocalCaptureAnalysisKind, LocalSnapshotReport, OwnerVisitor,
-    ResolvedEngine, locate_error, telemetry::*,
-};
+use crate::{ConnectionOutcomeSnapshot, LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
+use culprit_model::{OwnerVisitor, ResolvedEngine, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 pub(super) use mssql::{execution_grants, task_allocations};
 

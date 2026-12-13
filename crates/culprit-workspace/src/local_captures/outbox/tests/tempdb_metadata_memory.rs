@@ -1,7 +1,12 @@
 use super::*;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
-use culprit_core::SourceState;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    limits::OperationGuard,
+};
 
 async fn analyze(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> Result<LocalSnapshotAnalysis> {
     let reader = OutboxCaptureReader::directory(

@@ -12,7 +12,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::CounterRatio
     admit_explanation(
         snapshot,
         crate::source_id::PERFORMANCE_COUNTERS.into(),
-        crate::message!("view.counter_ratios.invalid"),
+        culprit_model::message!("view.counter_ratios.invalid"),
         result,
     )
 }

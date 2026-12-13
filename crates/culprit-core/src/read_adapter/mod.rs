@@ -17,7 +17,6 @@ pub use yugabyte::{
 };
 
 use culprit_read::invalid_source;
-pub use culprit_read::{PagedProgress, SourceProgress};
 pub use frozen::{BoundFrozenReader, FrozenObservation, FrozenSource, ObservationReader};
 pub use mysql::{
     MysqlPageBinding, bind_mysql_activity_point, bind_mysql_catalog, bind_mysql_current_request,
@@ -28,7 +27,7 @@ pub use mysql::{
     prepare_mysql_profile,
 };
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
-pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
+pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource};
 
 mod postgres;
 pub use postgres::{

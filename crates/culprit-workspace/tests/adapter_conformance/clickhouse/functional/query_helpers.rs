@@ -1,4 +1,5 @@
 use super::*;
+use culprit_protocol::DiagnosticLifecycle;
 
 use culprit_evidence::analytical::query_helpers::{QueryHelperBinding, QueryHelperPolicy};
 async fn count(server: &Server, call: &str) -> u64 {

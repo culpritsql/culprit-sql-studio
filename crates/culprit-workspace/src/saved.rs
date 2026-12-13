@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Error, ErrorCode, Result};
+use culprit_model::error::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -61,7 +61,7 @@ fn now() -> String {
 }
 
 fn io_error(_path: &Path, _error: std::io::Error) -> Error {
-    Error::internal(culprit_core::t!("engine.saved.file_invalid"))
+    Error::internal(culprit_model::t!("engine.saved.file_invalid"))
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -79,15 +79,15 @@ impl SavedQueries {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(QueriesFile::default()),
             Err(e) => return Err(io_error(&self.file, e)),
         };
-        toml::from_str(&text).map_err(|_| Error::invalid(culprit_core::t!("engine.saved.file_invalid")))
+        toml::from_str(&text).map_err(|_| Error::invalid(culprit_model::t!("engine.saved.file_invalid")))
     }
 
     fn save(&self, file: &QueriesFile) -> Result<()> {
         if let Some(dir) = self.file.parent() {
             private_fs::create_dir(dir).map_err(|e| io_error(dir, e))?;
         }
-        let text =
-            toml::to_string_pretty(file).map_err(|_| Error::internal(culprit_core::t!("engine.saved.file_invalid")))?;
+        let text = toml::to_string_pretty(file)
+            .map_err(|_| Error::internal(culprit_model::t!("engine.saved.file_invalid")))?;
         if text.len() as u64 > MAX_SAVED_QUERIES_BYTES {
             return Err(private_fs::io_error(&self.file, std::io::ErrorKind::FileTooLarge.into()));
         }
@@ -106,8 +106,8 @@ impl SavedQueries {
 
     pub fn get(&self, name: &str) -> Result<SavedQuery> {
         self.load()?.queries.into_iter().find(|q| same(&q.name, name)).ok_or_else(|| {
-            Error::not_found(culprit_core::t!("engine.saved.not_found", name = name))
-                .with_hint(culprit_core::t!("engine.saved.not_found_hint"))
+            Error::not_found(culprit_model::t!("engine.saved.not_found", name = name))
+                .with_hint(culprit_model::t!("engine.saved.not_found_hint"))
         })
     }
 
@@ -116,17 +116,17 @@ impl SavedQueries {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         let name = input.name.trim().to_string();
         if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
-            return Err(Error::invalid(culprit_core::t!("engine.saved.bad_name", max = MAX_NAME.to_string())));
+            return Err(Error::invalid(culprit_model::t!("engine.saved.bad_name", max = MAX_NAME.to_string())));
         }
         if input.sql.trim().is_empty() {
-            return Err(Error::invalid(culprit_core::t!("engine.saved.no_sql")));
+            return Err(Error::invalid(culprit_model::t!("engine.saved.no_sql")));
         }
         let mut file = self.load()?;
         let target = input.previous_name.as_deref().unwrap_or(&name);
         let clash = file.queries.iter().any(|q| same(&q.name, &name) && !same(&q.name, target));
         if clash {
-            return Err(Error::new(ErrorCode::InvalidInput, culprit_core::t!("engine.saved.exists", name = &name))
-                .with_hint(culprit_core::t!("engine.saved.exists_hint")));
+            return Err(Error::new(ErrorCode::InvalidInput, culprit_model::t!("engine.saved.exists", name = &name))
+                .with_hint(culprit_model::t!("engine.saved.exists_hint")));
         }
         let now = now();
         let stored = match file.queries.iter_mut().find(|q| same(&q.name, target)) {
@@ -162,7 +162,7 @@ impl SavedQueries {
         let before = file.queries.len();
         file.queries.retain(|q| !same(&q.name, name));
         if file.queries.len() == before {
-            return Err(Error::not_found(culprit_core::t!("engine.saved.not_found", name = name)));
+            return Err(Error::not_found(culprit_model::t!("engine.saved.not_found", name = name)));
         }
         self.save(&file)
     }

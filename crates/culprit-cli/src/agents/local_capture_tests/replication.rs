@@ -59,7 +59,7 @@ async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_w
             } else {
                 "view.replication.mssql.hyperscale.limit"
             };
-            assert!(view["limitations"].as_array().unwrap().contains(&json!(culprit_core::i18n::t(key, &[]))));
+            assert!(view["limitations"].as_array().unwrap().contains(&json!(culprit_model::i18n::t(key, &[]))));
         }
         for key in ["manifest_sha256", "source_scope_id", "payload_sha256", "qualifiers", "original-native-process"] {
             assert!(!value.to_string().contains(key), "{key}");

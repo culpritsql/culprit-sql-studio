@@ -43,7 +43,7 @@ pub fn bind_resource_discovery(
     request: &crate::telemetry::ResourceDiscoveryRequest,
     observed: Option<culprit_mssql::resources::DiscoveredResource>,
     registered: fn(&culprit_model::SharedResourceIdentity, i64) -> Vec<crate::telemetry::TelemetryCollection>,
-) -> crate::Result<Vec<crate::telemetry::CollectionResource>> {
+) -> culprit_model::error::Result<Vec<crate::telemetry::CollectionResource>> {
     use crate::telemetry::{CollectionResource, TelemetryCollection};
     let resources = observed
         .into_iter()

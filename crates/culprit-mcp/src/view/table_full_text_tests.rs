@@ -47,21 +47,31 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     report.snapshot.tables[0].mssql = None;
     assert!(super::table(&report, &name).unwrap().get("full_text").is_none());
     report.snapshot.tables[0].mssql = retained;
-    report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
+    report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(super::table(&report, &name).is_err());
-    report.snapshot.server.engine = culprit_core::engine_ids::MSSQL;
-    report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap().state =
-        culprit_core::SourceState::Unavailable;
+    report.snapshot.server.engine = culprit_portable_roster::engine_ids::MSSQL;
+    report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Unavailable;
     assert!(super::table(&report, &name).is_err());
-    report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap().state =
-        culprit_core::SourceState::Partial;
+    report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Partial;
     let partial = super::table(&report, &name).unwrap();
     assert_eq!(partial["full_text"]["source_state"], "partial");
     assert!(
         partial["full_text"]["limitations"]
             .as_array()
             .unwrap()
-            .contains(&json!(culprit_core::t!("view.table_full_text.limit.partial")))
+            .contains(&json!(culprit_model::t!("view.table_full_text.limit.partial")))
     );
 }
 
@@ -90,31 +100,40 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
         assert_eq!(value["storage_configuration"]["durability_desc"], json!(description));
         assert_eq!(
             value["storage_configuration"]["qualification"],
-            culprit_core::t!("view.table_storage.qualification")
+            culprit_model::t!("view.table_storage.qualification")
         );
     }
     report.snapshot.tables[0].mssql_mut().full_text = None;
     let name = report.snapshot.tables[0].qualified();
-    let source =
-        report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap();
-    source.state = culprit_core::SourceState::Partial;
+    let source = report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap();
+    source.state = culprit_model::coverage::SourceState::Partial;
     let partial = super::table(&report, &name).unwrap();
     assert_eq!(partial["storage_configuration"]["source_state"], "partial");
     assert_eq!(
         partial["storage_configuration"]["source_qualification"],
-        culprit_core::t!("view.table_catalog.partial")
+        culprit_model::t!("view.table_catalog.partial")
     );
-    report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap().state =
-        culprit_core::SourceState::Unavailable;
+    report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Unavailable;
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_none());
-    report.snapshot.sources.retain(|source| source.source != culprit_core::source_id::TABLES);
+    report.snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::TABLES);
     let unknown = super::table(&report, &name).unwrap();
     assert_eq!(unknown["storage_configuration"]["source_state"], Value::Null);
     assert_eq!(
         unknown["storage_configuration"]["source_qualification"],
-        culprit_core::t!("view.table_catalog.unknown_source")
+        culprit_model::t!("view.table_catalog.unknown_source")
     );
-    report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
+    report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_none());
 }
 
@@ -156,18 +175,28 @@ fn selected_table_cdc_enrollment_keeps_unknown_and_partial_catalogs_distinct_fro
         report.snapshot.tables[0].mssql_mut().tracked_by_cdc = tracked;
         let output = super::table(&report, &name).unwrap();
         assert_eq!(output["change_data_capture"]["tracked_by_cdc"], json!(tracked));
-        assert_eq!(output["change_data_capture"]["qualification"], culprit_core::t!("view.table_cdc.qualification"));
+        assert_eq!(output["change_data_capture"]["qualification"], culprit_model::t!("view.table_cdc.qualification"));
     }
-    report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap().state =
-        culprit_core::SourceState::Partial;
+    report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Partial;
     let partial = super::table(&report, &name).unwrap();
     assert_eq!(partial["change_data_capture"]["source_state"], "partial");
-    report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap().state =
-        culprit_core::SourceState::Unavailable;
+    report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap()
+        .state = culprit_model::coverage::SourceState::Unavailable;
     assert!(super::table(&report, &name).unwrap().get("change_data_capture").is_none());
-    report.snapshot.sources.retain(|source| source.source != culprit_core::source_id::TABLES);
+    report.snapshot.sources.retain(|source| source.source != culprit_model::coverage::sources::TABLES);
     assert_eq!(super::table(&report, &name).unwrap()["change_data_capture"]["source_state"], Value::Null);
-    report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
+    report.snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
     assert!(super::table(&report, &name).unwrap().get("change_data_capture").is_none());
 }
 
@@ -191,12 +220,16 @@ fn table_full_text_withholds_engine_source_reason_on_stats_and_keeps_it_on_query
         }),
     });
     let name = format!("{}.{}", table.schema, table.name);
-    let source =
-        report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap();
-    source.state = culprit_core::SourceState::Partial;
-    source.reason = Some(culprit_core::LocalizedText::raw(CANARY));
+    let source = report
+        .snapshot
+        .sources
+        .iter_mut()
+        .find(|source| source.source == culprit_model::coverage::sources::TABLES)
+        .unwrap();
+    source.state = culprit_model::coverage::SourceState::Partial;
+    source.reason = Some(culprit_model::LocalizedText::raw(CANARY));
 
-    let owner = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let masker = IdentityMasker::unstamped();
     let granted =
         super::table_at_publication(&report, &name, owner, super::test_policy(owner, AgentAccess::Query), &masker)

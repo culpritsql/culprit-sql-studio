@@ -3,7 +3,7 @@
 
 fn report() -> culprit_core::Report {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/timescale-demo.report.json");
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     culprit_workspace::reading::open_in(&path, &roster).unwrap()
 }
 
@@ -29,7 +29,7 @@ fn saved_scan_keeps_logical_storage_and_never_treats_parent_counters_as_chunk_us
         snapshot
             .sources
             .iter()
-            .any(|s| s.source == "timescale-hypertables" && s.state == culprit_core::SourceState::Collected)
+            .any(|s| s.source == "timescale-hypertables" && s.state == culprit_model::coverage::SourceState::Collected)
     );
 }
 
@@ -45,7 +45,7 @@ fn replay_rebuilds_chunk_ownership_from_saved_native_plans() {
         .collect();
     assert!(!chunks.is_empty(), "replayed native plans must retain hypertable context");
     assert!(chunks.iter().all(|n| n.names.partition_parent.as_ref().is_some_and(|parent| {
-        parent.schema.as_ref().map(culprit_core::SqlIdent::as_str) == Some("public")
+        parent.schema.as_ref().map(culprit_model::SqlIdent::as_str) == Some("public")
             && parent.relation.as_str() == "sensor_readings"
     })));
     for insight in queries.iter().filter_map(|q| q.plan.as_ref()).flat_map(|plan| {

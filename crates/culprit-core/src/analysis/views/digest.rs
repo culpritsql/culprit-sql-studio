@@ -4,9 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::checks::identities::{tuning_create_index_finding_id, tuning_drop_index_finding_id};
 use crate::{
-    CheckPlans, CleanupKind, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks,
-    DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, EngineAccess, Finding,
-    PlanBaseline, Report,
+    CleanupKind, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern, DigestDeadlocks, DigestFinding,
+    DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, Finding, PlanBaseline, Report,
 };
 #[cfg(test)]
 use culprit_checks::views::digest::STATEMENT_CHARS;
@@ -18,6 +17,7 @@ use culprit_checks::views::digest::{
 };
 #[cfg(test)]
 use culprit_model::Severity;
+use culprit_model::engine_access::{CheckPlans, EngineAccess};
 #[cfg(test)]
 use culprit_model::finding::SubjectKind;
 use culprit_model::{Profile, t};
@@ -39,10 +39,10 @@ pub fn digest_in(
     top_queries: usize,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
-) -> crate::Result<Digest> {
+) -> culprit_model::error::Result<Digest> {
     let baseline = previous.filter(|p| p.snapshot.report_comparison(&report.snapshot).allows_comparison()).map(|p| {
         let findings = p.findings.iter().filter(|f| !f.inactive).map(core_finding_to_digest).collect::<Vec<_>>();
-        (crate::ScanReference::of(&p.snapshot), findings)
+        (culprit_model::identity::ScanReference::of(&p.snapshot), findings)
     });
     build(report, baseline, top, top_queries, (engine, plans))
 }
@@ -54,17 +54,21 @@ pub fn digest_since_in(
     top_queries: usize,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
-) -> crate::Result<Digest> {
+) -> culprit_model::error::Result<Digest> {
     let baseline = previous.comparison(&report.snapshot).allows_comparison().then(|| {
         (
-            crate::ScanReference { id: None, taken_at: previous.taken_at.clone(), database: previous.identity.clone() },
+            culprit_model::identity::ScanReference {
+                id: None,
+                taken_at: previous.taken_at.clone(),
+                database: previous.identity.clone(),
+            },
             previous.findings.clone(),
         )
     });
     build(report, baseline, top, top_queries, (engine, plans))
 }
 
-type Baseline = (crate::ScanReference, Vec<DigestFinding>);
+type Baseline = (culprit_model::identity::ScanReference, Vec<DigestFinding>);
 
 fn select_comparison_evidence(report: &Report, baseline: Option<&Baseline>) -> ComparisonEvidence {
     let Some((reference, previous)) = baseline else { return ComparisonEvidence::default() };
@@ -73,7 +77,7 @@ fn select_comparison_evidence(report: &Report, baseline: Option<&Baseline>) -> C
         .enumerate()
         .filter(|(_, finding)| {
             finding.actionability.is_actionable()
-                && finding.verification_basis != crate::VerificationBasis::CounterChange
+                && finding.verification_basis != culprit_model::finding::VerificationBasis::CounterChange
                 && finding.count.is_none()
                 && !report.findings.iter().any(|current| *current.id == *finding.id)
                 && absence_assessed(report, finding)
@@ -100,7 +104,7 @@ fn build(
     top: usize,
     top_queries: usize,
     admitted: (EngineAccess, CheckPlans<'_>),
-) -> crate::Result<Digest> {
+) -> culprit_model::error::Result<Digest> {
     let (engine, plans) = admitted;
     let advice = crate::analysis::index_advice_in(report, engine, plans)?;
     let finding_inputs: Vec<DigestFindingInput<'_, PlanBaseline>> = report.findings.iter().map(finding_input).collect();
@@ -203,7 +207,7 @@ fn index_advice(
             table: format!("{}.{}", c.schema, c.table),
             keys: c.keys.clone(),
             include: c.include.clone(),
-            source: crate::wire_name(&c.source),
+            source: culprit_model::wire_name(&c.source),
             reason: c.reason.clone(),
             db_time_share: c.db_time_share,
             sql: c.sql.clone(),
@@ -231,7 +235,7 @@ fn index_advice(
             finding: c.finding_id.clone(),
         })
         .collect();
-    let kept = |id: Option<crate::FindingId>| {
+    let kept = |id: Option<culprit_model::FindingId>| {
         let id = id?;
         active.iter().find(|f| f.id == id)
     };
@@ -281,10 +285,12 @@ fn index_advice(
 fn deadlocks(report: &Report, previous_at: Option<&str>, top: usize, profile: &Profile) -> DigestDeadlocksOutput {
     let s = &report.snapshot;
     let missing_note = s.deadlocks.is_none().then(|| {
-        s.source_problem(&[crate::source_id::DEADLOCKS]).or_else(|| {
+        s.source_problem(&[culprit_model::coverage::sources::DEADLOCKS]).or_else(|| {
             s.notes
                 .iter()
-                .find(|n| crate::same_source(crate::source_id::DEADLOCKS, &n.collector))
+                .find(|n| {
+                    culprit_model::coverage::same_source(culprit_model::coverage::sources::DEADLOCKS, &n.collector)
+                })
                 .map(|n| n.message.to_string())
         })
     });
@@ -296,15 +302,19 @@ fn deadlocks(report: &Report, previous_at: Option<&str>, top: usize, profile: &P
 /// The original retained total, independent of whether its native population can be compared across captures.
 fn event_count(f: &Finding) -> Option<f64> {
     let metric = match f.facts.refine_role {
-        Some(crate::FindingRole::LockEscalations) => crate::analysis::signals::ESCALATIONS_METRIC,
+        Some(culprit_model::finding::FindingRole::LockEscalations) => crate::analysis::signals::ESCALATIONS_METRIC,
         _ => return None,
     };
     f.metrics.iter().find(|m| m.is(metric)).map(|m| m.value)
 }
 
 /// Reuse the native per-index comparison only for the exact prior scan selected by this digest.
-fn event_count_since(report: &Report, finding: &Finding, previous: &crate::ScanReference) -> Option<f64> {
-    if finding.facts.refine_role != Some(crate::FindingRole::LockEscalations)
+fn event_count_since(
+    report: &Report,
+    finding: &Finding,
+    previous: &culprit_model::identity::ScanReference,
+) -> Option<f64> {
+    if finding.facts.refine_role != Some(culprit_model::finding::FindingRole::LockEscalations)
         || previous.id.is_none()
         || previous.database.is_none()
     {
@@ -538,7 +548,7 @@ mod tests {
                 None,
                 3,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -560,7 +570,7 @@ mod tests {
         let first = 60 - hours;
         let mut w = report().snapshot.workload.expect("workload");
         w.window_start = Some(at(first));
-        w.timeline = Some(crate::Timeline {
+        w.timeline = Some(culprit_model::workload::Timeline {
             source: Default::default(),
             starts: (first..60).map(at).collect(),
             end: at(60),
@@ -636,7 +646,7 @@ mod tests {
         let active: Vec<usize> = (0..r.findings.len()).filter(|&i| !r.findings[i].inactive).collect();
         let (a, b) = (active[0], active[2]);
         for i in [a, b] {
-            r.findings[i].subject = crate::Subject { kind: SubjectKind::Query, name: "42".into() };
+            r.findings[i].subject = culprit_model::finding::Subject { kind: SubjectKind::Query, name: "42".into() };
         }
         let d = {
             let report: &crate::Report = &r;
@@ -648,7 +658,7 @@ mod tests {
                 None,
                 3,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -677,7 +687,7 @@ mod tests {
                 Some(&before),
                 10,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -694,7 +704,7 @@ mod tests {
                 None,
                 3,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -710,7 +720,7 @@ mod tests {
                 &previous,
                 10,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -725,12 +735,16 @@ mod tests {
         let mut f = crate::analysis::support::finding(
             "lock-escalations",
             "dbo.orders",
-            crate::Category::Indexes,
+            culprit_model::finding::Category::Indexes,
             crate::analysis::support::subject(SubjectKind::Table, "dbo.orders"),
         );
-        f.facts.refine_role = Some(crate::FindingRole::LockEscalations);
+        f.facts.refine_role = Some(culprit_model::finding::FindingRole::LockEscalations);
         f.title = "Row locks on orders escalated to a lock on the whole table".into();
-        f.metrics = vec![crate::Metric::said(crate::analysis::signals::ESCALATIONS_METRIC, count, crate::Unit::Count)];
+        f.metrics = vec![culprit_model::Metric::said(
+            crate::analysis::signals::ESCALATIONS_METRIC,
+            count,
+            culprit_model::Unit::Count,
+        )];
         r.findings.push(f);
         r
     }
@@ -751,7 +765,7 @@ mod tests {
                     Some(&previous),
                     10,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -778,14 +792,14 @@ mod tests {
                             None,
                             10,
                             5,
-                            crate::EngineAccess::admitted(owner),
+                            culprit_model::engine_access::EngineAccess::admitted(owner),
                             crate::CheckEngines::Admitted(&roster).plans(),
                         )
                         .unwrap()
                     },
                     10,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -810,7 +824,7 @@ mod tests {
                     Some(&report()),
                     10,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -823,18 +837,18 @@ mod tests {
     }
 
     fn with_native_escalations(mut report: Report, count: f64) -> Report {
-        use crate::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+        use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
         let mut index = report.snapshot.indexes[0].clone();
         index.schema = "dbo".into();
         index.table = "orders".into();
         index.contention = Some(crate::IndexContention {
             source_owner: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Node,
                 namespace: NativeIdentity::new("controlled-native-cluster"),
                 native: NativeIdentity::new("controlled-native-member"),
             }),
-            reset: crate::ResetMarker::Generation("controlled-native-index-generation".into()),
+            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
             lock_escalations: count,
             ..Default::default()
         });
@@ -845,10 +859,10 @@ mod tests {
     // Native identities and metrics establish the comparison independently of localized wording.
     #[test]
     fn native_event_deltas_require_the_exact_selected_parent_and_survive_localized_metrics() {
-        let english_label = crate::i18n::scope("en", || {
+        let english_label = culprit_model::i18n::scope("en", || {
             with_native_escalations(report(), 4.0).findings.last().unwrap().metrics[0].label.clone()
         });
-        let mut previous = crate::i18n::scope("fr", || with_native_escalations(report(), 4.0));
+        let mut previous = culprit_model::i18n::scope("fr", || with_native_escalations(report(), 4.0));
         assert_ne!(previous.findings.last().unwrap().metrics[0].label, english_label);
         previous.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let mut current = with_native_escalations(report(), 7.0);
@@ -864,7 +878,7 @@ mod tests {
                 Some(&previous),
                 10,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -881,7 +895,7 @@ mod tests {
                 None,
                 10,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -898,7 +912,7 @@ mod tests {
                     &prior_digest,
                     10,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -922,7 +936,7 @@ mod tests {
                     Some(&another_parent),
                     10,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -945,7 +959,7 @@ mod tests {
                     Some(&previous),
                     10,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -960,7 +974,7 @@ mod tests {
     #[test]
     fn one_line_flattens_and_truncates() {
         let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let one_line = |text: &str| super::portable::one_line(text, owner.grammar());
         let short = one_line("SELECT\n  a,\n  b\nFROM t");
         assert_eq!(short, "SELECT a, b FROM t");
@@ -984,7 +998,7 @@ mod tests {
                 None,
                 3,
                 2,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -996,7 +1010,10 @@ mod tests {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::support::app_queries_in(snapshot, crate::EngineAccess::admitted(owner))
+            crate::analysis::support::app_queries_in(
+                snapshot,
+                culprit_model::engine_access::EngineAccess::admitted(owner),
+            )
         }
         .max_by(|a, b| a.total_time_ms.total_cmp(&b.total_time_ms))
         .expect("a query");
@@ -1030,7 +1047,7 @@ mod tests {
                     None,
                     3,
                     0,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1050,7 +1067,7 @@ mod tests {
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::analysis::index_advice_in(
                 report,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1065,7 +1082,7 @@ mod tests {
                 None,
                 1,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1128,7 +1145,7 @@ mod tests {
                 None,
                 10,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1165,7 +1182,7 @@ mod tests {
                 None,
                 10,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1176,7 +1193,7 @@ mod tests {
         assert!(native.sql.is_none(), "raw native scripts cannot restore withheld executable advice");
     }
 
-    fn deadlock(at: &str, pattern: &str, objects: &[&str]) -> crate::Deadlock {
+    fn deadlock(at: &str, pattern: &str, objects: &[&str]) -> culprit_model::deadlock::Deadlock {
         serde_json::from_value(serde_json::json!({
             "id": format!("dl-{at}"), "at": at, "source": "system_health", "pattern": pattern, "objects": objects,
             "processes": [
@@ -1189,10 +1206,10 @@ mod tests {
         .expect("deadlock")
     }
 
-    fn with_deadlocks(deadlocks: Vec<crate::Deadlock>) -> Report {
+    fn with_deadlocks(deadlocks: Vec<culprit_model::deadlock::Deadlock>) -> Report {
         let mut r = report();
-        r.snapshot.deadlocks = Some(crate::DeadlockReport {
-            scope: Some(crate::MeasurementScope::Database),
+        r.snapshot.deadlocks = Some(culprit_model::deadlock::DeadlockReport {
+            scope: Some(culprit_model::MeasurementScope::Database),
             deadlocks,
             source: "system_health".into(),
             since_hours: 48.0,
@@ -1218,7 +1235,7 @@ mod tests {
                 None,
                 5,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1249,7 +1266,7 @@ mod tests {
                 None,
                 5,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1267,7 +1284,7 @@ mod tests {
                     &previous,
                     5,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1290,7 +1307,7 @@ mod tests {
                     None,
                     1,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1308,9 +1325,9 @@ mod tests {
         // No deadlocks collected: the collector's note says why.
         let mut r = report();
         r.snapshot.deadlocks = None;
-        r.snapshot.notes.push(crate::CollectorNote {
+        r.snapshot.notes.push(culprit_model::CollectorNote {
             collector: "deadlocks".into(),
-            message: crate::LocalizedText::raw("Reading deadlocks needs VIEW SERVER STATE."),
+            message: culprit_model::LocalizedText::raw("Reading deadlocks needs VIEW SERVER STATE."),
             table: None,
         });
         let d = {
@@ -1323,7 +1340,7 @@ mod tests {
                 None,
                 5,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1347,7 +1364,7 @@ mod tests {
                 None,
                 5,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1369,7 +1386,7 @@ mod tests {
                     None,
                     5,
                     5,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1391,7 +1408,7 @@ mod tests {
         old.id = culprit_model::FindingId::parse("unused-index:shop.old_table").expect("valid fixture identifier");
         before.findings.push(old.clone());
         let assessed = now.assessments.iter_mut().find(|a| a.check == "unused-index").unwrap();
-        assessed.status = crate::CheckStatus::Assessed;
+        assessed.status = culprit_model::check_evidence::CheckStatus::Assessed;
         assessed.reason = None;
         // A finding that is medium or high now was low before.
         let rising = before.findings.iter().position(|f| f.is_actionable() && f.severity > Severity::Low).expect("one");
@@ -1408,7 +1425,7 @@ mod tests {
                 Some(&before),
                 10,
                 5,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1430,7 +1447,7 @@ mod tests {
         let f = &mut before.findings[0];
         f.id = culprit_model::FindingId::parse("team:policy:one").expect("valid fixture identifier");
         f.check = culprit_model::CheckId::parse("team:policy").expect("valid fixture identifier");
-        f.verification_basis = crate::VerificationBasis::Rescan;
+        f.verification_basis = culprit_model::finding::VerificationBasis::Rescan;
         let previous = {
             let report: &crate::Report = &before;
             let roster =
@@ -1441,7 +1458,7 @@ mod tests {
                 None,
                 100,
                 0,
-                crate::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 crate::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -1450,17 +1467,17 @@ mod tests {
         let mut after = before.clone();
         after.findings.clear();
         after.assessments = vec![
-            crate::CheckAssessment {
+            culprit_model::check_evidence::CheckAssessment {
                 check: "team".into(),
                 title: String::new(),
-                status: crate::CheckStatus::Assessed,
+                status: culprit_model::check_evidence::CheckStatus::Assessed,
                 reason: None,
                 assessed_queries: Vec::new(),
             },
-            crate::CheckAssessment {
+            culprit_model::check_evidence::CheckAssessment {
                 check: "team:policy".into(),
                 title: String::new(),
-                status: crate::CheckStatus::Unavailable,
+                status: culprit_model::check_evidence::CheckStatus::Unavailable,
                 reason: Some("The policy source was unavailable.".into()),
                 assessed_queries: Vec::new(),
             },
@@ -1477,7 +1494,7 @@ mod tests {
                     &previous,
                     100,
                     0,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()
@@ -1487,7 +1504,7 @@ mod tests {
             .fixed
             .is_empty()
         );
-        after.assessments[1].status = crate::CheckStatus::Assessed;
+        after.assessments[1].status = culprit_model::check_evidence::CheckStatus::Assessed;
         after.assessments[1].reason = None;
         assert_eq!(
             {
@@ -1501,7 +1518,7 @@ mod tests {
                     &previous,
                     100,
                     0,
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                     crate::CheckEngines::Admitted(&roster).plans(),
                 )
                 .unwrap()

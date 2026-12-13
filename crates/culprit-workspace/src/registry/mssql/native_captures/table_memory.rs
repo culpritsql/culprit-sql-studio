@@ -1,11 +1,15 @@
 //! Compare two original table-memory observations across the nonce-owned table's recreation.
+
 use super::{Captured, OwnedCaptures};
-use culprit_core::{Error, Result, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::error::{Error, Result};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
+use culprit_protocol::{CollectionStatus, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};

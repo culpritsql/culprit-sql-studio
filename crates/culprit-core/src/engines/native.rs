@@ -1,5 +1,6 @@
-use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, OperationalDashboard, SettingChange};
-use crate::Engine;
+use super::{ExistingIndexAdvice, ExistingIndexChange, MissingWaitEvidence, OperationalDashboard};
+use culprit_model::Engine;
+use culprit_model::SettingChange;
 use culprit_protocol::editor::EditorCatalogQueries;
 
 /// Only native statuses explicitly declared for a replica role can be shared.
@@ -17,12 +18,20 @@ pub trait NativeEngineSpec: Send + Sync {
         &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
     }
 
+    /// Only an engine with a matching read needs earlier unpartitioned observations.
+    fn apply_native_baselines(
+        &self,
+        _current: &mut crate::SnapshotDraft,
+        _previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
+    ) {
+    }
+
     /// Running-total sources that record evictions name their counter alongside the native read.
     fn statement_evictions_setting(&self) -> Option<&'static str> {
         None
     }
 
-    fn replica_statuses(&self, _role: crate::ReplicaRole) -> ReplicaStatuses {
+    fn replica_statuses(&self, _role: culprit_model::resources::ReplicaRole) -> ReplicaStatuses {
         ReplicaStatuses::default()
     }
 
@@ -108,7 +117,7 @@ pub trait NativeEngineSpec: Send + Sync {
     fn cleanup_check_evidence(
         &self,
         _: crate::ResolvedSnapshot<'_>,
-    ) -> crate::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
+    ) -> culprit_model::error::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
         Ok(Vec::new())
     }
 
@@ -128,7 +137,7 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Portable policy for canonical reconstruction of original native records.
     #[doc(hidden)]
-    fn record_profile(&self) -> Option<&'static super::Profile> {
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         None
     }
 
@@ -145,7 +154,7 @@ pub trait NativeEngineSpec: Send + Sync {
         &self,
         _source: crate::ResolvedSnapshot<'_>,
         _origin: culprit_model::SectionProvenance,
-    ) -> crate::Result<Option<culprit_check_kit::Contributions>> {
+    ) -> culprit_model::error::Result<Option<culprit_check_kit::Contributions>> {
         Ok(None)
     }
 
@@ -153,9 +162,9 @@ pub trait NativeEngineSpec: Send + Sync {
     fn configuration_check<'s>(
         &self,
         _snapshot: &'s crate::SnapshotDraft,
-        _access: crate::EngineAccess,
-        _plans: crate::CheckPlans<'_>,
-    ) -> crate::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        _access: culprit_model::engine_access::EngineAccess,
+        _plans: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         Ok(None)
     }
 
@@ -183,7 +192,7 @@ pub trait NativeEngineSpec: Send + Sync {
     fn worker_queue(
         &self,
         _snapshot: &crate::SnapshotDraft,
-        _access: crate::EngineAccess,
+        _access: culprit_model::engine_access::EngineAccess,
     ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
         None
     }
@@ -207,14 +216,14 @@ pub trait NativeEngineSpec: Send + Sync {
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
             empty_status: crate::TileStatus::Unavailable,
-            empty_message: crate::key!("view.dashboard.replication.unreadable"),
+            empty_message: culprit_model::key!("view.dashboard.replication.unreadable"),
         }
     }
 
     fn native_operational_tiles(
         &self,
         _report: &crate::Report,
-        _profile: &super::Profile,
+        _profile: &culprit_model::Profile,
     ) -> Option<(crate::Tile, crate::Tile)> {
         None
     }
@@ -222,7 +231,7 @@ pub trait NativeEngineSpec: Send + Sync {
     fn bind_scan_checks<'a>(
         &self,
         _snapshot: &'a crate::SnapshotDraft,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         Ok(Vec::new())
     }
 
@@ -254,8 +263,8 @@ pub trait NativeEngineSpec: Send + Sync {
     fn prepared_owner_checks<'a>(
         &self,
         _source: crate::ResolvedSnapshot<'a>,
-        _base: &'a crate::SnapshotBase,
-    ) -> crate::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
+        _base: &'a culprit_model::SnapshotBase,
+    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         Ok(Vec::new())
     }
 
@@ -267,8 +276,8 @@ pub trait NativeEngineSpec: Send + Sync {
     fn connection_outcome_profile(
         &self,
         _source: &str,
-        _counters: &crate::telemetry::NativeCounterSet,
-    ) -> Option<crate::ConnectionOutcomeProfile> {
+        _counters: &culprit_model::native_counters::NativeCounterSet,
+    ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
         None
     }
 
@@ -276,8 +285,8 @@ pub trait NativeEngineSpec: Send + Sync {
     /// identifier alone cannot supply that identity; the enclosing read must independently qualify its epoch.
     fn statement_counter_member(
         &self,
-        _identity: &crate::telemetry::NativeQueryIdentity,
-    ) -> Option<crate::telemetry::SharedResourceIdentity> {
+        _identity: &culprit_model::identity::NativeQueryIdentity,
+    ) -> Option<culprit_model::identity::SharedResourceIdentity> {
         None
     }
 
@@ -285,8 +294,8 @@ pub trait NativeEngineSpec: Send + Sync {
     fn statement_retries(
         &self,
         _source: &str,
-        _sample: &crate::telemetry::StatementCounterSample,
-    ) -> Option<crate::statement_work_report::StatementRetryCounts> {
+        _sample: &culprit_protocol::StatementCounterSample,
+    ) -> Option<culprit_yugabyte_portable::reports::StatementRetryCounts> {
         None
     }
 
@@ -294,7 +303,10 @@ pub trait NativeEngineSpec: Send + Sync {
     fn query_retries(
         &self,
         _query: &crate::QueryStat,
-    ) -> Option<(crate::telemetry::SharedResourceIdentity, crate::statement_work_report::StatementRetryCounts)> {
+    ) -> Option<(
+        culprit_model::identity::SharedResourceIdentity,
+        culprit_yugabyte_portable::reports::StatementRetryCounts,
+    )> {
         None
     }
 
@@ -310,20 +322,20 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Meaning of an individual source-native wait type, independently of translated category labels.
-    fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
+    fn native_wait_mechanism(&self, native_type: &str) -> Option<culprit_model::waits::WaitMechanism> {
         (self.client_result_output_wait_type() == Some(native_type))
-            .then_some(crate::telemetry::WaitMechanism::ClientResultOutput)
+            .then_some(culprit_model::waits::WaitMechanism::ClientResultOutput)
     }
 
     /// Broad wait class for an individual source-native wait type when its mechanism does not already imply one.
-    fn native_wait_class(&self, _native_type: &str) -> Option<crate::telemetry::WaitClass> {
+    fn native_wait_class(&self, _native_type: &str) -> Option<culprit_model::waits::WaitClass> {
         None
     }
 
     /// Exact native commit-stage meaning, separate from historical wait-counter classification.
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         match self.native_wait_mechanism(native_type) {
-            Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
+            Some(culprit_model::waits::WaitMechanism::LogRateGovernance(component)) => {
                 Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
             }
             _ => None,
@@ -334,8 +346,8 @@ pub trait NativeEngineSpec: Send + Sync {
     fn commit_counter_kind(
         &self,
         _source: &str,
-        _set: &crate::telemetry::NativeCounterSet,
-        _counter: &crate::telemetry::NativeCounterSample,
+        _set: &culprit_model::native_counters::NativeCounterSet,
+        _counter: &culprit_model::native_counters::NativeCounterSample,
     ) -> Option<crate::CommitPipelineCounterKind> {
         None
     }
@@ -368,7 +380,7 @@ pub trait NativeEngineSpec: Send + Sync {
     fn wait_report_notes(
         &self,
         _snapshot: &crate::SnapshotDraft,
-        _scope: crate::WaitScope,
+        _scope: culprit_model::waits::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
         Vec::new()
@@ -381,12 +393,12 @@ pub trait NativeEngineSpec: Send + Sync {
     fn snapshot_baseline_reference<'a>(
         &self,
         _snapshot: &'a crate::SnapshotDraft,
-    ) -> Option<&'a crate::operations::CounterReading> {
+    ) -> Option<&'a culprit_model::measurement::CounterReading> {
         None
     }
 
     /// When `Some(note)`, `table_ddl` emits only a captured original table definition or `note` (never synthesized DDL).
-    fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
+    fn table_ddl_captured_only(&self) -> Option<culprit_model::i18n::Message> {
         None
     }
 
@@ -409,7 +421,7 @@ pub trait NativeEngineSpec: Send + Sync {
     fn table_ddl_table_suffix(&self, _table: &crate::TableStat, _out: &mut culprit_model::AdviceSqlBuilder) {}
 
     /// Optional explanatory comment emitted ahead of `CREATE TABLE` in `TableDdl` (`YugabyteDB`).
-    fn table_ddl_leading_note(&self, _table: &crate::TableStat) -> Option<crate::i18n::Message> {
+    fn table_ddl_leading_note(&self, _table: &crate::TableStat) -> Option<culprit_model::i18n::Message> {
         None
     }
 
@@ -442,8 +454,8 @@ pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSetti
 }
 
 /// The label of a recorded capability. Branded capabilities identify their own contribution.
-pub fn recorded_capability_label(capability: crate::Capability) -> String {
-    use crate::Capability;
+pub fn recorded_capability_label(capability: culprit_model::Capability) -> String {
+    use culprit_model::Capability;
     let profile = match capability {
         Capability::IntervalHistory | Capability::EstimatedPlans => Some(&culprit_mssql_portable::PROFILE),
         Capability::StatementStats => Some(&culprit_postgres_portable::PROFILE),
@@ -459,9 +471,9 @@ pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
 }
 
 /// Dispatch source-native facts for a typed wire owner without reading its portable policy.
-pub(crate) fn native_spec_for_id(id: &crate::EngineId) -> &'static dyn NativeEngineSpec {
+pub(crate) fn native_spec_for_id(id: &culprit_model::EngineId) -> &'static dyn NativeEngineSpec {
     culprit_model::record_native_lookup();
-    use super::ids::*;
+    use culprit_portable_roster::engine_ids::*;
     if *id == MSSQL {
         &super::mssql::Mssql
     } else if *id == POSTGRES {
@@ -489,11 +501,13 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
     }
 
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable { explanation: crate::key!("view.dashboard.waits.none"), source: None }
+        MissingWaitEvidence::Unavailable { explanation: culprit_model::key!("view.dashboard.waits.none"), source: None }
     }
 
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        change.separate_index(|| crate::t!("common.widen_index.no_include", engine = change.server().engine.as_str()))
+        change.separate_index(|| {
+            culprit_model::t!("common.widen_index.no_include", engine = change.server().engine.as_str())
+        })
     }
 }
 
@@ -505,9 +519,9 @@ mod tests {
     fn a_custom_owner_has_no_native_catalog() {
         let roster = culprit_portable_roster::builtin_roster();
         let profile = roster.engines().next().unwrap().spec();
-        let id = Box::leak(Box::new(crate::EngineId::from_static("fixture-owner")));
-        let profile = Box::leak(Box::new(crate::Profile { id, ..*profile }));
-        let roster = crate::Roster::new([&*profile], &[]).unwrap();
+        let id = Box::leak(Box::new(culprit_model::EngineId::from_static("fixture-owner")));
+        let profile = Box::leak(Box::new(culprit_model::Profile { id, ..*profile }));
+        let roster = culprit_model::Roster::new([&*profile], &[]).unwrap();
         let owner = roster.require(id).unwrap();
         assert!(native_spec(owner).editor_catalog_queries().is_none());
         assert!(!native_spec(owner).requires_local_catalog_owner_without_incarnation());

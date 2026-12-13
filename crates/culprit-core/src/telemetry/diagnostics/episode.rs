@@ -1,11 +1,11 @@
 //! Episode lifecycle, evidence joins and the questions eligible for a later observation.
 use super::{
-    ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticAnalysisStatus,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticLifecycle, DiagnosticRecoveryProof,
-    DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds, PageWaitWriterFocus, Result,
-    SourceReadStages, SourceState, digest_value, invalid, positive, valid_digest,
+    ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds,
+    PageWaitWriterFocus, Result, SourceReadStages, SourceState, digest_value, invalid, positive, valid_digest,
 };
 use crate::telemetry::{identity::activity_receipt_scope_id, source_read::MAX_SOURCE_READ_STAGES};
+use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
 
 fn episode_id(scope: &DiagnosticScope, signal: &DiagnosticSignal, evidence: &DiagnosticEvidenceRef) -> Result<String> {
     digest_value(&("diagnostic-episode-v1", scope.key()?, signal, evidence.key()?))
@@ -146,7 +146,7 @@ impl DiagnosticEpisode {
             investigation_event: None,
         };
         if !value.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(value)
     }

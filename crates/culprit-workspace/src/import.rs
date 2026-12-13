@@ -2,14 +2,18 @@
 //! Only metadata is read (engine, host, port, database, user name, sign-in kind, name). Passwords, keychains and credential
 //! stores such as DBeaver's `credentials-config.json` are never opened; imported password connections ask once.
 
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{
-    AuthKind, ConnectionSpec, EngineId, Environment, Error, Result, connection_security::ConnectionReview,
+use culprit_core::ResolvedConnection;
+use culprit_core::connection_security::ConnectionReview;
+use culprit_model::{
+    AuthKind, EngineId, Environment,
+    error::{Error, Result},
 };
-use culprit_core::{ResolvedConnection, ResolvedEngine, Roster, connection::entra_host_allowed_for_suffixes};
+use culprit_model::{ResolvedEngine, Roster, authentication_endpoint::entra_host_allowed_for_suffixes};
+use culprit_protocol::connection::ConnectionSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -79,36 +83,36 @@ impl SkippedImport {
         let alias = alias_from(&origin);
         let message = match &reason {
             ImportSkipReason::ConflictingAuthSelector => {
-                culprit_core::t!("engine.import.skipped.conflicting_auth_selector", name = &alias)
+                culprit_model::t!("engine.import.skipped.conflicting_auth_selector", name = &alias)
             }
             ImportSkipReason::ConflictingUrlEngine { url_engine } => {
-                culprit_core::t!(
+                culprit_model::t!(
                     "engine.import.skipped.conflicting_url_engine",
                     name = &alias,
                     url_engine = url_engine.as_str()
                 )
             }
             ImportSkipReason::EntraHostNotAllowed => {
-                culprit_core::t!("engine.import.skipped.entra_host_not_allowed", name = &alias)
+                culprit_model::t!("engine.import.skipped.entra_host_not_allowed", name = &alias)
             }
             ImportSkipReason::UnsupportedAuthSelector { flow: Some(flow) } => {
-                culprit_core::t!("engine.import.skipped.unsupported_auth_selector_named", name = &alias, flow = flow)
+                culprit_model::t!("engine.import.skipped.unsupported_auth_selector_named", name = &alias, flow = flow)
             }
             ImportSkipReason::UnsupportedAuthSelector { flow: None } => {
-                culprit_core::t!("engine.import.skipped.unsupported_auth_selector", name = &alias)
+                culprit_model::t!("engine.import.skipped.unsupported_auth_selector", name = &alias)
             }
             ImportSkipReason::UnsupportedAuthProvider { provider: Some(provider) } => {
-                culprit_core::t!(
+                culprit_model::t!(
                     "engine.import.skipped.unsupported_auth_provider_named",
                     name = &alias,
                     provider = provider
                 )
             }
             ImportSkipReason::UnsupportedAuthProvider { provider: None } => {
-                culprit_core::t!("engine.import.skipped.unsupported_auth_provider", name = &alias)
+                culprit_model::t!("engine.import.skipped.unsupported_auth_provider", name = &alias)
             }
             ImportSkipReason::UnsupportedEngineAuth { auth } => {
-                culprit_core::t!("engine.import.skipped.unsupported_engine_auth", name = &alias, auth = auth.as_str())
+                culprit_model::t!("engine.import.skipped.unsupported_engine_auth", name = &alias, auth = auth.as_str())
             }
         };
         Self { alias, origin, source, file: file.to_string(), engine, reason, message }
@@ -324,18 +328,18 @@ pub fn guess_source(path: &Path) -> Result<ImportSource> {
             return Ok(ImportSource::Dbeaver);
         }
     }
-    Err(Error::invalid(culprit_core::t!("engine.import.unknown_tool", file = path.display().to_string()))
-        .with_hint(culprit_core::t!("engine.import.unknown_tool_hint")))
+    Err(Error::invalid(culprit_model::t!("engine.import.unknown_tool", file = path.display().to_string()))
+        .with_hint(culprit_model::t!("engine.import.unknown_tool_hint")))
 }
 
 fn read_limited(path: &Path) -> Result<String> {
     use std::io::ErrorKind;
     crate::private_fs::read_regular_string_bounded(path, MAX_FILE_BYTES).map_err(|error| match error.kind() {
         ErrorKind::FileTooLarge => {
-            Error::invalid(culprit_core::t!("engine.import.too_large", file = path.display().to_string()))
+            Error::invalid(culprit_model::t!("engine.import.too_large", file = path.display().to_string()))
         }
-        ErrorKind::NotFound => Error::file(culprit_core::ErrorCode::NotFound, path, &error),
-        _ => Error::file(culprit_core::ErrorCode::InvalidInput, path, &error),
+        ErrorKind::NotFound => Error::file(culprit_model::error::ErrorCode::NotFound, path, &error),
+        _ => Error::file(culprit_model::error::ErrorCode::InvalidInput, path, &error),
     })
 }
 
@@ -929,7 +933,7 @@ fn parse_datagrip(
 ) -> Result<ParsedCandidates> {
     culprit_mssql_portable::plan::xml::read(text, |doc| {
         let doc = doc.map_err(|e| {
-            Error::invalid(culprit_core::message!("engine.import.invalid_xml", file = file, why = e.message()))
+            Error::invalid(culprit_model::message!("engine.import.invalid_xml", file = file, why = e.message()))
         })?;
         datagrip_sources(&doc, file, users, roster)
     })
@@ -1335,7 +1339,7 @@ pub(crate) fn reconcile_in<'a>(
 
 /// `file` doesn't read as JSON, for the reason `e` gives.
 fn invalid_json(file: &str, e: &serde_json::Error) -> Error {
-    Error::invalid(culprit_core::t!("engine.import.invalid_json", file = file, why = e.to_string()))
+    Error::invalid(culprit_model::t!("engine.import.invalid_json", file = file, why = e.to_string()))
 }
 
 /// Validate the candidate and keep the exact row that a preview or a save would use.
@@ -1373,15 +1377,19 @@ fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store:
     store::validate_name(&c.alias)?;
     let host = c.host.trim();
     if host.is_empty() || host.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
-        return Err(Error::invalid(culprit_core::t!("engine.import.no_host", alias = &c.alias)));
+        return Err(Error::invalid(culprit_model::t!("engine.import.no_host", alias = &c.alias)));
     }
     if admitted.id() != c.engine {
-        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
-    admitted.spec().require_auth_kind(c.auth.as_str(), &culprit_core::t!("engine.credentials.auth_unavailable"))?;
+    admitted.spec().require_auth_kind(c.auth.as_str(), &culprit_model::t!("engine.credentials.auth_unavailable"))?;
     let auth = match c.auth.as_str() {
         "entra" if !import_entra_host_allowed(admitted, host) => {
-            return Err(Error::invalid(culprit_core::t!("engine.import.entra_refused", alias = &c.alias, host = host)));
+            return Err(Error::invalid(culprit_model::t!(
+                "engine.import.entra_refused",
+                alias = &c.alias,
+                host = host
+            )));
         }
         _ => c.auth.clone(),
     };
@@ -1408,6 +1416,9 @@ fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store:
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{AuthKind, EngineId, Environment, error::Result};
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
 
     #[test]
@@ -1622,7 +1633,7 @@ mod tests {
     fn datagrip_parse_failure_keeps_the_xml_position_without_the_element_name() {
         let xml = "<dataSources>\n<marker-plan value='marker-plan'></wrong></dataSources>";
         let error = parse_datagrip(xml, "dataSources.xml", &BTreeMap::new()).unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert!(error.message.contains("mismatched XML tags at line 2, column 34"), "{error}");
         assert!(!format!("{error:?}").contains("marker-plan"), "{error:?}");
         assert!(!serde_json::to_string(&error).unwrap().contains("marker-plan"), "{error:?}");

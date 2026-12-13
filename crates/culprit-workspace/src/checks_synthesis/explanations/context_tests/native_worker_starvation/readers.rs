@@ -1,5 +1,12 @@
 //! Exercise both pool temperatures through the installed Activity route.
+
 use super::*;
+use culprit_model::{
+    NativeActivityIdentity, error::Result, error_detail::CollectionStop, identity::SharedResourceIdentity,
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream,
+};
 #[derive(Debug, Clone)]
 pub(super) struct StarvationBurstStart {
     pub instance: SharedResourceIdentity,

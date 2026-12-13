@@ -1,16 +1,20 @@
 //! Point observations retain native facts and per-source coverage, independently of displayed wording.
+use super::{CollectionDescription, CollectionRequest, Deserialize, Result, Serialize, SourceObservation, TS};
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{CollectionSubject, SourcePartition, TelemetryStream};
 #[cfg(test)]
-use super::{
-    CollectionBudget, CollectionSelection, NativeIdentity, NativeReadContext, SharedResourceIdentity,
-    SharedResourceKind, SourceCompletion, SourceContinuity, digest,
-};
-use super::{
-    CollectionDescription, CollectionRequest, CollectionStop, CollectionSubject, Deserialize, Result, Serialize,
-    SourceObservation, SourcePartition, TS, TelemetryStream,
+use {
+    super::{CollectionSelection, SourceCompletion},
+    culprit_model::{
+        identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+        plan::digest,
+        time::SourceContinuity,
+    },
+    culprit_protocol::{CollectionBudget, NativeReadContext},
 };
 mod mssql;
 #[cfg(test)]
-use crate::{ErrorCode, SourceState};
+use culprit_model::{coverage::SourceState, error::ErrorCode};
 pub use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 pub use culprit_postgres_knowledge::source_question::PostgresDataset;
 pub use mssql::MssqlDataset;
@@ -18,7 +22,7 @@ pub use mssql::MssqlDataset;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum SnapshotDataset {
     StatementCounters,
@@ -48,7 +52,7 @@ pub enum SnapshotDataset {
     Postgres(PostgresDataset),
 }
 
-pub use culprit_protocol::RetainedPointFamily;
+use culprit_protocol::RetainedPointFamily;
 
 pub(super) enum LocalResourceRead {
     Catalog,
@@ -88,7 +92,7 @@ impl SnapshotDataset {
         }
     }
 
-    fn admission_owner(&self) -> Option<crate::EngineId> {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
@@ -120,19 +124,21 @@ impl SnapshotDataset {
 
     /// Stable external name derived from the same typed identity used in saved captures.
     pub fn qualified_name(self) -> Result<String> {
-        match serde_json::to_value(self).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))? {
+        match serde_json::to_value(self)
+            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
+        {
             serde_json::Value::String(name) => Ok(name),
             serde_json::Value::Object(owner) if owner.len() == 1 => {
                 let (engine, name) = owner
                     .into_iter()
                     .next()
-                    .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+                    .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
                 Ok(format!(
                     "{engine}.{}",
-                    name.as_str().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?
+                    name.as_str().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
                 ))
             }
-            _ => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+            _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 
@@ -179,14 +185,21 @@ mod paging_tests {
         CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, NativeIdentity,
         NativeReadContext, PagedSnapshotDescription, SharedResourceIdentity, SharedResourceKind, SnapshotDataset,
         SourceCompletion, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-        StateSourceCoverage, TelemetryStream, digest,
+        TelemetryStream, digest,
     };
+    use culprit_model::coverage::StateSourceCoverage;
 
     fn source() -> CollectionDescription {
         CollectionDescription {
-            partition: crate::telemetry::SourcePartition::Target,
-            target: crate::DatabaseIdentity::server(crate::engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None)
-                .into(),
+            partition: culprit_protocol::SourcePartition::Target,
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "sample",
+                "fixture.invalid",
+                1433,
+                None,
+            )
+            .into(),
             source: "native-paged-state".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::paged(PagedSnapshotDescription {
@@ -209,7 +222,7 @@ mod paging_tests {
     fn a_paged_descriptor_admits_only_declared_sources_and_cannot_claim_completed_coverage() {
         let before = source();
         let request = CollectionRequest {
-            subject: crate::telemetry::CollectionSubject::Database,
+            subject: culprit_protocol::CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
             budget: CollectionBudget::default(),
         };
@@ -228,7 +241,7 @@ mod paging_tests {
         declared.dataset = SnapshotDataset::Tables;
         original.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::engine_ids::MSSQL,
+                engine: culprit_portable_roster::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("controlled-server"),
                 native: NativeIdentity::new("controlled-member"),
@@ -269,8 +282,8 @@ mod paging_tests {
             let (original, mut snapshot, mut execution) = local_catalog();
             match case {
                 "target" => {
-                    execution.target = crate::DatabaseIdentity::server(
-                        crate::engine_ids::MSSQL,
+                    execution.target = culprit_model::identity::DatabaseIdentity::server(
+                        culprit_portable_roster::engine_ids::MSSQL,
                         "other-db",
                         "fixture.invalid",
                         1433,
@@ -343,11 +356,11 @@ mod paging_tests {
         }
     }
 }
-pub use culprit_model::coverage::StateSourceCoverage;
 
 #[cfg(test)]
 mod coverage_tests {
-    use super::{ErrorCode, SnapshotDataset, SourceState, StateSnapshotDescription, StateSourceCoverage};
+    use super::{ErrorCode, SnapshotDataset, SourceState, StateSnapshotDescription};
+    use culprit_model::coverage::StateSourceCoverage;
 
     fn description(coverage: StateSourceCoverage) -> StateSnapshotDescription {
         StateSnapshotDescription {

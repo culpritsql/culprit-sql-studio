@@ -1,6 +1,9 @@
 //! Authenticate staged diagnostic evidence before publishing any original heads.
+
 use super::*;
 use culprit_core::evidence::{NativeRange, RangeManifest};
+use culprit_model::{error_detail::DeliveryProblem, locate_error, plan::digest};
+use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
 
 use culprit_core::telemetry::ObservationReferences;
 

@@ -1,4 +1,5 @@
 //! Real durable admission and offline consumption over synthetic compiler evidence; never production qualification.
+
 use super::{
     runtime::Runtime,
     support::{Frame, Harness},
@@ -10,6 +11,10 @@ use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use culprit_core::telemetry::*;
+use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_protocol::{
+    CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
+};
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) fn focused_frame(

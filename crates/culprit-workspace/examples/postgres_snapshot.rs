@@ -4,15 +4,15 @@
 //!
 //! Other provider calls, for poking at a server by hand: `-- probe`, `-- live`, `-- explain <sql>`, `-- analyze <sql>`, `-- run <sql>`.
 
-use culprit_core::engine_ids;
+use culprit_portable_roster::engine_ids;
 
-use culprit_core::{Environment, ExplainMode, SnapshotOptions};
+use culprit_model::{Environment, interactive::ExplainMode, snapshot_options::SnapshotOptions};
 use culprit_workspace::{connstr, registry};
 
 #[tokio::main]
 async fn main() {
     let url = std::env::var("CULPRIT_PG_URL")
-        .map(culprit_core::Secret::from)
+        .map(culprit_model::Secret::from)
         .expect("set CULPRIT_PG_URL to a postgres:// URL");
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let (mut spec, _) = connstr::parse_secret_in(&url, Some(engine_ids::POSTGRES), &roster)
@@ -32,7 +32,7 @@ async fn main() {
         Some("probe") => provider.probe().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("live") => provider.live().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("deadlocks") => provider
-            .deadlocks_in(24.0, culprit_core::EngineAccess::admitted(provider.engine()))
+            .deadlocks_in(24.0, culprit_model::engine_access::EngineAccess::admitted(provider.engine()))
             .await
             .map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("explain") => {

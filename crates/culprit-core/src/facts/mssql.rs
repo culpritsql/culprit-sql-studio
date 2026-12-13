@@ -1,5 +1,12 @@
 //! SQL Server native facts (`MssqlFact`).
 
+use culprit_model::{
+    ActivityKey,
+    error_detail::CollectionStop,
+    identity::{FocusedRequestMembership, NativeIdentity},
+};
+use culprit_protocol::{DefinitionContentKind, DefinitionReference, NativeReadContext};
+
 mod logical_capture;
 pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
@@ -122,36 +129,41 @@ mod snapshot;
 mod storage;
 pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
 mod telemetry;
+pub(crate) use snapshot::memory_clerk_samples;
 pub use snapshot::{
     agent_jobs, append_change_capture, append_full_text_population, append_index_configuration,
-    append_indexed_view_original, append_numa_node, append_process_cpu_original, append_table_memory, cached_runtime,
-    cached_runtime_mut, change_capture, change_capture_originals, cleanups, clear_cleanups, compiler_admission,
-    compiler_admission_mut, database_performance_counters, database_performance_counters_mut, database_properties,
-    extended_events, extended_events_mut, full_text_populations, hyperscale_log_components,
-    hyperscale_log_components_mut, index_configurations, indexed_view_originals, indexed_views, indexed_views_mut,
-    managed_instance_resources, memory_clerks, memory_failures, memory_failures_mut, numa_nodes, page_waits,
-    page_waits_mut, pool_settings, process_cpu_originals, push_cleanup, push_index_configuration,
-    push_indexed_view_original, push_numa_node, push_process_cpu_original, query_compilation, query_compilation_mut,
-    query_wait_fragments, runtime_fragments, set_agent_jobs, set_cached_runtime, set_change_capture, set_cleanups,
-    set_compiler_admission, set_database_performance_counters, set_database_properties, set_extended_events,
-    set_full_text_populations, set_hyperscale_log_components, set_index_configurations, set_indexed_view_originals,
-    set_indexed_views, set_managed_instance_resources, set_memory_clerks, set_memory_failures, set_numa_nodes,
-    set_page_waits, set_pool_settings, set_process_cpu_originals, set_query_compilation, set_query_wait_fragments,
-    set_runtime_fragments, set_storage_read, set_table_memory, set_task_space, set_tempdb_metadata_memory,
-    storage_read, storage_read_mut, table_memory, take_agent_jobs, take_cached_runtime, take_database_properties,
-    take_hyperscale_log_components, take_memory_clerks, take_storage_read, take_tempdb_metadata_memory, task_space,
-    task_space_mut, tempdb_metadata_memory,
+    append_indexed_view_original, append_memory_clerks, append_numa_node, append_process_cpu_original,
+    append_table_memory, cached_runtime, cached_runtime_mut, change_capture, change_capture_originals, cleanups,
+    clear_cleanups, compiler_admission, compiler_admission_mut, database_performance_counters,
+    database_performance_counters_mut, database_properties, extended_events, extended_events_mut,
+    full_text_populations, hyperscale_log_components, hyperscale_log_components_mut, index_configurations,
+    indexed_view_originals, indexed_views, indexed_views_mut, managed_instance_resources, memory_clerks,
+    memory_failures, memory_failures_mut, numa_nodes, page_waits, page_waits_mut, pool_settings, process_cpu_originals,
+    push_cleanup, push_index_configuration, push_indexed_view_original, push_numa_node, push_process_cpu_original,
+    query_compilation, query_compilation_mut, query_wait_fragments, runtime_fragments, set_agent_jobs,
+    set_cached_runtime, set_change_capture, set_cleanups, set_compiler_admission, set_database_performance_counters,
+    set_database_properties, set_extended_events, set_full_text_populations, set_hyperscale_log_components,
+    set_index_configurations, set_indexed_view_originals, set_indexed_views, set_managed_instance_resources,
+    set_memory_clerks, set_memory_failures, set_numa_nodes, set_page_waits, set_pool_settings,
+    set_process_cpu_originals, set_query_compilation, set_query_wait_fragments, set_runtime_fragments,
+    set_storage_read, set_table_memory, set_task_space, set_tempdb_metadata_memory, storage_read, storage_read_mut,
+    table_memory, take_agent_jobs, take_cached_runtime, take_database_properties, take_hyperscale_log_components,
+    take_memory_clerks, take_storage_read, take_tempdb_metadata_memory, task_space, task_space_mut,
+    tempdb_metadata_memory,
 };
 
 /// Attach an owner-finished SQL Server plan to the native plan union.
 pub fn bind_plan(
     plan: culprit_model::plan::PlanWire<culprit_mssql_portable::plan::MssqlPlanFacts>,
-) -> crate::Result<crate::Plan> {
+) -> culprit_model::error::Result<culprit_portable_roster::BuiltinPlan> {
     if plan.engine_id() != &culprit_mssql_portable::ID {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
     let (portable, native) = plan.into_parts();
-    crate::Plan::from_parts(portable, native.map(|facts| crate::AnyNativePlan::Mssql(Box::new(facts))))
+    culprit_portable_roster::BuiltinPlan::from_parts(
+        portable,
+        native.map(|facts| culprit_portable_roster::AnyNativePlan::Mssql(Box::new(facts))),
+    )
 }
 
 use super::EngineFact;
@@ -201,14 +213,14 @@ pub(crate) trait MssqlHostFact {
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
         read_complete: bool,
-    ) -> crate::Result<Self>
+    ) -> culprit_model::error::Result<Self>
     where
         Self: Sized;
     fn is_valid_jobs_read(&self) -> bool;
     fn jobs_context(&self) -> Option<&NativeReadContext>;
     fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
     fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
-    fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)>;
+    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -274,7 +286,7 @@ impl MssqlHostFact for MssqlFact {
 
     fn matches_sample_source(&self, source: &str) -> bool {
         match self {
-            Self::ReadableSecondaryRecovery(_) => source == crate::source_id::READABLE_SECONDARY_RECOVERY,
+            Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
             _ => self.matches_native_sample_source(source),
         }
     }
@@ -472,7 +484,7 @@ impl MssqlHostFact for MssqlFact {
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,
         read_complete: bool,
-    ) -> crate::Result<Self> {
+    ) -> culprit_model::error::Result<Self> {
         match self {
             Self::MssqlAgentJobsScope { .. } => {
                 let snapshot = MssqlAgentJobsSnapshot::from_source(source, observations)?;
@@ -507,10 +519,11 @@ impl MssqlHostFact for MssqlFact {
         None
     }
 
-    fn singleton_envelope(&self) -> Option<(&str, crate::MeasurementScope)> {
-        use crate::{MeasurementScope, source_id};
+    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
+        use crate::source_id;
+        use culprit_model::MeasurementScope;
         match self {
-            Self::IndexedViews(_) => Some((source_id::INDEXES, MeasurementScope::Database)),
+            Self::IndexedViews(_) => Some((culprit_model::coverage::sources::INDEXES, MeasurementScope::Database)),
             Self::ManagedInstanceResources(_) => {
                 Some((MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MeasurementScope::Server))
             }
@@ -531,7 +544,9 @@ impl MssqlHostFact for MssqlFact {
             Self::CompilerAdmission(_) => Some((source_id::COMPILATION_GATEWAYS, MeasurementScope::Server)),
             Self::DatabasePerformanceCounters(_) => Some((source_id::PERFORMANCE_COUNTERS, MeasurementScope::Database)),
             Self::RuntimeFragments(_) => Some((source_id::QUERY_STORE, MeasurementScope::Database)),
-            Self::QueryWaitFragments(_) => Some((source_id::QUERY_WAITS, MeasurementScope::Database)),
+            Self::QueryWaitFragments(_) => {
+                Some((culprit_model::coverage::sources::QUERY_WAITS, MeasurementScope::Database))
+            }
             _ => None,
         }
     }
@@ -602,7 +617,10 @@ impl crate::ObservationBody {
         Some(point)
     }
 
-    pub(crate) fn retaining_task_request(&self, owner: &crate::EngineId) -> Option<(&ActivityKey, &NativeIdentity)> {
+    pub(crate) fn retaining_task_request(
+        &self,
+        owner: &culprit_model::EngineId,
+    ) -> Option<(&ActivityKey, &NativeIdentity)> {
         use culprit_mssql::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
 
         let task = self.task_allocation()?;
@@ -663,7 +681,7 @@ pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChang
 /// Bind an independently settled request point. Reader connection identity carries no cross-poll cache authority.
 pub fn bind_progress(
     read: culprit_mssql::request_work::progress::MssqlProgress,
-) -> crate::Result<crate::QueryProgress> {
+) -> culprit_model::error::Result<crate::QueryProgress> {
     use culprit_mssql::request_work::progress::CommandCompletion;
     let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mssql::ID, read.taken_at);
     progress.running = read.running;
@@ -688,7 +706,7 @@ pub fn bind_progress(
 
 pub fn bind_query_compilation(
     point: culprit_mssql::query_store::compilation::MssqlQueryCompilation,
-) -> crate::Result<crate::Observation> {
+) -> culprit_model::error::Result<crate::Observation> {
     Ok(bind_keyed_compilation(culprit_mssql::query_store::compilation::capture::CompilationPoint::new(point)?))
 }
 

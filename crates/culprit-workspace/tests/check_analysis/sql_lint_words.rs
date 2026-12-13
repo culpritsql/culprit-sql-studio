@@ -2,7 +2,8 @@
 //! the language catalog (locales/en.json); these tests hold the English to what the linter said when it wrote it in
 //! code.
 
-use culprit_core::{ColumnInfo, Finding, SnapshotDraft as Snapshot};
+use culprit_core::{Finding, SnapshotDraft as Snapshot};
+use culprit_model::catalog::ColumnInfo;
 
 fn snapshot(name: &str) -> Snapshot {
     let text =
@@ -84,7 +85,7 @@ fn postgres_migrations_say_what_they_block_in_english() {
             culprit_core::analysis::lint_sql_in(
                 snapshot,
                 sql,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -279,7 +280,7 @@ fn postgres_concurrent_statements_in_a_transaction_say_so_in_english() {
             culprit_core::analysis::lint_sql_in(
                 snapshot,
                 sql,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -360,7 +361,7 @@ fn table_sizes_are_said_with_what_the_snapshot_knows() {
             culprit_core::analysis::lint_sql_in(
                 snapshot,
                 sql,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -402,7 +403,7 @@ fn mysql_migrations_say_what_they_block_in_english() {
             culprit_core::analysis::lint_sql_in(
                 snapshot,
                 sql,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
@@ -465,7 +466,7 @@ verify: Re-run `culprit lint-sql` after adding a `DEFAULT` or making the initial
 #[test]
 fn sql_server_migrations_say_what_they_block_in_english() {
     let s = snapshot("mssql-demo.json");
-    assert_eq!(s.server.engine, culprit_core::engine_ids::MSSQL);
+    assert_eq!(s.server.engine, culprit_portable_roster::engine_ids::MSSQL);
     let sql = "CREATE INDEX ix_orders_created ON shop.orders (created_at);\n\
                ALTER TABLE shop.orders ALTER COLUMN status varchar(40);";
     same(
@@ -477,7 +478,7 @@ fn sql_server_migrations_say_what_they_block_in_english() {
             culprit_core::analysis::lint_sql_in(
                 snapshot,
                 sql,
-                culprit_core::EngineAccess::admitted(owner),
+                culprit_model::engine_access::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()

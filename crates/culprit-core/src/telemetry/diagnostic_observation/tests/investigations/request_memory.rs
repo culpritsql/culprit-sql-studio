@@ -4,7 +4,8 @@ use super::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, FocusedRecipeKind, RecipeAdmission,
     RecipeDescriptor, RecipeSelector, actor, observe, owner_manifest, scenario,
 };
-use crate::telemetry::{ActivityWaitClass, DiagnosticFocusPlan, DiagnosticSignal};
+use crate::telemetry::{DiagnosticFocusPlan, DiagnosticSignal};
+use culprit_protocol::ActivityWaitClass;
 
 fn memory_intent() -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeDescriptor, ComponentVersion) {
     let mut scenario = scenario();

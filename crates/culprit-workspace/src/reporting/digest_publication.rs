@@ -5,8 +5,13 @@ use crate::presentation::{
     disclosure::project_advice_relation,
     mask::{IdentityMasker, mask_finding_id_for_redaction, unique_finding_match},
 };
-use culprit_core::{Digest, DigestFinding, Error, Report, ResolvedEngine, Result, t};
+use culprit_core::{Digest, DigestFinding, Report};
 use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, disclosure::SqlDisclosure};
+use culprit_model::{
+    ResolvedEngine,
+    error::{Error, Result},
+    t,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn invalid() -> Error {

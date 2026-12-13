@@ -11,9 +11,12 @@ use crate::{
     store::StoredConnection,
 };
 use culprit_cloud::discovery::InventoryTargets;
-#[cfg(test)]
-use culprit_core::engine_ids;
-use culprit_core::{AuthKind, Error, ResolvedEngine, Result, Roster, t, telemetry::OutboxLimits};
+use culprit_model::{
+    AuthKind, ResolvedEngine, Roster,
+    error::{Error, Result},
+    t,
+};
+use culprit_protocol::OutboxLimits;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -555,9 +558,16 @@ fn internal_err(err: impl std::fmt::Display) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{
+        AuthKind,
+        error::{Error, Result},
+        t,
+    };
+    use culprit_portable_roster::engine_ids;
+
     use super::*;
     use crate::discover::Cloud;
-    use culprit_core::{Environment, cloud::aws};
+    use culprit_model::{Environment, cloud::aws};
 
     fn sample_discovery() -> DiscoveryResult {
         DiscoveryResult {
@@ -792,7 +802,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl culprit_auth::BearerTokenProvider for DiscoveryTransport {
-        async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
+        async fn bearer_token(&self, _: &str) -> Result<culprit_model::Secret> {
             self.record()?;
             Ok("fixture-token".into())
         }
@@ -800,7 +810,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl culprit_cloud::CloudHttp for DiscoveryTransport {
-        async fn get_bearer(&self, url: &str, _: &culprit_core::Secret, _: u64) -> Result<culprit_cloud::JsonReply> {
+        async fn get_bearer(&self, url: &str, _: &culprit_model::Secret, _: u64) -> Result<culprit_cloud::JsonReply> {
             self.record()?;
             assert!(url.contains("/orders-pg/databases?"));
             Ok(culprit_cloud::JsonReply { status: 200, json: json!({"value": [{"name": "shop"}]}) })

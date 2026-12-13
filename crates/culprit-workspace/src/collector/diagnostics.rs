@@ -20,27 +20,24 @@ use crate::collector::outbox::Outbox;
 use culprit_core::collector_diagnostics::NativeDiagnostics;
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
-    ActivityCondition, ActivityPolicy, ActivityRequestFocus, CollectionDescription, CollectionRequest,
-    CollectionSubject, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticAttemptReceipt, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
-    DiagnosticFocusPlan, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
-    DiagnosticLifecycle, DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision,
-    DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS,
-    RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector, RecordedExecutionFocus, ScheduledCollection,
-    SourceObservation, SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, CollectionRequest, DIAGNOSTIC_CONTROLLER_VERSION,
+    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticFocusPlan,
+    DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
+    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
+    DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission,
+    RecipeDescriptor, RecipePurpose, RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceObservation,
+    SourceReadFocus, SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord,
     diagnostic_original_source_kind, observe_diagnostic_page_task, plan_page_task_holder_focus,
     recipe_catalog_is_valid, supports_page_wait_writers,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
-use culprit_model::plan::digest;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
 use culprit_protocol::collector_diagnostics::{
     DiagnosticAnalysis, DiagnosticAnalysisInput, DiagnosticDomain, DiagnosticQueue, RetainedRoute,
 };
-use culprit_protocol::{
-    CollectionBudget, DiagnosticCaptureRef, DiagnosticEvidenceRef, SourceWorkState, TelemetryStream,
-};
+use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
+use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, time::Duration};
 

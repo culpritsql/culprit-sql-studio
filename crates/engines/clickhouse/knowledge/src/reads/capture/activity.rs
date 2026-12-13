@@ -1,0 +1,148 @@
+//! Bracket the declared process-list read on the same native session.
+use super::*;
+use crate::{
+    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, CurrentRequestBinding, CurrentRequestWork},
+    reads::ProcessRow,
+};
+use culprit_model::{
+    NativeIdentity,
+    identity::{ActivityKey, ActivityScopeBasis},
+};
+use culprit_protocol::NativeReadContext;
+
+pub struct ActivityFocus {
+    pub target: CollectionTarget,
+    pub partition: SourcePartition,
+    pub actor: ActivityKey,
+    pub scope: ActivityScopeBasis,
+    pub statement_identity: NativeIdentity,
+    pub epoch: String,
+}
+
+pub struct ActivitySamples {
+    pub context: NativeReadContext,
+    pub epoch: Option<String>,
+    pub native_rows: u32,
+    pub capped: bool,
+    pub points: Vec<CurrentRequestWork>,
+}
+
+pub struct FocusedSample {
+    pub context: NativeReadContext,
+    pub binding: CurrentRequestBinding,
+    pub sample: Option<CapturedFact>,
+}
+
+pub struct ActivityFrame {
+    context: NativeReadContext,
+    epoch: Option<String>,
+    clocks: ActivityClocks,
+    rows: Vec<ProcessRow>,
+    capped: bool,
+}
+pub(super) fn partition(identity: &Identity, epoch: Option<String>) -> SourcePartition {
+    SourcePartition::InstanceLocal { member: Some(identity.node_identity()), epoch }
+}
+
+impl<S: Session> CaptureReader<S> {
+    pub(super) async fn activity_capture(
+        &mut self,
+        before: &Identity,
+        focus: Option<&ActivityFocus>,
+        budget: &CollectionBudget,
+    ) -> Result<ActivityFrame> {
+        if let Some(original) = focus
+            && (original.target.engine() != CURRENT_REQUEST_WORK.owner()
+                || !CURRENT_REQUEST_WORK.matches_identity(
+                    &original.actor,
+                    original.scope,
+                    &original.statement_identity,
+                ))
+        {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        let target = before.target(&self.host, self.port);
+        if target.incarnation.is_none() || focus.is_some_and(|f| f.target.database() != Some(&target)) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        if let Some(original) = focus
+            && !evidence::verifies_partition(before, &original.partition)?
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let limit = if focus.is_some() { 1 } else { reads::Activity::READ.row_limit.min(budget.max_snapshot_rows) };
+        self.charge_query()?;
+        let mut rows: Vec<ProcessRow> = self
+            .client
+            .rows(
+                reads::Activity::READ.statements[0],
+                vec![
+                    ("focused", u8::from(focus.is_some()).to_string()),
+                    ("owner", focus.map_or("", |f| f.actor.session.id.as_str()).into()),
+                    ("request", focus.and_then(|f| f.actor.request.as_ref()).map_or("", |r| r.id.as_str()).into()),
+                    ("row_limit", (limit + 1).to_string()),
+                ],
+            )
+            .await?;
+        if rows.iter().any(|row| !row.matches_owner(before)) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let after = self.owner().await?;
+        if after.target(&self.host, self.port) != target {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let clocks = ActivityClocks::read(before, &after)?;
+        let epoch = clocks.server_witness(focus.map(|f| f.epoch.as_str()));
+        let partition = partition(before, epoch.clone());
+        let context = NativeReadContext {
+            target: target.clone().into(),
+            partition,
+            database_writable: None,
+            observed_from: instant(before.clock()?),
+            observed_until: instant(after.clock()?),
+        };
+        let capped = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        Ok(ActivityFrame { context, clocks, epoch, rows, capped })
+    }
+}
+
+impl ActivityFrame {
+    pub fn context(&self) -> &NativeReadContext {
+        &self.context
+    }
+
+    pub fn activity(self) -> ActivitySamples {
+        let points = self
+            .rows
+            .iter()
+            .filter_map(|row| row.activity(self.clocks.processes, &self.context.observed_until))
+            .collect();
+        ActivitySamples {
+            context: self.context,
+            epoch: self.epoch,
+            native_rows: self.rows.len() as u32 + u32::from(self.capped),
+            capped: self.capped,
+            points,
+        }
+    }
+
+    pub fn focused(self, actor: &ActivityKey, statement: &NativeIdentity) -> Result<FocusedSample> {
+        if self.capped {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        let (binding, sample) = match self.rows.first() {
+            Some(row) => row.focused(actor, self.clocks.processes, &self.context.observed_until)?,
+            None => (CurrentRequestBinding::ParticipantMissing, None),
+        };
+        let sample = sample
+            .map(|point| {
+                if &point.statement_identity != statement {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
+                CapturedFact::new(CURRENT_REQUEST_WORK.source(), ClickhouseFact::CurrentRequestWork(Box::new(point)))
+            })
+            .transpose()?;
+        Ok(FocusedSample { context: self.context, binding, sample })
+    }
+}

@@ -1,7 +1,13 @@
 //! Nearby native point context is selected by original identity and UTC, never by display name or current lookup.
+
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use culprit_model::locate_error;
+use culprit_model::{ActivityScopeBasis, time::ObservationBounds};
+use culprit_protocol::{
+    ActivityWaitClass, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
+    RetainedPointFamily, SourcePartition,
+};
 use std::collections::BTreeMap;
 mod counter_history;
 mod replication;

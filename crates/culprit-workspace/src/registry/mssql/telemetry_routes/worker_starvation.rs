@@ -1,5 +1,19 @@
 //! Composed SQL Server worker-starvation source-question tests driven through the installed SQL Server binding.
+
 use super::*;
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    plan::digest,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, SourceShutdown,
+    TelemetryStream,
+};
 use {
     crate::capture_fixtures::worker_starvation::worker_starvation_basis,
     culprit_core::facts::{EngineFact, MssqlFact},

@@ -1,5 +1,7 @@
 use super::*;
+use culprit_model::workload::StatementOrigin;
 use culprit_mssql::row::invalid_data;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 use native::{grant_authority, grant_columns, grant_platform, grant_statistics};
 
 type Batch = scripted::StreamReply<ReadBatch<NativeRow>>;
@@ -120,7 +122,7 @@ async fn absent_native_columns_produce_not_applicable_coverage_without_running_a
     assert_eq!(trace.stream_count(), 0);
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     let source = &completed.observation.snapshot().unwrap().sources[0];
-    assert_eq!(source.state, culprit_core::SourceState::NotApplicable);
+    assert_eq!(source.state, culprit_model::coverage::SourceState::NotApplicable);
     assert_eq!(source.records, 0);
 }
 
@@ -185,7 +187,7 @@ async fn unknown_local_grant_owner_keeps_raw_entries_and_partial_coverage_withou
     assert_eq!(grant.as_ref(), &expected, "unknown ownership does not erase or synthesize native measurements");
     let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
     let coverage = &completed.observation.snapshot().unwrap().sources[0];
-    assert_eq!(coverage.state, culprit_core::SourceState::Partial);
+    assert_eq!(coverage.state, culprit_model::coverage::SourceState::Partial);
     assert!(!coverage.complete_scope);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -207,7 +209,7 @@ async fn local_grant_ownership_does_not_expand_the_existing_platform_or_primary_
     };
     let (mut source, trace) = bind(CacheRead::StatementGrants, &request(), script);
     let error = source.describe().await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+    assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
     assert_eq!(trace.calls().len(), 3);
     assert_eq!(trace.stream_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

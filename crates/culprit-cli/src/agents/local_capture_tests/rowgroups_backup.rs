@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{coverage::SourceState, plan::digest};
+use culprit_protocol::TelemetryStream;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use culprit_workspace::capture_fixtures::backup_history::BackupHistoryCase;
 use culprit_workspace::capture_fixtures::backup_history::backup_history_evidence;
@@ -159,15 +161,15 @@ fn assert_rowgroups(
             .as_array()
             .unwrap()
             .iter()
-            .find(|metric| metric["label"] == culprit_core::t!("view.columnstore_rowgroups.bytes"))
+            .find(|metric| metric["label"] == culprit_model::t!("view.columnstore_rowgroups.bytes"))
             .unwrap();
         assert_eq!(
             metric["text"],
             point
                 .size_bytes
                 .as_ref()
-                .map(|value| culprit_core::format::digits(value.clone()))
-                .unwrap_or_else(|| culprit_core::t!("view.columnstore_rowgroups.unknown"))
+                .map(|value| culprit_model::format::digits(value.clone()))
+                .unwrap_or_else(|| culprit_model::t!("view.columnstore_rowgroups.unknown"))
         );
     }
 }

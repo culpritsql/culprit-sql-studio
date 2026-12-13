@@ -1,6 +1,6 @@
 //! Desktop workspace capability; native work remains with the existing Workspace owner.
 use super::localization::AppLang;
-use culprit_core::{Result, i18n::LanguageContext};
+use culprit_model::{error::Result, i18n::LanguageContext};
 use culprit_workspace::Workspace;
 use std::sync::Arc;
 use tauri::ipc::{CommandArg, CommandItem, InvokeError};
@@ -38,7 +38,7 @@ mod command_tests {
 
     #[tauri::command]
     fn current_context(context: LocalizedWorkspace<'_>) -> (String, bool) {
-        let admitted = context.ws.roster().require(&culprit_core::engine_ids::POSTGRES).is_ok();
+        let admitted = context.ws.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).is_ok();
         (context.language.code().to_owned(), admitted)
     }
 
@@ -77,6 +77,8 @@ mod command_tests {
 
 #[cfg(test)]
 mod workspace_write_tests {
+    use culprit_model::i18n::LanguageContext;
+
     use super::*;
     use std::time::Duration;
 

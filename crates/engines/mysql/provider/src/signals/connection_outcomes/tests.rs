@@ -1,10 +1,10 @@
 use super::*;
+use crate::rows::Value;
 use crate::{
     read::{OwnedRead, test_support::Read},
     rows::Rec,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, SourceState};
-use mysql_async::Value;
 
 fn target() -> CollectionTarget {
     DatabaseIdentity::server(culprit_mysql_knowledge::ID, "app", "fixture.invalid", 3306, None).into()

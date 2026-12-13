@@ -1,7 +1,26 @@
 use super::*;
 use crate::collector::synthesis::{AutomaticSynthesis, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn};
-use culprit_core::DerivedFindingEvaluations;
-use culprit_core::engine_ids;
+use culprit_model::{
+    ComponentVersion,
+    analysis_provenance::AnalysisOrigin,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{
+        DerivedAttributionStatus, DerivedDiagnosisCounts, DerivedInputRole, DerivedOutputCoverage,
+        DerivedOutputCoverageSet, DerivedOutputGap,
+    },
+    error_detail::{DeliveryProblem, OutboxProblem},
+    limits::OperationGuard,
+    plan::digest,
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::derived_diagnosis::DerivedFindingEvaluations;
+use culprit_protocol::{
+    ActivityPopulation, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
+    IncidentDatabaseSelector, NativeRecordIdentity, OutboxCaptureState, OutboxLimits, SourceShutdown, SourceWorkState,
+    TelemetryStream,
+    collector_fleet::ActivityPolicy,
+    derived_diagnosis::{DerivedDiagnosisDescription, DerivedInputReference},
+};
 
 #[derive(Clone, Debug)]
 struct Seen {
@@ -106,9 +125,11 @@ impl Synthesizer for JobChangeAnalysis {
     }
 
     fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
-        use culprit_core::{
-            ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
-            JobExecutionReference, JobExecutionStatus,
+        use culprit_core::{ChangeEvent, JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
+        use culprit_model::{
+            JobExecutionStatus,
+            events::{EventKind, EventSource},
+            reports::jobs::JobAcquisitionReference,
         };
         let ordinary = QueueAnalysis { seen: Arc::default(), cancel: None };
         let mut output = ordinary.synthesize(input)?;
@@ -248,7 +269,7 @@ impl Synthesizer for IncidentCallerAnalysis {
         let reference = primary.reference(0)?;
         let entry = culprit_core::analysis::incident_history::explain(
             &[culprit_core::analysis::incident_history::HistoryRevision { revision, original: Some(&reference) }],
-            culprit_core::IncidentHistoryProvenance::AuthenticatedCapture,
+            culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::AuthenticatedCapture,
             true,
         )?
         .entries
@@ -820,8 +841,8 @@ async fn a_real_pending_diagnostic_follows_exact_native_ancestry_and_missing_arc
                 })
                 .unwrap();
             assert!(revision.referenced_evidence()?.iter().any(|link| match link.target {
-                culprit_core::DiagnosticAncestryTarget::Record(row) => row.capture_ref() == expected,
-                culprit_core::DiagnosticAncestryTarget::Capture(capture) => *capture == expected,
+                culprit_protocol::DiagnosticAncestryTarget::Record(row) => row.capture_ref() == expected,
+                culprit_protocol::DiagnosticAncestryTarget::Capture(capture) => *capture == expected,
             }));
             Ok(())
         })

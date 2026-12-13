@@ -1,4 +1,7 @@
 //! Composed telemetry-source and analysis tests driven through the installed SQL Server binding.
+
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 mod activity;
 mod backup_history;
 mod blocking;
@@ -19,15 +22,13 @@ mod task_space;
 mod worker_starvation;
 
 use super::MssqlBinding;
-use culprit_core::{
-    EngineAccess, Error, ErrorCode, FileScope, MeasurementScope, Observation, ObservationBody, ResetMarker,
-    SourceState, TelemetryProvider, engine_ids, telemetry::*,
-};
+use culprit_core::{Observation, ObservationBody, TelemetryProvider, telemetry::*};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ReadTrace, ScriptError, StreamScript, database_context, instance_epoch, instance_metadata, instance_pressure,
     pool_member, replace,
 };
+use culprit_portable_roster::engine_ids;
 use std::sync::Arc;
 
 type Replies = Vec<std::result::Result<Vec<NativeRow>, ScriptError>>;

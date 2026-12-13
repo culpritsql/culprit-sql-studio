@@ -3,7 +3,6 @@ use super::{MssqlCatalogEvidence, invalid};
 use crate::{
     ObservationBody, SnapshotDraft as Snapshot, TableStat,
     facts::{EngineFact, MssqlFact},
-    source_id,
     telemetry::SnapshotDataset,
 };
 use culprit_model::{EngineId, Result, SourceOutcome, locate_error};
@@ -37,7 +36,7 @@ pub fn temporal_for_tables(snapshot: &Snapshot, tables: &[TableStat]) -> Result<
 }
 
 fn table_source(snapshot: &Snapshot) -> Option<&SourceOutcome> {
-    snapshot.sources.iter().find(|source| source.source == source_id::TABLES)
+    snapshot.sources.iter().find(|source| source.source == culprit_model::coverage::sources::TABLES)
 }
 
 fn snapshot_entries<'a, N: 'a, E>(
@@ -53,7 +52,10 @@ fn snapshot_entries<'a, N: 'a, E>(
             let native = configuration(table)?;
             Some(
                 if engine != &culprit_mssql::ID
-                    || !super::super::source_coverage::consistent_source(source, [source_id::TABLES])
+                    || !super::super::source_coverage::consistent_source(
+                        source,
+                        [culprit_model::coverage::sources::TABLES],
+                    )
                 {
                     Err(locate_error!(invalid()))
                 } else {

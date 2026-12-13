@@ -1,5 +1,6 @@
 use super::{CleanupSnapshot, MAX_CLEANUP_OBSERVATIONS};
-use crate::telemetry::{CounterUnit, MssqlCleanupHorizon, NativeCounterSample};
+use crate::telemetry::MssqlCleanupHorizon;
+use culprit_model::native_counters::{CounterUnit, NativeCounterSample};
 
 fn captured() -> CleanupSnapshot {
     CleanupSnapshot {
@@ -61,7 +62,7 @@ fn bounded_empty_cleanup_points_do_not_authorize_unrelated_operational_facts() {
         "bytes",
         0,
         CounterUnit::Bytes,
-        crate::MeasurementScope::Database,
+        culprit_model::MeasurementScope::Database,
         "unrelated",
         "bytes",
     );

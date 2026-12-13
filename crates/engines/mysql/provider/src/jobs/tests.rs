@@ -3,6 +3,21 @@ use crate::{native::scheduled_events::test_support::*, read::test_support::Read}
 use culprit_protocol::{CollectionReadFields, CollectionStop, TelemetryStream};
 use culprit_read::FrozenStream;
 
+use culprit_protocol::connection::ConnectionSpec;
+pub(crate) fn connector() -> std::sync::Arc<Connector> {
+    std::sync::Arc::new(
+        Connector::new(&ConnectionSpec {
+            engine: Some(culprit_mysql_knowledge::ID),
+            host: "127.0.0.1".into(),
+            port: Some(1),
+            database: Some("shop".into()),
+            user: Some("unused".into()),
+            password: Some("unused".into()),
+            ..Default::default()
+        })
+        .unwrap(),
+    )
+}
 fn budget() -> CollectionBudget {
     bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() })
 }
@@ -56,7 +71,7 @@ async fn final_original_owner_verification_honors_prepare_execute_setup_budget_a
     let mut rows = replies(vec![event("one")]);
     let mut changed = context("2026-11-20T12:00:03Z");
     let original = changed.remove(0).unwrap().remove(0);
-    changed.insert(0, Ok(vec![original.with_fields(&[("connection_id", mysql_async::Value::UInt(56))])]));
+    changed.insert(0, Ok(vec![original.with_fields(&[("connection_id", crate::rows::Value::UInt(56))])]));
     rows.extend(changed);
     reader.io = Read::with(rows);
     assert!(reader.observe().await.is_ok());

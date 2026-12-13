@@ -1,6 +1,13 @@
 use culprit_core::telemetry::{publication::prepare, *};
 use culprit_evidence::analytical::{catalog::LogicalCatalog, schema};
 use culprit_model::plan::digest;
+use culprit_model::{
+    identity::NativeQueryIdentity,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    resources::ResourceLimitBasis,
+    runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
+};
+use culprit_protocol::{ActivityWaitOwner, DeadlockEvent, StatementCounter, StatementCounterSample, TelemetryStream};
 use serde_json::{Value, json};
 
 mod investigations;
@@ -164,14 +171,14 @@ fn every_analytical_stream_has_one_complete_bounded_schema_and_checkpoints_stay_
 }
 #[test]
 fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sql_references() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let mut activity =
         culprit_workspace::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
             &format!(
                 "{} WHERE token='private-activity-value';",
                 culprit_workspace::capture_fixtures::compilation_definitions::short_unicode_select()
             ),
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ));
     activity
         .wait
@@ -242,7 +249,7 @@ fn activity_lock_wait_verdict_projects_unknown_and_native_negative_separately() 
 
 #[test]
 fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metadata_intact() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let column =
         serde_json::from_str::<MssqlColumnDefinition>(include_str!("../../../../fixtures/telemetry-column.json"))
             .unwrap();
@@ -265,7 +272,7 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         scope: culprit_core::QueryStoreScope::Local,
         hint: DefinitionPayload::sql_with_grammar(
             &hint_sql,
-            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+            roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
         ),
         failures: "9007199254740993".into(),
         last_failure_reason: None,
@@ -295,8 +302,8 @@ fn large_deadlock_graphs_keep_signal_fields_and_explicit_full_evidence_reference
         file_offset: "18446744073709551615".into(),
         graph_ordinal: 2,
         at: "2026-11-11T06:00:00Z".into(),
-        pattern: culprit_core::DeadlockPattern::Cycle,
-        processes: vec![culprit_core::DeadlockProcess {
+        pattern: culprit_model::deadlock::DeadlockPattern::Cycle,
+        processes: vec![culprit_model::deadlock::DeadlockProcess {
             id: "p1".into(),
             victim: true,
             statement: Some("x".repeat(200_000)),
@@ -309,7 +316,7 @@ fn large_deadlock_graphs_keep_signal_fields_and_explicit_full_evidence_reference
     let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
     assert_eq!(details["processes"][0]["statement"]["bytes"], 200_000);
     row.resources = vec![
-        culprit_core::DeadlockResource {
+        culprit_model::deadlock::DeadlockResource {
             id: "r1".into(),
             kind: "keylock".into(),
             object: Some("x".repeat(2048)),

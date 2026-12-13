@@ -4,8 +4,13 @@
 
 use std::path::{Path, PathBuf};
 
-use culprit_core::changes::epoch;
-use culprit_core::{ChangeEvent, Error, EventKind, EventSource, Result, format, t};
+use culprit_core::ChangeEvent;
+use culprit_model::changes::epoch;
+use culprit_model::{
+    error::{Error, Result},
+    events::{EventKind, EventSource},
+    format, t,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

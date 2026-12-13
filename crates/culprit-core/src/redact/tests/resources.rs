@@ -1,7 +1,14 @@
 use crate::SnapshotDraft;
 use crate::redact::stamp_snapshot_for_test;
-use crate::{MeasurementScope, ResourceSample, SourceState, source_id, telemetry::*};
+use crate::{ResourceSample, source_id, telemetry::*};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision,
+    plan::digest,
+    resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
+};
+use culprit_model::{MeasurementScope, coverage::SourceState};
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind};
+use culprit_protocol::DiagnosticCaptureRef;
 use std::collections::BTreeMap;
 
 fn measurement() -> ResourceMeasurement {
@@ -190,8 +197,8 @@ fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explic
         let gap = shared.sources.iter().find(|source| source.source == source_id::RESOURCES).unwrap();
         assert_eq!(gap.state, SourceState::Unavailable);
         assert_eq!(
-            gap.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
-            Some(crate::message!("collection.invalid_source"))
+            gap.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+            Some(culprit_model::message!("collection.invalid_source"))
         );
         assert!(!serde_json::to_string(&shared).unwrap().contains("private_metric_secret_canary"));
         assert_eq!(

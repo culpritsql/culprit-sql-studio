@@ -1,12 +1,13 @@
 //! Warehouse synthesis for standalone database catalog, index, constraint, sequence, and statistics captures.
-use super::{
-    DerivedFinding, DerivedFindingScope, DiagnosticEvidenceRef, Finding, FindingContext, IncidentDatabaseSelector,
-    MAX_DERIVED_REFERENCES, Result, RetainedAccess, finding_rows,
-};
-use crate::CatalogObjectRef;
+use super::{DerivedFinding, Finding, FindingContext, Result, RetainedAccess, finding_rows};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::CatalogProvenance;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::finding::CatalogObjectRef;
+use culprit_protocol::{
+    DiagnosticEvidenceRef, IncidentDatabaseSelector,
+    derived_diagnosis::{DerivedFindingScope, MAX_DERIVED_REFERENCES},
+};
 use std::collections::BTreeSet;
 
 pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
@@ -75,7 +76,7 @@ fn references(
         }
     } else {
         match finding.subject.kind {
-            crate::SubjectKind::Index => {
+            culprit_model::finding::SubjectKind::Index => {
                 if let Some((schema, table, index)) = split_index_subject(finding, default_schema) {
                     add_positions(
                         &mut positions,
@@ -84,14 +85,14 @@ fn references(
                     add_positions(&mut positions, &CatalogObjectRef::Table { schema, table });
                 }
             }
-            crate::SubjectKind::Table => {
+            culprit_model::finding::SubjectKind::Table => {
                 if let Some((schema, table)) = resolve_table_subject(provenance, &finding.subject.name, default_schema)
                 {
                     add_positions(
                         &mut positions,
                         &CatalogObjectRef::Table { schema: schema.clone(), table: table.clone() },
                     );
-                    if finding.category == crate::Category::Indexes {
+                    if finding.category == culprit_model::finding::Category::Indexes {
                         for (key, rows) in provenance {
                             if matches!(key, CatalogObjectRef::Index { schema: s, table: t, .. } if s.as_str() == schema.as_str() && t.as_str() == table.as_str())
                             {
@@ -105,10 +106,10 @@ fn references(
                     }
                 }
             }
-            crate::SubjectKind::Database => {
+            culprit_model::finding::SubjectKind::Database => {
                 add_positions(&mut positions, &CatalogObjectRef::Sequence { name: finding.subject.name.clone() });
             }
-            crate::SubjectKind::Query | crate::SubjectKind::Setting => {}
+            culprit_model::finding::SubjectKind::Query | culprit_model::finding::SubjectKind::Setting => {}
         }
     }
 

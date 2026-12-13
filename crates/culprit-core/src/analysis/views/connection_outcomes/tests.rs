@@ -2,13 +2,27 @@ use super::{
     ConnectionOutcomeAvailability, ConnectionOutcomeMetricKind, ConnectionOutcomeSnapshot, MeasurementScope,
     ResetMarker, SourceState, explain, t,
 };
-use crate::{ConnectionOutcomeObservation, telemetry::*};
 use culprit_model::DatabaseIdentity;
+use culprit_model::resources::ConnectionOutcomeObservation;
+use culprit_model::{
+    coverage::StateSourceCoverage,
+    identity::NativeIdentity,
+    native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+    runtime_measurement::MeasurementValue,
+};
+use culprit_protocol::ObservationReadContext;
 use std::collections::BTreeMap;
 
 pub(crate) fn snapshot(version: u32) -> ConnectionOutcomeSnapshot {
     ConnectionOutcomeSnapshot {
-        target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "fixture",
+            "fixture.invalid",
+            5432,
+            None,
+        )
+        .into(),
         context: ObservationReadContext::Collector {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:00:01Z".into(),
@@ -139,8 +153,11 @@ fn missing_archived_rows_do_not_rewrite_counts_or_create_healthy_absence() {
 fn unavailable_and_unrelated_native_counters_keep_their_original_coverage() {
     let mut raw = snapshot(180000);
     raw.observations.clear();
-    raw.sources[0] =
-        StateSourceCoverage::unavailable("pg_stat_database".into(), crate::ErrorCode::PermissionDenied, None);
+    raw.sources[0] = StateSourceCoverage::unavailable(
+        "pg_stat_database".into(),
+        culprit_model::error::ErrorCode::PermissionDenied,
+        None,
+    );
     let report = explain(&raw, true).unwrap();
     assert_eq!(report.sources[0].state, SourceState::Unavailable);
     assert!(report.entries.is_empty());

@@ -538,8 +538,10 @@ export async function demoApi(): Promise<Api> {
         hint: t("ui.demo_api.json_plans_only_hint"),
       });
     },
-    diffPlans: async (a, b) => {
+    diffPlans: async (a, b, _nameA, _nameB, _sources, signal) => {
+      signal?.throwIfAborted();
       const sample = await shareSample();
+      signal?.throwIfAborted();
       for (const c of sample?.compares ?? []) {
         if (sameSamplePlan(c.a, a) && sameSamplePlan(c.b, b)) return c.diff;
         if (sameSamplePlan(c.a, b) && sameSamplePlan(c.b, a)) return c.reverse;

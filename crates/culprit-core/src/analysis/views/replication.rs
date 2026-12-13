@@ -1,7 +1,13 @@
 //! Native replication states are interpreted once, without inventing application ownership or catch-up time.
-use crate::{ReplicationCondition, ReplicationEntry, ReplicationReport, SourceOutcome, SourceState, telemetry::*};
+
+use crate::{ReplicationReport, telemetry::*};
 use culprit_check_kit::replication::{Details, NativeSample, NativeScalar};
+use culprit_check_kit::replication::{ReplicationCondition, ReplicationEntry};
+use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{Error, Result, format, locate_error, t};
+use culprit_model::{
+    coverage::StateSourceCoverage, replication::NativeReplicationSample, runtime_measurement::MeasurementValue,
+};
 use culprit_mysql_knowledge::replica_view as channel;
 use culprit_postgres_knowledge::family::replica_view as streaming;
 
@@ -157,7 +163,7 @@ pub(super) fn render(row: &ReplicationObservation) -> ReplicationEntry {
     entry.unwrap_or_else(|| {
         let scope = match &row.fact {
             ReplicationFact::Native(sample) => sample.measurements.scope,
-            ReplicationFact::Engine(_) => crate::MeasurementScope::Database,
+            ReplicationFact::Engine(_) => culprit_model::MeasurementScope::Database,
         };
         support::entry(
             row,
@@ -181,7 +187,7 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Re
     Ok(SourceOutcome {
         source: source.source_id()?,
         state: if incomplete { SourceState::Partial } else { source.state },
-        reason: reason.map(crate::LocalizedText::raw),
+        reason: reason.map(culprit_model::LocalizedText::raw),
     })
 }
 

@@ -1,5 +1,6 @@
 //! Session metadata is context. Its lifetimes, client claims and connection tokens do not identify a request owner.
-use super::{ActivityKey, Deserialize, Serialize, TS};
+use super::{Deserialize, Serialize, TS};
+use culprit_model::ActivityKey;
 
 pub use culprit_mssql::activity::session_context::{
     MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTimeTokens,
@@ -8,14 +9,12 @@ mod postgres;
 pub use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 pub use postgres::PostgresSessionContext;
 
-pub use culprit_model::identity::SessionLifecycle;
-
 pub type ActivitySessionContext = culprit_protocol::activity::ActivitySessionContext<SessionNativeContext>;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum SessionNativeContext {
     Mssql(MssqlSessionContext),
     Postgres(PostgresSessionContext),
@@ -39,11 +38,11 @@ impl SessionNativeContext {
         }
     }
 
-    pub(crate) fn fits_engine(&self, engine: &crate::EngineId) -> bool {
+    pub(crate) fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
         match self {
-            Self::Mssql(_) => *engine == crate::engine_ids::MSSQL,
+            Self::Mssql(_) => *engine == culprit_portable_roster::engine_ids::MSSQL,
             Self::Postgres(_) => crate::engines::admission_ids::pg_format_owner(engine),
-            Self::Mysql(_) => *engine == crate::engine_ids::MYSQL,
+            Self::Mysql(_) => *engine == culprit_portable_roster::engine_ids::MYSQL,
         }
     }
 }

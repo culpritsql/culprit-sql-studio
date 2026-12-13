@@ -3,11 +3,10 @@ mod mssql;
 mod mysql;
 
 use culprit_core::{
-    Result, SnapshotDraft as Snapshot,
-    telemetry::{
-        CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead, DeliveryProblem, memory_clerk_candidate,
-    },
+    SnapshotDraft as Snapshot,
+    telemetry::{CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedOperationalRead},
 };
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
 
 pub(crate) enum CapturedScanEvidence {
     Multiple(Vec<Self>),
@@ -99,11 +98,11 @@ impl CapturedScanEvidence {
     }
     pub(crate) fn database_performance_counters(
         read: Box<CapturedOperationalRead>,
-        owner: culprit_core::ResolvedEngine,
+        owner: culprit_model::ResolvedEngine,
     ) -> Result<Self> {
         culprit_core::analysis::performance_counters::explain_database_captured(
             &read,
-            culprit_core::EngineAccess::admitted(owner),
+            culprit_model::engine_access::EngineAccess::admitted(owner),
         )?;
         Ok(Self::DatabasePerformanceCounters(read))
     }
@@ -261,22 +260,7 @@ impl CapturedScanEvidence {
                 // Keep the authenticated shared native owner, including an unknown current scan identity.
                 culprit_core::facts::mssql::set_tempdb_metadata_memory(snapshot, Some(read));
             }
-            Self::MemoryClerks(read) => {
-                if culprit_core::facts::mssql::memory_clerks(snapshot).is_some()
-                    || snapshot.pressure.as_ref().is_some_and(|pressure| {
-                        pressure
-                            .native
-                            .resource_counters
-                            .as_deref()
-                            .is_some_and(|sets| sets.iter().any(memory_clerk_candidate))
-                    })
-                {
-                    return Err(DeliveryProblem::Conflict.error());
-                }
-                // The original SharedInstance describes historical server allocations. A current database scan
-                // supplies no matching member proof and cannot turn this into database-local/current evidence.
-                culprit_core::facts::mssql::set_memory_clerks(snapshot, Some(read));
-            }
+            Self::MemoryClerks(read) => culprit_core::facts::mssql::append_memory_clerks(snapshot, read)?,
         }
         Ok(())
     }

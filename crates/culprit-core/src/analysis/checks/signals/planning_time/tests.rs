@@ -1,13 +1,15 @@
 use super::{Finding, PlanningTimeCheck};
 
+use crate::QueryCosts;
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
-use crate::{
-    QueryCosts, QueryVariantFamily,
-    telemetry::{NativePlanIdentity, NativeQueryIdentity},
+use culprit_model::Unit;
+use culprit_model::{
+    identity::{NativePlanIdentity, NativeQueryIdentity},
+    workload::QueryVariantFamily,
 };
-use crate::{SnapshotDraft as Snapshot, Unit};
 
-fn measured(engine: crate::EngineId, events: Option<f64>, text: &str) -> Snapshot {
+fn measured(engine: culprit_model::EngineId, events: Option<f64>, text: &str) -> Snapshot {
     let mut snapshot = snapshot_with(engine.clone());
     let workload = snapshot.workload.as_mut().unwrap();
     let mut query = workload
@@ -47,8 +49,11 @@ fn diagnose(snapshot: &Snapshot) -> Finding {
 #[test]
 fn equal_more_or_fewer_compiles_than_runs_never_establish_reuse_or_authorize_a_database_change() {
     for events in [1.0, 10.0, 100.0, 300.0] {
-        let snapshot =
-            measured(crate::engine_ids::MSSQL, Some(events), "SELECT id FROM dbo.orders WHERE status = @status");
+        let snapshot = measured(
+            culprit_portable_roster::engine_ids::MSSQL,
+            Some(events),
+            "SELECT id FROM dbo.orders WHERE status = @status",
+        );
         let finding = diagnose(&snapshot);
         let metric = |key| finding.metrics.iter().find(|metric| metric.is(key)).unwrap().value;
         assert_eq!(metric("check.planning_time.metric.compiles"), events);
@@ -67,7 +72,7 @@ fn equal_more_or_fewer_compiles_than_runs_never_establish_reuse_or_authorize_a_d
 #[test]
 fn only_an_observed_statement_recompile_directive_selects_the_conditional_hint_investigation() {
     let snapshot = measured(
-        crate::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         Some(10.0),
         "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
     );
@@ -82,7 +87,7 @@ fn only_an_observed_statement_recompile_directive_selects_the_conditional_hint_i
         "SELECT id FROM dbo.orders WHERE status = @status /* OPTION (RECOMPILE) */",
         "SELECT id FROM dbo.orders WHERE note = N'OPTION (RECOMPILE)'",
     ] {
-        let snapshot = measured(crate::engine_ids::MSSQL, Some(100.0), text);
+        let snapshot = measured(culprit_portable_roster::engine_ids::MSSQL, Some(100.0), text);
 
         assert!(diagnose(&snapshot).fix.as_ref().unwrap().sql.is_none());
     }
@@ -91,7 +96,7 @@ fn only_an_observed_statement_recompile_directive_selects_the_conditional_hint_i
 #[test]
 fn missing_zero_or_invalid_event_counts_do_not_become_a_synthetic_one_compile_average() {
     for events in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY)] {
-        let snapshot = measured(crate::engine_ids::MSSQL, events, "SELECT id FROM dbo.orders");
+        let snapshot = measured(culprit_portable_roster::engine_ids::MSSQL, events, "SELECT id FROM dbo.orders");
 
         let finding = diagnose(&snapshot);
         assert!(finding.metrics.iter().all(|metric| metric.unit != Unit::Ms));
@@ -102,8 +107,11 @@ fn missing_zero_or_invalid_event_counts_do_not_become_a_synthetic_one_compile_av
 
 #[test]
 fn a_native_variant_family_does_not_turn_compilation_work_into_a_fragmented_cache_diagnosis() {
-    let mut snapshot =
-        measured(crate::engine_ids::MSSQL, Some(100.0), "SELECT id FROM dbo.orders WHERE status = @status");
+    let mut snapshot = measured(
+        culprit_portable_roster::engine_ids::MSSQL,
+        Some(100.0),
+        "SELECT id FROM dbo.orders WHERE status = @status",
+    );
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let variant = NativeQueryIdentity { query_id: "21".into(), qualifiers: Default::default() };
     let parent = NativeQueryIdentity { query_id: "10".into(), qualifiers: Default::default() };
@@ -121,7 +129,8 @@ fn a_native_variant_family_does_not_turn_compilation_work_into_a_fragmented_cach
 
 #[test]
 fn measured_postgres_planning_does_not_assert_missing_preparation_or_reuse() {
-    let snapshot = measured(crate::engine_ids::POSTGRES, Some(100.0), "SELECT id FROM orders WHERE status = $1");
+    let snapshot =
+        measured(culprit_portable_roster::engine_ids::POSTGRES, Some(100.0), "SELECT id FROM orders WHERE status = $1");
 
     let finding = diagnose(&snapshot);
     assert!(!finding.summary.contains("new plan for every run"));
@@ -131,7 +140,7 @@ fn measured_postgres_planning_does_not_assert_missing_preparation_or_reuse() {
 
 #[test]
 fn a_compile_count_without_measured_planning_work_does_not_create_a_compilation_finding() {
-    let mut snapshot = measured(crate::engine_ids::MSSQL, Some(100.0), "SELECT id FROM dbo.orders");
+    let mut snapshot = measured(culprit_portable_roster::engine_ids::MSSQL, Some(100.0), "SELECT id FROM dbo.orders");
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
     assert!(crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &snapshot).is_empty());
 }
@@ -140,16 +149,20 @@ fn a_compile_count_without_measured_planning_work_does_not_create_a_compilation_
 fn compilation_directive_requires_compiling_history_and_visible_sql() {
     let text = "SELECT id FROM orders OPTION (RECOMPILE)";
     for (engine, text, advice) in [
-        (crate::engine_ids::MSSQL, text, "keep the hint if"),
-        (crate::engine_ids::MSSQL, "SELECT 'OPTION (RECOMPILE)' FROM orders", "schema or statistics changes"),
-        (crate::engine_ids::POSTGRES, text, "generic or custom plans"),
+        (culprit_portable_roster::engine_ids::MSSQL, text, "keep the hint if"),
+        (
+            culprit_portable_roster::engine_ids::MSSQL,
+            "SELECT 'OPTION (RECOMPILE)' FROM orders",
+            "schema or statistics changes",
+        ),
+        (culprit_portable_roster::engine_ids::POSTGRES, text, "generic or custom plans"),
     ] {
         let finding = diagnose(&measured(engine.clone(), Some(10.0), text));
         let fix = finding.fix.as_ref().unwrap();
         assert!(fix.summary.contains(advice), "{engine:?} · {text} · {}", fix.summary);
         assert!(fix.sql.is_none());
     }
-    let ysql = measured(crate::engine_ids::YUGABYTE, Some(10.0), text);
+    let ysql = measured(culprit_portable_roster::engine_ids::YUGABYTE, Some(10.0), text);
     assert!(crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &ysql).is_empty());
 }
 
@@ -159,7 +172,7 @@ fn compilation_directive_requires_compiling_history_and_visible_sql() {
 fn a_redacted_statement_keeps_the_recompile_investigation() {
     let roster = culprit_portable_roster::builtin_roster();
     let original = measured(
-        crate::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         Some(10.0),
         "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
     );
@@ -175,7 +188,7 @@ fn a_redacted_statement_keeps_the_recompile_investigation() {
 #[test]
 fn an_unrecorded_or_absent_directive_does_not_read_the_statement_text() {
     let commented = measured(
-        crate::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         Some(10.0),
         "SELECT id FROM dbo.orders WHERE status = @status /* OPTION (RECOMPILE) */",
     );
@@ -183,7 +196,7 @@ fn an_unrecorded_or_absent_directive_does_not_read_the_statement_text() {
     assert!(!diagnose(&commented).fix.as_ref().unwrap().summary.contains("keep the hint if"));
 
     let mut unnamed = measured(
-        crate::engine_ids::MSSQL,
+        culprit_portable_roster::engine_ids::MSSQL,
         Some(10.0),
         "SELECT id FROM dbo.orders WHERE status = @status OPTION (RECOMPILE)",
     );

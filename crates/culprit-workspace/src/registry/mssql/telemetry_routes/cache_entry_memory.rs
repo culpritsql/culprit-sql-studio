@@ -1,7 +1,10 @@
 //! Composed SQL Server cache-entry-memory tests driven through the installed SQL Server binding.
+
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_model::{coverage::SourceState, error_detail::CollectionStop};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryFocus;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 
 const AT: &str = "2020-01-01T06:00:00Z";

@@ -1,10 +1,20 @@
 //! Composed SQL Server Tuning and Plan Cache Summary tests driven through the installed SQL Server binding.
+
 use super::*;
 use culprit_core::{
     QueryStoreScope,
     facts::{EngineFact, MssqlFact},
     source_id,
 };
+use culprit_model::{
+    coverage::SourceState,
+    error::{Error, ErrorCode},
+    error_detail::CollectionStop,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    time::{ResetMarker, SourceContinuity},
+};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn request() -> CollectionRequest {
     CollectionRequest {

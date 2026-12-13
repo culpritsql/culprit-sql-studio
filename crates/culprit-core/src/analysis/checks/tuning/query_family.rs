@@ -1,7 +1,8 @@
 //! Bind the portable family check and its optional owner plan-cache diagnosis in one registry slot.
 
-use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
+use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot};
+use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_checks::query_family::{self, QueryFamilyDiagnosis, StatementPolicy};
 use culprit_model::finding::{Category, CheckInfo};
@@ -33,7 +34,7 @@ pub fn query_family_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(QueryFamilyCheck: query_family_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)]);
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let binding = bind(source, scan.base());
     Ok(culprit_checks::analyze(scan, source.roster(), &[&binding])?.into_iter().map(Finding::from).collect())
 }
@@ -42,7 +43,7 @@ pub(crate) fn bind<'a>(source: ResolvedSnapshot<'_>, base: &'a SnapshotBase) -> 
     let owner = source.engine();
     let statement_handle = crate::analysis::support::statement_handle;
     let (policy, cache) = match owner.spec().query_family_grouping() {
-        Some(QueryFamilyGrouping::CachedStatements) if owner.id() == crate::engine_ids::MSSQL => {
+        Some(QueryFamilyGrouping::CachedStatements) if owner.id() == culprit_portable_roster::engine_ids::MSSQL => {
             use culprit_mssql::statement_family as policy;
             let cache = source.wire().plan_cache.as_ref().map(|cache| {
                 PlanCacheCheck::bind(
@@ -99,7 +100,7 @@ impl PortableCheck for FamilyChecks<'_> {
         self.portable.declaration()
     }
 
-    fn run(&self, scan: &Scan<'_>) -> crate::Result<Vec<culprit_check_kit::Finding>> {
+    fn run(&self, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<culprit_check_kit::Finding>> {
         if !std::ptr::eq(scan.base(), self.base) {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
@@ -120,9 +121,9 @@ mod tests {
         let retained = "After a deploy, no new copies should appear: pg_stat_statements keeps an entry for each copy until it evicts it or its statistics are reset, so compare the family's copies in a scan taken when the change ships and one a day or more later (12 in this scan): the count should stay as it is, or fall.";
         let shrinks = "Re-scan after a deploy: this family shrinks to one or a few statements.";
         for (engine, expected) in [
-            (crate::engine_ids::POSTGRES, retained),
-            (crate::engine_ids::YUGABYTE, retained),
-            (crate::engine_ids::MSSQL, shrinks),
+            (culprit_portable_roster::engine_ids::POSTGRES, retained),
+            (culprit_portable_roster::engine_ids::YUGABYTE, retained),
+            (culprit_portable_roster::engine_ids::MSSQL, shrinks),
         ] {
             let mut snapshot = crate::analysis::waits::snapshot_with(engine.clone());
             let mut family = QueryFamily {
@@ -134,7 +135,7 @@ mod tests {
                 cached_bytes: None,
                 query_ids: Vec::new(),
             };
-            if engine == crate::engine_ids::MSSQL {
+            if engine == culprit_portable_roster::engine_ids::MSSQL {
                 family.variants = 22.0;
             } else {
                 family.sample = "SELECT id FROM orders WHERE state IN ($1, $2)".into();
@@ -143,13 +144,14 @@ mod tests {
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
             let owner = roster.require(&engine).unwrap();
             let report =
-                crate::i18n::scope("en", || crate::analysis::analyze_admitted(snapshot, &[], &roster, owner)).unwrap();
+                culprit_model::i18n::scope("en", || crate::analysis::analyze_admitted(snapshot, &[], &roster, owner))
+                    .unwrap();
             let finding =
                 report.findings.iter().find(|f| f.id == "query-family:orders-by-state").expect("query family finding");
             assert_eq!(finding.verify, [expected], "{engine:?}");
             assert_eq!(
                 finding.fix.as_ref().and_then(|fix| fix.sql.as_ref()).is_some(),
-                engine == crate::engine_ids::MSSQL
+                engine == culprit_portable_roster::engine_ids::MSSQL
             );
         }
     }
@@ -160,7 +162,7 @@ mod tests {
         use crate::synthesis_report::RetainedReportParts;
         use culprit_model::finding::FindingCause;
 
-        let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         snapshot.plan_cache = Some(crate::PlanCacheUse {
             single_use_plans: 10_000.0,
             total_plans: 12_000.0,

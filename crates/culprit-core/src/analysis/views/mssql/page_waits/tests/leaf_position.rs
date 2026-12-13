@@ -22,9 +22,13 @@ fn recorded_leaf_links_distinguish_the_observed_end_without_identifying_a_writer
             target.header.next_file_id = Some(next_file);
             target.header.next_page_id = Some(next_page);
             let original = row.clone();
-            let report =
-                explain(&[&row], Some(&source(state)), None, crate::analysis::test_access(&crate::engine_ids::MSSQL))
-                    .unwrap();
+            let report = explain(
+                &[&row],
+                Some(&source(state)),
+                None,
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+            )
+            .unwrap();
             let entry = &report.entries[0];
             assert!(entry.explanation.contains(&position_message(followed)));
             assert!(!entry.explanation.contains(&position_message(!followed)));
@@ -53,7 +57,9 @@ fn missing_partial_and_self_referencing_links_keep_the_leaf_position_unknown() {
         let header = &mut row.target.as_mut().unwrap().header;
         header.next_file_id = file;
         header.next_page_id = page;
-        let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+        let report =
+            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .unwrap();
         let entry = &report.entries[0];
         assert_no_position(entry);
         assert_eq!(entry.investigation, t!("view.page_waits.investigation.leaf"));
@@ -69,7 +75,9 @@ fn io_and_other_page_mechanisms_do_not_borrow_a_leaf_position_diagnosis() {
         let header = &mut row.target.as_mut().unwrap().header;
         header.next_file_id = Some(file);
         header.next_page_id = Some(page);
-        let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+        let report =
+            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .unwrap();
         assert_no_position(&report.entries[0]);
         assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.io"));
     }
@@ -89,9 +97,11 @@ fn io_and_other_page_mechanisms_do_not_borrow_a_leaf_position_diagnosis() {
         target.header.level = Some(level);
         target.header.index_id = Some(index.into());
         target.object = None;
-        let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+        let report =
+            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .unwrap();
         assert_no_position(&report.entries[0]);
-        assert_eq!(report.entries[0].investigation, crate::i18n::t(investigation, &[]));
+        assert_eq!(report.entries[0].investigation, culprit_model::i18n::t(investigation, &[]));
     }
 }
 
@@ -109,7 +119,7 @@ fn changed_unavailable_or_foreign_targets_cannot_lend_their_leaf_links() {
             &[&row],
             Some(&source(SourceState::Partial)),
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         assert_no_position(&report.entries[0]);
@@ -124,7 +134,8 @@ fn changed_unavailable_or_foreign_targets_cannot_lend_their_leaf_links() {
         header.page_id = page;
         header.header_version = Some(version);
         assert!(
-            explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).is_err(),
+            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .is_err(),
             "foreign pages and unrecognized native formats stay refused"
         );
     }
@@ -153,12 +164,12 @@ fn ended_or_changed_requesters_keep_only_the_recorded_leaf_position_and_original
             &[&row],
             Some(&source(SourceState::Partial)),
             None,
-            crate::analysis::test_access(&crate::engine_ids::MSSQL),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
         .unwrap();
         let entry = &report.entries[0];
         assert!(entry.explanation.contains(&position_message(false)));
-        assert!(entry.explanation.contains(&crate::i18n::t(message, &[])));
+        assert!(entry.explanation.contains(&culprit_model::i18n::t(message, &[])));
         assert_eq!(entry.request_key, original.key);
         assert_eq!(entry.resource, row.resource);
         assert_eq!(entry.blocking, crate::PageWaitBlockingParticipation::unavailable());
@@ -175,9 +186,11 @@ fn ended_or_changed_requesters_keep_only_the_recorded_leaf_position_and_original
 #[test]
 fn recorded_position_words_localize_without_changing_target_or_participant_identity() {
     for language in ["en", "es", "fr", "de"] {
-        crate::i18n::scope(language, || {
+        culprit_model::i18n::scope(language, || {
             let row = observation("61", WaitResourceKind::MemoryPage);
-            let report = explain(&[&row], None, None, crate::analysis::test_access(&crate::engine_ids::MSSQL)).unwrap();
+            let report =
+                explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                    .unwrap();
             let entry = &report.entries[0];
             assert!(entry.explanation.contains(&t!("view.page_waits.leaf.end")));
             assert_eq!(entry.investigation, t!("view.page_waits.investigation.leaf_position"));

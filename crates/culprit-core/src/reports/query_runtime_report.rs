@@ -1,5 +1,8 @@
 //! Exact original runtime fragments retain native endpoints independently of any workload aggregation.
-use crate::{SourceState, telemetry::*};
+
+use crate::telemetry::*;
+use culprit_model::coverage::SourceState;
+use culprit_model::runtime_measurement::NativeMeasurementKey;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -7,7 +10,7 @@ use culprit_mssql::query_store::runtime_fragments::QueryRuntimeFragmentMetric;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct QueryRuntimeFragmentEntry {
     pub reference: CapturedRecordReference,
     pub native: NativeMeasurementKey,
@@ -23,7 +26,7 @@ pub struct QueryRuntimeFragmentEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct QueryRuntimeFragmentReport {
     pub source: String,
     pub source_state: SourceState,

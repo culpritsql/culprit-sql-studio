@@ -3,7 +3,7 @@ use super::{
     FocusedRequestMembership, NativeActivityIdentity, SourcePartition, SourceState, StateSourceCoverage, explain,
     snapshot, t,
 };
-use crate::format;
+use culprit_model::format;
 use culprit_mssql::request_work::MssqlCurrentPlanUnavailable;
 use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_mssql::request_work::original::{
@@ -15,9 +15,10 @@ fn input() -> CurrentRequestWorkSnapshot {
     value.profile = CurrentRequestWorkProfile::MssqlRequest;
     value.source = "mssql-current-request-work".into();
     value.context.target =
-        DatabaseIdentity::server(crate::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None).into();
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "shop", "fixture.invalid", 1433, None)
+            .into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut value.context.partition else { panic!() };
-    member.engine = crate::engine_ids::MSSQL;
+    member.engine = culprit_portable_roster::engine_ids::MSSQL;
     value.coverage = StateSourceCoverage::collected(value.source.clone(), 1);
     let obs = MssqlCurrentRequestWorkObservation {
         observed_at: "2026-11-15T10:00:00.5Z".into(),
@@ -30,10 +31,10 @@ fn input() -> CurrentRequestWorkSnapshot {
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity: mssql_request_statement_identity("AABB", 0, -1, 7).unwrap(),
         statement: {
-            let engine_id = crate::engine_ids::MSSQL;
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
             let owner = roster.require(&engine_id).unwrap();
-            crate::telemetry::DefinitionPayload::sql_with_grammar(
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(
                 "SELECT id FROM orders WHERE id=9264",
                 owner.grammar(),
             )

@@ -8,8 +8,22 @@ export {
   type ExtendedEventsViewerProps,
 } from "./ExtendedEventsViewer.js";
 export {
+  actualFacts,
+  allNodes,
   bindPlanViewerClipboard,
   bindPlanViewerI18n,
+  estRows,
+  findingNoShareReason,
+  noShareReason,
+  operatorView,
+  planShares,
+  rowsOut,
+  sharesNote,
+  stepShare,
+  tokenizeSql,
+  type ActualFacts,
+  type Shares,
+  type SqlToken,
   PlanViewerHostProvider,
   usePlanViewerHost,
   type MessageArgs,
@@ -22,7 +36,7 @@ export { OpIcon, opIcon } from "./OpIcon.js";
 export { PlanAssessmentNotes } from "./PlanAssessmentNotes.js";
 export { PlanCanvas, type PlanCanvasProps } from "./PlanCanvas.js";
 export { compactOp, CostStrip, costBasis, PlanDiagram, type DiagramLens, type Mark } from "./PlanDiagram.js";
-export { PlanDiffViewer, PropsCompare, type PlanDiffLook, type PlanDiffViewerProps } from "./PlanDiffViewer.js";
+export { PlanDiffViewer, PropsCompare, type PlanDiffLook, type PlanDiffNavigation, type PlanDiffViewerProps } from "./PlanDiffViewer.js";
 export { PlanInsights } from "./PlanInsights.js";
 export { PlanObjects } from "./PlanObjects.js";
 export { PlanOperations } from "./PlanOperations.js";

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
@@ -65,7 +67,11 @@ async fn nullable_identity_coverage_counter_and_position_substitution_fail_origi
             )
             .await
             .unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{field}");
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{field}"
+        );
     }
 }
 

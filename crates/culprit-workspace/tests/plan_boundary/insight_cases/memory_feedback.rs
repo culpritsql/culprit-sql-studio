@@ -1,7 +1,13 @@
-use culprit_core::engines::ids;
+use culprit_model::{
+    PortablePlanRule, Severity, format,
+    plan::{NodeKind, PlanKind, PlanWarning},
+    t,
+};
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
-use culprit_core::plan_facts::{
+use culprit_model::plan::facts::{
     PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue as Issue, PlanMemoryGrantFeedbackState as State,
 };
 
@@ -139,7 +145,7 @@ fn feedback_diagnosis_never_borrows_spill_impact_current_grants_or_parameter_cau
     let without_spill = feedback_insight(&plan).unwrap();
     crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.warnings.push(PlanWarning::Spill);
-        plan.root.runtime = Some(culprit_core::actual::NodeRuntime { spill_pages: Some(640.0), ..Default::default() });
+        plan.root.runtime = Some(culprit_model::actual::NodeRuntime { spill_pages: Some(640.0), ..Default::default() });
     });
     plan.facts_mut().memory_requested_kb = Some(8192.0);
     plan.facts_mut().memory_granted_kb = Some(4096.0);
@@ -175,7 +181,7 @@ fn shared_plan_privacy_keeps_only_the_safe_native_verdict_and_exact_measurement(
     );
 }
 
-fn feedback_disabled(plan: &culprit_core::Plan) -> Option<&PlanMemoryGrantFeedback> {
+fn feedback_disabled(plan: &culprit_portable_roster::BuiltinPlan) -> Option<&PlanMemoryGrantFeedback> {
     let policy = crate::fixture_admission::admit_plan(plan).policy();
     PlanMemoryGrantFeedback::disabled_for(plan.portable(), || policy.supports_memory_grant_feedback())
 }

@@ -10,7 +10,7 @@ pub const MAX_SOURCE_READ_STAGES: usize = SourceReadQuestion::COUNT + MAX_TRANSA
 #[derive(Serialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(transparent)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct SourceReadStages(Vec<SourceReadStage>);
 
 impl SourceReadStages {
@@ -23,7 +23,7 @@ impl SourceReadStages {
             result.insert(stage)?;
         }
         if !result.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(result)
     }
@@ -60,13 +60,16 @@ impl SourceReadStages {
         }
         self.insert(stage)?;
         if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(())
     }
     pub(super) fn transition(&mut self, focus: &SourceReadFocus, state: SourceReadStageState) -> Result<()> {
-        let index =
-            self.0.iter().position(|stage| stage.focus == *focus).ok_or_else(|| crate::locate_error!(invalid()))?;
+        let index = self
+            .0
+            .iter()
+            .position(|stage| stage.focus == *focus)
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let next = self.0[index].transition(state)?;
         self.0[index] = next;
         Ok(())
@@ -110,7 +113,7 @@ impl SourceReadStages {
             || self.0.len() >= MAX_SOURCE_READ_STAGES
             || self.iter().any(|before| same_observation(&before.focus, &stage.focus))
         {
-            return Err(crate::locate_error!(invalid()));
+            return Err(culprit_model::locate_error!(invalid()));
         }
         let wanted_rank = rank(&stage.focus);
         let index = self.0.iter().position(|existing| rank(&existing.focus) > wanted_rank).unwrap_or(self.0.len());

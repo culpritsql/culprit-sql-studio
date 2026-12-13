@@ -1,12 +1,16 @@
 //! Exercise static registration through the same SQL Server binding used for native collection.
+
 use super::{MssqlBinding, MssqlProvider};
 use culprit_core::Provider;
-use culprit_core::{TelemetryProvider, engine_ids, telemetry::*};
+use culprit_core::{TelemetryProvider, telemetry::*};
 use culprit_model::NativeIdentity;
+use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
 
 fn fixture_binding() -> MssqlBinding {
     MssqlBinding(
-        MssqlProvider::new(&culprit_core::ConnectionSpec {
+        MssqlProvider::new(&culprit_protocol::connection::ConnectionSpec {
             engine: Some(engine_ids::MSSQL),
             host: "never-connect.fixture.invalid".into(),
             database: Some("fixture".into()),
@@ -172,7 +176,7 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
             .err()
             .unwrap()
             .code,
-        culprit_core::ErrorCode::Unsupported
+        culprit_model::error::ErrorCode::Unsupported
     );
 }
 
@@ -242,7 +246,7 @@ fn foreign_runtime_distributions_and_session_memory_are_rejected_before_native_w
                 .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))
                 .err()
                 .expect("no distribution source is implemented");
-            assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+            assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
             assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
         }
     }

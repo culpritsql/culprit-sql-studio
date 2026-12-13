@@ -3,24 +3,31 @@ use super::{
     CapturedState, CollectionDescription, EvidenceCapture, EvidenceFamily, ReplicationObservation, ReplicationSnapshot,
     Result, SnapshotDataset,
 };
-#[cfg(test)]
-use super::{
-    DeliveryProblem, SourceContinuity, SourceObservation, SourcePartition, StateSnapshotDescription,
-    StateSourceCoverage,
-};
 use crate::collected_resource_analysis::CollectedReplicationAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
+#[cfg(test)]
+use {
+    super::{DeliveryProblem, SourceObservation, StateSnapshotDescription},
+    culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity},
+    culprit_protocol::SourcePartition,
+};
 
 pub fn replication(capture: &EvidenceCapture) -> Result<CollectedReplicationAnalysis> {
     replication_impl(capture, None)
 }
 
-pub fn replication_in(capture: &EvidenceCapture, roster: &crate::Roster) -> Result<CollectedReplicationAnalysis> {
+pub fn replication_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedReplicationAnalysis> {
     replication_impl(capture, Some(roster))
 }
 
-fn replication_impl(capture: &EvidenceCapture, roster: Option<&crate::Roster>) -> Result<CollectedReplicationAnalysis> {
+fn replication_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_model::Roster>,
+) -> Result<CollectedReplicationAnalysis> {
     let inputs = CapturedState::sources_for(capture, SnapshotDataset::Replication, EvidenceFamily::ReplicationSamples)?;
     let mut rows = Vec::new();
     for input in inputs {
@@ -29,7 +36,7 @@ fn replication_impl(capture: &EvidenceCapture, roster: Option<&crate::Roster>) -
     }
     let report = explain_read_impl(capture.source(), rows, capture.is_read_complete(), roster)?;
     Ok(CollectedReplicationAnalysis {
-        context: crate::retained_synthesis::collected_context::from_capture(capture),
+        context: culprit_evidence::original_projection::context::from_capture(capture),
         report,
     })
 }
@@ -47,7 +54,7 @@ fn explain_read_impl(
     source: &CollectionDescription,
     rows: Vec<ReplicationObservation>,
     read_complete: bool,
-    roster: Option<&crate::Roster>,
+    roster: Option<&culprit_model::Roster>,
 ) -> Result<crate::ReplicationReport> {
     let snapshot = ReplicationSnapshot::from_source(source, rows)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
@@ -64,12 +71,19 @@ mod tests {
         CollectionDescription, DeliveryProblem, SnapshotDataset, SourceContinuity, SourceObservation, SourcePartition,
         StateSnapshotDescription, StateSourceCoverage, explain_read,
     };
-    use crate::DatabaseIdentity;
+    use culprit_model::identity::DatabaseIdentity;
 
     #[test]
     fn a_rejected_view_keeps_its_rule_when_synthesis_returns_integrity() {
         let source = CollectionDescription {
-            target: DatabaseIdentity::server(crate::engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None).into(),
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
+                "shop",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
             partition: SourcePartition::Target,
             source: "replication-state".into(),
             continuity: SourceContinuity::Unverified,

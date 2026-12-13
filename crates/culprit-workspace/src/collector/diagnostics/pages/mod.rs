@@ -1,3 +1,4 @@
+use culprit_model::error_detail::DeliveryProblem;
 mod planning;
 use super::*;
 use culprit_model::locate_error;

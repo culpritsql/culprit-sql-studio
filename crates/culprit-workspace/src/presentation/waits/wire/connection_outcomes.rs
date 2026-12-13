@@ -1,6 +1,7 @@
 //! The Engine base facade rewords current retained facts; MCP bounds output and never opens a source/archive.
 use super::reference;
-use culprit_core::{Report, ResetMarker, Result};
+use culprit_core::Report;
+use culprit_model::{error::Result, time::ResetMarker};
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 8;
@@ -14,7 +15,10 @@ pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
     Ok(())
 }
 
-pub fn value(explained: &culprit_core::ConnectionOutcomeReport, acquisition_id: &str) -> Result<Value> {
+pub fn value(
+    explained: &culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport,
+    acquisition_id: &str,
+) -> Result<Value> {
     let (from, until) = explained.context.bounds();
     Ok(json!({
         "title":explained.title,"summary":explained.summary,"sources":explained.sources,

@@ -2,11 +2,10 @@
 //! Generic command labels and redacted SQL text never establish maintenance syntax.
 use super::{MaintenanceClassification, MaintenanceClassificationIssue};
 use crate::telemetry::ActivityObservation;
-pub use culprit_model::MAX_MAINTENANCE_STATEMENT_BYTES;
 use culprit_model::StatementMaintenance;
 
 pub fn classify_maintenance_for_grammar(
-    _grammar: &crate::dialect::GrammarProfile,
+    _grammar: &culprit_model::dialect::grammar::GrammarProfile,
     observation: &ActivityObservation,
 ) -> MaintenanceClassification {
     use MaintenanceClassification::{Maintenance, OtherStatement, Unresolved};

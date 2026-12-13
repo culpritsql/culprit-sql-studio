@@ -2,7 +2,13 @@
 
 use std::path::PathBuf;
 
-use culprit_core::{Error, ExplainMode, LockedCheck, ResolvedEngine, ResolvedServer, Result, ServerInfo, Severity, t};
+use culprit_model::{
+    ResolvedEngine, ResolvedServer, ServerInfo, Severity,
+    error::{Error, Result},
+    finding::LockedCheck,
+    interactive::ExplainMode,
+    t,
+};
 use culprit_workspace::Workspace;
 
 use crate::output::Out;
@@ -112,7 +118,7 @@ pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> R
             let sql = match (sql, file) {
                 (Some(sql), _) => sql,
                 (None, Some(path)) => crate::input::sql(&path)?,
-                (None, None) => return Err(culprit_core::Error::invalid(t!("cli.saved.pass_sql"))),
+                (None, None) => return Err(culprit_model::error::Error::invalid(t!("cli.saved.pass_sql"))),
             };
             let query = culprit_workspace::saved::SaveQuery { name, sql, connection, description, previous_name: None };
             out.saved_query(&ws.queries().put(query)?);
@@ -224,6 +230,8 @@ fn explain_sql(ws: &Workspace, args: &ExplainArgs) -> Result<String> {
 
 #[cfg(test)]
 mod doctor_tests {
+    use culprit_model::{ResolvedServer, ServerInfo};
+
     use super::*;
     use culprit_portable_roster::builtin_roster;
 
@@ -233,7 +241,7 @@ mod doctor_tests {
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         let server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
         let roster = builtin_roster();
-        let wrong = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
+        let wrong = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let expected = ResolvedServer::open(&server, wrong).err().unwrap();
         let error = doctor_checks(&server, wrong, |_| panic!("checks ran for an unadmitted server")).err().unwrap();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());

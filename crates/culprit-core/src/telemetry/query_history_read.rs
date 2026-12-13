@@ -1,16 +1,17 @@
 //! One closed original-history carrier for native runtime and wait fragments; no live-source authority.
 use super::{
-    CapturedReadRef, CapturedRecordReference, CollectionDescription, CollectionStop, CollectionTarget, Deserialize,
-    ExportedRecord, ObservationBounds, ReferenceCoverage, Result, RuntimeMeasurement, Serialize, SourcePartition, TS,
-    TelemetryRecord, TelemetryStream, WaitMeasurement,
+    CapturedReadRef, CapturedRecordReference, CollectionDescription, Deserialize, ExportedRecord, Result,
+    RuntimeMeasurement, Serialize, TS, TelemetryRecord,
 };
+use culprit_model::{error_detail::CollectionStop, runtime_measurement::WaitMeasurement, time::ObservationBounds};
+use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition, TelemetryStream};
 use std::collections::BTreeSet;
 
 pub const MAX_CAPTURED_QUERY_HISTORY_ROWS: usize = 100_000;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum QueryHistoryFragment {
     Runtime(Box<RuntimeMeasurement>),
     Waits(Box<WaitMeasurement>),
@@ -44,14 +45,14 @@ impl QueryHistoryFragment {
         match record {
             TelemetryRecord::QueryRuntime(row) => Ok(Self::Runtime(Box::new(row))),
             TelemetryRecord::QueryWaits(row) => Ok(Self::Waits(Box::new(row))),
-            _ => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
+            _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedQueryHistoryRow {
     pub reference: CapturedRecordReference,
     pub fragment: QueryHistoryFragment,
@@ -62,7 +63,7 @@ pub struct CapturedQueryHistoryRow {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CapturedQueryHistoryRead {
     pub description: CollectionDescription,
     pub read: CapturedReadRef,
@@ -98,7 +99,10 @@ impl CapturedQueryHistoryRead {
             rows,
             read_complete,
         };
-        value.is_valid().then_some(value).ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
+        value
+            .is_valid()
+            .then_some(value)
+            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn stream(&self) -> Option<TelemetryStream> {
         match self.read.streams.as_slice() {
@@ -135,8 +139,8 @@ impl CapturedQueryHistoryRead {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub enum RecordedQueryHistoryRead {
     Captured { read: Box<CapturedQueryHistoryRead> },
-    Unavailable { reason: crate::i18n::Message },
+    Unavailable { reason: culprit_model::i18n::Message },
 }

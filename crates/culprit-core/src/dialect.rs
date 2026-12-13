@@ -8,12 +8,4 @@ mod snapshot_ddl;
 mod tests;
 
 pub(crate) use grammar::strip_asc_desc;
-pub use grammar::{
-    Backslash, CompilationDirective, DashCommentRule, Dialect, DollarQuote, DoubleQuote, GrammarProfile,
-    HashLineComment, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, LineCommentEnd, LineCommentKind, NewIndex,
-    Online, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode, SqlToken, UnicodeQuotes,
-};
-pub use grammar::{CreateIndexGrammar, MaintenanceGrammar};
-pub use identifiers::CatalogIdentifier;
-pub use identifiers::{catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar};
 pub use snapshot_ddl::snapshot_table_ddls_for;

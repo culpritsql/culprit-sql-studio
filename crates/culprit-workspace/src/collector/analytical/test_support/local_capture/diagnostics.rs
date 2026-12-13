@@ -1,5 +1,10 @@
 use super::*;
 use crate::collector::outbox::DiagnosticUpdate;
+use culprit_model::{coverage::StateSourceCoverage, plan::digest};
+use culprit_protocol::{
+    ActivityCondition, DiagnosticAnalysisStatus, DiagnosticLifecycle, NativeRecordIdentity, SourceShutdown,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 
 impl LocalCaptureFixture {
     pub async fn diagnostic_history(resolved: bool) -> Self {

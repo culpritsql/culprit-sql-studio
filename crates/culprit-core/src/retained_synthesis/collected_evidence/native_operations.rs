@@ -1,17 +1,20 @@
 //! Native projections of a sealed operational capture for snapshot analysis, finding references and archive windows.
+
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use crate::{
-    DerivedQuery, Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry,
-    telemetry::*,
+    Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry, telemetry::*,
 };
 use culprit_check_kit::Contributions;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Engine, Result, Roster, SourceId};
+use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::derived_diagnosis::DerivedQuery;
 use std::sync::Arc;
 
-pub use culprit_protocol::MeaningKey;
+use culprit_protocol::MeaningKey;
 
 /// An authenticated, structurally qualified contribution, applied only after roster admission.
 pub type QualifiedWindowProjection = Box<dyn FnOnce(&mut WindowTelemetry) + Send>;
@@ -61,8 +64,9 @@ type CatalogProjection = fn(
     &dyn OriginalProjection<NativeProjection>,
 ) -> Result<bool>;
 
-type CatalogSection = fn(&CollectionDescription, &[&TelemetryRecord], bool) -> Result<Option<crate::GenericSection>>;
-type SettingProjection = fn(&SettingObservation, bool) -> Result<Option<crate::Setting>>;
+type CatalogSection =
+    fn(&CollectionDescription, &[&TelemetryRecord], bool) -> Result<Option<culprit_model::GenericSection>>;
+type SettingProjection = fn(&SettingObservation, bool) -> Result<Option<culprit_model::catalog::Setting>>;
 
 pub(crate) type CaptureRegistration =
     culprit_protocol::RetainedRead<CollectionDescription, TelemetryRecord, ReadProjection>;
@@ -121,7 +125,7 @@ pub struct DeclaredCapture<'a> {
 
 impl<'a> DeclaredCapture<'a> {
     pub fn admit(source: &'a CollectionDescription, owner: Engine) -> Result<Option<Self>> {
-        crate::EngineAccess::admitted(owner).require_owner(source.target.engine())?;
+        culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(source.target.engine())?;
         Self::from_description(source)
     }
 
@@ -188,7 +192,7 @@ pub fn catalog_section_in<'a>(
     read_complete: bool,
     roster: &Roster,
     owner: Engine,
-) -> Result<Option<crate::GenericSection>> {
+) -> Result<Option<culprit_model::GenericSection>> {
     roster.admit_value(source)?;
     let Some(read) = DeclaredCapture::admit(source, owner)? else { return Ok(None) };
     let ReadProjection::Catalog { section: project, .. } = read.registration.meaning else { return Ok(None) };
@@ -204,7 +208,7 @@ pub(crate) fn project_declared_setting(
     source: &CollectionDescription,
     setting: &SettingObservation,
     for_checks: bool,
-) -> Result<Option<Option<crate::Setting>>> {
+) -> Result<Option<Option<culprit_model::catalog::Setting>>> {
     let Some(read) = DeclaredCapture::from_description(source)? else { return Ok(None) };
     let ReadProjection::Catalog { setting: project, .. } = read.registration.meaning else { return Ok(None) };
     read.check_description()?;

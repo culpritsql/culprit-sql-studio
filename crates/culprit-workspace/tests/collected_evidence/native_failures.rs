@@ -1,6 +1,9 @@
 use super::fixture::Fixture;
-use culprit_core::{SnapshotDraft as Snapshot, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind};
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases;
 use culprit_workspace::collected_resources;
 
@@ -35,7 +38,7 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
     snapshot.set_native_failures_fact(Some(fact));
     snapshot.sources.retain(|source| source.source.as_str() != native.sources[0].source);
     snapshot.sources.push(SourceOutcome {
-        source: culprit_core::coverage::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),
+        source: culprit_model::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),
         state: native.sources[0].state,
         reason: None,
     });
@@ -115,10 +118,7 @@ async fn an_unpublished_capture_keeps_source_and_store_unknowns_visible_without_
         assert_eq!(result.report.source_state, Some(SourceState::Partial));
         assert!(result.report.source_reason.is_some());
         assert!(result.context.records.is_empty());
-        assert_eq!(
-            result.context.read_gaps[0].reason,
-            culprit_core::collected_analysis::EvidenceGapReason::NotPublished
-        );
+        assert_eq!(result.context.read_gaps[0].reason, culprit_protocol::EvidenceGapReason::NotPublished);
     }
 }
 
@@ -131,7 +131,7 @@ async fn wrong_dataset_or_resource_kind_cannot_acquire_native_error_semantics() 
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert_eq!(
             collected_resources::native_failures(&capture).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
         );
         let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
         resource.kind = SharedResourceKind::Instance;
@@ -144,7 +144,7 @@ async fn wrong_dataset_or_resource_kind_cannot_acquire_native_error_semantics() 
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert_eq!(
             collected_resources::native_failures(&capture).unwrap_err().detail,
-            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
+            Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
         );
     }
 }

@@ -1,6 +1,7 @@
 //! Same-row resource details retain role and measurements without publishing a physical member identifier.
-use crate::{ResourceSample, Result, telemetry::CollectionStop};
+use crate::ResourceSample;
 use culprit_model::StampLookup;
+use culprit_model::{error::Result, error_detail::CollectionStop};
 
 pub(super) fn redact(mut samples: Vec<ResourceSample>, lookup: &StampLookup<'_>) -> Result<Vec<ResourceSample>> {
     if samples.iter().any(|sample| !sample.has_consistent_measurement()) {

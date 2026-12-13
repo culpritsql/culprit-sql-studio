@@ -43,7 +43,7 @@ impl culprit_mssql::request_work::execution_profile::ExecutionFocus for Activity
 }
 
 impl culprit_mssql::request_work::execution_profile::ExecutionFocusRedaction for ActivityRequestFocus {
-    fn redact_original(&mut self, grammar: &crate::dialect::GrammarProfile) {
+    fn redact_original(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
         self.original.redact_for_grammar(grammar);
     }
 }
@@ -75,7 +75,7 @@ pub fn execution_profile_fits_source(
 #[ts(export)]
 pub struct CurrentExecutionProfileReport {
     pub context: NativeReadContext,
-    pub source_state: crate::SourceState,
+    pub source_state: culprit_model::coverage::SourceState,
     pub evidence: CurrentExecutionProfileEvidence,
     /// Exact operator work and independently checked task state; never an exclusive active-operator verdict.
     pub parallel_context: ParallelOperatorContext,

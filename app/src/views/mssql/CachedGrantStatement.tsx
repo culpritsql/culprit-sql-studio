@@ -1,4 +1,4 @@
-import { Sql } from "../../components/Sql";
+import { Sql } from "@culpritsql/plan-viewer";
 import { t } from "../../lib/i18n";
 import type { StatementGrantProps } from "../engine-registry";
 import { originalStatementGrant } from "./statement-grant-reference";

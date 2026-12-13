@@ -27,7 +27,7 @@ pub(super) struct QuestionDefinition {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum SourceReadQuestion {
     ReadableSecondaryRecovery,
@@ -36,7 +36,7 @@ pub enum SourceReadQuestion {
     Mysql(MysqlQuestion),
 }
 impl SourceReadQuestion {
-    pub(crate) fn admission_owner(&self) -> Option<crate::EngineId> {
+    pub(crate) fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),

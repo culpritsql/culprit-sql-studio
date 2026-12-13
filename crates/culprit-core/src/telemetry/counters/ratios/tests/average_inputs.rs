@@ -67,11 +67,14 @@ fn average_inputs_require_the_same_original_type_object_instance_scope_reset_and
             "object" => point.counters[1].native_object = "foreign:Locks".into(),
             "instance" => point.counters[1].native_instance = Some("Page".into()),
             "database" | "pool" => {
-                point.scope =
-                    if cause == "database" { crate::MeasurementScope::Database } else { crate::MeasurementScope::Pool };
+                point.scope = if cause == "database" {
+                    culprit_model::MeasurementScope::Database
+                } else {
+                    culprit_model::MeasurementScope::Pool
+                };
                 point.counters.iter_mut().for_each(|row| row.scope = point.scope);
             }
-            "reset" => point.counters[1].reset = crate::ResetMarker::Generation("other".into()),
+            "reset" => point.counters[1].reset = culprit_model::time::ResetMarker::Generation("other".into()),
             "type" => {
                 let row = &mut point.counters[0];
                 row.native_type = Some("42".into());

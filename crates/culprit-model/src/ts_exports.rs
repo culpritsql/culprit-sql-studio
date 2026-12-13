@@ -108,6 +108,12 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::SourceContinuity::export(&config)?;
     crate::TelemetryInterval::export(&config)?;
     crate::WorkloadKind::export(&config)?;
+    crate::finding::Summary::export(&config)?;
+    crate::workload::assessment::WorkloadAssessment::export(&config)?;
+    crate::workload::assessment::DailyWorkload::export(&config)?;
+    crate::workload::assessment::StatementAssessment::export(&config)?;
+    crate::workload::assessment::StatementSignal::export(&config)?;
+    crate::workload::assessment::StatementMetric::export(&config)?;
     crate::Counter::export(&config)?;
     crate::AuthKind::export(&config)?;
     crate::Environment::export(&config)?;
@@ -320,6 +326,9 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::cloud::CloudUnit::export(&config)?;
     crate::cloud::ThrottleEpisode::export(&config)?;
     crate::cloud::ThrottleKind::export(&config)?;
+    crate::sql::PreparedEditorSql::export(&config)?;
+    crate::sql::CapturedEditorQuery::export(&config)?;
+    crate::sql::EditorPreview::export(&config)?;
     crate::sql::ColumnSort::export(&config)?;
     crate::sql::SortDirection::export(&config)?;
     crate::sql::TablePreview::export(&config)?;

@@ -39,7 +39,7 @@ fn number_value(v: &Value) -> Option<f64> {
 
 fn moment_from_value(v: &Value) -> Option<Moment> {
     if let Some(s) = v.as_str() {
-        if let Some(epoch) = culprit_core::format::epoch_seconds(s) {
+        if let Some(epoch) = culprit_model::format::epoch_seconds(s) {
             let zoned = s.ends_with('Z') || s.rfind(['+', '-']).is_some_and(|p| p > 10);
             return Some(Moment { epoch, zoned });
         }

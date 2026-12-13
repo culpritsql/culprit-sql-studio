@@ -1,6 +1,8 @@
 //! Project the shared cache-entry explanations without exporting their original SQL or revising pair ownership.
+
 use super::*;
 use culprit_core::{CacheEntryContextDifference, CacheEntryMemoryReport};
+use culprit_model::t;
 
 const MAX_CACHE_ENTRY_METRICS: usize = 3;
 const MAX_CACHE_ENTRY_LIMITATIONS: usize = 8;

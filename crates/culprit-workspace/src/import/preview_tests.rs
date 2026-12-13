@@ -1,6 +1,9 @@
 use super::*;
 use crate::{Workspace, store::Store};
-use culprit_core::{ErrorCode, ResolvedConnection, connection_security::ReviewedTlsMode};
+use culprit_core::{ResolvedConnection, connection_security::ReviewedTlsMode};
+use culprit_model::error::ErrorCode;
+use culprit_model::{AuthKind, Environment};
+use culprit_protocol::connection::ConnectionSpec;
 use serde_json::json;
 
 fn preview_dbeaver(ws: &Workspace, connections: Value) -> Vec<ImportCandidate> {
@@ -506,7 +509,7 @@ fn conflicting_or_unrecognized_declared_tls_gets_the_default_and_undeclared_keys
         let omitted = row.alias == "dbeaver-conflict";
         assert_default(
             row.review.as_ref().unwrap(),
-            if row.engine == culprit_core::engine_ids::MYSQL { "VERIFY_IDENTITY" } else { "verify-full" },
+            if row.engine == culprit_portable_roster::engine_ids::MYSQL { "VERIFY_IDENTITY" } else { "verify-full" },
             omitted,
         );
         assert!(import_and_read(&ws, row, &row.alias).options.is_empty());
@@ -944,7 +947,14 @@ fn mode_ca_applicability_matches_the_saved_row_and_connector() {
             assert_eq!(native_tls_uses_configured_ca(&stored.spec()), carried, "{driver} {source_mode}");
         }
     }
-    assert!(ws.roster().require(&culprit_core::engine_ids::SQLITE).unwrap().spec().connection_security().is_none());
+    assert!(
+        ws.roster()
+            .require(&culprit_portable_roster::engine_ids::SQLITE)
+            .unwrap()
+            .spec()
+            .connection_security()
+            .is_none()
+    );
 }
 
 #[test]
@@ -1168,12 +1178,15 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
     // when source_properties fails (malformed URL, unterminated `{`, unterminated quote, bare key, or #fragment),
     // paired with each URL's matching engine.
     for (engine, bad_url) in [
-        (culprit_core::engine_ids::POSTGRES, "jdbc:postgresql://orders.example/shop?sslmode=verify-full#frag"),
-        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example#CANARY_FRAG"),
-        (culprit_core::engine_ids::MSSQL, "jdbc:jtds:sqlserver://orders.example#CANARY_FRAG"),
-        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc"),
-        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;app='unterminated"),
-        (culprit_core::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;barekey"),
+        (
+            culprit_portable_roster::engine_ids::POSTGRES,
+            "jdbc:postgresql://orders.example/shop?sslmode=verify-full#frag",
+        ),
+        (culprit_portable_roster::engine_ids::MSSQL, "jdbc:sqlserver://orders.example#CANARY_FRAG"),
+        (culprit_portable_roster::engine_ids::MSSQL, "jdbc:jtds:sqlserver://orders.example#CANARY_FRAG"),
+        (culprit_portable_roster::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;unterminated={abc"),
+        (culprit_portable_roster::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;app='unterminated"),
+        (culprit_portable_roster::engine_ids::MSSQL, "jdbc:sqlserver://orders.example;encrypt=true;barekey"),
     ] {
         let mut spec =
             ConnectionSpec { engine: Some(engine.clone()), host: "orders.example".into(), ..Default::default() };
@@ -1187,7 +1200,7 @@ fn import_classifies_url_options_reports_not_imported_keys_and_marks_unparseable
 
 #[test]
 fn round_45b_structured_properties_jtds_bare_flags_final_engine_and_dedupe_conflicts() {
-    use culprit_core::engine_ids;
+    use culprit_portable_roster::engine_ids;
 
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
@@ -1412,7 +1425,7 @@ fn round_45b_structured_properties_jtds_bare_flags_final_engine_and_dedupe_confl
 
 #[test]
 fn round_47b_conflicting_url_engine_dbeaver_url_props_conflict_and_pending_clear() {
-    use culprit_core::engine_ids;
+    use culprit_portable_roster::engine_ids;
 
     // 1. R47b-H3 & R47b-M3: explicit URL scheme disagreeing with picked engine (other than Yugabyte/Postgres)
     // is skipped with a typed notice on BOTH full roster and MySQL-only roster — never guessed or silently dropped,

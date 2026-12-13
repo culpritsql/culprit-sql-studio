@@ -1,9 +1,12 @@
-use culprit_core::{PortablePlanRule, engines::ids};
+use culprit_model::PortablePlanRule;
+use culprit_model::plan::{NodeKind, PlanKind, PortablePlan};
 use culprit_mssql_portable::plan::MssqlPlanRule;
+use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::engine_ids as ids;
 
 use super::*;
 
-fn owner_insights(plan: &Plan) -> Vec<culprit_core::PlanInsight> {
+fn owner_insights(plan: &Plan) -> Vec<culprit_model::plan::PlanInsight> {
     let view = crate::fixture_admission::admit_plan(plan);
     let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
     culprit_core::analysis::plan_presentation::insights_in(input).unwrap().items
@@ -23,7 +26,7 @@ fn original_view_kind_withholds_table_index_advice_but_keeps_raw_work() {
     edit(&mut original, |original| original.kind = PlanKind::Actual);
     assert!(owner_insights(&original).iter().any(|item| item.rule == PortablePlanRule::ScanFilter.id()));
     edit(&mut original, |original| {
-        original.root.facts_mut().relation_kind = Some(culprit_core::plan::PlanRelationKind::IndexedView)
+        original.root.facts_mut().relation_kind = Some(culprit_model::PlanRelationKind::IndexedView)
     });
     assert!(!owner_insights(&original).iter().any(|item| item.area == InsightArea::Index));
     assert_eq!(original.root.rows_read, Some(100_000.0));
@@ -39,7 +42,7 @@ fn original_view_kind_withholds_table_index_advice_but_keeps_raw_work() {
 fn another_original_schema_or_join_branch_cannot_lend_the_view_kind_to_a_table() {
     let table = filtered_scan(1, "Clustered Index Scan", "dbo.Revenue", "customer_id = 42");
     let mut view = filtered_scan(2, "Clustered Index Scan", "reporting.Revenue", "customer_id = 42");
-    view.facts_mut().relation_kind = Some(culprit_core::plan::PlanRelationKind::IndexedView);
+    view.facts_mut().relation_kind = Some(culprit_model::PlanRelationKind::IndexedView);
     let mut join = node(0, "Nested Loops", NodeKind::Join);
     join.children = vec![table, view];
     let mut original = plan(ids::MSSQL, join);
@@ -48,9 +51,9 @@ fn another_original_schema_or_join_branch_cannot_lend_the_view_kind_to_a_table()
     assert!(found.iter().any(|item| item.rule == PortablePlanRule::ScanFilter.id() && item.nodes.first() == Some(&1)));
     assert!(!found.iter().any(|item| item.rule == PortablePlanRule::ScanFilter.id() && item.nodes.first() == Some(&2)));
     edit(&mut original, |original| {
-        original.index_hints.push(culprit_core::PlanIndexHint {
+        original.index_hints.push(culprit_model::plan::PlanIndexHint {
             target: Some(relation("dbo", "Revenue")),
-            equality: vec![culprit_core::SqlIdent::new("customer_id").unwrap()],
+            equality: vec![culprit_model::SqlIdent::new("customer_id").unwrap()],
             inequality: vec![],
             include: vec![],
             impact_pct: 90.0,
@@ -69,12 +72,12 @@ fn another_original_schema_or_join_branch_cannot_lend_the_view_kind_to_a_table()
 fn an_objectless_spool_keeps_its_actual_original_subject_without_borrowing_a_sibling_view() {
     let table = filtered_scan(1, "Clustered Index Scan", "dbo.Orders", "customer_id = 42");
     let mut view = filtered_scan(2, "Clustered Index Scan", "reporting.Revenue", "customer_id = 42");
-    view.facts_mut().relation_kind = Some(culprit_core::plan::PlanRelationKind::IndexedView);
+    view.facts_mut().relation_kind = Some(culprit_model::PlanRelationKind::IndexedView);
     let mut input = node(3, "Nested Loops", NodeKind::Join);
     input.children = vec![table.clone(), view.clone()];
     let mut spool = node(0, "Index Spool", NodeKind::Spool);
     spool.detail = Some("Eager Spool".into());
-    spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
+    spool.facts_mut().index_spool = Some(culprit_model::plan::facts::PlanIndexSpool::Eager);
     spool.seek_predicate = Some("customer_id = 42".into());
     spool.children = vec![input];
     let original = plan(ids::MSSQL, spool);

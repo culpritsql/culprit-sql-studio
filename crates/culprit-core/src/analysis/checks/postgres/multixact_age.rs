@@ -17,7 +17,7 @@ pub fn multixact_age_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.multixact_age.info.title"),
         category: Category::Maintenance,
-        engines: vec![crate::engine_ids::POSTGRES],
+        engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
         requires: vec![],
         description: t!("check.multixact_age.info.description"),
     })
@@ -29,7 +29,10 @@ check!(
     evidence = &[Evidence::ObservedFn(has_multixacts, &[crate::source_id::MULTIXACTS])],
 );
 
-pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &crate::SnapshotBase) -> MultixactAgeDiagnosis<'a> {
+pub(crate) fn bind<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    base: &culprit_model::SnapshotBase,
+) -> MultixactAgeDiagnosis<'a> {
     let ages = crate::facts::postgres::multixacts(source.wire())
         .map(|age| AgeReading { subject: &age.subject, age: age.age, freeze_max_age: age.freeze_max_age })
         .collect();
@@ -39,7 +42,7 @@ pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &crate::Snapsh
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
         .into_iter()
         .map(Finding::from)

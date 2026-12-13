@@ -1,9 +1,10 @@
 use super::{SignalStatus, format, health, tier_limit};
+use crate::ResourceSample;
 use crate::SnapshotDraft as Snapshot;
-use crate::{ResourceSample, telemetry::DataIoAccounting};
+use culprit_model::resources::DataIoAccounting;
 
 fn observed(accounting: DataIoAccounting) -> Snapshot {
-    let mut snapshot = crate::analysis::waits::snapshot_with(crate::engine_ids::MSSQL);
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.options = None;
     let start = format::epoch_seconds("2026-10-11T10:00:15Z").unwrap();
     snapshot.resources = (0..240)

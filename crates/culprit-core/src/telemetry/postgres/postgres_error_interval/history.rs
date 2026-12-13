@@ -1,8 +1,8 @@
-use crate::Result;
 use crate::telemetry::{
     CollectionDescription, DiagnosticSourceKind, ProviderIncidentSource, counter_history_predecessor,
     diagnostic_original_source_kind,
 };
+use culprit_model::error::Result;
 /// The header is a discovery key. The authenticated row must still establish the physical owner and statistics reset.
 pub fn postgres_error_history_source(source: &CollectionDescription) -> bool {
     matches!(

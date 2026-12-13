@@ -5,6 +5,12 @@ use crate::capture_fixtures::page_writers::PageWriterCase;
 use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
+    NativeRecordIdentity, OutboxLimits, SourcePartition, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+};
 
 pub(super) struct WriterInvestigation {
     pub root: tempfile::TempDir,

@@ -1,5 +1,8 @@
+use culprit_protocol::SourcePartition;
 const MAX_PRESENTED_CLIENT_GROUPS: usize = 64;
-use culprit_core::{RecentClientPopulationCoverage, SessionCensusClientGroup, t, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::t;
+use culprit_protocol::reports::session_census_report::{RecentClientPopulationCoverage, SessionCensusClientGroup};
 use culprit_workspace::capture_fixtures::session_census::SessionCensusCase;
 use culprit_workspace::capture_fixtures::session_census::recent::RecentClientCase;
 use culprit_workspace::capture_fixtures::session_census::recent::recent_client_evidence;
@@ -21,13 +24,13 @@ fn original((source, rows): (CollectionDescription, Vec<TelemetryRecord>)) -> Ac
     )
     .unwrap()
 }
-fn report(read: &ActivityCensusRead) -> culprit_core::SessionCensusReport {
+fn report(read: &ActivityCensusRead) -> culprit_protocol::reports::session_census_report::SessionCensusReport {
     culprit_core::analysis::session_census::explain(read).unwrap()
 }
 fn value<'a>(group: &'a SessionCensusClientGroup, key: &str) -> Option<&'a str> {
     group.fields.iter().find(|field| field.key == key).unwrap().value.as_deref()
 }
-fn balanced(report: &culprit_core::SessionCensusRecentClients) {
+fn balanced(report: &culprit_protocol::reports::session_census_report::SessionCensusRecentClients) {
     assert_eq!(
         report.observed_sessions,
         report.groups.grouped_sessions
@@ -45,7 +48,7 @@ fn idle_pool_and_mars_keep_sessions_requests_native_connections_and_lifetime_tot
         let recent = &report.recent_clients;
         assert_eq!(recent.coverage, RecentClientPopulationCoverage::CompleteOriginalCensus);
         assert_eq!(recent.window_ms, 3_600_000);
-        assert_eq!(recent.source.state, culprit_core::SourceState::Collected);
+        assert_eq!(recent.source.state, culprit_model::coverage::SourceState::Collected);
         assert_eq!(recent.groups.grouped_sessions, 1);
         let group = &recent.groups.entries[0];
         assert_eq!(group.observed_requests, requests);
@@ -92,7 +95,7 @@ fn reported_tool_prefixes_are_explicit_and_unknown_program_or_completion_never_b
         (7, 1, 3, 3)
     );
     assert_eq!(recent.groups.entries[0].key.application.as_deref(), Some("customer-azdata-workload"));
-    assert_eq!(recent.source.state, culprit_core::SourceState::Partial);
+    assert_eq!(recent.source.state, culprit_model::coverage::SourceState::Partial);
     assert!(recent.groups.limitations.contains(&t!("view.session_census.recent.limit.labels")));
     balanced(&recent);
 }
@@ -110,9 +113,9 @@ fn subset_partial_unverified_and_empty_populations_do_not_gain_full_recent_clien
         assert_eq!(
             report.recent_clients.source.state,
             if matches!(case, RecentClientCase::Empty) {
-                culprit_core::SourceState::Empty
+                culprit_model::coverage::SourceState::Empty
             } else {
-                culprit_core::SourceState::Partial
+                culprit_model::coverage::SourceState::Partial
             }
         );
         balanced(&report.recent_clients);
@@ -132,7 +135,7 @@ fn native_recent_context_conflict_withdraws_only_recent_interpretation_and_keeps
     assert_eq!((report.recent_clients.groups.grouped_sessions, report.recent_clients.unknown_sessions), (0, 1));
     assert_eq!(report.recent_clients.coverage, RecentClientPopulationCoverage::NativeRecencyUnavailable);
     assert_eq!(report.entries.len(), 2);
-    assert_eq!(report.recent_clients.source.state, culprit_core::SourceState::Unavailable);
+    assert_eq!(report.recent_clients.source.state, culprit_model::coverage::SourceState::Unavailable);
 }
 #[test]
 fn missing_counters_login_and_protocol_preserve_exact_other_metrics_without_zero_or_a_representative() {
@@ -157,7 +160,7 @@ fn native_backend_lifetimes_do_not_supply_mssql_last_completion_or_transport_pro
         assert!(!report.client_groups.entries.is_empty());
         assert_eq!(report.recent_clients.coverage, RecentClientPopulationCoverage::NativeRecencyUnavailable);
         assert_eq!(report.recent_clients.groups.grouped_sessions, 0);
-        assert_eq!(report.recent_clients.source.state, culprit_core::SourceState::Unavailable);
+        assert_eq!(report.recent_clients.source.state, culprit_model::coverage::SourceState::Unavailable);
         assert_eq!(report.recent_clients.unknown_sessions, report.observed_sessions);
     }
 }
@@ -239,7 +242,7 @@ fn unknown_member_process_or_database_role_cannot_make_a_complete_recent_populat
                 };
                 native.epoch = None;
                 native.coverage.complete_scope = false;
-                native.coverage.state = culprit_core::SourceState::Partial;
+                native.coverage.state = culprit_model::coverage::SourceState::Partial;
             }
             "role" => {
                 let SourceObservation::Activity { snapshot: native, header: None, scope: None } =
@@ -257,7 +260,7 @@ fn unknown_member_process_or_database_role_cannot_make_a_complete_recent_populat
             unreachable!()
         };
         native.coverage.complete_scope = false;
-        native.coverage.state = culprit_core::SourceState::Partial;
+        native.coverage.state = culprit_model::coverage::SourceState::Partial;
         let report = report(&original);
         assert_eq!(
             report.recent_clients.coverage,

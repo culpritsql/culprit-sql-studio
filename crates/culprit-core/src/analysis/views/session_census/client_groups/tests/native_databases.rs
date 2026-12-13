@@ -2,11 +2,12 @@ use super::{
     ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityScopeBasis, NativeActivityIdentity,
     SessionLifecycle, SessionNativeContext, SourceObservation, read, report, t, value, with_rows,
 };
-use crate::SessionClientDatabase;
-use crate::telemetry::{ActivityPopulation, ActivitySessionContext, PostgresSessionContext};
+use crate::telemetry::{ActivitySessionContext, PostgresSessionContext};
 use culprit_model::EngineId;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_protocol::ActivityPopulation;
 use culprit_protocol::CollectionTarget;
+use culprit_protocol::reports::session_census_report::SessionClientDatabase;
 
 fn source(mut read: ActivityCensusRead, engine: EngineId, population: ActivityPopulation) -> ActivityCensusRead {
     let CollectionTarget::Database(target) = &mut read.source.target else { panic!() };
@@ -19,7 +20,7 @@ fn source(mut read: ActivityCensusRead, engine: EngineId, population: ActivityPo
     read
 }
 fn postgres_read() -> ActivityCensusRead {
-    let mut read = source(read(), crate::engine_ids::POSTGRES, ActivityPopulation::ClientBackends);
+    let mut read = source(read(), culprit_portable_roster::engine_ids::POSTGRES, ActivityPopulation::ClientBackends);
     let row = &mut read.observations[0];
     row.key.session.generation = "2020-01-01T11:50:00.000001Z".into();
     row.session_counters = ActivityCounters::default();
@@ -38,7 +39,8 @@ fn postgres_read() -> ActivityCensusRead {
     read
 }
 fn mysql_read() -> ActivityCensusRead {
-    let mut read = source(read(), crate::engine_ids::MYSQL, ActivityPopulation::DefaultDatabaseConnections);
+    let mut read =
+        source(read(), culprit_portable_roster::engine_ids::MYSQL, ActivityPopulation::DefaultDatabaseConnections);
     let row = &mut read.observations[0];
     row.key.session.generation = "1001".into();
     row.key.request = Some(NativeActivityIdentity { id: "3".into(), generation: "4".into() });

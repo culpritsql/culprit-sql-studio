@@ -1,16 +1,16 @@
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
-use {
-    crate::capture_fixtures::{
-        baseline_profile::baseline_profile_expectation, source_partitions::replica_activity_evidence_cases,
-    },
-    culprit_core::{
-        engine_ids,
-        telemetry::{CollectionBudget, CollectionSelection, CollectionStop, CollectionSubject, NativeReadContext},
-    },
+use crate::capture_fixtures::{
+    baseline_profile::baseline_profile_expectation, source_partitions::replica_activity_evidence_cases,
 };
+use culprit_core::telemetry::CollectionSelection;
+use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{CollectionBudget, CollectionSubject, NativeReadContext};
+use culprit_protocol::{SourceShutdown, connection::ConnectionSpec};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-fn profile_binding(transport: Option<Arc<dyn culprit_core::ConnectionTransport>>) -> MssqlBinding {
+fn profile_binding(transport: Option<Arc<dyn culprit_protocol::connection::ConnectionTransport>>) -> MssqlBinding {
     MssqlBinding(
         MssqlProvider::new(&ConnectionSpec {
             engine: Some(engine_ids::MSSQL),
@@ -59,7 +59,7 @@ async fn retired_builtin_profile_starts_no_authentication_setup_or_native_source
 
 #[tokio::test]
 async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_without_losing_close_ownership() {
-    use culprit_core::{ConnectionEndpoint, ConnectionTransport};
+    use culprit_protocol::connection::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::atomic::AtomicUsize;
     struct RetiringRoute {
         active: Arc<AtomicBool>,
@@ -91,7 +91,8 @@ async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_with
 #[tokio::test]
 async fn safety_profile_guard_enforces_exact_budget_and_refuses_revoked_execution_profile_admission() {
     use crate::capture_fixtures::current_execution_profile::{ExecutionProfileCase, current_execution_profile_fixture};
-    use culprit_core::telemetry::{RecipeAdmission, RecipeExecutionAdmission, SourceReadExecutionScope, digest};
+    use culprit_core::telemetry::{RecipeAdmission, RecipeExecutionAdmission, SourceReadExecutionScope};
+    use culprit_model::plan::digest;
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let focus = fixture.focus;
     let context = focus.original_context(&fixture.basis_source).unwrap();

@@ -1,10 +1,9 @@
 //! The shared report owns interpretation; MCP bounds presentation and withholds private native identities.
 use super::reference;
 use culprit_core::{
-    Report, ResetMarker, Result, StatementWorkEntry, StatementWorkReport,
-    collected_resource_analysis::CollectedStatementWorkAnalysis,
-    telemetry::{DeliveryProblem, StateSourceCoverage},
+    Report, StatementWorkEntry, StatementWorkReport, collected_resource_analysis::CollectedStatementWorkAnalysis,
 };
+use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem, time::ResetMarker};
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;

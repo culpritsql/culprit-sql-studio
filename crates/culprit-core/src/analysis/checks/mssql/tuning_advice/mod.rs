@@ -1,13 +1,18 @@
 //! Attach the SQL Server owner's tuning diagnosis to the paired scan.
 use crate::analysis::checks::indexes;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{self, Handle, query_handle_of};
-use crate::{CheckEngines, CheckPlans, EngineAccess, Finding, ResolvedSnapshot, SnapshotBase};
+use crate::analysis::support::{self, query_handle_of};
+use crate::{CheckEngines, Finding, ResolvedSnapshot};
+use culprit_check_kit::statement_handle::Handle;
 use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::plan::{PlanNode, PortablePlan};
 use culprit_model::workload::QueryStat as PortableQuery;
 use culprit_model::{Capability, Result, t};
+use culprit_model::{
+    SnapshotBase,
+    engine_access::{CheckPlans, EngineAccess},
+};
 use culprit_mssql::workload_advice::{RecommendedIndex, tuning as owner};
 use owner::{Measurements, QueryImpact, TuningCheck};
 
@@ -21,7 +26,7 @@ pub fn tuning_advice_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse("tuning-advice").expect("declared check ID"),
         title: t!("check.tuning_advice.info.title"),
         category: Category::Queries,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![Capability::IntervalHistory],
         description: t!("check.tuning_advice.info.description"),
     }
@@ -131,7 +136,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
         .filter(|(query, plan)| {
             plan.is_none_or(|plan| plan.wire().engine == self.access.id())
                 && !support::check_monitoring_query(query, *plan)
-                && !crate::sql::is_session_statement(&query.text)
+                && !culprit_model::sql::is_session_statement(&query.text)
         })
         .map(|(query, _)| query)
         .filter(|query| {
@@ -153,7 +158,8 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
         indexes::merge_candidates_in(self.snapshot, self.access.id()).iter().any(|candidate| {
             candidate.schema.eq_ignore_ascii_case(&index.schema)
                 && candidate.table.eq_ignore_ascii_case(&index.table)
-                && support::lower_set(&candidate.keys()) == support::lower_set(&index.columns)
+                && culprit_check_kit::index_findings::lower_set(&candidate.keys())
+                    == culprit_check_kit::index_findings::lower_set(&index.columns)
         })
     }
 

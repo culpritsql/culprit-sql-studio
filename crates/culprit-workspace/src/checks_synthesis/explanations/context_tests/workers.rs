@@ -1,8 +1,22 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
+
 use super::*;
 use crate::capture_fixtures::worker_starvation::{worker_starvation_basis, worker_starvation_result};
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::{
+    ActivityScopeBasis,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
+    error::ErrorCode,
+    error_detail::CollectionStop,
+    t,
+};
+use culprit_protocol::{
+    ActivityWaitOwner, DiagnosticLifecycle,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
+    derived_diagnosis::MAX_DERIVED_QUERIES,
+};
 
 async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpisode) {
     let (source, records) = worker_starvation_basis(shared);
@@ -262,7 +276,7 @@ async fn query_detail_cap_is_explicit_while_the_full_bounded_worker_point_remain
     assert!(incident.entry.reasons.iter().any(|text| text.as_str()
         == t!(
             "view.worker_starvation.presentation_limited",
-            count = culprit_core::format::digits(MAX_PRESENTED_WORKER_ACTORS.to_string())
+            count = culprit_model::format::digits(MAX_PRESENTED_WORKER_ACTORS.to_string())
         )));
     let raw = result.verified_original().unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {

@@ -1,12 +1,18 @@
 //! Composed SQL Server page-target, holder and writer binding tests over `MssqlBinding`.
+
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
     TelemetryProvider,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
+use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_mssql::row::NativeRow;
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION,
+    SourcePartition, SourceShutdown, TelemetryStream, batch_id,
+};
 
 mod focus;
 mod holders;

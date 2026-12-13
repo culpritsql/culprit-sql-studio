@@ -1,9 +1,14 @@
 //! Real planner/scheduler/Outbox answer ownership over controlled native-shaped inputs; no native approval.
+
 use super::*;
 use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
+use culprit_model::error_detail::CollectionStop;
+use culprit_protocol::{
+    CollectionStatus, DiagnosticLifecycle, OutboxCaptureState, collector_fleet::DiagnosticAnalysisIssue,
+};
 
 pub(in crate::collector::fleet::investigations) fn frame(
     focus: &SourceReadFocus,

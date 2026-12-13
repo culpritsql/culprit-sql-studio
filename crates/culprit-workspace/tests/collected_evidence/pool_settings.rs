@@ -1,6 +1,7 @@
 use super::fixture::Fixture;
 use super::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::capture_fixtures::pool_settings::PoolSettingsCase;
 use culprit_workspace::capture_fixtures::pool_settings::pool_settings_evidence;
 use culprit_workspace::collected_resources;
@@ -49,7 +50,7 @@ async fn recorded_pool_settings_reuse_original_projection_scope_clocks_nulls_and
         }
         if matches!(case, PoolSettingsCase::Denied | PoolSettingsCase::MissingLayout) {
             assert!(analysis.report.fields.is_empty());
-            assert_eq!(analysis.report.source_state, culprit_core::SourceState::Unavailable);
+            assert_eq!(analysis.report.source_state, culprit_model::coverage::SourceState::Unavailable);
         }
         let value = serde_json::to_string(&analysis.report).unwrap();
         if matches!(source.target, CollectionTarget::Shared(_)) {
@@ -68,7 +69,7 @@ async fn absent_archive_row_keeps_original_pool_population_and_current_point_wit
     assert_eq!(report.native_rows, 6);
     assert_eq!(report.observed_rows, 5);
     assert!(!report.read_complete);
-    assert_eq!(report.source_state, culprit_core::SourceState::Partial);
+    assert_eq!(report.source_state, culprit_model::coverage::SourceState::Partial);
     assert!(!report.fields.iter().any(|field| field.key == "min_cpu"));
     assert_eq!(report.observed_at.as_deref(), Some("2026-11-01T00:00:02Z"));
     assert_eq!(capture.source(), &source);

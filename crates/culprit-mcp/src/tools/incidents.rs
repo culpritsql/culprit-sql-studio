@@ -1,10 +1,10 @@
 //! An explicitly delegated archive selector serves incident lookup; no saved native connection is consulted.
+
 use super::warehouse::{arguments, check};
 use super::*;
-use culprit_core::{
-    PublishedResourceSelector,
-    telemetry::{DeliveryProblem, ObservationBounds},
-};
+use culprit_model::error::Error;
+use culprit_model::{error_detail::DeliveryProblem, time::ObservationBounds};
+use culprit_protocol::PublishedResourceSelector;
 use culprit_read::cancellation::CollectionCancellation;
 pub(super) mod presentation;
 
@@ -20,13 +20,13 @@ pub(super) struct IncidentArgs {
     around: String,
 }
 pub(super) fn definition() -> Tool {
-    culprit_core::i18n::scope("en", || {
+    culprit_model::i18n::scope("en", || {
         Tool::new(
             super::ToolId::Incident.name(),
-            format!("{}{DATA_NOTE}", culprit_core::t!("mcp.incident.description")),
+            format!("{}{DATA_NOTE}", culprit_model::t!("mcp.incident.description")),
             super::ToolId::Incident.input_schema(),
         )
-        .with_title(culprit_core::t!("mcp.incident.title"))
+        .with_title(culprit_model::t!("mcp.incident.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
     })
 }
@@ -39,7 +39,9 @@ impl CulpritMcp {
         let args: IncidentArgs = arguments(value)?;
         args.resource.validate().map_err(ToolFailure::InvalidArguments)?;
         if args.around.len() > MAX_AROUND_BYTES || ObservationBounds::new(&args.around, &args.around).is_none() {
-            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!("mcp.incident.around_invalid"))));
+            return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_model::t!(
+                "mcp.incident.around_invalid"
+            ))));
         }
         let delegation = self.warehouse_delegation(INCIDENT_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;

@@ -3,7 +3,13 @@ use crate::capture_fixtures::backup_history::BackupHistoryCase;
 use crate::capture_fixtures::backup_history::backup_history_evidence;
 use crate::capture_fixtures::columnstore_rowgroups::ColumnstoreRowgroupCase;
 use crate::capture_fixtures::columnstore_rowgroups::columnstore_rowgroup_evidence;
-use culprit_core::SourceState;
+use culprit_model::coverage::SourceState;
+use culprit_model::{
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    limits::OperationGuard,
+};
+use culprit_protocol::TelemetryStream;
 async fn snapshot(
     reader: &OutboxCaptureReader,
     id: &str,
@@ -157,7 +163,7 @@ async fn neither_kind_can_relabel_another_dataset_or_borrow_a_different_saved_co
         );
         assert_eq!(
             snapshot(&reader, id, "other-connection", kind).await.unwrap_err().code,
-            culprit_core::ErrorCode::NotFound
+            culprit_model::error::ErrorCode::NotFound
         );
         assert!(snapshot(&reader, id, "local-evidence", kind).await.is_ok());
     }

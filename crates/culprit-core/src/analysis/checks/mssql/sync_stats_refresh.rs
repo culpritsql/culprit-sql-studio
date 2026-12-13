@@ -1,11 +1,11 @@
 //! Register the SQL Server owner's sync stats refresh diagnosis.
 
 use crate::Finding;
-use crate::analysis::evidence::Observation;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::source_id;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::Observation;
 use culprit_model::SnapshotBase;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, t};
@@ -18,7 +18,7 @@ pub fn sync_stats_refresh_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.sync_stats_refresh.info.title"),
         category: Category::Configuration,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.sync_stats_refresh.info.description"),
     })
@@ -29,13 +29,13 @@ check!(
     kit = run,
     evidence = &[Evidence::Observed(
         Observation::SyncStatsWaits,
-        &[source_id::WAITS, source_id::QUERY_WAITS],
+        &[source_id::WAITS, culprit_model::coverage::sources::QUERY_WAITS],
     )],
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> SyncStatsRefreshDiagnosis {
     let snapshot = source.wire();
-    let access = crate::EngineAccess::admitted(source.engine());
+    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let (wait_hours, _) = crate::analysis::checks::pressure::waits_window(snapshot, access);
     let async_off = base
         .setting("is_auto_update_stats_async_on")
@@ -51,14 +51,15 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Scan, SyncStatsRefreshCheck, bind};
-    use crate::{Pressure, Setting, Severity, SnapshotDraft as Snapshot, WaitStat};
+    use crate::{Pressure, SnapshotDraft as Snapshot, WaitStat};
+    use culprit_model::{Severity, catalog::Setting};
 
     fn mssql_snapshot(wait_ms: f64, async_value: Option<&str>, uptime_hours: Option<f64>) -> Snapshot {
         let mut s: Snapshot =

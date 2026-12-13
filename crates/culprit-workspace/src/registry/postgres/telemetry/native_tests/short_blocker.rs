@@ -1,12 +1,18 @@
 //! A real twenty-second wait sits wholly between two ordinary observations. One intervening Activity
 //! observation and its bounded native follow-up can establish the owner while the relationship still exists.
+
 use super::owned_fixture::{Captured, capture_reserved};
 use crate::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
-use culprit_core::{ConnectionSpec, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::NativeActivityIdentity;
 use culprit_postgres_provider::native_test_support::{actor::Actor, owner, specification};
+use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{
+    ActivityCondition, CollectionBudget, CollectionSubject, OutboxLimits, collector_fleet::ActivityPolicy,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::Value;
 use std::time::Duration;
@@ -85,7 +91,7 @@ async fn sample_while_blocked(
     assert!(
         !focus
             .original
-            .conditions_for_engine(&ActivityPolicy::default(), &culprit_core::engine_ids::POSTGRES)
+            .conditions_for_engine(&ActivityPolicy::default(), &culprit_portable_roster::engine_ids::POSTGRES)
             .contains(&ActivityCondition::Blocked)
     );
     let request = CollectionRequest {
@@ -158,7 +164,7 @@ async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_a
     let cancellation = CollectionCancellation::default();
     let spec = specification("culprit_smoke", CollectionBudget::default()).await;
     let connector = {
-        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         culprit_postgres_provider::native_test_support::inspection::connector(&spec, owner)
     }
     .unwrap();

@@ -2,8 +2,11 @@ use super::{DeliveryProblem, Result, invalid};
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
-use crate::{DatabaseIdentity, locate_error, telemetry::*};
+use crate::telemetry::*;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_model::{identity::DatabaseIdentity, locate_error};
+use culprit_model::{runtime_measurement::StatementReferences, time::ObservationBounds, valid_digest};
+use culprit_protocol::CollectionTarget;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn warehouse_capture(capture: &EvidenceCapture) -> Result<DatabaseIdentity> {

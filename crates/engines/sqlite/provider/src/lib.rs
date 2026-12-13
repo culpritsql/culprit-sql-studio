@@ -262,6 +262,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_selected_capture_cannot_reopen_the_file_after_completion_or_failure() {
+        use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+        use culprit_sqlite_knowledge::reads::FileDataset;
+
+        let path = query_file("selected-once");
+        for max_queries in [1, CollectionBudget::default().max_queries] {
+            let budget = CollectionBudget { max_queries, ..CollectionBudget::default() };
+            let mut reader =
+                CaptureReader::new(read::FileReader::new(path.clone()), FileDataset::Tables, &budget).unwrap();
+            let first = reader.observe().await;
+            if max_queries == 1 {
+                let error = first.err().expect("query budget exhausted");
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+                assert!(!reader.file_unchanged());
+            } else {
+                first.unwrap();
+                assert!(reader.file_unchanged());
+            }
+            let charged = reader.query_count();
+            let error = reader.observe().await.err().expect("selected read reused");
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+            assert_eq!(reader.query_count(), charged);
+            assert_eq!(reader.shutdown(), SourceShutdown::Quiescent);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
     async fn run_and_preview_refuse_non_reads_before_any_side_effect() {
         let path = query_file("read-only-run");
         let destination = path.with_extension("copy.sqlite");

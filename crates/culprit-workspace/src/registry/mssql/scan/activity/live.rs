@@ -1,6 +1,7 @@
 //! Installed SQL Server Live binding and session-action qualification tests through `MssqlBinding`.
 use super::super::super::MssqlBinding;
-use culprit_core::{Environment, ErrorCode, Provider, SessionAction};
+use culprit_core::Provider;
+use culprit_model::{Environment, SessionAction, error::ErrorCode};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ScriptError, activity_metadata, instance_metadata, replace,
@@ -93,7 +94,7 @@ async fn missing_member_or_denied_authority_keeps_live_sessions_without_action_t
     for denied in [false, true] {
         let unknown = replace(&live_authority(), &[("replica_id", Val::Null)]);
         let mut replies = if denied {
-            vec![Err(ScriptError::Source(culprit_core::Error::new(ErrorCode::PermissionDenied, "fixture")))]
+            vec![Err(ScriptError::Source(culprit_model::error::Error::new(ErrorCode::PermissionDenied, "fixture")))]
         } else {
             vec![Ok(vec![live_platform()]), Ok(vec![unknown.clone()])]
         };

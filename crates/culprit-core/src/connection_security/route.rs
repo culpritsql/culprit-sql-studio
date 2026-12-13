@@ -1,9 +1,12 @@
 //! Apply a TLS descriptor to a concrete connection route.
 
-use crate::{
-    ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec, ConnectionSpec, Error,
-    ResolvedConnection, Result, message, t,
+use crate::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection};
+use culprit_model::{
+    connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec},
+    error::{Error, Result},
+    message, t,
 };
+use culprit_protocol::connection::ConnectionSpec;
 
 pub(super) use culprit_protocol::connection::route_default;
 use culprit_protocol::connection::{
@@ -81,7 +84,11 @@ pub trait ConnectionSecuritySpecExt {
 
     /// Explain an exclusive trust set supplied to a native certificate verifier.
     #[cfg(not(target_family = "wasm"))]
-    fn exclusive_ca_hint(&self, spec: &ConnectionSpec, verifier_ca_key: Option<&str>) -> Option<crate::i18n::Message>;
+    fn exclusive_ca_hint(
+        &self,
+        spec: &ConnectionSpec,
+        verifier_ca_key: Option<&str>,
+    ) -> Option<culprit_model::i18n::Message>;
 
     #[cfg(not(target_family = "wasm"))]
     fn validate_route(&self, spec: &ConnectionSpec) -> Result<()>;
@@ -102,7 +109,11 @@ impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn exclusive_ca_hint(&self, spec: &ConnectionSpec, verifier_ca_key: Option<&str>) -> Option<crate::i18n::Message> {
+    fn exclusive_ca_hint(
+        &self,
+        spec: &ConnectionSpec,
+        verifier_ca_key: Option<&str>,
+    ) -> Option<culprit_model::i18n::Message> {
         exclusive_ca_hint(self, spec, verifier_ca_key)
     }
 
@@ -191,7 +202,10 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
     }
     Ok(())
 }
-fn connection_security_for(spec: &ConnectionSpec, profile: &crate::Profile) -> Result<Option<ConnectionSecurityInfo>> {
+fn connection_security_for(
+    spec: &ConnectionSpec,
+    profile: &culprit_model::Profile,
+) -> Result<Option<ConnectionSecurityInfo>> {
     validate_declared_options(profile, spec)?;
     profile.connection_security().map(|security| describe_connection_security(&security, spec)).transpose()
 }
@@ -210,7 +224,7 @@ impl ResolvedConnection<'_> {
 }
 
 impl ConnectionSecurity {
-    pub fn apply_in(&self, spec: &mut ConnectionSpec, engine: crate::ResolvedEngine) -> Result<()> {
+    pub fn apply_in(&self, spec: &mut ConnectionSpec, engine: culprit_model::ResolvedEngine) -> Result<()> {
         let connection = ResolvedConnection::open(spec, engine)?;
         let profile = connection.engine().spec();
         validate_declared_options(profile, spec)?;

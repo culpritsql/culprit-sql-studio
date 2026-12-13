@@ -8,7 +8,7 @@ use culprit_checks::summary::{
 };
 use culprit_model::finding::Summary;
 
-pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: crate::EngineAccess) -> Summary {
+pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: culprit_model::EngineAccess) -> Summary {
     let metrics = &engine.profile().reporting.statement_metrics;
     let tracking = metrics.planning_setting.and_then(|name| snapshot.setting(name));
     let planning_disabled = tracking.is_some_and(|setting| setting.is_off());
@@ -66,7 +66,7 @@ mod window_tests {
     /// A scan with `--window 6h` reads about six hours of Query Store intervals, and the headline says so.
     #[test]
     fn the_headline_names_an_hours_window() {
-        let mut snapshot = snapshot_with(crate::engine_ids::MSSQL);
+        let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
         workload.window_hours = Some(6.0);
@@ -76,7 +76,11 @@ mod window_tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::summarize_in(snapshot, &[], crate::EngineAccess::admitted(owner))
+                crate::analysis::summarize_in(
+                    snapshot,
+                    &[],
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .headline,
             "Nothing stands out over the last 6 hours."
@@ -87,8 +91,9 @@ mod window_tests {
     /// the window asked for, and the rounding.
     #[test]
     fn the_headline_names_the_window_asked_for_and_the_rounding() {
-        let mut snapshot = snapshot_with(crate::engine_ids::MSSQL);
-        snapshot.options = Some(crate::SnapshotOptions::default().with_window_minutes(360).unwrap());
+        let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+        snapshot.options =
+            Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(360).unwrap());
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
         workload.window_hours = Some(6.9);
@@ -98,7 +103,11 @@ mod window_tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::summarize_in(snapshot, &[], crate::EngineAccess::admitted(owner))
+                crate::analysis::summarize_in(
+                    snapshot,
+                    &[],
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .headline,
             "Nothing stands out over the last 6 hours (Query Store keeps whole intervals, so this covers 7)."
@@ -111,7 +120,11 @@ mod window_tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::summarize_in(snapshot, &[], crate::EngineAccess::admitted(owner))
+                crate::analysis::summarize_in(
+                    snapshot,
+                    &[],
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .headline,
             "Nothing stands out over the last 6 hours."
@@ -124,7 +137,11 @@ mod window_tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::summarize_in(snapshot, &[], crate::EngineAccess::admitted(owner))
+                crate::analysis::summarize_in(
+                    snapshot,
+                    &[],
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .headline,
             "Nothing stands out over the last 2 hours."
@@ -135,21 +152,23 @@ mod window_tests {
     /// and the findings on statements that stopped running.
     #[test]
     fn every_headline_reads_as_english_writes_it() {
-        let snapshot = snapshot_with(crate::engine_ids::MSSQL);
+        let snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let q = |i: usize| snapshot.queries()[i].id.clone();
         let on = |id: &str, queries: &[String], inactive: bool| {
             let mut f = crate::analysis::support::finding(
                 "heavy-query",
                 id,
-                crate::Category::Queries,
-                crate::analysis::support::subject(crate::SubjectKind::Query, id),
+                culprit_model::finding::Category::Queries,
+                crate::analysis::support::subject(culprit_model::finding::SubjectKind::Query, id),
             );
-            f.queries =
-                queries.iter().map(|q| crate::QueryRef { id: q.clone(), plan_node: None, note: None }).collect();
+            f.queries = queries
+                .iter()
+                .map(|q| culprit_model::finding::QueryRef { id: q.clone(), plan_node: None, note: None })
+                .collect();
             f.inactive = inactive;
             f
         };
-        let said = |findings: &[crate::Finding]| { let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::analysis::summarize_in(snapshot, findings, crate::EngineAccess::admitted(owner)) }.headline;
+        let said = |findings: &[crate::Finding]| { let snapshot: &crate::SnapshotDraft = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::analysis::summarize_in(snapshot, findings, culprit_model::engine_access::EngineAccess::admitted(owner)) }.headline;
         let active = on("a", &[q(0)], false);
         let other = on("b", &[q(1)], false);
         let stopped = on("c", &[q(2)], true);
@@ -213,7 +232,7 @@ mod window_tests {
                 crate::analysis::summarize_in(
                     snapshot,
                     std::slice::from_ref(&active),
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                 )
             }
             .headline,
@@ -227,7 +246,11 @@ mod window_tests {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::summarize_in(snapshot, &[], crate::EngineAccess::admitted(owner))
+                crate::analysis::summarize_in(
+                    snapshot,
+                    &[],
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
+                )
             }
             .headline,
             "Nothing stands out in the tables, indexes and settings; this scan has no query history."
@@ -241,7 +264,7 @@ mod window_tests {
                 crate::analysis::summarize_in(
                     snapshot,
                     std::slice::from_ref(&active),
-                    crate::EngineAccess::admitted(owner),
+                    culprit_model::engine_access::EngineAccess::admitted(owner),
                 )
             }
             .headline,
@@ -271,7 +294,7 @@ mod window_tests {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::summarize_in(snapshot, &[], crate::EngineAccess::admitted(owner))
+            crate::analysis::summarize_in(snapshot, &[], culprit_model::engine_access::EngineAccess::admitted(owner))
         };
         let expected_key = crate::canonical_index_key(&target_idx.schema, &target_idx.table, &target_idx.name);
         let matched = summary.index_usage.iter().find(|u| u.key == expected_key && u.query_id == q_id);

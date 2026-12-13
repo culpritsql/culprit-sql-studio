@@ -185,7 +185,7 @@ fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_ga
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
     let gap = shared.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
-    assert_eq!(gap.state, crate::SourceState::Unavailable);
+    assert_eq!(gap.state, culprit_model::coverage::SourceState::Unavailable);
     let encoded = serde_json::to_string(&shared).unwrap();
     for private in ["manifest_sha256", "source_sha256", "payload_sha256", "row_ordinals", "owned-process-epoch"] {
         assert!(!encoded.contains(private), "proof field escaped sharing: {private}");
@@ -194,7 +194,7 @@ fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_ga
     assert!(crate::facts::mssql::cached_runtime(&repeated).is_none());
     assert_eq!(
         repeated.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap().state,
-        crate::SourceState::Unavailable
+        culprit_model::coverage::SourceState::Unavailable
     );
     assert_eq!(before, serde_json::to_vec(&crate::facts::mssql::cached_runtime(&original)).unwrap());
 }

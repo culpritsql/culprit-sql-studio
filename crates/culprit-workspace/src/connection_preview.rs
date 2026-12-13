@@ -5,7 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use culprit_core::{Error, Result, t};
+use culprit_model::{
+    error::{Error, Result},
+    t,
+};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Serialize;
 

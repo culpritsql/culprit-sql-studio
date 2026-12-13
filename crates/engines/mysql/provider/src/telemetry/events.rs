@@ -58,7 +58,7 @@ impl NativeFrozenCapture for Reader {
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
         self.connector.check_profile()?;
-        let meta = metadata::read(&mut self.io, &self.connector).await?;
+        let meta = metadata::read(&mut self.io, self.connector.target()).await?;
         if self.connector.profile().is_some() {
             settings_profile::verify_metadata(&meta, self.connector.profile())?;
         }
@@ -107,7 +107,7 @@ impl NativeFrozenCapture for Reader {
                 }
             }
         }
-        let after = metadata::read(&mut self.io, &self.connector).await?;
+        let after = metadata::read(&mut self.io, self.connector.target()).await?;
         if !meta.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -126,7 +126,7 @@ impl NativeFrozenCapture for Reader {
 
     async fn verify(&mut self) -> Result<bool> {
         self.connector.check_profile()?;
-        let after = metadata::read(&mut self.io, &self.connector).await?;
+        let after = metadata::read(&mut self.io, self.connector.target()).await?;
         if self.connector.profile().is_some() {
             settings_profile::verify_metadata(&after, self.connector.profile())?;
         }

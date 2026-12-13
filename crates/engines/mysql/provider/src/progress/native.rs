@@ -1,10 +1,10 @@
 //! Exact current event facts; stage names never establish temporary storage, statement identity or causality.
+use crate::rows::Value;
 use crate::{connect::Flavor, native, read::QueryRead, rows::Rec};
 use culprit_model::Result;
 use culprit_mysql_knowledge::request_work::{
     self, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageObservation,
 };
-use mysql_async::Value;
 
 pub(super) struct StatementPoint {
     pub observation: MysqlCurrentRequestWorkObservation,

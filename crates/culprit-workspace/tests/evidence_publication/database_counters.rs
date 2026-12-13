@@ -1,5 +1,7 @@
 use culprit_core::telemetry::publication::prepare;
 use culprit_core::telemetry::{publication::restore_database_counter as restore, *};
+use culprit_model::native_counters::NativeCounterSet;
+use culprit_protocol::SourcePartition;
 use serde_json::{Value, json};
 fn evidence() -> (CollectionDescription, Value, NativeCounterSet) {
     let (source, records) =

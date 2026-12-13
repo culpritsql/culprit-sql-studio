@@ -1,7 +1,7 @@
 use crate::adapter_conformance::adx::test_support::{Queries, Reply, returned};
-use culprit_core::telemetry::digest;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_model::plan::digest;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::delivery::sink::TelemetrySink;
@@ -117,7 +117,7 @@ async fn an_empty_successful_capture_has_explicit_coverage_and_no_empty_data_blo
 #[tokio::test]
 async fn shared_resource_publication_retains_coverage_but_keeps_native_identity_in_private_recovery() {
     use crate::common::collector::shared_resource;
-    use culprit_core::telemetry::SharedResourceKind;
+    use culprit_model::identity::SharedResourceKind;
     for kind in
         [SharedResourceKind::Instance, SharedResourceKind::Pool, SharedResourceKind::Cluster, SharedResourceKind::Node]
     {
@@ -191,7 +191,8 @@ fn destination_and_schema_identity_are_checked_before_opening_scratch_or_dispatc
 }
 
 fn clear_samples(recovery: &mut Recovery) {
-    use culprit_core::telemetry::{SampleHistoryHeader, SourceObservation};
+    use culprit_core::telemetry::SourceObservation;
+    use culprit_protocol::SampleHistoryHeader;
     let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } =
         &mut recovery.manifest.source.observation
     else {

@@ -1,6 +1,8 @@
 //! One pure explanation over the authenticated current-execution point. Uneven output is descriptive.
-use crate::i18n::{Message, MessageValue};
+
 use crate::telemetry::*;
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::{Result, locate_error};
 use culprit_model::{i18n::ReportText, message};
 
@@ -33,7 +35,7 @@ pub fn explain_recorded(
         if node.rows_returned.uneven()
             && let (Some(minimum), Some(maximum)) = (&node.rows_returned.minimum, &node.rows_returned.maximum)
         {
-            mechanism_messages.push(crate::message!(
+            mechanism_messages.push(culprit_model::message!(
                 "view.execution_profile.uneven",
                 node = digits(node.node_id),
                 threads = node.rows_returned.observed,
@@ -44,11 +46,11 @@ pub fn explain_recorded(
         if let Some(operator) = &node.operator
             && let Some(object) = &operator.object
         {
-            mechanism_messages.push(crate::message!(
+            mechanism_messages.push(culprit_model::message!(
                 "view.execution_profile.operator",
                 node = digits(node.node_id),
-                operator = crate::format::escaped_preview(&operator.native_operator, 256).text,
-                object = crate::format::escaped_preview(object, 512).text
+                operator = culprit_model::format::escaped_preview(&operator.native_operator, 256).text,
+                object = culprit_model::format::escaped_preview(object, 512).text
             ));
         }
         let waits = node
@@ -58,16 +60,16 @@ pub fn explain_recorded(
             .map(|wait| wait.native_type.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         for wait in waits {
-            mechanism_messages.push(crate::message!(
+            mechanism_messages.push(culprit_model::message!(
                 "view.execution_profile.endpoint_wait",
                 node = digits(node.node_id),
-                wait = crate::format::escaped_preview(wait, 60).text
+                wait = culprit_model::format::escaped_preview(wait, 60).text
             ));
         }
     }
     mechanism_messages.extend(relational_inputs::mechanism_messages(&answer.evidence));
     if mechanism_messages.is_empty() {
-        mechanism_messages.push(crate::message!("view.execution_profile.no_pattern"));
+        mechanism_messages.push(culprit_model::message!("view.execution_profile.no_pattern"));
     }
     let mut limitations = limitations(answer);
     match &point.profiles {
@@ -109,9 +111,11 @@ pub fn explain_recorded(
 }
 pub fn summary(answer: &CurrentExecutionProfileAnswer) -> Message {
     match answer.profiles {
-        ExecutionProfileAvailability::Unavailable { .. } => crate::message!("view.execution_profile.unavailable"),
-        ExecutionProfileAvailability::NotObserved => crate::message!("view.execution_profile.not_observed"),
-        _ => crate::message!(
+        ExecutionProfileAvailability::Unavailable { .. } => {
+            culprit_model::message!("view.execution_profile.unavailable")
+        }
+        ExecutionProfileAvailability::NotObserved => culprit_model::message!("view.execution_profile.not_observed"),
+        _ => culprit_model::message!(
             "view.execution_profile.summary",
             threads = answer.evidence.profile_rows,
             nodes = answer.evidence.profile_nodes
@@ -154,7 +158,7 @@ pub fn limitations(answer: &CurrentExecutionProfileAnswer) -> Vec<Message> {
     }) {
         reasons.push(message!("view.execution_profile.counters_unknown"));
     }
-    if answer.source_state == crate::SourceState::Partial {
+    if answer.source_state == culprit_model::coverage::SourceState::Partial {
         reasons.push(message!("view.execution_profile.partial"));
     }
     reasons

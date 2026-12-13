@@ -1,5 +1,6 @@
 //! Real finite client backpressure -> existing focused reader -> canonical originals -> shared Gold.
 //! This does not qualify cost, establish a network cause or identify the lock-acquiring SQL.
+
 use super::*;
 use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
@@ -9,12 +10,18 @@ use crate::collector::{
 };
 use crate::registry::postgres::PostgresBinding;
 use culprit_core::TelemetryProvider;
+use culprit_core::blocking::{OutputBlockingDependency, OutputBlockingEvidence};
 use culprit_core::evidence::NativeProjection;
-use culprit_core::{
-    blocking::{OutputBlockingDependency, OutputBlockingEvidence, OutputBlockingStatus},
-    limits::OperationGuard,
+use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
+use culprit_model::{
+    error::Result,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
+    t,
 };
 use culprit_postgres_provider::native_test_support::{self as owned, OutputConsumerFixture};
+use culprit_protocol::{
+    CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy,
+};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{future::Future, mem::size_of};

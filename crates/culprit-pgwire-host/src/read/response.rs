@@ -38,7 +38,9 @@ impl ReadOutput {
     }
     pub(super) async fn push(&mut self, row: ReadRow, bytes: usize) -> Result<()> {
         match (self, row) {
-            (Self::Text(output), ReadRow::Text(row)) => output.push(Row::from_native(row), bytes).await,
+            (Self::Text(output), ReadRow::Text(row)) => {
+                output.push(culprit_pgwire::rows::from_native(row), bytes).await
+            }
             (Self::Native(output), ReadRow::Native(row)) => output.push(row, bytes).await,
             (Self::Text(output), ReadRow::Native(row)) => output.push(project_text_row(&row)?, bytes).await,
             _ => Err(CollectionStop::InvalidPage.error()),

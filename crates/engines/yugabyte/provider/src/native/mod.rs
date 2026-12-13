@@ -7,18 +7,4 @@ pub(crate) mod statements;
 use culprit_model::Result;
 use culprit_pgwire::rows::Row;
 use culprit_pgwire_host::QueryRead;
-pub(crate) use culprit_pgwire_host::helpers::flag;
-use culprit_protocol::CollectionStop;
-pub(crate) fn invalid() -> culprit_model::Error {
-    CollectionStop::InvalidPage.error()
-}
-pub(crate) fn text(row: &Row, name: &str) -> Result<String> {
-    row.text(name).filter(|value| !value.is_empty()).ok_or_else(invalid)
-}
-pub(crate) async fn one(reader: &mut impl QueryRead, sql: &str) -> Result<Row> {
-    let mut rows = reader.query(sql, 2).await?;
-    if rows.len() != 1 {
-        return Err(invalid());
-    }
-    Ok(rows.remove(0))
-}
+pub(crate) use culprit_yugabyte_knowledge::family::row_helpers::{flag_strict as flag, invalid, one, text};

@@ -1,5 +1,13 @@
 //! Bind measured lock counters and admitted statement candidates to SQL Server's escalation diagnosis.
 
+use culprit_check_kit::statement_handle::{first_verb, mentions_word, names_table, writes_table_in};
+use culprit_model::{
+    engine_access::EngineAccess,
+    finding::{Category, CheckInfo},
+    sql::main_statement,
+    t,
+};
+
 use crate::analysis::checks::signals::*;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
@@ -14,7 +22,7 @@ pub fn lock_escalations_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.lock_escalations.info.title"),
         category: Category::Indexes,
-        engines: vec![crate::engine_ids::MSSQL],
+        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
         requires: vec![],
         description: t!("check.lock_escalations.info.description"),
     })
@@ -29,7 +37,7 @@ check!(
 fn read_candidates(
     snapshot: &Snapshot,
     access: EngineAccess,
-    plans: crate::CheckPlans<'_>,
+    plans: culprit_model::engine_access::CheckPlans<'_>,
     schema: &str,
     table: &str,
     row_versioning: bool,
@@ -41,7 +49,7 @@ fn read_candidates(
             let plan = plan.map(|plan| plan.wire());
             let lookup = plan.is_some_and(|plan| {
                 plan.nodes().into_iter().any(|node| {
-                    node.kind == crate::NodeKind::Lookup
+                    node.kind == culprit_model::plan::NodeKind::Lookup
                         && node.object.as_deref().is_some_and(|object| names_table(object, schema, table))
                 })
             });
@@ -56,7 +64,10 @@ fn read_candidates(
         .collect()
 }
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBase) -> LockEscalationsDiagnosis {
+pub(crate) fn bind(
+    source: crate::ResolvedSnapshot<'_>,
+    base: &culprit_model::SnapshotBase,
+) -> LockEscalationsDiagnosis {
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
@@ -148,15 +159,16 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &crate::SnapshotBa
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> crate::Result<Vec<Finding>> {
+fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
 }
 
 #[cfg(test)]
 mod unindexed_fk_escalation_tests {
     use super::LockEscalationsCheck;
+    use crate::IndexContention;
     use crate::SnapshotDraft as Snapshot;
-    use crate::{ForeignKey, IndexContention, ResetMarker};
+    use culprit_model::{catalog::ForeignKey, time::ResetMarker};
 
     #[test]
     fn child_table_escalation_without_direct_sql_names_unindexed_parent_foreign_key() {

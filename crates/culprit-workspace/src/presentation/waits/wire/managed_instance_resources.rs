@@ -1,5 +1,6 @@
 //! Compact canonical historical intervals; no original receipts/current member proof or unrelated pressure.
-use culprit_core::{ManagedInstanceResourceReport, SourceState};
+use culprit_core::ManagedInstanceResourceReport;
+use culprit_model::coverage::SourceState;
 use culprit_model::disclosure::SqlDisclosure;
 use serde_json::{Value, json};
 

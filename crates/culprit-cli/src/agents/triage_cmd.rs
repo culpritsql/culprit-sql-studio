@@ -2,9 +2,13 @@
 
 use crate::output::{Format, Out};
 use clap::Args;
-use culprit_core::{
-    Error, PublishedResourceWindow, Result, Severity, WarehouseFleetFilter, WarehouseFleetRequest,
-    WarehouseWindowQuery, WarehouseWindowView, format, t,
+use culprit_model::{
+    Severity,
+    error::{Error, Result},
+    format, t,
+};
+use culprit_protocol::{
+    PublishedResourceWindow, WarehouseFleetFilter, WarehouseFleetRequest, WarehouseWindowQuery, WarehouseWindowView,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{WarehouseFleetReader, WarehouseIncidentReader, Workspace, evidence::EvidenceConfig};
@@ -15,19 +19,19 @@ const EXIT_LINT_BLOCKED: u8 = 3;
 
 #[derive(Args)]
 pub struct TriageWarehouseArgs {
-    #[arg(long, value_name = "FILE", help = culprit_core::t!("agent.triage.warehouse_config"))]
+    #[arg(long, value_name = "FILE", help = culprit_model::t!("agent.triage.warehouse_config"))]
     pub warehouse_evidence: PathBuf,
-    #[arg(long, value_name = "NAME", help = culprit_core::t!("agent.triage.resource"))]
+    #[arg(long, value_name = "NAME", help = culprit_model::t!("agent.triage.resource"))]
     pub resource: Option<String>,
-    #[arg(long, value_name = "ENV", help = culprit_core::t!("agent.triage.environment"))]
+    #[arg(long, value_name = "ENV", help = culprit_model::t!("agent.triage.environment"))]
     pub environment: Option<String>,
-    #[arg(long, value_parser = crate::parse_window_arg, default_value = "24h", help = culprit_core::t!("agent.triage.window"))]
+    #[arg(long, value_parser = crate::parse_window_arg, default_value = "24h", help = culprit_model::t!("agent.triage.window"))]
     pub window: u32,
-    #[arg(long, value_name = "FILE", help = culprit_core::t!("agent.triage.report"))]
+    #[arg(long, value_name = "FILE", help = culprit_model::t!("agent.triage.report"))]
     pub report: Option<PathBuf>,
-    #[arg(long, value_name = "FILE", help = culprit_core::t!("agent.triage.proposed_sql"))]
+    #[arg(long, value_name = "FILE", help = culprit_model::t!("agent.triage.proposed_sql"))]
     pub proposed_sql: Option<PathBuf>,
-    #[arg(long, value_parser = crate::arguments::severities(), default_value = "high", help = culprit_core::t!("agent.triage.fail_on"))]
+    #[arg(long, value_parser = crate::arguments::severities(), default_value = "high", help = culprit_model::t!("agent.triage.fail_on"))]
     pub fail_on: Severity,
 }
 
@@ -54,7 +58,7 @@ pub struct TriageLintGate {
 pub struct WarehouseTriageReport {
     pub resource_alias: String,
     pub database_name: String,
-    pub engine: culprit_core::EngineId,
+    pub engine: culprit_model::EngineId,
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
     pub high_findings: u32,
@@ -102,7 +106,7 @@ pub fn extract_source_locations(sql: &str) -> Vec<String> {
 pub struct TriageEvaluationInput<'a> {
     pub alias: &'a str,
     pub database_name: &'a str,
-    pub engine: culprit_core::ResolvedEngine,
+    pub engine: culprit_model::ResolvedEngine,
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
     pub high_findings: u32,
@@ -194,7 +198,7 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
 fn render_pr_markdown(
     alias: &str,
     database_name: &str,
-    engine: culprit_core::ResolvedEngine,
+    engine: culprit_model::ResolvedEngine,
     window: &PublishedResourceWindow,
     findings: &[TriageFindingBrief],
     gate: &TriageLintGate,
@@ -242,7 +246,7 @@ fn render_pr_markdown(
 fn load_or_empty_snapshot(
     ws: &Workspace,
     path: Option<&Path>,
-    engine: &culprit_core::EngineId,
+    engine: &culprit_model::EngineId,
     db: &str,
     format: Format,
 ) -> Result<culprit_core::SnapshotDraft> {
@@ -262,10 +266,10 @@ fn load_or_empty_snapshot(
         format: culprit_core::SNAPSHOT_FORMAT,
         id: "offline-triage".into(),
         connection: db.into(),
-        environment: culprit_core::Environment::Production,
+        environment: culprit_model::Environment::Production,
         taken_at: chrono::Utc::now().to_rfc3339(),
         duration_ms: 0.0,
-        server: culprit_core::ServerInfo {
+        server: culprit_model::ServerInfo {
             engine: engine.id(),
             product: engine.label().into(),
             version: String::new(),
@@ -368,7 +372,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
     for analysis in &win_report.published {
         for published_finding in &analysis.findings {
             let sql = published_finding.finding.query.as_ref().and_then(|q| match &q.sql {
-                culprit_core::telemetry::DefinitionPayload::Available { text, .. } => Some(text.clone()),
+                culprit_model::plan::DefinitionPayload::Available { text, .. } => Some(text.clone()),
                 _ => None,
             });
             extracted.push((published_finding.finding.finding.clone(), sql));
@@ -409,6 +413,9 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{Severity, t};
+    use culprit_protocol::PublishedResourceWindow;
+
     use super::*;
 
     #[test]
@@ -417,17 +424,23 @@ mod tests {
 
         let ws = Workspace::open_in(
             std::env::temp_dir().join("culprit-triage-format"),
-            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap()),
         );
         let refused =
-            load_or_empty_snapshot(&ws, None, &culprit_core::engine_ids::POSTGRES, "shop", Format::Sarif).unwrap_err();
+            load_or_empty_snapshot(&ws, None, &culprit_portable_roster::engine_ids::POSTGRES, "shop", Format::Sarif)
+                .unwrap_err();
         assert_eq!(refused.message, t!("cli.no_sarif"));
         assert!(refused.hint.is_none());
         let unavailable = ws.paths().data.join("missing.json");
-        let error =
-            load_or_empty_snapshot(&ws, Some(&unavailable), &culprit_core::engine_ids::POSTGRES, "shop", Format::Sarif)
-                .unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+        let error = load_or_empty_snapshot(
+            &ws,
+            Some(&unavailable),
+            &culprit_portable_roster::engine_ids::POSTGRES,
+            "shop",
+            Format::Sarif,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
     }
 
     #[test]
@@ -450,7 +463,7 @@ mod tests {
         let blocked = evaluate_triage_brief(TriageEvaluationInput {
             alias: "orders-prod",
             database_name: "orders",
-            engine: ws.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap(),
+            engine: ws.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
             window: window.clone(),
             active_incidents: 0,
             high_findings: 1,
@@ -471,7 +484,7 @@ mod tests {
         let passed = evaluate_triage_brief(TriageEvaluationInput {
             alias: "orders-prod",
             database_name: "orders",
-            engine: ws.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap(),
+            engine: ws.roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
             window,
             active_incidents: 0,
             high_findings: 1,

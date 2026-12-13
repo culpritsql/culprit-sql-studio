@@ -1,7 +1,11 @@
 //! Sharing retains native measurements without publishing replication endpoints or current lookup identities.
+
 use super::{SourceLabels, redact_read_context};
-use crate::{Result, telemetry::*};
+use crate::telemetry::*;
 use culprit_model::StampLookup;
+use culprit_model::error::Result;
+use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop};
+use culprit_protocol::ObservationReadContext;
 
 pub(super) fn redact(
     mut read: Box<ReplicationSnapshot>,
@@ -19,7 +23,11 @@ pub(super) fn redact(
     });
     for source in &mut read.sources {
         if culprit_mssql::replication::samples::is_topology_source(&source.source) {
-            *source = StateSourceCoverage::unavailable(source.source.clone(), crate::ErrorCode::Unsupported, None);
+            *source = StateSourceCoverage::unavailable(
+                source.source.clone(),
+                culprit_model::error::ErrorCode::Unsupported,
+                None,
+            );
         }
         source.source = sources.name(&source.source);
     }

@@ -9,7 +9,7 @@ pub const MAX_CLEANUP_OBSERVATIONS: usize = 10_000;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
-#[derive(crate::EngineOwners)]
+#[derive(culprit_model::EngineOwners)]
 pub struct CleanupSnapshot {
     pub source: String,
     pub observed_from: String,

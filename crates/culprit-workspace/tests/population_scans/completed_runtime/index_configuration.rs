@@ -1,4 +1,6 @@
 use super::*;
+use culprit_model::coverage::SourceState;
+use culprit_protocol::SourceShutdown;
 use culprit_workspace::capture_fixtures::index_configuration::IndexConfigurationCase;
 use culprit_workspace::capture_fixtures::index_configuration::index_configuration_evidence;
 
@@ -95,7 +97,7 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
     .await
     .unwrap();
     let roster = workspace.roster();
-    let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let snapshot = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )

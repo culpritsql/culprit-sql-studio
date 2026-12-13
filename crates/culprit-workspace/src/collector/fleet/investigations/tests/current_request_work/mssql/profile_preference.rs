@@ -1,4 +1,5 @@
 //! The real Fleet/Outbox/CAS owners over controlled canonical originals; never production qualification.
+
 use super::*;
 use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_basis;
@@ -8,6 +9,13 @@ use crate::capture_fixtures::current_execution_profile::relational_inputs::curre
 use crate::collector::fleet::scheduler::FocusedJob;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_model::{
+    coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest, time::SourceContinuity,
+};
+use culprit_protocol::{
+    ActivityCondition, CollectionStatus, DiagnosticCaptureRef, DiagnosticLifecycle, NativeReadContext, OutboxLimits,
+    SourcePartition, SourceWorkState,
+};
 
 #[derive(Clone, Copy)]
 enum ProfileRoute {

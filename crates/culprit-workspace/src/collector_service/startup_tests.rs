@@ -17,6 +17,13 @@ use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_evidence::delivery::recovery::RecoveryReader;
+use culprit_model::{
+    CaptureIdentity, coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem, plan::digest,
+};
+use culprit_protocol::{
+    CapturedRange, CollectionStatus, CollectionSubject, DiagnosticCaptureRef, MAX_CURSOR_BYTES, OutboxLimits,
+    SourceShutdown, collector_fleet::ActivityPolicy,
+};
 use std::{collections::VecDeque, sync::Mutex};
 
 struct NativeFrame {
@@ -366,7 +373,7 @@ async fn cyclic_oversized_or_nonterminating_recovery_cursors_are_bounded() {
         let mut outbox = empty_outbox(&root.path().join("outbox"), &store).await;
         let error =
             restore_diagnostic_state(&mut outbox, &store, &CollectionCancellation::default()).await.unwrap_err();
-        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert!(store.calls.lock().unwrap().len() <= MAX_RESTORE_PAGES);
     }
 }
@@ -378,6 +385,6 @@ async fn restoration_rejects_a_different_recovery_namespace_before_reading_work(
     let mut outbox = empty_outbox(&root.path().join("outbox"), &store).await;
     store.id = digest(b"foreign-recovery-namespace");
     let error = restore_diagnostic_state(&mut outbox, &store, &CollectionCancellation::default()).await.unwrap_err();
-    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
     assert!(store.calls.lock().unwrap().is_empty());
 }

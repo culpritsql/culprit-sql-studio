@@ -4,11 +4,21 @@ use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureBudget;
 use crate::collector::synthesis::SynthesisRequest;
 use culprit_core::SnapshotDraft;
-#[cfg(test)]
-use culprit_core::engine_ids;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::{
+    check_evidence::CheckStatus,
+    coverage::StateSourceCoverage,
+    derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue, DerivedOutputCoverage, DerivedOutputGap},
+    error::{ErrorDetail, Result},
+    error_detail::DeliveryProblem,
+    plan::ActivityClient,
+    time::canonical_time,
+};
+#[cfg(test)]
+use culprit_portable_roster::engine_ids;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticLifecycle, TelemetryStream};
 
-use culprit_core::limits::OperationGuard;
+use culprit_model::limits::OperationGuard;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn synthesizer() -> ChecksSynthesizer {
@@ -371,9 +381,9 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
         fn prepare_in_roster(
             &self,
             _: &mut SnapshotDraft,
-            _: culprit_core::EngineAccess,
-            _: &culprit_core::Roster,
-        ) -> culprit_core::Result<()> {
+            _: culprit_model::engine_access::EngineAccess,
+            _: &culprit_model::Roster,
+        ) -> culprit_model::error::Result<()> {
             panic!("the Workspace adapter analyzed a capture whose owner the roster excluded");
         }
     }

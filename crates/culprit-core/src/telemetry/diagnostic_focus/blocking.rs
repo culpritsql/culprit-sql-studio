@@ -1,11 +1,12 @@
 //! A current lock closure may explain its exact original request; it never proves historical recovery.
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, invalid};
-use crate::Result;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION,
-    DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticEpisode,
-    DiagnosticInvestigationIntent, DiagnosticReport, FocusedRequestBinding, FocusedRequestMembership,
+    DiagnosticActivityRow, DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport,
 };
+use culprit_model::error::Result;
+use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use std::collections::BTreeSet;
 
@@ -18,7 +19,7 @@ pub fn analyze_diagnostic_blocking(
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let Some((_, result)) = source.observation.focused_blocking_result() else {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     };
     if !input.is_valid()
         || !previous.is_valid()
@@ -27,7 +28,7 @@ pub fn analyze_diagnostic_blocking(
         || input.source_scope_id != source.captured_range()?.scope_id
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let borrowed = rows
         .iter()
@@ -38,7 +39,7 @@ pub fn analyze_diagnostic_blocking(
         .collect::<Result<Vec<_>>>()?;
     let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
     if !result.accepts_frame(&frame) {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     let mut revisions = Vec::new();
     let mut episodes = Vec::new();
@@ -85,7 +86,7 @@ pub fn analyze_diagnostic_blocking(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(crate::locate_error!(invalid()));
+                    return Err(culprit_model::locate_error!(invalid()));
                 }
                 next = revision.episode.clone();
                 revisions.push(revision);
@@ -102,7 +103,7 @@ pub fn analyze_diagnostic_blocking(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(crate::locate_error!(invalid()));
+        return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }

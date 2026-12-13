@@ -46,7 +46,7 @@ pub(super) fn waiter(at: &str, payload: bool) -> Rec {
     );
     if payload {
         row.with_fields(&[
-            ("info", Value::NULL),
+            ("info", Value::Null),
             ("sql_text", "SELECT id FROM shop.items WHERE id=42".into()),
             ("sql_text_bytes", Value::UInt(37)),
         ])
@@ -78,9 +78,9 @@ fn metadata_edge() -> Rec {
         ("mode", "EXCLUSIVE".into()),
         ("resource", "METADATA".into()),
         ("object", "shop.items".into()),
-        ("index_name", Value::NULL),
-        ("native_lock_id", Value::NULL),
-        ("native_engine", Value::NULL),
+        ("index_name", Value::Null),
+        ("native_lock_id", Value::Null),
+        ("native_engine", Value::Null),
         ("requesting_native_thread", 101u64.into()),
         ("blocking_native_thread", 102u64.into()),
     ])

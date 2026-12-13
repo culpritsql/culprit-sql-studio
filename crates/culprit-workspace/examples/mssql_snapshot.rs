@@ -3,7 +3,7 @@
 //! CULPRIT_MSSQL_ADO='Server=127.0.0.1,14333;Database=culprit_demo;User ID=sa;Password=…;Encrypt=false;TrustServerCertificate=true' \
 //!   cargo run -p culprit-workspace --example mssql_snapshot -- [connection-name] [environment] > snapshot.json
 
-use culprit_core::{Environment, SnapshotOptions};
+use culprit_model::{Environment, snapshot_options::SnapshotOptions};
 use culprit_workspace::{connstr, registry};
 
 #[tokio::main]
@@ -20,7 +20,7 @@ async fn main() {
         Some("local") => Environment::Local,
         _ => Environment::Development,
     };
-    let id = culprit_core::engine_ids::MSSQL;
+    let id = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id))
         .expect("the installed roster includes SQL Server");
     let result = async {

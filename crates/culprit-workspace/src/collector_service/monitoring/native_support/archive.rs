@@ -1,13 +1,16 @@
 //! The native acceptance uses the ordinary local raw archive and its EOF verifier, never a test decoder.
+
 use super::*;
 use crate::collector::delivery::{
     file_store::{FileOwnership, FileRecoveryStore},
     recovery::stage_and_commit,
 };
 use culprit_core::evidence::RecoveryRecords;
-use culprit_core::limits::{OperationGuard, OperationHandle};
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_model::limits::{OperationGuard, OperationHandle};
+use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxCaptureState, SourceWorkState};
 
 const MAX_ARCHIVE_CAPTURES: usize = 32;
 const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
@@ -203,6 +206,8 @@ pub(in crate::collector_service::monitoring) async fn retained(
 
 #[cfg(test)]
 mod tests {
+    use culprit_protocol::DiagnosticLifecycle;
+
     use super::*;
     use crate::collector::analytical::test_support::LocalCaptureFixture;
 

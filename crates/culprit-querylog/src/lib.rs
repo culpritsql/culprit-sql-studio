@@ -16,10 +16,10 @@ mod formats;
 
 use std::collections::HashMap;
 
-use culprit_core::dialect::GrammarProfile;
-use culprit_core::telemetry::StatementOrigin;
 use culprit_core::{QueryStat, Workload};
+use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::sql::fingerprint::{fingerprint_for_grammar, id};
+use culprit_model::workload::StatementOrigin;
 
 pub use formats::formats;
 
@@ -173,7 +173,7 @@ impl Aggregator {
         if !print.key.is_empty()
             && let Some(code) = entry.error_code
         {
-            let at = entry.at.filter(|a| a.zoned).map(|a| culprit_core::format::iso_from_epoch(a.epoch));
+            let at = entry.at.filter(|a| a.zoned).map(|a| culprit_model::format::iso_from_epoch(a.epoch));
             let failure = self.failures.entry((print.key.clone(), code.into())).or_insert_with(|| {
                 culprit_core::operations::LoggedFailure {
                     query_id: id(&print.key),
@@ -300,7 +300,7 @@ impl Aggregator {
     /// (the rest count in the totals). Its period is what the log's timestamps span, dated only when they say their
     /// zone; without timestamps it is unknown, so shares hold and rates aren't claimed.
     pub fn workload(self, format: &str, top: usize) -> Workload {
-        let iso = |m: Option<Moment>| m.filter(|m| m.zoned).map(|m| culprit_core::format::iso_from_epoch(m.epoch));
+        let iso = |m: Option<Moment>| m.filter(|m| m.zoned).map(|m| culprit_model::format::iso_from_epoch(m.epoch));
         let span_hours = match (self.first, self.last) {
             (Some(a), Some(b)) if b.epoch > a.epoch => Some((b.epoch - a.epoch) / 3600.0),
             _ => None,
@@ -323,7 +323,7 @@ impl Aggregator {
                     recompile_on_execution: None,
                     native_identity: None,
                     native_plan_identity: None,
-                    requests: (!s.requests.is_empty()).then(|| culprit_core::operations::RequestEvidence {
+                    requests: (!s.requests.is_empty()).then(|| culprit_model::workload::RequestEvidence {
                         requests: s.requests.len() as u32,
                         repeated_requests: s.requests.values().filter(|v| **v >= 10).count() as u32,
                         most_calls: s.requests.values().copied().max().unwrap_or(0),
@@ -368,7 +368,7 @@ impl Aggregator {
             counter_set: None,
             history_inputs: Vec::new(),
             source: format!("{format} log"),
-            kind: Some(culprit_core::WorkloadKind::QueryLog),
+            kind: Some(culprit_model::WorkloadKind::QueryLog),
             // A record of its own period: never running totals to subtract from a previous scan's.
             windowed: true,
             log: Some(format.to_string()),
@@ -390,7 +390,7 @@ impl Aggregator {
 
 /// `BEGIN`, `COMMIT`, `SAVEPOINT x`, `PRAGMA foreign_keys = ?`: statements a framework sends around the real ones.
 fn bookkeeping(key: &str) -> bool {
-    culprit_core::sql::is_session_statement(key)
+    culprit_model::sql::is_session_statement(key)
 }
 
 /// A log being read: its format, told from its first lines, and the shapes so far. Lines are fed one at a time, so a
@@ -452,8 +452,10 @@ impl Reader {
 
 #[cfg(test)]
 mod budget_tests {
+    use culprit_model::dialect::grammar::GrammarProfile;
+
     use super::*;
-    use culprit_core::engine_ids;
+    use culprit_portable_roster::engine_ids;
 
     fn sqlite_grammar() -> &'static GrammarProfile {
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE])
