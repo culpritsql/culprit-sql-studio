@@ -99,20 +99,6 @@ pub(crate) trait NativeRead: SqlServerSession {
     }
 }
 
-/// Adapt the provider's existing close fence to the lower read contract.
-pub(crate) struct ReadSettlement<'a, R>(pub(crate) &'a mut R);
-
-#[async_trait::async_trait]
-impl<R: NativeRead> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
-    fn generation(&self) -> Option<u64> {
-        self.0.connection_generation()
-    }
-
-    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
-        self.0.close().await
-    }
-}
-
 #[async_trait::async_trait]
 pub(crate) trait NativeStreamRead: NativeRead {
     async fn begin_read(&mut self, query: culprit_mssql_knowledge::session::StreamQuery) -> ReadResult<()> {

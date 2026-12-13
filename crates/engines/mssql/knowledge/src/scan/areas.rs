@@ -1,5 +1,8 @@
 //! A scan area owns its sources, evidence requirements and coverage outcomes.
 
+pub mod jobs;
+pub mod native_failures;
+pub mod operations;
 fn activity<S: crate::scan::ScanSessions>(
     sessions: &S,
     budget: culprit_protocol::CollectionBudget,

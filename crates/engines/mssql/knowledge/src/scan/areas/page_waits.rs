@@ -35,7 +35,7 @@ pub async fn collect_from<R: SqlServerSession>(
     include_shared: bool,
 ) -> (Option<NativePageWaitSnapshot>, Coverage) {
     let result = reader.capture_scan_page_wait_targets(include_shared).await;
-    let result = crate::session::settled(reader.close().await, result);
+    let result = culprit_protocol::confirm_shutdown(reader.close().await, result);
     let mut coverage = Coverage::default();
     let snapshot = match result {
         Ok(captured) => {

@@ -121,16 +121,27 @@ pub trait SqlServerSession: Send {
     async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }
 
-/// An unsettled session cannot publish evidence, even if its query already returned rows.
-pub async fn finish<T>(reader: &mut impl SqlServerSession, result: Result<T>) -> Result<T> {
-    settled(reader.close().await, result)
+/// Adapt the engine session's close fence to the lower read contract.
+struct ReadSettlement<'a, R>(&'a mut R);
+
+#[async_trait::async_trait]
+impl<R: SqlServerSession> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
+    fn generation(&self) -> Option<u64> {
+        self.0.connection_generation()
+    }
+
+    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
+        self.0.close().await
+    }
 }
 
-pub(crate) fn settled<T>(shutdown: culprit_protocol::SourceShutdown, result: Result<T>) -> Result<T> {
-    if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    result
+pub(crate) async fn settle(reader: &mut impl SqlServerSession) -> culprit_protocol::SourceShutdown {
+    culprit_protocol::SettledSession::settle_session(&mut ReadSettlement(reader)).await
+}
+
+/// An unsettled session cannot publish evidence, even if its query already returned rows.
+pub async fn finish<T>(reader: &mut impl SqlServerSession, result: Result<T>) -> Result<T> {
+    culprit_protocol::confirm_shutdown(settle(reader).await, result)
 }
 
 const APPLICATION_ROWS: usize = 10_000;

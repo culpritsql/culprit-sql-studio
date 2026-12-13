@@ -84,6 +84,7 @@ mod numa_nodes;
 mod oom_events;
 #[cfg(test)]
 mod open_transactions;
+#[cfg(any(test, feature = "native-test-support"))]
 mod operations;
 mod partitions;
 #[cfg(test)]

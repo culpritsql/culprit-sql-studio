@@ -63,7 +63,7 @@ pub async fn collect_from<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
 ) -> (Option<NativeRequestMemory>, Coverage) {
     let result = staged(reader).await;
-    let result = crate::session::settled(reader.close().await, result);
+    let result = culprit_protocol::confirm_shutdown(reader.close().await, result);
     let mut coverage = Coverage::default();
     match result {
         Ok((snapshot, complete_scope)) => {

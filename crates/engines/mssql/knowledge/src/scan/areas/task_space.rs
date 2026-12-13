@@ -54,7 +54,7 @@ pub async fn collect_from<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
 ) -> (Option<NativeTaskSpaceSnapshot>, Coverage) {
     let result = reader.capture_task_space().await;
-    let result = crate::session::settled(reader.close().await, result);
+    let result = culprit_protocol::confirm_shutdown(reader.close().await, result);
     let mut coverage = Coverage::default();
     match result {
         Ok(captured) => {
