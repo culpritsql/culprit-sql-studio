@@ -69,6 +69,7 @@ pub use read_connections::{
     MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionAttempt, ReadConnectionOutcome,
     ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
 };
+pub mod read_metrics;
 mod read_statements;
 pub use read_statements::{
     MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount,
@@ -206,3 +207,10 @@ pub mod replication_membership;
 
 /// Upper bound for original replication observations in a single capture.
 pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits().max_snapshot_rows as usize;
+
+/// Require the field on the wire, even when its value is unknown.
+pub(crate) fn required_nullable<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    reader: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    <Option<T> as serde::Deserialize>::deserialize(reader)
+}

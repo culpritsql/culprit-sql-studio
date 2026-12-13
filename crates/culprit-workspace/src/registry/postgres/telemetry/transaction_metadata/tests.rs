@@ -69,7 +69,7 @@ impl culprit_protocol::text_query::MeteredQuery for Scripted {
 
 #[async_trait::async_trait]
 impl NativeRead for Scripted {
-    fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+    fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         self.native.metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
@@ -167,7 +167,7 @@ fn frozen(
 ) -> FrozenSource<
     BoundFrozenReader<
         culprit_postgres_knowledge::transaction_metadata::TransactionRead,
-        culprit_read::ClientReadMetrics,
+        culprit_protocol::read_metrics::ClientReadMetrics,
     >,
 > {
     let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));

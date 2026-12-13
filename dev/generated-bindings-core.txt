@@ -8,8 +8,8 @@ ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockingReport.ts
-CachedPlanEntry.ts CachedPlanIdentity.ts CachedPlanLimit.ts CachedPlanLimitation.ts
-CachedPlanPayload.ts CachedPlanReport.ts CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
+CachedPlanIdentity.ts
+CachedRuntimeRead.ts CachedRuntimeReadOrigin.ts
 CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSettingsRead.ts
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
@@ -109,9 +109,8 @@ PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
 PostgresPrerequisite.ts
 Pressure.ts
-ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts ProviderFactoryOutcome.ts ProviderFactorySpan.ts
+ProviderAcquisitionReport.ts ProviderAcquisitionSummary.ts
 ProviderIncident.ts ProviderIncidentSource.ts
-ProviderReadFailure.ts ProviderReadKind.ts ProviderReaderDisposition.ts
 ProviderReaderSummary.ts
 QueryCosts.ts
 QueryHint.ts QueryHistoryFragment.ts
@@ -119,7 +118,7 @@ QueryProgress.ts QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadPhaseAccounting.ts
-ReadWorkMetrics.ts ReadWorkSummary.ts ReadableSecondaryRecoveryAnswer.ts
+ReadableSecondaryRecoveryAnswer.ts
 RecipeCostScope.ts
 RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts

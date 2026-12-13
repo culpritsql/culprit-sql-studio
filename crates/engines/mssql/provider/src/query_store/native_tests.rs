@@ -81,7 +81,10 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
     assert!(!first.complete);
     assert_eq!(tokio::time::timeout(Duration::from_secs(3), reader.close()).await.unwrap(), SourceShutdown::Quiescent);
     assert!(
-        !reader.source_metrics().unwrap().has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work)
+        !reader
+            .source_metrics()
+            .unwrap()
+            .has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work)
     );
 
     for sql in [
@@ -98,7 +101,7 @@ async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_can
         // A byte count is not a deadline guarantee. Both buffered responses can exceed bounded decoder drain
         // under load. Uncertainty must remain visible and prohibit replacement work.
         assert_eq!(
-            work.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work),
+            work.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work),
             shutdown == SourceShutdown::Unconfirmed
         );
         if shutdown == SourceShutdown::Unconfirmed {
@@ -325,8 +328,8 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         let shutdown = operations.close().await;
         let read_work = operations.source_metrics().map(|metrics| {
             serde_json::json!(culprit_mssql_knowledge::resources::session_read::qualification::CapturedRead {
-                client: culprit_read::ClientReadMetrics {
-                    templates: culprit_read::restrict_read_templates(&metrics.client.templates),
+                client: culprit_protocol::read_metrics::ClientReadMetrics {
+                    templates: culprit_protocol::read_metrics::restrict_read_templates(&metrics.client.templates),
                     ..metrics.client
                 },
                 session: metrics.session,

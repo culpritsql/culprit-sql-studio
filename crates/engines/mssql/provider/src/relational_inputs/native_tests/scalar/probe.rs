@@ -434,7 +434,7 @@ mod receipt_tests {
     use culprit_mssql_knowledge::resources::session_read::{
         MssqlSessionReadWork, NativeReadSettlement, NativeReadWorkIssue, SourceSessionWork,
     };
-    use culprit_read::ClientReadMetrics;
+    use culprit_protocol::read_metrics::ClientReadMetrics;
 
     #[test]
     fn test_receipt_serializes_native_session_work_alongside_client_metrics() {

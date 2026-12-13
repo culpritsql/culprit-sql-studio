@@ -28,7 +28,7 @@ impl OwnedRead for Read {
     fn query_count(&self) -> u32 {
         self.recorded_count()
     }
-    fn read_metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
+    fn read_metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         None
     }
     async fn close(&mut self) -> SourceShutdown {

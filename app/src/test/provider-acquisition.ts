@@ -4,7 +4,7 @@ import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
 export const CURRENT_TEMPLATE_ID = "b".repeat(64);
 export function currentAcquisition(readers = 1): ProviderAcquisitionReport {
-  const work: ReadWorkSummary = {
+  const work: ReadWorkSummary<never> = {
     connection_work: null,
     native_session_work: null,
     active_tasks: 0,

@@ -11,7 +11,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
 use culprit_protocol::ReadQueryMetrics;
-use culprit_read::ClientReadMetrics;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
@@ -233,7 +233,7 @@ fn verify_measurement(reader: &Reader<MeasuredRead>, receipt: &Value, sql: &str)
         receipt["accounting"]["measurement_complete"], true,
         "missing native counters cannot pass a numeric sample"
     );
-    assert!(!work.has_unconfirmed_work(culprit_read::ClientReadMetrics::has_unconfirmed_work));
+    assert!(!work.has_unconfirmed_work(culprit_protocol::read_metrics::ClientReadMetrics::has_unconfirmed_work));
 }
 
 async fn expired_deadline(

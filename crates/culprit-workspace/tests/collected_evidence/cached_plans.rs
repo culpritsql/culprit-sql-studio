@@ -4,7 +4,7 @@ use crate::capture_fixtures::object_definitions::object_definition_evidence_case
 use crate::capture_fixtures::object_definitions::object_definition_hydration_evidence;
 use crate::capture_fixtures::object_definitions::object_definition_retained_input_evidence;
 use crate::capture_fixtures::observations::memory_failure_evidence;
-use culprit_core::{CachedPlanIdentity, CachedPlanLimit, CachedPlanPayload, telemetry::*};
+use culprit_core::{CachedPlanIdentity, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -21,6 +21,7 @@ use culprit_model::{
 use culprit_mssql::plan_cache::definitions::MssqlCachedPayload;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
+use culprit_protocol::reports::cached_plans::{CachedPlanLimit, CachedPlanPayload};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 
@@ -692,6 +693,31 @@ async fn native_payload_availability_coverage_and_exact_empty_reads_remain_disti
         assert_eq!(result.report.sources[0].state, expected);
         assert_eq!(result.report.entries.len(), expected_len);
         assert!(result.context.read_gaps.is_empty());
+        assert_eq!(result.report.title.source(), Some(&culprit_model::message!("engine.cached_plans.title")));
+        assert!(result.report.summary.source().is_some());
+        assert_eq!(
+            result.report.summary,
+            culprit_model::t!("engine.cached_plans.summary", count = culprit_model::format::count(expected_len as f64))
+        );
+        assert!(result.report.limitations.iter().all(|text| text.source().is_some()));
+        let wire = serde_json::to_value(&result.report).unwrap();
+        assert_eq!(wire["title"], result.report.title.as_str());
+        assert_eq!(wire["summary"], result.report.summary.as_str());
+        assert!(wire["limitations"].as_array().unwrap().iter().all(serde_json::Value::is_string));
+        for entry in &result.report.entries {
+            if entry.limitations.iter().any(|limit| {
+                matches!(
+                    limit.reason,
+                    CachedPlanLimit::PayloadUnavailable {
+                        payload: CachedPlanPayload::EstimatedPlan | CachedPlanPayload::RetainedPlan,
+                        ..
+                    }
+                )
+            }) {
+                assert!(entry.plan.is_none());
+                assert!(!entry.limitations.iter().any(|limit| limit.reason == CachedPlanLimit::UnusablePlan));
+            }
+        }
         if index == 0 {
             assert!(result.report.entries.iter().any(|entry| entry.limitations.iter().any(|limit| {
                 limit.reason

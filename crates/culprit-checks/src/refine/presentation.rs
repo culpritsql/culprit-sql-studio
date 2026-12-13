@@ -150,7 +150,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 let Some(w) = s.workload else {
                     continue;
                 };
-                let Some(mut queries) = f.queries.iter().map(|r| w.query(&r.id)).collect::<Option<Vec<_>>>() else {
+                let Some(mut queries) = s.complete_queries(f_entry) else {
                     continue;
                 };
                 queries.sort_by(|a, b| a.id.cmp(&b.id));
@@ -164,7 +164,9 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                         .db_time_share
                         .filter(|_| f_facts.refine_role == Some(FindingRole::HeavyQuery))
                         .zip(queries.iter().find(|q| q.id == f.subject.name))
-                        .and_then(|(share, q)| cx.host.title_with_cost.and_then(|render| render(&q.id, share, &cost)));
+                        .and_then(|(share, q)| {
+                            cx.host.title_with_cost.and_then(|render| render(s.position(&q.id)?, share, &cost))
+                        });
                     let direct = matches!(
                         f_facts.refine_role,
                         Some(

@@ -6,8 +6,7 @@ use super::*;
 use crate::{ConnectionSettings, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use async_trait::async_trait;
 use culprit_core::{
-    LiveState, Provider, ProviderAcquisitionReport, ProviderReadContext, ProviderReadKind, SnapshotDraft as Snapshot,
-    telemetry::*,
+    LiveState, Provider, ProviderAcquisitionReport, ProviderReadContext, SnapshotDraft as Snapshot, telemetry::*,
 };
 use culprit_model::{
     AuthKind, EngineId,
@@ -23,6 +22,7 @@ use culprit_model::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::BuiltinPlanExt;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{
     CollectionTarget, ConnectionTestKind, NativeReadContext, SourceAdmissionRoute, SourcePartition, SourceShutdown,
     activity::MAX_ACTIVITY_FRAME_OBSERVATIONS,

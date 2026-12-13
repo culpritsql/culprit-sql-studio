@@ -7,12 +7,12 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, plan::digest};
 use culprit_postgres_knowledge::secondary_recovery::RecoveryEndpoint;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::ActivityPolicy, connection::ConnectionSpec,
     request_work::RequestOrigin,
 };
-use culprit_read::ClientReadMetrics;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};

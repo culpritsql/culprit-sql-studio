@@ -16,6 +16,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourceAdmissionRoute;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
     Arc,
@@ -765,7 +766,7 @@ async fn discovery_cannot_return_success_or_admit_a_scan_after_unknown_native_sh
     let error = workspace.discover_intervals("pilot", &discovery_request()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(
-        crate::tests::observe_provider(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
+        crate::tests::observe_provider(&workspace, ProviderReadKind::Scan, async |operation| workspace
             .scan("pilot", &SnapshotOptions::default(), operation)
             .await)
         .await
@@ -794,7 +795,7 @@ async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_a
     let state = Arc::new(State::default());
     state.poison_snapshot.store(true, Ordering::Relaxed);
     let ws = configured(home.path(), &state);
-    let result = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let result = crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("pilot", &SnapshotOptions::default(), operation).await
     })
     .await;
@@ -809,7 +810,7 @@ async fn uncertain_primary_scan_stops_enrichment_and_blocks_capture_before_and_a
     drop(ws);
     let restarted = workspace(home.path(), &state);
     assert!(
-        crate::tests::observe_provider(&restarted, culprit_core::ProviderReadKind::Scan, async |operation| restarted
+        crate::tests::observe_provider(&restarted, ProviderReadKind::Scan, async |operation| restarted
             .scan("pilot", &SnapshotOptions::default(), operation)
             .await)
         .await
@@ -827,7 +828,7 @@ async fn retiring_a_scan_future_retains_native_debt_and_blocks_a_replacement_fac
     let gate = ws.source_gate_for("pilot");
     let task_ws = ws.clone();
     let task = tokio::spawn(async move {
-        crate::tests::observe_provider(&task_ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        crate::tests::observe_provider(&task_ws, ProviderReadKind::Scan, async |operation| {
             task_ws.scan("pilot", &SnapshotOptions::default(), operation).await
         })
         .await
@@ -838,7 +839,7 @@ async fn retiring_a_scan_future_retains_native_debt_and_blocks_a_replacement_fac
     assert!(gate.is_closed());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(
-        crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| ws
+        crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| ws
             .scan("pilot", &SnapshotOptions::default(), operation)
             .await)
         .await
@@ -851,7 +852,7 @@ async fn retiring_a_scan_future_retains_native_debt_and_blocks_a_replacement_fac
     assert!(gate.is_closed());
     state.stop_snapshot.store(false, Ordering::Relaxed);
     ws.acknowledge_collection_quiescence(&id).await.unwrap();
-    let report = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("pilot", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -866,7 +867,7 @@ async fn a_failed_optional_read_keeps_the_rest_of_the_report_and_leaves_scanning
     state.changes_denied.store(true, Ordering::Relaxed);
     let ws = configured(home.path(), &state);
     let gate = ws.source_gate_for("pilot");
-    let report = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("pilot", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -885,7 +886,7 @@ async fn uncertain_enrichment_cannot_save_a_successful_report_or_clear_source_ow
     state.poison_enrichment.store(true, Ordering::Relaxed);
     let ws = configured(home.path(), &state);
     assert!(
-        crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| ws
+        crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| ws
             .scan("pilot", &SnapshotOptions::default(), operation)
             .await)
         .await
@@ -900,7 +901,7 @@ async fn a_confirmed_scan_releases_admission_before_offline_report_work() {
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
     let gate = ws.source_gate_for("pilot");
-    let result = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let result = crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("pilot", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -908,7 +909,7 @@ async fn a_confirmed_scan_releases_admission_before_offline_report_work() {
     assert!(!result.snapshot.tables.is_empty());
     assert!(!gate.is_closed());
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
-    crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("pilot", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -957,7 +958,7 @@ async fn offline_analysis_neither_holds_native_admission_nor_opens_database_sess
     let ws = Arc::new(configured(home.path(), &state).with_check(analysis.clone()));
     let scanning = ws.clone();
     let task = tokio::spawn(async move {
-        crate::tests::observe_provider(&scanning, culprit_core::ProviderReadKind::Scan, async |operation| {
+        crate::tests::observe_provider(&scanning, ProviderReadKind::Scan, async |operation| {
             scanning.scan("pilot", &SnapshotOptions::default(), operation).await
         })
         .await
@@ -987,7 +988,7 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
     state.poison_snapshot.store(true, Ordering::Relaxed);
     let ws = configured(home.path(), &state);
     assert!(
-        crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| ws
+        crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| ws
             .scan("pilot", &SnapshotOptions::default(), operation)
             .await)
         .await
@@ -995,7 +996,7 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
     );
     assert!(ws.execution().live("pilot").await.is_err());
     assert!(
-        crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+        crate::tests::observe_provider(&ws, ProviderReadKind::Probe, async |operation| ws
             .connections()
             .probe(crate::ProbeRequest::Saved("pilot"), operation)
             .await)
@@ -1016,7 +1017,7 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(
-        crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Scan, async |operation| ws
+        crate::tests::observe_provider(&ws, ProviderReadKind::Scan, async |operation| ws
             .scan("pilot", &SnapshotOptions::default(), operation)
             .await)
         .await
@@ -1027,7 +1028,7 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
 
 #[tokio::test]
 async fn admission_preserves_the_original_route_of_each_probe_kind() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation};
+    use culprit_core::ProviderReadObservation;
     use culprit_protocol::{ConnectionTestKind, SourceAdmissionRoute};
     for variant in 0..4 {
         let home = tempfile::tempdir().unwrap();
@@ -1072,7 +1073,7 @@ async fn admission_preserves_the_original_route_of_each_probe_kind() {
 }
 #[tokio::test]
 async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_snapshot() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation};
+    use culprit_core::ProviderReadObservation;
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
@@ -1101,7 +1102,7 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
 }
 #[tokio::test]
 async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutdown() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation};
+    use culprit_core::ProviderReadObservation;
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
@@ -1129,7 +1130,7 @@ async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutd
 }
 #[tokio::test]
 async fn successful_native_probe_value_is_retained_when_durable_finalization_fails() {
-    use culprit_core::{ProviderReadKind, ProviderReadObservation};
+    use culprit_core::ProviderReadObservation;
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
@@ -1168,7 +1169,7 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     let ws = configured(home.path(), &state);
     let gate = ws.source_gate_for("pilot");
     let permit = gate.acquire().await.unwrap();
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+    let observation = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let options = SnapshotOptions::default();
     let scan = ws.scan("pilot", &options, observation.operation().unwrap());
     tokio::pin!(scan);
@@ -1231,7 +1232,7 @@ async fn a_scoped_scan_held_at_the_source_gate_cannot_start_after_revocation() {
     let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+    let observation = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let options = SnapshotOptions::default();
     let mut scan = Box::pin(tokio::time::timeout(
         std::time::Duration::from_secs(60),
@@ -1485,7 +1486,7 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
         let route = ws.connections().saved_route("orders").unwrap();
         let log = home.path().join("orders.jsonl");
         std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
-        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+        let observation = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
         let gate = ws.source_gate_for("orders");
         let permit = gate.acquire().await.unwrap();
         let options = SnapshotOptions::default();
@@ -1577,7 +1578,7 @@ async fn revoking_access_during_analysis_does_not_publish_a_report() {
     let ws = ws.with_check(Arc::new(RevokeDuringAnalysis(store)));
     let route = ws.connections().agent_route("pilot").unwrap();
     let directory = ws.paths().reports_dir(&route.stored.id);
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+    let observation = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let result = ws.scan_on(&route, &SnapshotOptions::default(), observation.operation().unwrap()).await;
     assert_same_refusal(
         observation.finish_call(result).into_result().unwrap_err(),
@@ -1609,7 +1610,7 @@ async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
             ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
         }
         let hidden = crate::store::connection_not_found("pilot");
-        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+        let observation = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
         let scan = source.scan(&SnapshotOptions::default(), observation.operation().unwrap()).await;
         assert_same_refusal(scan.err().unwrap(), &hidden, "scan");
         assert_same_refusal(source.verify(&[]).await.err().unwrap(), &hidden, "verify");
@@ -1654,7 +1655,7 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
             .unwrap();
         let options = SnapshotOptions::default();
         if verify {
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+            let observation = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
             let baseline = ws.scan("orders", &options, observation.operation().unwrap()).await;
             observation.finish_call(baseline).into_result().unwrap();
         }
@@ -1664,7 +1665,7 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
         let successor = if verify {
             original.verify(&[]).await.unwrap().1
         } else {
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+            let observation = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
             let (call, successor) = original.scan(&options, observation.operation().unwrap()).await.unwrap();
             observation.finish_call(call).into_result().unwrap();
             successor
@@ -1959,7 +1960,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     let original = ws.store.get("pilot").unwrap();
     let scanning = ws.clone();
     let task = tokio::spawn(async move {
-        crate::tests::observe_provider(&scanning, culprit_core::ProviderReadKind::Scan, async |operation| {
+        crate::tests::observe_provider(&scanning, ProviderReadKind::Scan, async |operation| {
             scanning.scan("pilot", &SnapshotOptions::default(), operation).await
         })
         .await
@@ -2373,7 +2374,7 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
     let state = Arc::new(State::default());
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
     let ws = configured(home.path(), &state);
-    let owner = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let observation = owner.operation().unwrap();
     let invocation_id = observation.observation_id().unwrap();
     let operation = ws
@@ -2382,7 +2383,7 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
         .await
         .unwrap();
     drop(operation);
-    let next = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let next = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let draft = NewConnection {
         name: "draft".into(),
         input: "postgres://reader@draft.example.test/shop".into(),

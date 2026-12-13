@@ -332,6 +332,8 @@ fn export_protocol_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_PROTOCOL_EXPORT_DIR") else { return };
     let config = Config::from_env().with_out_dir(directory);
     crate::capture_history::RecordedRead::<()>::export(&config).unwrap();
+    crate::read_metrics::ReadWorkMetrics::<()>::export(&config).unwrap();
+    crate::read_metrics::ReadWorkSummary::<()>::export(&config).unwrap();
     StatementCounterSample::export(&config).unwrap();
     StatementDistribution::export(&config).unwrap();
     RecipePurpose::export(&config).unwrap();
@@ -579,6 +581,11 @@ fn export_protocol_declarations() {
     ScheduledCollection::<()>::export(&config).unwrap();
     provider_observation::ProviderReadCoverage::export(&config).unwrap();
     provider_observation::ProviderReadDisposition::export(&config).unwrap();
+    provider_observation::ProviderReadKind::export(&config).unwrap();
+    provider_observation::ProviderReaderDisposition::export(&config).unwrap();
+    provider_observation::ProviderFactoryOutcome::export(&config).unwrap();
+    provider_observation::ProviderFactorySpan::export(&config).unwrap();
+    provider_observation::ProviderReadFailure::export(&config).unwrap();
     provider_observation::ProviderReadGap::export(&config).unwrap();
     provider_observation::ProviderSetupAccounting::export(&config).unwrap();
     reports::commit_pipeline::CommitPipelineContextBinding::export(&config).unwrap();
@@ -600,6 +607,11 @@ fn export_protocol_declarations() {
     reports::connection_outcome_report::ConnectionOutcomeMetric::export(&config).unwrap();
     reports::connection_outcome_report::ConnectionOutcomeEntry::export(&config).unwrap();
     reports::connection_outcome_report::ConnectionOutcomeReport::export(&config).unwrap();
+    reports::cached_plans::CachedPlanReport::<(), ()>::export(&config).unwrap();
+    reports::cached_plans::CachedPlanEntry::<(), ()>::export(&config).unwrap();
+    reports::cached_plans::CachedPlanLimit::export(&config).unwrap();
+    reports::cached_plans::CachedPlanLimitation::export(&config).unwrap();
+    reports::cached_plans::CachedPlanPayload::export(&config).unwrap();
     reports::current_request_work_report::CurrentRequestWorkEntry::export(&config).unwrap();
     reports::current_request_work_report::CurrentRequestWorkReport::export(&config).unwrap();
     reports::session_census_report::SessionCensusField::export(&config).unwrap();

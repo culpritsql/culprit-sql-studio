@@ -32,9 +32,10 @@ use culprit_mysql_knowledge::paged_capture::{
     MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow,
 };
 use culprit_mysql_knowledge::reads::capture::profile::CaptureHost;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use culprit_protocol::{SnapshotRecheck, SnapshotRecord, SnapshotScope};
-use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch};
+use culprit_read::{NativePagedCapture, ReadBatch};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
@@ -43,7 +44,7 @@ use std::{
 pub type FrozenReader = Box<
     dyn culprit_read::NativeFrozenCapture<
             Frame = culprit_mysql_knowledge::frozen_capture::FrozenCapture,
-            Work = culprit_read::ClientReadMetrics,
+            Work = culprit_protocol::read_metrics::ClientReadMetrics,
         >,
 >;
 

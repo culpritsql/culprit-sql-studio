@@ -16,6 +16,7 @@ use culprit_model::{
 use culprit_mssql::resources::performance::report::PerformanceCounterReport;
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation as Population;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 
 fn with_shared_counters() -> PopulationSnapshots {
@@ -87,7 +88,7 @@ async fn scoped_counter_populations_attach_once_after_shutdown_and_replay_after_
         let (source, rows) = database_performance_counter_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
         let (_home, workspace, state) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
-        let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
                     "shop",
@@ -321,7 +322,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
         } else {
             attempt.manifest_sha256 = Some(digest(b"foreign-original-manifest"));
         }
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
                     "shop",

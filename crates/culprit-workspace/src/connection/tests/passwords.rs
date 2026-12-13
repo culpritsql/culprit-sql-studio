@@ -5,6 +5,7 @@ use culprit_model::{
     error::{Error, ErrorCode, Result},
 };
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -645,7 +646,7 @@ async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation
             .unwrap(),
         )
         .unwrap();
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let observation = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let call =
         ws.connections().probe(crate::ProbeRequest::Draft(&draft), observation.operation().unwrap()).await.unwrap();
     assert!(call.into_result().is_err());
@@ -723,7 +724,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
     assert_eq!(ws.connections().add(nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(ws.connections().validate_draft(&nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(ws.connections().validate_password_draft(&nodriver_draft()).unwrap_err().code, ErrorCode::Unsupported);
-    let obs = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let obs = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     assert_eq!(
         ws.connections()
             .probe(crate::ProbeRequest::Draft(&nodriver_draft()), obs.operation().unwrap())
@@ -754,7 +755,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
         full.connections().validate_password_draft(&unsupported_mssql_draft()).unwrap_err().code,
         ErrorCode::Unsupported
     );
-    let obs = full.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let obs = full.begin_provider_read(ProviderReadKind::Probe).unwrap();
     assert_eq!(
         full.connections()
             .probe(crate::ProbeRequest::Draft(&unsupported_mssql_draft()), obs.operation().unwrap())
@@ -1012,7 +1013,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
     };
     sqlite_with_pg_driver.store.put("pg-route", seeded_pg).unwrap();
     let route = sqlite_with_pg_driver.connections().saved_route("pg-route").unwrap();
-    let obs = sqlite_with_pg_driver.begin_provider_read(culprit_core::ProviderReadKind::Probe).unwrap();
+    let obs = sqlite_with_pg_driver.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let err = sqlite_with_pg_driver
         .connections()
         .normal_provider_on(&route, pg_owner, &obs.operation().unwrap())

@@ -5,8 +5,8 @@ use crate::{
     read::{FileAccounting, FileReader},
 };
 use culprit_model::{DatabaseIdentity, Result};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::ClientReadMetrics;
 use culprit_sqlite_knowledge::{
     reads::FileDataset,
     selected::{SelectedRead, Selection},

@@ -3,6 +3,7 @@ use crate::capture_fixtures::index_configuration::IndexConfigurationCase;
 use crate::capture_fixtures::index_configuration::index_configuration_evidence;
 use culprit_model::coverage::SourceState;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadKind;
 
 #[tokio::test]
 async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanalysis_without_recovery() {
@@ -11,7 +12,7 @@ async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanaly
         let dataset = source.observation.snapshot().unwrap().dataset;
         let captured = Captured::from_source("shop", source.clone(), rows).await;
         let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
                     "shop",
@@ -76,7 +77,7 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
     let (source, rows) = index_configuration_evidence(IndexConfigurationCase::Mixed);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",
@@ -136,7 +137,7 @@ async fn unconfirmed_scan_and_cancelled_original_never_attach_catalog_configurat
         if cause == "cancelled" {
             cancellation.cancel();
         }
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
                     "shop",

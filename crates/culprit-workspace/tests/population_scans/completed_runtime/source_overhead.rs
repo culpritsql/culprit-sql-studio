@@ -3,6 +3,7 @@ use culprit_core::{HistoricalSourceOverhead, RecordedSourceAcquisition};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::limits::OperationGuard;
 use culprit_protocol::SourceShutdown;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 #[tokio::test]
 async fn foreign_journal_connection_cannot_attach_to_a_scan_even_when_the_current_database_has_matching_labels() {
@@ -45,7 +46,7 @@ async fn sealed_success_and_failure_history_attach_after_shutdown_and_reread_off
         let captured = read_by_id(&scan, &fixture).await;
         let LocalCapturedAnalysis::SourceOverhead(source) = captured.analysis() else { panic!("source overhead") };
         let expected = source.original().unwrap().clone();
-        let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             scan.attach(&options(), None, captured, operation).await
         })
         .await
@@ -138,7 +139,7 @@ async fn by_id_attach_admits_a_sealed_failed_capture_only_on_the_saved_route_and
 
     // Positive control: the route and generation that took the capture attach it; the view keeps no engine.
     let captured = read_by_id(&route, &fixture).await;
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         route.attach(&options(), None, captured, operation).await
     })
     .await
@@ -167,7 +168,7 @@ async fn by_id_attach_admits_a_sealed_failed_capture_only_on_the_saved_route_and
     .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     assert!(reader.analyze(route.request(&fixture.manifest.capture.observation_id, guard.handle())).await.is_err());
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         route.attach(&options(), None, captured, operation).await
     })
     .await

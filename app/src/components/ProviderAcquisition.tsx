@@ -1,6 +1,6 @@
 import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
 import type { ReadWorkExplanation } from "../gen/ReadWorkExplanation";
-import type { ReadWorkSummary } from "../gen/ReadWorkSummary";
+import type { ReadQueryMetrics } from "../gen/ReadQueryMetrics";
 import { digits } from "../lib/format";
 import { t } from "../lib/i18n";
 import { ObservationList } from "./ObservationList";
@@ -42,11 +42,11 @@ export function ProviderAcquisition({ report }: { report: ProviderAcquisitionRep
                 })}
               </p>
             )}
-            <Work report={explained.work} metrics={reader.work} />
+            <Work report={explained.work} templates={reader.work?.templates} />
             {reader.setup_accounting === "separate" && reader.setup_queries != null && (
               <p>{t("view.provider_acquisition.setup", { count: digits(String(reader.setup_queries)) })}</p>
             )}
-            {explained.setup_work && <Work report={explained.setup_work} metrics={reader.setup_work} />}
+            {explained.setup_work && <Work report={explained.setup_work} templates={reader.setup_work?.templates} />}
           </article>
         );
       }}
@@ -60,12 +60,12 @@ export function ProviderAcquisition({ report }: { report: ProviderAcquisitionRep
     </ObservationList>
   );
 }
-function Work({ report, metrics }: { report: ReadWorkExplanation; metrics: ReadWorkSummary | null }) {
+function Work({ report, templates }: { report: ReadWorkExplanation; templates: readonly ReadQueryMetrics[] | undefined }) {
   return (
     <details>
       <summary>{report.summary}</summary>
       {report.connection_work && <ConnectionWorkDetails report={report.connection_work} />}
-      {metrics && <ReadTemplateValues metrics={metrics} order={report.template_order} />}
+      {templates && <ReadTemplateValues templates={templates} order={report.template_order} />}
       {report.native_interval && <NativeReadDetails report={report.native_interval} />}
       {report.limitations.map((text, index) => (
         <p className="muted" key={index}>

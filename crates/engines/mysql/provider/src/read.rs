@@ -16,12 +16,13 @@ use crate::{
     rows::Rec,
 };
 use culprit_model::Result;
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
 };
 use culprit_read::{
-    ClientReadMetrics, ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder,
-    ReadProgress, ReadTaskOutcome, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch,
+    ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress,
+    ReadTaskOutcome, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch,
 };
 use mysql_async::{Conn, prelude::Queryable};
 use std::{

@@ -3,8 +3,9 @@ use crate::read::{NativeRead, ReadSession};
 use culprit_model::Result;
 use culprit_pgwire_host::Connector;
 use culprit_postgres_knowledge::reads::focused::{FocusedQuestion, ReadEndpoint};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown, text_query::ReadBinding};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture, NativeProfileGuard};
+use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 
 pub struct FocusedReader<Q, R = ReadSession> {
     question: Q,

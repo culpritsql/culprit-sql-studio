@@ -20,21 +20,25 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
         let (source, rows) = full_text_population_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
         let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
-            workspace
-                .scan_populations_with_completed_capture(
-                    "shop",
-                    &options(),
-                    CompletedCaptureScanInput {
-                        analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-                            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
-                        )),
-                        ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
-                    },
-                    operation,
-                )
-                .await
-        })
+        let result = crate::observed::run(
+            &workspace,
+            culprit_protocol::provider_observation::ProviderReadKind::Scan,
+            async |operation| {
+                workspace
+                    .scan_populations_with_completed_capture(
+                        "shop",
+                        &options(),
+                        CompletedCaptureScanInput {
+                            analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
+                                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::FullTextPopulations,
+                            )),
+                            ..captured.input(&captured.outbox.delivery(), &CollectionCancellation::default())
+                        },
+                        operation,
+                    )
+                    .await
+            },
+        )
         .await
         .unwrap();
         assert_eq!(state.active.load(Ordering::SeqCst), 0);

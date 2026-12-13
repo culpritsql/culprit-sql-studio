@@ -3,6 +3,7 @@
 
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::recipes::RecipeSubject;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -551,7 +552,7 @@ async fn scan_shared_resource_replay(
             .unwrap();
     workspace.connections().add(crate::observed::fixture_reader("shop", &engine)).unwrap();
     let options = SnapshotOptions { collect_shared_resources: true, ..Default::default() };
-    crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan("shop", &options, operation).await
     })
     .await
@@ -645,7 +646,7 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
         ..Default::default()
     };
     assert_eq!(
-        crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+        crate::observed::run(&ws, ProviderReadKind::Probe, async |operation| ws
             .connections()
             .probe(culprit_workspace::ProbeRequest::Draft(&new), operation)
             .await)
@@ -656,7 +657,7 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
     );
     assert!(ws.connections().list().unwrap().is_empty());
     assert_eq!(
-        crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+        crate::observed::run(&ws, ProviderReadKind::Probe, async |operation| ws
             .connections()
             .probe(culprit_workspace::ProbeRequest::Saved("unsaved"), operation)
             .await)
@@ -695,7 +696,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
         .expect("save connection");
 
     assert_eq!(
-        crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| ws
+        crate::observed::run(&ws, ProviderReadKind::Probe, async |operation| ws
             .connections()
             .probe(culprit_workspace::ProbeRequest::Saved("replayed"), operation)
             .await)
@@ -704,7 +705,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
         .engine,
         engine_ids::POSTGRES
     );
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("replayed", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -742,7 +743,7 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
             ..Default::default()
         })
         .expect("save connection");
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("replayed", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -1083,7 +1084,7 @@ async fn recorded_request(query_log: bool) {
             ..Default::default()
         })
         .unwrap();
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("recorded", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -1218,7 +1219,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
         })
         .unwrap();
 
-    let report = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("cloud-prod", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -1255,7 +1256,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
             ..Default::default()
         })
         .unwrap();
-    let degraded = crate::observed::run(&failing_ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let degraded = crate::observed::run(&failing_ws, ProviderReadKind::Scan, async |operation| {
         failing_ws.scan("cloud-denied", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -1403,14 +1404,14 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
     };
 
     for name in ["nodriver-pw", "nodriver-token"] {
-        let probe_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+        let probe_err = crate::observed::run(&ws, ProviderReadKind::Probe, async |op| {
             ws.connections().probe(culprit_workspace::ProbeRequest::Saved(name), op).await
         })
         .await
         .unwrap_err();
         assert_clean(&probe_err);
 
-        let settings_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+        let settings_err = crate::observed::run(&ws, ProviderReadKind::Probe, async |op| {
             ws.connections()
                 .probe(
                     culprit_workspace::ProbeRequest::Settings {
@@ -1428,7 +1429,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         .unwrap_err();
         assert_clean(&settings_err);
 
-        let ssh_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+        let ssh_err = crate::observed::run(&ws, ProviderReadKind::Probe, async |op| {
             ws.connections()
                 .probe(
                     culprit_workspace::ProbeRequest::Ssh {
@@ -1447,7 +1448,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
         .unwrap_err();
         assert_clean(&ssh_err);
 
-        let scan_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |op| {
+        let scan_err = crate::observed::run(&ws, ProviderReadKind::Scan, async |op| {
             ws.scan(name, &SnapshotOptions::default(), op).await
         })
         .await
@@ -1470,7 +1471,7 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
     let draft_validate_err = ws.connections().validate_draft(&draft).unwrap_err();
     assert_clean(&draft_validate_err);
 
-    let draft_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |op| {
+    let draft_err = crate::observed::run(&ws, ProviderReadKind::Probe, async |op| {
         ws.connections().probe(culprit_workspace::ProbeRequest::Draft(&draft), op).await
     })
     .await

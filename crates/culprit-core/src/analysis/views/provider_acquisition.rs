@@ -1,9 +1,10 @@
 //! Pure current-provider acquisition interpretation. It never attaches a historical source or native identity.
 use super::source_overhead::work;
-use crate::{ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReadKind, RecordedProviderAcquisition};
+use crate::{ProviderAcquisitionReport, ProviderAcquisitionSummary, RecordedProviderAcquisition};
 use culprit_checks::views::source_overhead::provider;
 use culprit_model::{format, t};
 use culprit_protocol::SourceAdmissionRoute;
+use culprit_protocol::provider_observation::ProviderReadKind;
 
 pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Option<Box<ProviderAcquisitionReport>> {
     let report = match snapshot.provider_acquisition()? {

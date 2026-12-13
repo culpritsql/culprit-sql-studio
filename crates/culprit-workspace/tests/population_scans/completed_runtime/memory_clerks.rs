@@ -1,6 +1,7 @@
 //! The actual shared Operational acquisition shape reaches a normal saved report through the existing owners.
 
 use culprit_mssql::resources::memory_clerks::memory_clerk_candidate;
+use culprit_protocol::provider_observation::ProviderReadKind;
 
 use super::*;
 use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
@@ -91,7 +92,7 @@ async fn shared_clerk_originals_attach_after_shutdown_save_and_reanalyze_without
     let captured = capture(false).await;
     let source = captured.source().clone();
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_populations_with_completed_capture(
                 "shop",
@@ -140,7 +141,7 @@ async fn original_journal_connection_is_checked_before_a_scan_provider_is_constr
     let captured = Captured::from_source("another-saved-connection", source, rows).await;
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     assert!(
-        crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
+        crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| workspace
             .scan_with_completed_capture(
                 "shop",
                 &options(),
@@ -179,7 +180,7 @@ async fn assert_retired_original_refused(
 
     let delivery = captured.outbox.delivery();
     let cancel = CollectionCancellation::default();
-    let scan = crate::observed::run(workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan = crate::observed::run(workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan_with_completed_capture("shop", &options(), input(captured, &delivery, &cancel), operation).await
     })
     .await;
@@ -265,7 +266,7 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                 .push(set.as_ref().clone());
         }
         let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
-        let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_with_completed_capture(
                     "shop",
@@ -308,7 +309,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
             _ => unreachable!(),
         }
         assert!(
-            crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| workspace
+            crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| workspace
                 .scan_with_completed_capture("shop", &options(), request, operation)
                 .await)
             .await
@@ -324,7 +325,7 @@ async fn corrupt_cancelled_or_oversized_clerk_reads_refuse_before_native_work() 
 async fn unconfirmed_native_shutdown_cannot_publish_independent_clerk_input() {
     let captured = capture(false).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Unconfirmed);
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan_with_completed_capture(
                 "shop",

@@ -16,7 +16,8 @@ use culprit_postgres_knowledge::{
     paged_capture::{PageHeader, PageRead, PageRow},
     retention::read::scope_complete,
 };
-use culprit_read::{ClientReadMetrics, NativePagedCapture};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::NativePagedCapture;
 
 pub fn postgres_page_dataset(read: PageRead) -> SnapshotDataset {
     match read {

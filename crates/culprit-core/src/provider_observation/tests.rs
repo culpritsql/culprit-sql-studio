@@ -1,8 +1,9 @@
 use super::{
-    Error, ErrorCode, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderCall, ProviderFactoryOutcome,
-    ProviderReadFailure, ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ReadWorkMetrics, Result,
+    Error, MAX_PROVIDER_READERS, ProviderAcquisitionSummary, ProviderCall, ProviderFactoryOutcome, ProviderReadFailure,
+    ProviderReadKind, ProviderReadObservation, ProviderReaderDisposition, ReadWorkMetrics, Result,
 };
 use culprit_model::{
+    ErrorCode,
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable},
 };

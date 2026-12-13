@@ -98,7 +98,7 @@ async fn each_scan_keeps_the_sizes_a_scan_a_day_before_read() {
         })
         .expect("save connection");
     let scan = || async {
-        crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        crate::observed::run(&ws, culprit_protocol::provider_observation::ProviderReadKind::Scan, async |operation| {
             ws.scan("shop", &SnapshotOptions::default(), operation).await
         })
         .await

@@ -351,7 +351,7 @@ impl Connections<'_> {
         name: &str,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(ConnectionInfo, culprit_core::ProviderCall<ServerInfo>)> {
-        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
+        observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Probe)?;
         let route = self.saved_route(name)?;
         let (info, _) = self.connection_at_route_in(&route, self.roster)?;
         let call = self.probe_saved_route(route, SavedProbe::Current, observation).await?;
@@ -1340,7 +1340,7 @@ impl Connections<'_> {
             ProbeRequest::Settings { name, settings } => (name, SavedProbe::Settings(settings)),
             ProbeRequest::Ssh { name, ssh } => (name, SavedProbe::Ssh(ssh)),
         };
-        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
+        observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Probe)?;
         let route = self.saved_route(name)?;
         self.probe_saved_route(route, probe, observation).await
     }
@@ -1401,7 +1401,7 @@ impl Connections<'_> {
         observation: culprit_core::ProviderOperationObservation,
         preparation: impl std::future::Future<Output = Result<ProbePreparation>>,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
-        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
+        observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Probe)?;
         let mut operation = self.begin_source_operation(&route, None, observation).await?;
         let prepared = preparation.await.and_then(|prepared| {
             route.require_current(self)?;
@@ -1886,7 +1886,8 @@ mod tests {
 
     #[tokio::test]
     async fn omitted_security_probe_refuses_a_save_between_snapshot_and_revision() {
-        use culprit_core::{ConnectionSecurity, ProviderReadKind};
+        use culprit_core::ConnectionSecurity;
+        use culprit_protocol::provider_observation::ProviderReadKind;
         use std::{
             cell::RefCell,
             rc::Rc,
@@ -1974,7 +1975,7 @@ mod tests {
     #[cfg(feature = "auth-aws")]
     #[tokio::test]
     async fn omitted_security_probe_materializes_the_mysql_ca_alias_only_in_the_draft() {
-        use culprit_core::ProviderReadKind;
+        use culprit_protocol::provider_observation::ProviderReadKind;
         use std::{path::Path, sync::Arc};
 
         let home = tempfile::tempdir().unwrap();

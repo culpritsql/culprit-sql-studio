@@ -4,6 +4,7 @@ use crate::capture_fixtures::table_memory::table_memory_evidence;
 use culprit_core::Report;
 use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_mssql::operations::table_memory::TableMemoryReport;
+use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
 use culprit_workspace::LocalSnapshotAnalysis;
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
@@ -37,7 +38,7 @@ async fn selected_table_memory_attaches_after_native_shutdown_and_replays_withou
         let (source, rows) = table_memory_evidence(case);
         let captured = Captured::from_source("shop", source.clone(), rows).await;
         let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
-        let result = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let result = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace
                 .scan_populations_with_completed_capture(
                     "shop",
@@ -156,7 +157,7 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
         let result = if cause == "cancelled" {
             let cancellation = CollectionCancellation::default();
             cancellation.cancel();
-            crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+            crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
                 workspace
                     .scan_with_completed_capture(
                         "shop",

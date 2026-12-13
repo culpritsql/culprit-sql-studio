@@ -1,8 +1,9 @@
 //! The driver owns the YSQL session used for one bounded activity frame.
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown, activity::ActivityFrame, text_query::MeteredQuery as _};
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_read::NativeFrozenCapture;
 pub use culprit_yugabyte_knowledge::reads::activity::bounded_budget;
 use culprit_yugabyte_knowledge::{family::activity_point::BackendPoint, reads::activity::capture};
 

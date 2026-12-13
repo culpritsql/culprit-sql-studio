@@ -1,8 +1,9 @@
 //! The transport owns one bounded row stream through final verification and close.
 use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
+use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SnapshotRecheck, SourceShutdown, text_query::MeteredQuery as _};
-use culprit_read::{ClientReadMetrics, NativePagedCapture, ReadBatch};
+use culprit_read::{NativePagedCapture, ReadBatch};
 use culprit_yugabyte_knowledge::{
     paged_capture::{PageHeader, PageRead, PageRow},
     reads::paged::PageCapture,

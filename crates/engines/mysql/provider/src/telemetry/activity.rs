@@ -5,7 +5,8 @@ use culprit_mysql_knowledge::reads::capture::activity::capture;
 use culprit_protocol::NativeReadContext;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_protocol::activity::ActivityFrame;
-use culprit_read::{ClientReadMetrics, NativeFrozenCapture};
+use culprit_protocol::read_metrics::ClientReadMetrics;
+use culprit_read::NativeFrozenCapture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(super) mod tests;
 #[cfg(any(test, feature = "native-test-support"))]

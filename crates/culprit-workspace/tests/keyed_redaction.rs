@@ -1,5 +1,6 @@
 //! End-to-end workspace keyed redaction contract tests.
 
+use culprit_protocol::provider_observation::ProviderReadKind;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -148,7 +149,7 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
     let ws_a1 = provisioned_workspace(&dir_a, store_a.clone(), base.clone(), false);
     let ws_b = provisioned_workspace(&dir_b, store_b.clone(), base.clone(), false);
 
-    let scan_a1 = crate::observed::run(&ws_a1, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan_a1 = crate::observed::run(&ws_a1, ProviderReadKind::Scan, async |operation| {
         ws_a1.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -156,13 +157,13 @@ async fn workspace_key_is_stable_across_scans_and_reopen_distinct_across_workspa
 
     // Reopen workspace A with the same durable secret store and scan again.
     let ws_a2 = provisioned_workspace(&dir_a, store_a.clone(), base.clone(), true);
-    let scan_a2 = crate::observed::run(&ws_a2, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan_a2 = crate::observed::run(&ws_a2, ProviderReadKind::Scan, async |operation| {
         ws_a2.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
     .unwrap();
 
-    let scan_b = crate::observed::run(&ws_b, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan_b = crate::observed::run(&ws_b, ProviderReadKind::Scan, async |operation| {
         ws_b.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -284,7 +285,7 @@ async fn provider_claims_of_shared_or_preissued_labels_cannot_reach_saved_or_rep
         space.name_token = Some(forged.clone());
     }
     let ws = provisioned_workspace(&dir, store.clone(), snapshot.clone(), false);
-    let live = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let live = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -350,7 +351,7 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
     let sql = "SELECT * FROM public.orders";
     assert_ne!(prod.audit_sql_fingerprint(sql).unwrap(), staging.audit_sql_fingerprint(sql).unwrap());
 
-    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -418,7 +419,7 @@ async fn digest_links_follow_verified_ownership_and_the_detached_directory() {
         fixture_snapshot_with_canaries("digest-link"),
         false,
     );
-    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -466,7 +467,7 @@ async fn saved_digest_rejects_another_owner_and_deferred_collections_drop_suppli
         fixture_snapshot_with_canaries("deferred"),
         false,
     );
-    let mut scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let mut scan = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -547,7 +548,7 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
             ..Default::default()
         })
         .unwrap();
-    let scan_err = crate::observed::run(&unprovisioned, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan_err = crate::observed::run(&unprovisioned, ProviderReadKind::Scan, async |operation| {
         unprovisioned.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -578,7 +579,7 @@ async fn missing_or_deleted_workspace_key_refuses_scan_and_digest_without_fallba
     let account =
         format!("workspace-redaction:{}", culprit_model::plan::digest(canonical.as_os_str().as_encoded_bytes()));
     store.delete(&account).unwrap();
-    let deleted_scan_err = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let deleted_scan_err = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -706,7 +707,7 @@ async fn finding_exports_reuse_the_published_route_token_and_require_a_current_q
         fixture_snapshot_with_canaries("export-private-label"),
         false,
     );
-    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await
@@ -757,7 +758,7 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
     let base = fixture_snapshot_with_canaries("export-canary-7");
     let ws = provisioned_workspace(&dir, store.clone(), base, false);
 
-    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let scan = crate::observed::run(&ws, ProviderReadKind::Scan, async |operation| {
         ws.scan("shop", &SnapshotOptions::default(), operation).await
     })
     .await

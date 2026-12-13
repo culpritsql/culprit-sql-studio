@@ -1,7 +1,6 @@
 use super::*;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::*;
 use culprit_model::error::ErrorDetail;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,

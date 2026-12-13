@@ -7,10 +7,9 @@ use culprit_check_kit::index_findings::score_for_share;
 use culprit_check_kit::workload_finding::query_impact;
 use culprit_model::finding::{Actionability, Impact, QueryRef, SubjectKind};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
-use culprit_model::workload::QueryStat;
 use culprit_model::{Severity, format, key};
 
-use super::{RefinableFinding, RefinePlan, RefineSnapshot, RefineTable, share_of_listed};
+use super::{RefinableFinding, RefinePlan, RefineSnapshot, RefineTable};
 
 pub fn trace<F: RefinableFinding>(rule: &str, findings: &[F], from: usize, into: usize) -> RefinementDecision {
     let source = findings[from].finding();
@@ -47,21 +46,19 @@ impl<F: RefinableFinding> Absorption<F> {
         let target = findings[into].finding();
         let history = source_ref.inactive
             || source_ref.actionability == Actionability::History
-            || s.workload.is_some_and(|w| {
-                source_ref
-                    .queries
-                    .iter()
-                    .filter_map(|r| w.query(&r.id))
-                    .any(|q| query_is_history(s.workload, q, !s.workload_absence_problem))
-            });
-        let of_listed = |f: &F| f.finding().impact.db_time_share.is_none() || share_of_listed(s.workload, f).is_some();
+            || source_ref
+                .queries
+                .iter()
+                .filter_map(|r| s.query(&r.id))
+                .any(|q| query_is_history(s.workload, q, s.workload_complete));
+        let of_listed = |f: &F| f.finding().impact.db_time_share.is_none() || s.share_of_listed(f).is_some();
         let listed_share = if (target.impact.db_time_share.is_some() || source_ref.impact.db_time_share.is_some())
             && of_listed(&findings[into])
             && of_listed(&source)
         {
             s.workload.and_then(|w| {
                 let ids: BTreeSet<_> = target.queries.iter().chain(&source_ref.queries).map(|r| &r.id).collect();
-                let all: Option<Vec<_>> = ids.iter().map(|id| w.query(id)).collect();
+                let all: Option<Vec<_>> = ids.iter().map(|id| s.query(id)).collect();
                 query_impact(w, &all?).map(|impact| impact.share)
             })
         } else {
@@ -122,14 +119,4 @@ impl<F: RefinableFinding> Absorption<F> {
         findings.remove(self.from);
         if self.from < self.into { self.into - 1 } else { self.into }
     }
-}
-
-pub type CompleteQueries<'a, Query> = Option<Vec<&'a Query>>;
-
-pub fn complete_queries<'a, F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
-    s: &RefineSnapshot<'a, P, C, V, W, Tb>,
-    f: &F,
-) -> CompleteQueries<'a, QueryStat<P, C, V, W>> {
-    let w = s.workload?;
-    f.finding().queries.iter().map(|r| w.query(&r.id)).collect()
 }

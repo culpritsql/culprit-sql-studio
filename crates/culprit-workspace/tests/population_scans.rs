@@ -1,4 +1,5 @@
 //! Batch scans acquire native inputs once, then analyze and cache exact populations after dropping that owner.
+use culprit_protocol::provider_observation::ProviderReadKind;
 #[cfg(feature = "collector")]
 mod completed_runtime;
 use async_trait::async_trait;
@@ -277,7 +278,7 @@ fn install_native_provider(
 #[tokio::test]
 async fn ordinary_scan_analyzes_all_groups_once_and_keeps_the_default_cache_independent() {
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan("shop", &options(), operation).await
     })
     .await
@@ -316,7 +317,7 @@ async fn ordinary_scan_analyzes_all_groups_once_and_keeps_the_default_cache_inde
 async fn explicit_selection_acquires_and_publishes_only_the_requested_group() {
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     let selected = SnapshotOptions { workload_population: Some(NativeIdentity::new("7")), ..options() };
-    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan_populations("shop", &selected, operation).await
     })
     .await
@@ -353,7 +354,7 @@ async fn invalid_batch_membership_is_rejected_before_auxiliary_reads_analysis_or
     ));
     for batch in [duplicate, foreign_target] {
         let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-        let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace.scan_populations("shop", &options(), operation).await
         })
         .await
@@ -374,7 +375,7 @@ async fn foreign_population_owner_is_rejected_before_auxiliary_reads_or_publicat
     foreign.options = batch.populations[1].options.clone();
     batch.populations[1] = foreign;
     let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan_populations("shop", &options(), operation).await
     })
     .await
@@ -391,7 +392,7 @@ async fn foreign_population_owner_is_rejected_before_auxiliary_reads_or_publicat
 #[tokio::test]
 async fn unconfirmed_native_shutdown_cannot_publish_any_population() {
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Unconfirmed);
-    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan_populations("shop", &options(), operation).await
     })
     .await
@@ -408,7 +409,7 @@ async fn redacted_verification_preserves_selected_finding_links_and_withholds_un
     use culprit_workspace::presentation::{disclosure, mask::finding_id_embeds_identity};
 
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan_populations("shop", &options(), operation).await
     })
     .await
@@ -446,7 +447,7 @@ async fn fresh_scan_does_not_confer_its_key_on_an_unowned_verification_baseline(
     use culprit_workspace::presentation::{disclosure, mask::finding_id_embeds_identity};
 
     let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan_populations("shop", &options(), operation).await
     })
     .await
@@ -475,7 +476,7 @@ async fn fresh_scan_does_not_confer_its_key_on_an_unowned_verification_baseline(
 async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_same_finding_id() {
     use culprit_workspace::export::{ExportFormat, ExportOptions};
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
-    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace.scan_populations("shop", &options(), operation).await
     })
     .await
@@ -560,7 +561,7 @@ async fn a_failed_explicit_group_cannot_borrow_an_application_logs_unpartitioned
     let (home, workspace, _) = workspace(batch, SourceShutdown::Quiescent);
     let selected = SnapshotOptions { workload_population: Some(NativeIdentity::new("7")), ..options() };
     let missing_log = home.path().join("must-not-be-opened.jsonl");
-    let report = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+    let report = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace
             .scan(
                 "shop",
@@ -590,7 +591,7 @@ async fn a_selected_or_automatic_group_cannot_borrow_another_connections_last_ac
             batch.populations = vec![selected];
         }
         let (_home, workspace, state) = workspace(batch, SourceShutdown::Quiescent);
-        let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
             workspace.scan_populations("shop", &options(), operation).await
         })
         .await

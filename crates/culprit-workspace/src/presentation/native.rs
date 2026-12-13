@@ -1103,14 +1103,14 @@ mod tests {
     #[test]
     fn cached_plan_output_bounds_entries_and_keeps_unavailable_plan_and_source_reasons() {
         let report = CachedPlanReport {
-            title: "Captured plan evidence".into(),
-            summary: "Retained definitions inspected: 8.".into(),
+            title: culprit_model::message!("engine.cached_plans.title").into(),
+            summary: culprit_model::message!("engine.cached_plans.summary", count = 8).into(),
             sources: vec![SourceOutcome {
                 source: culprit_model::SourceId::parse("native-definitions").expect("a valid source identifier"),
                 state: SourceState::Partial,
                 reason: Some(culprit_model::LocalizedText::raw("Original native visibility was incomplete.")),
             }],
-            limitations: vec!["Retained evidence has its own lifetime.".into()],
+            limitations: vec![culprit_model::message!("engine.cached_plans.limitation.population").into()],
             entries: (0..8)
                 .map(|id| CachedPlanEntry {
                     source: "native-definitions".into(),
@@ -1118,8 +1118,8 @@ mod tests {
                     definition_version: "version".into(),
                     identity: None,
                     plan: None,
-                    limitations: vec![culprit_core::CachedPlanLimitation {
-                        reason: culprit_core::CachedPlanLimit::UnusablePlan,
+                    limitations: vec![culprit_protocol::reports::cached_plans::CachedPlanLimitation {
+                        reason: culprit_protocol::reports::cached_plans::CachedPlanLimit::UnusablePlan,
                         explanation: culprit_model::message!("engine.cached_plans.limit.unusable").into(),
                     }],
                 })

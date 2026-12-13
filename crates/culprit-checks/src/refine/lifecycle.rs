@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use super::merge::complete_queries;
 use culprit_check_kit::evidence::{last_ran_by_first_scan, ran_once, shared_silence, silent_long_enough};
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::workload_finding::{index_work_is_material, slow_log_only};
@@ -14,8 +13,8 @@ use culprit_model::{Fix, Severity, format, t};
 
 use super::{
     MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefineLimitation, RefinePlan, RefineSnapshot,
-    RefineTable, TableCatalogIndex, WriteSuccessorIndex, about_queries, admitted_query_plan, try_creates_something_for,
-    try_table_gone_indexed, write_targets_portable,
+    RefineTable, about_queries, admitted_query_plan, try_creates_something_for, try_table_gone_indexed,
+    write_targets_portable,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,12 +73,28 @@ pub struct Decision {
     pub change: Change,
 }
 
+fn successor_for<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
+    statements: &[&culprit_model::workload::QueryStat<P, C, V, W>],
+    at: usize,
+    limitations: &mut Vec<(usize, RefineLimitation)>,
+) -> Option<String> {
+    let [query] = statements else { return None };
+    match cx.successor(query) {
+        Ok(found) => found.map(|q| q.id.clone()),
+        Err(limitation) => {
+            limitations.push((at, limitation));
+            None
+        }
+    }
+}
+
 pub fn has_measured_index_work<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     s: &RefineSnapshot<'_, P, C, V, W, Tb>,
     f: &F,
 ) -> bool {
     let Some(w) = s.workload else { return false };
-    complete_queries(s, f).is_some_and(|q| index_work_is_material(Some(w), !s.workload_absence_problem, &q))
+    s.complete_queries(f).is_some_and(|q| index_work_is_material(Some(w), s.workload_complete, &q))
 }
 
 pub fn recommends_unfiltered_index_in<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
@@ -121,10 +136,6 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
 ) -> (Vec<Decision>, Vec<(usize, RefineLimitation)>) {
     let s = &cx.snapshot;
     let grammar = cx.profile.grammar();
-    let table_index = matches!(policy, Policy::Gone | Policy::Stopped | Policy::Creation)
-        .then(|| TableCatalogIndex::build(s.tables, grammar));
-    let successor_index = matches!(policy, Policy::Stopped | Policy::Creation)
-        .then(|| WriteSuccessorIndex::build(s, cx.profile, cx.plans, cx.host.is_monitoring_text));
     let mut decisions = Vec::new();
     let mut limitations = Vec::new();
     let mut push = |at: usize, change, tables| {
@@ -149,7 +160,7 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
                 let mut queries = Vec::with_capacity(f.queries.len());
                 let mut missing = Vec::new();
                 for reference in &f.queries {
-                    match w.query(&reference.id) {
+                    match s.query(&reference.id) {
                         Some(query) => queries.push(query),
                         None => missing.push(reference.id.clone()),
                     }
@@ -162,41 +173,25 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
                     push(at, Change::MissingQueries(missing), Vec::new());
                     continue;
                 }
-                let Some((seconds, last)) = shared_silence(w, &queries, !s.workload_absence_problem) else { continue };
+                let Some((seconds, last)) = shared_silence(w, &queries, s.workload_complete) else { continue };
                 let one = queries.len() == 1;
                 let by_first_scan = last_ran_by_first_scan(w, last);
                 let last = last.to_owned();
                 if silent_long_enough(seconds) {
-                    let successor = if one {
-                        match successor_index.as_ref().expect("built for Stopped").find_for(
-                            s,
-                            table_index.as_ref().expect("built for Stopped"),
-                            queries[0],
-                            grammar,
-                            cx.plans,
-                        ) {
-                            Ok(found) => found.map(|q| q.id.clone()),
-                            Err(limitation) => {
-                                limitations.push((at, limitation));
-                                None
-                            }
-                        }
-                    } else {
-                        None
-                    };
+                    let successor = successor_for(cx, &queries, at, &mut limitations);
                     push(at, Change::Stopped { seconds, last, one, by_first_scan, successor }, Vec::new());
                 } else {
                     push(at, Change::Quiet { seconds, last, one, by_first_scan }, Vec::new());
                 }
             }
             Policy::Once if !f.inactive && about_queries(f_entry) => {
-                if let Some(q) = complete_queries(s, f_entry).filter(|q| !q.is_empty() && q.iter().all(|q| ran_once(q)))
+                if let Some(q) = s.complete_queries(f_entry).filter(|q| !q.is_empty() && q.iter().all(|q| ran_once(q)))
                 {
                     push(at, Change::Once { one: q.len() == 1, slow_log: slow_log_only(s.workload) }, Vec::new());
                 }
             }
             Policy::Gone if about_queries(f_entry) => {
-                let Some(statements) = complete_queries(s, f_entry) else { continue };
+                let Some(statements) = s.complete_queries(f_entry) else { continue };
                 if let Some(oversized) = statements.iter().find(|q| q.text.len() > MAX_REFINE_SQL_BYTES) {
                     limitations.push((
                         at,
@@ -216,9 +211,8 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
                     })
                     .collect();
                 let mut all_gone = !tables.is_empty();
-                let ti = table_index.as_ref().expect("built for Gone");
                 for t in &tables {
-                    match try_table_gone_indexed(s, ti, t, grammar, &statements) {
+                    match try_table_gone_indexed(s, cx.catalog(), t, grammar, &statements) {
                         Ok(true) => {}
                         Ok(false) => {
                             all_gone = false;
@@ -238,24 +232,8 @@ pub fn decide_with_limitations<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: 
             Policy::Creation if f.inactive && s.workload.is_some() => match try_creates_something_for(f_entry, grammar)
             {
                 Ok(true) => {
-                    let q = complete_queries(s, f_entry).unwrap_or_default();
-                    let successor = if q.len() == 1 {
-                        match successor_index.as_ref().expect("built for Creation").find_for(
-                            s,
-                            table_index.as_ref().expect("built for Creation"),
-                            q[0],
-                            grammar,
-                            cx.plans,
-                        ) {
-                            Ok(found) => found.map(|q| q.id.clone()),
-                            Err(limitation) => {
-                                limitations.push((at, limitation));
-                                None
-                            }
-                        }
-                    } else {
-                        None
-                    };
+                    let q = s.complete_queries(f_entry).unwrap_or_default();
+                    let successor = successor_for(cx, &q, at, &mut limitations);
                     push(at, Change::Creation { one: f.queries.len() <= 1, successor }, Vec::new());
                 }
                 Ok(false) => {}
@@ -426,7 +404,7 @@ impl Decision {
         let s = &cx.snapshot;
         let f = f_entry.finding_mut();
         let successor = |id: &Option<String>, creation: bool| {
-            id.as_deref().and_then(|id| s.workload?.query(id)).map(|q| {
+            id.as_deref().and_then(|id| s.query(id)).map(|q| {
                 let handle = cx.query_handle(q);
                 if creation {
                     t!("refine.lifecycle.successor_took_its_place", query = &q.id, handle = handle)

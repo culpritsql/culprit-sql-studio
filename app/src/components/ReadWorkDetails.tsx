@@ -1,4 +1,4 @@
-import type { ReadWorkSummary } from "../gen/ReadWorkSummary";
+import type { ReadQueryMetrics } from "../gen/ReadQueryMetrics";
 import type { SourceConnectionExplanation } from "../gen/SourceConnectionExplanation";
 import type { SourceNativeIntervalExplanation } from "../gen/SourceNativeIntervalExplanation";
 import { digits, duration } from "../lib/format";
@@ -34,11 +34,11 @@ export function NativeReadDetails({ report }: { report: SourceNativeIntervalExpl
     </details>
   );
 }
-export function ReadTemplateValues({ metrics, order }: { metrics: ReadWorkSummary; order: number[] }) {
+export function ReadTemplateValues({ templates, order }: { templates: readonly ReadQueryMetrics[]; order: number[] }) {
   return (
     <>
       {order.map((index) => {
-        const metric = metrics.templates[index];
+        const metric = templates[index];
         return (
           metric && (
             <div key={metric.template_id} style={{ overflowWrap: "anywhere" }}>

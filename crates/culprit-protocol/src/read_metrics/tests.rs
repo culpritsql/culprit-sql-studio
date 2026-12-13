@@ -1,7 +1,7 @@
 //! Qualification and disclosure of measured client work independent of native session evidence.
-use crate::restrict_read_templates;
+use super::{client_cost_fits, restrict_read_templates};
+use crate::{CollectionStop, ReadQueryMetrics, ReadStopCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
-use culprit_protocol::{CollectionStop, ReadQueryMetrics, ReadStopCount};
 
 fn sample_metric(sql_tag: &str, statement: DefinitionPayload) -> ReadQueryMetrics {
     ReadQueryMetrics {
@@ -82,14 +82,9 @@ fn cost_accepts_only_positive_settled_work_within_both_limits() {
         ..sample_metric(name, DefinitionPayload::from_redacted_text("SELECT 1".into()))
     };
     let mut measured = [metric("first"), metric("second")];
-    let budget = culprit_protocol::CollectionBudget {
-        max_queries: 6,
-        total_bytes: 2048,
-        page_bytes: 1024,
-        ..Default::default()
-    };
+    let budget = crate::CollectionBudget { max_queries: 6, total_bytes: 2048, page_bytes: 1024, ..Default::default() };
     let accepts =
-        |active, untracked, rows: &[ReadQueryMetrics]| crate::client_cost_fits(None, active, untracked, rows, &budget);
+        |active, untracked, rows: &[ReadQueryMetrics]| client_cost_fits(None, active, untracked, rows, &budget);
     assert!(accepts(0, 0, &measured));
     assert!(!accepts(1, 0, &measured));
     assert!(!accepts(0, 1, &measured));

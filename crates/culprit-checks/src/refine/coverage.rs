@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingCause, FindingRole, QueryRef, SubjectKind};
 use culprit_model::plan::{NodeKind, PlanKind, PlanWarning};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
-use culprit_model::workload::Workload;
 use culprit_model::{CheckPlans, Severity};
 
 use super::{
@@ -108,11 +107,7 @@ fn selected_spilling_sort<P: RefinePlan, C, V, W, Tb: RefineTable>(
     plans: Option<CheckPlans<'_>>,
 ) -> bool {
     let Some(node_id) = reference.plan_node else { return false };
-    let Some(plan) = s
-        .workload
-        .and_then(|workload| workload.query(&reference.id))
-        .and_then(|query| admitted_query_plan(query, plans))
-    else {
+    let Some(plan) = s.query(&reference.id).and_then(|query| admitted_query_plan(query, plans)) else {
         return false;
     };
     if plan.kind != PlanKind::Actual {
@@ -132,7 +127,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     let s = &cx.snapshot;
     let grammar = cx.profile.grammar();
     let heavy = if matches!(policy, Policy::Heavy) {
-        heavy_causes(s.workload, cx.inputs.matched_tuning_population, findings)
+        heavy_causes(s, cx.inputs.matched_tuning_population, findings)
     } else {
         BTreeMap::new()
     };
@@ -243,12 +238,12 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     trace
 }
 
-fn heavy_causes<F: RefinableFinding, P, C, V, W>(
-    workload: Option<&Workload<P, C, V, W>>,
+fn heavy_causes<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    s: &RefineSnapshot<'_, P, C, V, W, Tb>,
     matched_tuning_population: bool,
     findings: &[F],
 ) -> BTreeMap<String, Vec<(usize, Severity, f64)>> {
-    let own_share = |id: &str| workload.and_then(|w| w.query(id).map(|q| w.statement_share(q)));
+    let own_share = |id: &str| s.workload.and_then(|w| s.query(id).map(|q| w.statement_share(q)));
     let mut causes: BTreeMap<String, Vec<(usize, Severity, f64)>> = BTreeMap::new();
     for (at, f_entry) in findings.iter().enumerate() {
         let f = f_entry.finding();

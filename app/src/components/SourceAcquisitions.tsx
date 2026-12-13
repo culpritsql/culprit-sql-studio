@@ -29,7 +29,7 @@ export function SourceAcquisitions({ reports }: { reports: HistoricalSourceOverh
         {report.connection_work && <ConnectionWorkDetails report={report.connection_work}/>}
         {report.native_interval && <NativeReadDetails report={report.native_interval}/>}
         {evidence.read_metrics && <details><summary>{t("ui.retained_failures.observations")}</summary>
-          <ReadTemplateValues metrics={evidence.read_metrics} order={report.template_order}/>
+          <ReadTemplateValues templates={evidence.read_metrics.templates} order={report.template_order}/>
         </details>}
         <details><summary>{t("ui.memory_failures.limitations")}</summary>
           {report.limitations.map((text, index) => <p className="muted" key={index}>{text}</p>)}
