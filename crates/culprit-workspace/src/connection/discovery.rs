@@ -312,6 +312,42 @@ mod preview_tests {
     }
 
     #[test]
+    fn discovery_policy_admits_declared_cloud_targets_without_comparing_engine_names() {
+        static OTHER: culprit_model::EngineId = culprit_model::EngineId::from_static("alternate-owner");
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut candidate = rds_candidate();
+        let profile = roster.require(&candidate.engine).unwrap().spec();
+        let other = culprit_model::Profile { id: &OTHER, ..*profile };
+        candidate.engine = OTHER.clone();
+        let resolved = resolve_cloud_target_in(&candidate, &other).unwrap();
+        assert_eq!(resolved.auth, AuthKind::AWS_IAM);
+        candidate.cloud = discover::Cloud::Azure;
+        candidate.host = "orders.postgres.database.azure.com".into();
+        candidate.auth = AuthKind::ENTRA;
+        let resolved = resolve_cloud_target_in(&candidate, &other).unwrap();
+        assert_eq!(resolved.auth, AuthKind::ENTRA);
+        assert!(resolved.user.is_none());
+        candidate.host = "orders.example".into();
+        let resolved = resolve_cloud_target_in(&candidate, &other).unwrap();
+        assert_eq!(resolved.auth, AuthKind::PASSWORD);
+        assert_eq!(resolved.user.as_deref(), Some("reader"));
+    }
+
+    #[test]
+    fn discovery_policy_never_overrides_an_unsupported_azure_target() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut candidate = rds_candidate();
+        candidate.cloud = discover::Cloud::Azure;
+        candidate.engine = culprit_portable_roster::engine_ids::MSSQL;
+        candidate.host = "orders.database.windows.net".into();
+        candidate.auth = AuthKind::ENTRA;
+        let owner = roster.require(&candidate.engine).unwrap().spec();
+        let unsupported = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap().spec();
+        let restricted = culprit_model::Profile { connection: unsupported.connection, ..*owner };
+        assert!(resolve_cloud_target_in(&candidate, &restricted).is_err());
+    }
+
+    #[test]
     fn an_iam_recommendation_is_checked_against_the_current_profile_and_endpoint() {
         let roster = culprit_portable_roster::builtin_roster();
         let mut candidate = rds_candidate();
