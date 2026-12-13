@@ -563,7 +563,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     r.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Collected),
         source_reason: None,
-        title: "Page waits".into(),
+        title: culprit_model::i18n::ReportText::display_only("Page waits"),
         summary: "Page wait summary".into(),
         recorded_incident: Some(PageWaitRecordedIncident {
             original: evidence_ref("canary-page-incident-scope"),
@@ -770,7 +770,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_rows: 1,
         read_complete: true,
         observed_at: Some("2026-10-01T10:00:00Z".into()),
-        title: "Pool settings".into(),
+        title: culprit_model::i18n::ReportText::display_only("Pool settings"),
         summary: "Pool summary".into(),
         fields: vec![],
         limitations: vec![],
@@ -789,7 +789,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         tempdb_created_without_offset: None,
         native_rows: 0,
         observed_rows: 0,
-        title: "Tempdb metadata memory".into(),
+        title: culprit_model::i18n::ReportText::display_only("Tempdb metadata memory"),
         summary: "Tempdb summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -814,7 +814,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         presented_rows: 0,
         entries_limited: false,
         file_summary: None,
-        title: "Storage".into(),
+        title: culprit_model::i18n::ReportText::display_only("Storage"),
         summary: "Storage summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -886,7 +886,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_rows: 1,
         presented_rows: 1,
         entries_limited: false,
-        title: "Memory clerks".into(),
+        title: culprit_model::i18n::ReportText::display_only("Memory clerks"),
         summary: "Memory clerks summary".into(),
         limitations: vec![],
         entries: vec![MemoryClerkEntry {
@@ -909,7 +909,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_rows: 0,
         presented_rows: 0,
         entries_limited: false,
-        title: "Wait counters".into(),
+        title: culprit_model::i18n::ReportText::display_only("Wait counters"),
         summary: "Wait counters summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -925,7 +925,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         state_rows: 0,
         presented_rows: 0,
         entries_limited: false,
-        title: "Replication".into(),
+        title: culprit_model::i18n::ReportText::display_only("Replication"),
         summary: "Replication summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -935,7 +935,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         context: Some(Box::new(native_context("canary-stmtwork-host.invalid", "canary-stmtwork-db"))),
         source_state: Some(SourceState::Collected),
         source_reason: None,
-        title: "Statement work".into(),
+        title: culprit_model::i18n::ReportText::display_only("Statement work"),
         summary: "Statement work summary".into(),
         limitations: vec![],
         entries: vec![],
@@ -950,7 +950,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         observed_rows: 1,
         binding: FocusedRequestBinding::Independent,
         membership: FocusedRequestMembership::Observed,
-        title: "Maintenance progress".into(),
+        title: culprit_model::i18n::ReportText::display_only("Maintenance progress"),
         summary: "Maintenance summary".into(),
         limitations: vec![],
         entries: vec![MaintenanceProgressEntry {
@@ -1578,7 +1578,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     r.put_native_fixture(culprit_core::NativeDetail::PageWaits(Box::new(PageWaitReport {
         source_state: Some(SourceState::Collected),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("CANARY_PW_SOURCE_REASON")),
-        title: "CANARY_PW_TITLE".into(),
+        title: culprit_model::i18n::ReportText::display_only("CANARY_PW_TITLE"),
         summary: "CANARY_PW_SUMMARY".into(),
         recorded_incident: None,
         limitations: vec![culprit_model::i18n::ReportText::display_only("CANARY_PW_LIMITATION")],
@@ -1989,8 +1989,8 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
 
 #[test]
 fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds_banners_and_database() {
-    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
     use culprit_model::Environment;
+    use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
     let side = |conn: &str, db: &str, product: &str, version: &str| DriftSide {
         connection: conn.into(),
@@ -2081,8 +2081,8 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
 
 #[test]
 fn cli_drift_disclosure_covers_column_and_setting_items() {
-    use culprit_core::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
     use culprit_model::Environment;
+    use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
     let side = |conn: &str, db: &str| DriftSide {
         connection: conn.into(),

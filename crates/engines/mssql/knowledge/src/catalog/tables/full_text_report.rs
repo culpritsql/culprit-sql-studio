@@ -74,7 +74,7 @@ pub fn report(
         limitations.push(t!("view.table_full_text.limit.read"));
     }
     TableFullTextReport {
-        title: t!("view.table_full_text.title"),
+        title: culprit_model::message!("view.table_full_text.title").into(),
         summary: t!("view.table_full_text.summary", count = format::digits(entries.len().to_string())),
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(|source| {

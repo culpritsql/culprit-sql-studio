@@ -76,7 +76,7 @@ DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInv
 DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
 DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
-Drift.ts DriftItem.ts DriftKind.ts DriftPresence.ts DriftSide.ts ElapsedTimeExplanation.ts EngineFact.ts
+ElapsedTimeExplanation.ts EngineFact.ts
 EscalationBaseline.ts
 FileFeedPosition.ts FileFeedRange.ts
 Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts

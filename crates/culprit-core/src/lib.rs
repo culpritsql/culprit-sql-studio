@@ -90,7 +90,6 @@ pub mod coverage;
 pub mod dashboard;
 pub mod derived_diagnosis;
 mod diagnostic_ancestry;
-pub mod drift;
 pub mod events;
 pub mod evidence;
 pub mod facts;
@@ -138,7 +137,6 @@ pub use crate::derived_diagnosis::{
     DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentMessages,
     DerivedIncidentQuery, DerivedQueryIdentity,
 };
-pub use crate::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, server_label};
 pub use crate::events::ChangeEvent;
 pub use crate::facts::EngineFact;
 pub use crate::finding_facts::{FindingFacts, StatementGrantReference};

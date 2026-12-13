@@ -30,7 +30,7 @@ pub struct ManagedInstanceResourceInterval {
 #[engine_owners(api = culprit_model)]
 #[ts(export)]
 pub struct ManagedInstanceResourceReport {
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub source_state: SourceState,
     pub native_source: Option<StateSourceCoverage>,

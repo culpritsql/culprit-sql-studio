@@ -190,3 +190,45 @@ pub fn redact_recorded_value(value: &mut MessageValue, redact_text: &impl Fn(&st
         | MessageValue::Percent(_) => {}
     }
 }
+
+#[cfg(all(test, not(culprit_browser_catalog)))]
+mod tests {
+    use super::*;
+    use crate::message;
+
+    #[test]
+    fn identity_arguments_cannot_borrow_measurement_types_or_nested_recipes() {
+        let session = "731204";
+        let time = "2026-11-03T08:03:37Z";
+        let cases = [
+            (session, MessageValue::Digits(session.into())),
+            (session, MessageValue::Number(731204.0)),
+            (session, MessageValue::Count(731204.0)),
+            (session, MessageValue::Bytes(731204.0)),
+            (session, MessageValue::Duration(731204.0)),
+            (session, MessageValue::Percent(731204.0)),
+            (time, MessageValue::Timestamp(time.into())),
+            (time, MessageValue::DateSpan { from: time.into(), to: "2026-11-04T08:03:37Z".into() }),
+            (session, message!("view.tuning.summary.rows", count = MessageValue::Digits(session.into())).into()),
+        ];
+        for (private, value) in cases {
+            let identity = message!("view.session_census.entry.session", session = value.clone());
+            let measurement = message!("view.tuning.summary.rows", count = value);
+            for scoped in [false, true] {
+                let mut masked = identity.clone();
+                let mut public = measurement.clone();
+                for message in [&mut masked, &mut public] {
+                    if scoped {
+                        redact_message_with(message, &mut |_, _| REDACTED_PLACEHOLDER.into());
+                    } else {
+                        redact_recorded_message(message, &|_| REDACTED_PLACEHOLDER.into());
+                    }
+                }
+                assert_eq!(public, measurement);
+                let wire = serde_json::to_string(&masked).unwrap();
+                assert!(!wire.contains(private), "identity survived in {wire}");
+                assert!(!masked.render().contains(private));
+            }
+        }
+    }
+}

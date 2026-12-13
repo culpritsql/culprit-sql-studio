@@ -16,7 +16,7 @@ use culprit_model::{
     sql,
 };
 
-use super::drift::server_label;
+use culprit_model::reports::drift::server_label;
 
 /// Clocks drift by a second or two between readings of the same start time.
 pub const SAME_TIME: f64 = 120.0;

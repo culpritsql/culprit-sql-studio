@@ -38,7 +38,7 @@ fn report() -> QueryRuntimeFragmentReport {
 fn human_runtime_output_preserves_exact_endpoints_unknown_mean_all_present_metrics_and_native_qualifications() {
     let report = report();
     let text = runtime_fragments(&report);
-    assert!(text.contains(&report.title));
+    assert!(text.contains(report.title.as_str()));
     assert!(text.contains(&report.summary));
     for entry in &report.entries {
         for metric in &entry.metrics {

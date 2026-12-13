@@ -84,7 +84,7 @@ fn resource_summaries_keep_source_gaps_with_one_bounded_general_qualification() 
     for case in InstanceResourceCase::ALL {
         let report = instance_report(case);
         let text = instance_resources(&report);
-        assert!(text.contains(&report.title));
+        assert!(text.contains(report.title.as_str()));
         assert!(text.contains(&report.summary));
         let qualification = report.limitations.first().expect("the shared-resource scope is qualified");
         assert!(text.ends_with(qualification));

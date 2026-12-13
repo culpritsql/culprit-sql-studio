@@ -157,7 +157,7 @@ pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Res
         observed_rows: snapshot.observations.len() as u32,
         mapped_rows: mapped_rows as u32,
         entries_limited,
-        title: t!("view.connection_outcomes.title"),
+        title: culprit_model::message!("view.connection_outcomes.title").into(),
         summary: t!(
             "view.connection_outcomes.summary",
             count = format::digits(mapped_rows.to_string()),

@@ -50,7 +50,7 @@ pub struct InstanceResourceReport<CaptureRef, NativeContext, ObservationContext>
     pub observed_at: Option<String>,
     /// This describes the bounded source populations, independently of body or optional-read admission.
     pub native_populations_complete: Option<bool>,
-    pub title: String,
+    pub title: culprit_model::i18n::ReportText,
     pub summary: String,
     pub limitations: Vec<String>,
     pub groups: Vec<InstanceResourceGroup>,

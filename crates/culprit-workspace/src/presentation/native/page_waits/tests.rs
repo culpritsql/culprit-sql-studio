@@ -30,7 +30,7 @@ fn report(sql: DefinitionPayload) -> PageWaitReport {
     PageWaitReport {
         source_state: Some(SourceState::Empty),
         source_reason: None,
-        title: "Page waits".into(),
+        title: culprit_model::i18n::ReportText::display_only("Page waits"),
         summary: "No current target rows were returned.".into(),
         recorded_incident: Some(PageWaitRecordedIncident {
             original: original.parent.clone(),

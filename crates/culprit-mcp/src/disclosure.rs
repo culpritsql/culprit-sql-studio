@@ -1,7 +1,8 @@
 //! Bind SQL publication to the grant checked for the operation's saved connection.
 
-use culprit_core::{Drift, Finding, ResolvedReport};
+use culprit_core::{Finding, ResolvedReport};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
+use culprit_model::reports::drift::Drift;
 use culprit_model::{EngineId, ResolvedEngine, Roster, error::Result, t};
 use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata, presentation::mask::IdentityMasker};
 

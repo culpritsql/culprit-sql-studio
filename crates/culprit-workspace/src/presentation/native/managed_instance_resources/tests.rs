@@ -46,7 +46,7 @@ fn native_interval_cli_keeps_qualified_wide_totals_null_unavailable_and_no_curre
         let report = report(case);
         let output = managed_instance_resources(&report);
         let compact = public_json(&report, granted_policy());
-        assert!(output.contains(&report.title));
+        assert!(output.contains(report.title.as_str()));
         assert_eq!(compact["scope"], "shared-instance-history");
         assert_eq!(compact["source_state"], serde_json::to_value(report.source_state).unwrap());
         if case == ManagedInstanceResourceCase::Complete {

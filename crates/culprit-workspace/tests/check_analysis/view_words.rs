@@ -2,14 +2,15 @@
 //! invariants compare) don't reach. Their words come from the language catalog (locales/en.json); these tests hold the
 //! English to what the views said when they wrote it in code.
 
-use culprit_core::{Drift, IndexStat, Report, SnapshotDraft as Snapshot};
+use culprit_core::{IndexStat, Report, SnapshotDraft as Snapshot};
 use culprit_model::reports::advice::IndexAdvice;
+use culprit_model::reports::drift::Drift;
 use culprit_model::{catalog::MissingIndex, plan::PlanNode};
 
 #[test]
 fn drift_and_history_detect_a_changed_index_operator_class() {
-    use culprit_core::{DriftKind, DriftPresence};
     use culprit_model::events::{EventAction, EventKind};
+    use culprit_model::reports::drift::{DriftKind, DriftPresence};
 
     let before = snapshot("postgres-demo.json");
     let mut after = before.clone();

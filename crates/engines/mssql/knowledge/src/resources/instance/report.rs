@@ -83,7 +83,7 @@ pub fn unavailable() -> InstanceResourceReport {
         read_complete: None,
         observed_at: None,
         native_populations_complete: None,
-        title: t!("view.instance_resources.title"),
+        title: culprit_model::message!("view.instance_resources.title").into(),
         summary: t!("view.instance_resources.summary.unavailable"),
         limitations: vec![
             t!("view.instance_resources.limit.scope"),

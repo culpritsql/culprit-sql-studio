@@ -123,7 +123,8 @@ pub mod window;
 use culprit_model::reports::advice::IndexAdvice;
 use std::sync::Arc;
 
-use culprit_core::{Check, Drift, Provider, Report};
+use culprit_core::{Check, Provider, Report};
+use culprit_model::reports::drift::Drift;
 use culprit_model::{
     EngineId, ServerInfo,
     error::{Error, Result},

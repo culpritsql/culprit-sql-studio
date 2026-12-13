@@ -117,7 +117,7 @@ fn render(
         observed_rows: samples.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited,
-        title: t!("collected.memory_clerks.title"),
+        title: culprit_model::message!("collected.memory_clerks.title").into(),
         summary: if unavailable {
             t!("collected.memory_clerks.summary.unavailable")
         } else if partial {

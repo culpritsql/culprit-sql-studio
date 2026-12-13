@@ -4,6 +4,7 @@
 //! exhaustively (no `..`) so adding any new field breaks the build until an explicit disclosure rule
 //! is assigned to it.
 
+use culprit_model::reports::drift::{Drift, DriftItem};
 use std::collections::BTreeMap;
 
 use crate::reports::mssql::QueryStoreStatementExplanation;
@@ -205,7 +206,7 @@ fn project_page_waits(report: &mut PageWaitReport, policy: SqlDisclosure, masker
     let PageWaitReport { source_state: _, source_reason, title, summary, recorded_incident, limitations, entries } =
         report;
     project_source_reason(source_reason, policy, masker);
-    mask_string(title, policy);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -267,7 +268,7 @@ fn project_query_compilation(report: &mut CompilationReport, policy: SqlDisclosu
         comparison,
     } = report;
     project_source_reason(source_reason, policy, masker);
-    mask_string(title, policy);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
         *limitation = project_report_text(limitation, policy, masker);
@@ -322,7 +323,7 @@ fn project_page_server_reads(report: &mut PageServerReadReport, policy: SqlDiscl
     } = report;
     mask_string(source, policy);
     project_source_reason(source_reason, policy, masker);
-    mask_string(title, policy);
+    *title = project_report_text(title, policy, masker);
     mask_string(summary, policy);
     mask_strings(limitations, policy);
     *runtime_read = None;
@@ -679,11 +680,11 @@ pub fn sanitize_product_label(product: &str, engine: culprit_model::ResolvedEngi
 }
 
 fn drift_summary_from_items(
-    drift: &culprit_core::Drift,
+    drift: &Drift,
     engine_a: culprit_model::ResolvedEngine,
     engine_b: culprit_model::ResolvedEngine,
 ) -> String {
-    use culprit_core::{DriftKind, DriftPresence};
+    use culprit_model::reports::drift::{DriftKind, DriftPresence};
     use culprit_model::{format, i18n, key, t};
     if drift.a.engine != drift.b.engine {
         return t!(
@@ -694,8 +695,7 @@ fn drift_summary_from_items(
             engine_b = engine_b.spec().label()
         );
     }
-    let real: Vec<&culprit_core::DriftItem> =
-        drift.items.iter().filter(|i| i.presence != DriftPresence::Renamed).collect();
+    let real: Vec<&DriftItem> = drift.items.iter().filter(|i| i.presence != DriftPresence::Renamed).collect();
     let renamed = drift.items.len() - real.len();
     let counted = |noun: &str, n: usize| {
         i18n::t(noun, &[("n", i18n::Arg::Number(n as f64)), ("count", i18n::Arg::Text(n.to_string()))])
@@ -724,18 +724,18 @@ fn drift_summary_from_items(
     summary.join(" ")
 }
 
-/// One shared disclosure projection for [`culprit_core::Drift`] across CLI and MCP surfaces.
+/// CLI and MCP publish [`Drift`] through this shared disclosure projection.
 pub fn drift(
-    drift: &mut culprit_core::Drift,
+    drift: &mut Drift,
     a: SqlDisclosure,
     b: SqlDisclosure,
     masker_a: &IdentityMasker<'_>,
     masker_b: &IdentityMasker<'_>,
     roster: &culprit_model::Roster,
 ) -> Result<()> {
-    use culprit_core::{DriftKind, DriftPresence};
     use culprit_model::REDACTED_PLACEHOLDER;
     use culprit_model::disclosure::SqlFragment;
+    use culprit_model::reports::drift::{DriftKind, DriftPresence};
     use culprit_model::t;
 
     if a.allows_original() && b.allows_original() {
@@ -1110,6 +1110,40 @@ mod tests {
 
     use super::*;
     use crate::redaction_ingress::RedactionIngress;
+
+    #[test]
+    fn replayed_section_reasons_cannot_publish_numeric_session_identities() {
+        use culprit_model::{SectionProvenance, SourceState, UtcInstant, i18n::MessageValue, message};
+        let engine = culprit_portable_roster::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
+        let origin = SectionProvenance {
+            engine,
+            scan_id: None,
+            database: None,
+            taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
+        };
+        let session = "731204";
+        let reason = message!("view.session_census.entry.session", session = MessageValue::Digits(session.into()));
+        for state in [SourceState::Partial, SourceState::Unavailable] {
+            let report = TaskSpaceReport {
+                source_state: Some(state),
+                source_reason: Some(reason.clone().into()),
+                title: message!("view.task_space.title").into(),
+                summary: culprit_model::i18n::ReportText::display_only(""),
+                limitations: Vec::new(),
+                entries: Vec::new(),
+            };
+            let section = NativeDetail::TaskSpace(Box::new(report)).bind(origin.clone()).unwrap();
+            let original = serde_json::to_string(&[section]).unwrap();
+            assert!(original.contains(session));
+            let mut replayed: SectionSet = serde_json::from_str(&original).unwrap();
+            project_sections(&mut replayed, policy, &IdentityMasker::unstamped());
+            assert!(replayed.task_space().is_some());
+            let projected = serde_json::to_string(&replayed).unwrap();
+            assert!(!projected.contains(session), "{projected}");
+        }
+    }
 
     #[test]
     fn query_store_publication_withholds_truncated_prefixes_and_masks_complete_statements() {
@@ -1575,25 +1609,25 @@ mod tests {
 
     #[test]
     fn drift_product_label_uses_engine_declared_products_and_rejects_raw_banners() {
+        use culprit_model::reports::drift::DriftSide;
         let roster = culprit_portable_roster::builtin_roster();
         let pg = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let mysql = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
         let masker = IdentityMasker::unstamped();
 
-        let make_side =
-            |conn: &str, engine: culprit_model::EngineId, product: &str, version: &str| culprit_core::DriftSide {
-                connection: conn.into(),
-                environment: culprit_model::Environment::Staging,
-                engine,
-                product: product.into(),
-                version: version.into(),
-                database: "secret_db".into(),
-                taken_at: "2026-10-11T12:00:00Z".into(),
-            };
+        let make_side = |conn: &str, engine: culprit_model::EngineId, product: &str, version: &str| DriftSide {
+            connection: conn.into(),
+            environment: culprit_model::Environment::Staging,
+            engine,
+            product: product.into(),
+            version: version.into(),
+            database: "secret_db".into(),
+            taken_at: "2026-10-11T12:00:00Z".into(),
+        };
 
         // Declared engine product variant TimescaleDB on Postgres must survive via engine.spec().products(),
         // while arbitrary server banner text collapses to the engine's declared primary label.
-        let mut pg_drift = culprit_core::Drift {
+        let mut pg_drift = Drift {
             a: make_side(
                 "primary",
                 culprit_portable_roster::engine_ids::POSTGRES,
@@ -1616,7 +1650,7 @@ mod tests {
         assert!(!pg_drift.b.product.contains("prod-billing-01"));
 
         // Declared engine product variant MariaDB on MySQL also survives via engine.spec().products().
-        let mut mysql_drift = culprit_core::Drift {
+        let mut mysql_drift = Drift {
             a: make_side(
                 "primary",
                 culprit_portable_roster::engine_ids::MYSQL,

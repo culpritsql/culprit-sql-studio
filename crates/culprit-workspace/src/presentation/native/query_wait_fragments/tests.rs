@@ -42,7 +42,7 @@ fn report() -> QueryWaitFragmentReport {
 fn human_wait_output_keeps_each_native_fragment_and_every_scope_distribution_and_history_qualification() {
     let report = report();
     let text = query_wait_fragments(&report);
-    assert!(text.contains(&report.title));
+    assert!(text.contains(report.title.as_str()));
     assert!(text.contains(&report.summary));
     for entry in &report.entries {
         for metric in &entry.metrics {

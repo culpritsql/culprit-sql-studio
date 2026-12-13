@@ -11,56 +11,10 @@ use culprit_model::{
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting},
     format,
     i18n::{self, Arg},
-    key, t,
+    key,
+    reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide, server_label},
+    t,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum DriftKindOutput {
-    Index,
-    Table,
-    Column,
-    Setting,
-    Version,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DriftPresenceOutput {
-    OnlyA,
-    OnlyB,
-    Different,
-    Renamed,
-}
-
-#[derive(Clone, Debug)]
-pub struct DriftSideOutput {
-    pub connection: String,
-    pub environment: Environment,
-    pub engine: EngineId,
-    pub product: String,
-    pub version: String,
-    pub database: String,
-    pub taken_at: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct DriftItemOutput {
-    pub kind: DriftKindOutput,
-    pub presence: DriftPresenceOutput,
-    pub subject: String,
-    pub title: String,
-    pub a: Option<String>,
-    pub b: Option<String>,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub sql_for: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub struct DriftOutput {
-    pub a: DriftSideOutput,
-    pub b: DriftSideOutput,
-    pub summary: String,
-    pub items: Vec<DriftItemOutput>,
-}
 
 /// Which side lacks an index when synthesizing `CREATE INDEX` SQL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,8 +94,8 @@ pub struct DriftSnapshot<'a> {
 }
 
 impl DriftSnapshot<'_> {
-    fn side(&self) -> DriftSideOutput {
-        DriftSideOutput {
+    fn side(&self) -> DriftSide {
+        DriftSide {
             connection: self.connection.to_string(),
             environment: self.environment,
             engine: self.engine.clone(),
@@ -169,20 +123,7 @@ pub struct DriftInput<'a> {
     pub create_index_sql: &'a dyn Fn(DriftSideId, usize) -> Option<culprit_model::SuggestedSql>,
 }
 
-/// Product and version without repeating a version string already contained in `product`.
-pub fn server_label(product: &str, version: &str) -> String {
-    let (first, rest) = version.split_once(' ').unwrap_or((version, ""));
-    let product_version = product.rsplit(' ').next().unwrap_or_default();
-    let said = product.ends_with(first)
-        || (product_version.chars().any(|c| c.is_ascii_digit()) && first.starts_with(product_version));
-    match (said, rest.is_empty()) {
-        (true, true) => product.to_string(),
-        (true, false) => format!("{product} {rest}"),
-        (false, _) => format!("{product} {version}"),
-    }
-}
-
-pub fn drift(input: DriftInput<'_>) -> DriftOutput {
+pub fn drift(input: DriftInput<'_>) -> Drift {
     let (sa, sb) = (input.a, input.b);
     let names = Names { a: sa.connection, b: sb.connection };
     if sa.engine != sb.engine {
@@ -193,13 +134,13 @@ pub fn drift(input: DriftInput<'_>) -> DriftOutput {
             b = names.b,
             engine_b = input.profiles.1.label()
         );
-        return DriftOutput {
+        return Drift {
             a: sa.side(),
             b: sb.side(),
             summary: title.clone(),
-            items: vec![DriftItemOutput {
-                kind: DriftKindOutput::Version,
-                presence: DriftPresenceOutput::Different,
+            items: vec![DriftItem {
+                kind: DriftKind::Version,
+                presence: DriftPresence::Different,
                 subject: "engine".into(),
                 title,
                 a: Some(input.profiles.0.label().into()),
@@ -231,9 +172,9 @@ pub fn drift(input: DriftInput<'_>) -> DriftOutput {
     settings(&names, sa, sb, input.non_config_settings, &mut items);
     if sa.version != sb.version {
         let (va, vb) = (server_label(sa.product, sa.version), server_label(sb.product, sb.version));
-        items.push(DriftItemOutput {
-            kind: DriftKindOutput::Version,
-            presence: DriftPresenceOutput::Different,
+        items.push(DriftItem {
+            kind: DriftKind::Version,
+            presence: DriftPresence::Different,
             subject: "version".into(),
             title: t!("view.drift.version", a = names.a, version_a = &va, b = names.b, version_b = &vb),
             a: Some(va),
@@ -245,7 +186,7 @@ pub fn drift(input: DriftInput<'_>) -> DriftOutput {
     items.sort_by(|x, y| {
         x.kind
             .cmp(&y.kind)
-            .then((x.presence == DriftPresenceOutput::Renamed).cmp(&(y.presence == DriftPresenceOutput::Renamed)))
+            .then((x.presence == DriftPresence::Renamed).cmp(&(y.presence == DriftPresence::Renamed)))
             .then(x.subject.to_ascii_lowercase().cmp(&y.subject.to_ascii_lowercase()))
     });
     let mut summary = vec![summarize(&items)];
@@ -257,7 +198,7 @@ pub fn drift(input: DriftInput<'_>) -> DriftOutput {
         (None, Some(connection)) => Some(t!("view.drift.not_compared_indexes", connection = connection)),
         (None, None) => None,
     });
-    DriftOutput { a: sa.side(), b: sb.side(), summary: summary.join(" "), items }
+    Drift { a: sa.side(), b: sb.side(), summary: summary.join(" "), items }
 }
 
 struct Names<'a> {
@@ -279,7 +220,7 @@ fn tables(
     sb: &DriftSnapshot<'_>,
     ta: &BTreeMap<String, String>,
     tb: &BTreeMap<String, String>,
-    items: &mut Vec<DriftItemOutput>,
+    items: &mut Vec<DriftItem>,
 ) {
     let describe = |s: &DriftSnapshot<'_>, k: &str| {
         let t = s.tables.iter().find(|t| key(t.schema, t.name) == k)?;
@@ -292,9 +233,9 @@ fn tables(
         })
     };
     for (k, name) in ta.iter().filter(|(k, _)| !tb.contains_key(*k)) {
-        items.push(DriftItemOutput {
-            kind: DriftKindOutput::Table,
-            presence: DriftPresenceOutput::OnlyA,
+        items.push(DriftItem {
+            kind: DriftKind::Table,
+            presence: DriftPresence::OnlyA,
             subject: name.clone(),
             title: t!("view.drift.only_in", subject = name, has = n.a, lacks = n.b),
             a: describe(sa, k),
@@ -304,9 +245,9 @@ fn tables(
         });
     }
     for (k, name) in tb.iter().filter(|(k, _)| !ta.contains_key(*k)) {
-        items.push(DriftItemOutput {
-            kind: DriftKindOutput::Table,
-            presence: DriftPresenceOutput::OnlyB,
+        items.push(DriftItem {
+            kind: DriftKind::Table,
+            presence: DriftPresence::OnlyB,
             subject: name.clone(),
             title: t!("view.drift.only_in", subject = name, has = n.b, lacks = n.a),
             a: None,
@@ -323,7 +264,7 @@ fn columns(
     sb: &DriftSnapshot<'_>,
     ta: &BTreeMap<String, String>,
     tb: &BTreeMap<String, String>,
-    items: &mut Vec<DriftItemOutput>,
+    items: &mut Vec<DriftItem>,
 ) {
     let (ca, cb) = (columns_by_table(sa), columns_by_table(sb));
     let shape = |c: &ColumnInfo| format!("{}{}", c.data_type, if c.nullable { " NULL" } else { " NOT NULL" });
@@ -332,9 +273,9 @@ fn columns(
         for (name, col) in cols_a {
             let subject = format!("{display}.{}", col.name);
             match cols_b.get(name) {
-                None => items.push(DriftItemOutput {
-                    kind: DriftKindOutput::Column,
-                    presence: DriftPresenceOutput::OnlyA,
+                None => items.push(DriftItem {
+                    kind: DriftKind::Column,
+                    presence: DriftPresence::OnlyA,
                     title: t!("view.drift.only_in", subject = &subject, has = n.a, lacks = n.b),
                     subject,
                     a: Some(shape(col)),
@@ -342,9 +283,9 @@ fn columns(
                     sql: None,
                     sql_for: None,
                 }),
-                Some(other) if !same_type(&col.data_type, &other.data_type) => items.push(DriftItemOutput {
-                    kind: DriftKindOutput::Column,
-                    presence: DriftPresenceOutput::Different,
+                Some(other) if !same_type(&col.data_type, &other.data_type) => items.push(DriftItem {
+                    kind: DriftKind::Column,
+                    presence: DriftPresence::Different,
                     title: t!(
                         "view.drift.column_type",
                         column = &subject,
@@ -359,9 +300,9 @@ fn columns(
                     sql: None,
                     sql_for: None,
                 }),
-                Some(other) if col.nullable != other.nullable => items.push(DriftItemOutput {
-                    kind: DriftKindOutput::Column,
-                    presence: DriftPresenceOutput::Different,
+                Some(other) if col.nullable != other.nullable => items.push(DriftItem {
+                    kind: DriftKind::Column,
+                    presence: DriftPresence::Different,
                     title: t!(
                         "view.drift.column_nullable",
                         column = &subject,
@@ -379,9 +320,9 @@ fn columns(
         }
         for col in cols_b.iter().filter(|(name, _)| !cols_a.contains_key(*name)).map(|(_, c)| c) {
             let subject = format!("{display}.{}", col.name);
-            items.push(DriftItemOutput {
-                kind: DriftKindOutput::Column,
-                presence: DriftPresenceOutput::OnlyB,
+            items.push(DriftItem {
+                kind: DriftKind::Column,
+                presence: DriftPresence::OnlyB,
                 title: t!("view.drift.only_in", subject = &subject, has = n.b, lacks = n.a),
                 subject,
                 a: None,
@@ -440,7 +381,7 @@ fn indexes(
     input: &DriftInput<'_>,
     ta: &BTreeMap<String, String>,
     tb: &BTreeMap<String, String>,
-    items: &mut Vec<DriftItemOutput>,
+    items: &mut Vec<DriftItem>,
 ) {
     let (sa, sb) = (input.a, input.b);
     // Indexes of a table that exists on one side only are part of that table's difference.
@@ -471,9 +412,9 @@ fn indexes(
             matched_b.insert(y);
             let (_, j) = ib[y];
             if !i.name.eq_ignore_ascii_case(j.name) {
-                items.push(DriftItemOutput {
-                    kind: DriftKindOutput::Index,
-                    presence: DriftPresenceOutput::Renamed,
+                items.push(DriftItem {
+                    kind: DriftKind::Index,
+                    presence: DriftPresence::Renamed,
                     subject: format!("{}.{}", i.qualified_table(), i.name),
                     title: t!(
                         "view.drift.index_renamed",
@@ -507,9 +448,9 @@ fn indexes(
             if compare((ai, i), (bi, j)) != IndexDefinitionMatch::Different {
                 continue;
             }
-            items.push(DriftItemOutput {
-                kind: DriftKindOutput::Index,
-                presence: DriftPresenceOutput::Different,
+            items.push(DriftItem {
+                kind: DriftKind::Index,
+                presence: DriftPresence::Different,
                 subject: format!("{}.{}", i.qualified_table(), i.name),
                 title: t!(
                     "view.drift.index_different",
@@ -528,22 +469,10 @@ fn indexes(
         }
     }
     for (_, &(ai, i)) in ia.iter().enumerate().filter(|(x, _)| !matched_a.contains(x)) {
-        items.push(missing_index(
-            i,
-            n.a,
-            n.b,
-            (input.create_index_sql)(DriftSideId::A, ai),
-            DriftPresenceOutput::OnlyA,
-        ));
+        items.push(missing_index(i, n.a, n.b, (input.create_index_sql)(DriftSideId::A, ai), DriftPresence::OnlyA));
     }
     for (_, &(bi, j)) in ib.iter().enumerate().filter(|(y, _)| !matched_b.contains(y)) {
-        items.push(missing_index(
-            j,
-            n.b,
-            n.a,
-            (input.create_index_sql)(DriftSideId::B, bi),
-            DriftPresenceOutput::OnlyB,
-        ));
+        items.push(missing_index(j, n.b, n.a, (input.create_index_sql)(DriftSideId::B, bi), DriftPresence::OnlyB));
     }
 }
 
@@ -553,8 +482,8 @@ fn missing_index(
     has: &str,
     lacks: &str,
     sql: Option<culprit_model::SuggestedSql>,
-    presence: DriftPresenceOutput,
-) -> DriftItemOutput {
+    presence: DriftPresence,
+) -> DriftItem {
     let (table, keys) = (index.qualified_table(), index.key_names.join(", "));
     let title = if index.is_primary_key {
         t!("view.drift.missing_primary_key", table = table, keys = keys, has = has, lacks = lacks)
@@ -564,10 +493,9 @@ fn missing_index(
         t!("view.drift.missing_index", table = table, keys = keys, has = has, lacks = lacks)
     };
     let definition = format!("{} {}", index.name, definition(index));
-    let (a, b) =
-        if presence == DriftPresenceOutput::OnlyA { (Some(definition), None) } else { (None, Some(definition)) };
-    DriftItemOutput {
-        kind: DriftKindOutput::Index,
+    let (a, b) = if presence == DriftPresence::OnlyA { (Some(definition), None) } else { (None, Some(definition)) };
+    DriftItem {
+        kind: DriftKind::Index,
         presence,
         subject: format!("{}.{}", index.qualified_table(), index.name),
         title,
@@ -602,16 +530,16 @@ fn settings(
     sa: &DriftSnapshot<'_>,
     sb: &DriftSnapshot<'_>,
     non_config_settings: &[&str],
-    items: &mut Vec<DriftItemOutput>,
+    items: &mut Vec<DriftItem>,
 ) {
     for s in sa.settings.iter().filter(|s| !non_config_settings.contains(&s.name.as_str())) {
         let Some(other) = sb.setting(&s.name) else { continue };
         if s.value.trim().eq_ignore_ascii_case(other.value.trim()) {
             continue;
         }
-        items.push(DriftItemOutput {
-            kind: DriftKindOutput::Setting,
-            presence: DriftPresenceOutput::Different,
+        items.push(DriftItem {
+            kind: DriftKind::Setting,
+            presence: DriftPresence::Different,
             subject: s.name.clone(),
             title: t!(
                 "view.drift.setting",
@@ -635,7 +563,7 @@ fn foreign_keys(
     sb: &DriftSnapshot<'_>,
     ta: &BTreeMap<String, String>,
     tb: &BTreeMap<String, String>,
-    items: &mut Vec<DriftItemOutput>,
+    items: &mut Vec<DriftItem>,
 ) {
     let shared = |fk: &&ForeignKey| {
         let k = key(&fk.schema, &fk.table);
@@ -674,9 +602,9 @@ fn foreign_keys(
                 let ra = fk_a.delete_rule.as_deref().unwrap_or("NO ACTION");
                 let rb = fk_b.delete_rule.as_deref().unwrap_or("NO ACTION");
                 if !ra.eq_ignore_ascii_case(rb) {
-                    items.push(DriftItemOutput {
-                        kind: DriftKindOutput::Table,
-                        presence: DriftPresenceOutput::Different,
+                    items.push(DriftItem {
+                        kind: DriftKind::Table,
+                        presence: DriftPresence::Different,
                         subject: format!("{table_display}.{}", fk_a.name),
                         title: t!(
                             "view.drift.foreign_key_delete_rule",
@@ -695,9 +623,9 @@ fn foreign_keys(
                 }
             }
         } else {
-            items.push(DriftItemOutput {
-                kind: DriftKindOutput::Table,
-                presence: DriftPresenceOutput::OnlyA,
+            items.push(DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::OnlyA,
                 subject: format!("{table_display}.{}", fk_a.name),
                 title: t!(
                     "view.drift.foreign_key_only_in",
@@ -719,9 +647,9 @@ fn foreign_keys(
             continue;
         }
         let table_display = format!("{}.{}", fk_b.schema, fk_b.table);
-        items.push(DriftItemOutput {
-            kind: DriftKindOutput::Table,
-            presence: DriftPresenceOutput::OnlyB,
+        items.push(DriftItem {
+            kind: DriftKind::Table,
+            presence: DriftPresence::OnlyB,
             subject: format!("{table_display}.{}", fk_b.name),
             title: t!(
                 "view.drift.foreign_key_only_in",
@@ -745,7 +673,7 @@ fn constraints(
     sb: &DriftSnapshot<'_>,
     ta: &BTreeMap<String, String>,
     tb: &BTreeMap<String, String>,
-    items: &mut Vec<DriftItemOutput>,
+    items: &mut Vec<DriftItem>,
 ) {
     let shared = |c: &&ConstraintIssue| {
         let k = key(&c.schema, &c.table);
@@ -774,9 +702,9 @@ fn constraints(
         if !cb.contains_key(k) {
             let subject = format!("{}.{}.{}", c.schema, c.table, c.name);
             let table = format!("{}.{}", c.schema, c.table);
-            items.push(DriftItemOutput {
-                kind: DriftKindOutput::Table,
-                presence: DriftPresenceOutput::Different,
+            items.push(DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::Different,
                 title: if c.disabled {
                     t!("view.drift.constraint_disabled_in_a", constraint = &c.name, table = table, a = n.a, b = n.b)
                 } else {
@@ -794,9 +722,9 @@ fn constraints(
         if !ca.contains_key(k) {
             let subject = format!("{}.{}.{}", c.schema, c.table, c.name);
             let table = format!("{}.{}", c.schema, c.table);
-            items.push(DriftItemOutput {
-                kind: DriftKindOutput::Table,
-                presence: DriftPresenceOutput::Different,
+            items.push(DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::Different,
                 title: if c.disabled {
                     t!("view.drift.constraint_disabled_in_b", constraint = &c.name, table = table, a = n.a, b = n.b)
                 } else {
@@ -818,7 +746,7 @@ fn triggers(
     sb: &DriftSnapshot<'_>,
     ta: &BTreeMap<String, String>,
     tb: &BTreeMap<String, String>,
-    items: &mut Vec<DriftItemOutput>,
+    items: &mut Vec<DriftItem>,
 ) {
     let map_triggers = |s: &DriftSnapshot<'_>| -> BTreeMap<(String, String), (String, String)> {
         let mut m = BTreeMap::new();
@@ -840,9 +768,9 @@ fn triggers(
     let tr_b = map_triggers(sb);
     for (k, (subject, ev_a)) in &tr_a {
         match tr_b.get(k) {
-            None => items.push(DriftItemOutput {
-                kind: DriftKindOutput::Table,
-                presence: DriftPresenceOutput::OnlyA,
+            None => items.push(DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::OnlyA,
                 subject: subject.clone(),
                 title: t!("view.drift.trigger_only_in", trigger = subject, events = ev_a, has = n.a, lacks = n.b),
                 a: Some(t!("view.drift.trigger_value", events = ev_a)),
@@ -850,9 +778,9 @@ fn triggers(
                 sql: None,
                 sql_for: None,
             }),
-            Some((_, ev_b)) if !ev_a.eq_ignore_ascii_case(ev_b) => items.push(DriftItemOutput {
-                kind: DriftKindOutput::Table,
-                presence: DriftPresenceOutput::Different,
+            Some((_, ev_b)) if !ev_a.eq_ignore_ascii_case(ev_b) => items.push(DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::Different,
                 subject: subject.clone(),
                 title: t!(
                     "view.drift.trigger_events",
@@ -872,9 +800,9 @@ fn triggers(
     }
     for (k, (subject, ev_b)) in &tr_b {
         if !tr_a.contains_key(k) {
-            items.push(DriftItemOutput {
-                kind: DriftKindOutput::Table,
-                presence: DriftPresenceOutput::OnlyB,
+            items.push(DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::OnlyB,
                 subject: subject.clone(),
                 title: t!("view.drift.trigger_only_in", trigger = subject, events = ev_b, has = n.b, lacks = n.a),
                 a: None,
@@ -886,18 +814,18 @@ fn triggers(
     }
 }
 
-fn summarize(items: &[DriftItemOutput]) -> String {
-    let real: Vec<&DriftItemOutput> = items.iter().filter(|i| i.presence != DriftPresenceOutput::Renamed).collect();
+fn summarize(items: &[DriftItem]) -> String {
+    let real: Vec<&DriftItem> = items.iter().filter(|i| i.presence != DriftPresence::Renamed).collect();
     let renamed = items.len() - real.len();
     let counted =
         |noun: &str, n: usize| i18n::t(noun, &[("n", Arg::Number(n as f64)), ("count", Arg::Text(n.to_string()))]);
     let mut parts = Vec::new();
     for (kind, noun) in [
-        (DriftKindOutput::Index, key!("view.drift.count.index")),
-        (DriftKindOutput::Table, key!("view.drift.count.table")),
-        (DriftKindOutput::Column, key!("view.drift.count.column")),
-        (DriftKindOutput::Setting, key!("view.drift.count.setting")),
-        (DriftKindOutput::Version, key!("view.drift.count.version")),
+        (DriftKind::Index, key!("view.drift.count.index")),
+        (DriftKind::Table, key!("view.drift.count.table")),
+        (DriftKind::Column, key!("view.drift.count.column")),
+        (DriftKind::Setting, key!("view.drift.count.setting")),
+        (DriftKind::Version, key!("view.drift.count.version")),
     ] {
         let count = real.iter().filter(|i| i.kind == kind).count();
         if count > 0 {

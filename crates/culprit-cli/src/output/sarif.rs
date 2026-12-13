@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
-use culprit_core::{Drift, DriftKind, DriftPresence, Finding};
+use culprit_core::Finding;
 use culprit_model::Severity;
+use culprit_model::reports::drift::{Drift, DriftKind, DriftPresence};
 use serde_json::{Value, json};
 
 pub(crate) fn findings_sarif(

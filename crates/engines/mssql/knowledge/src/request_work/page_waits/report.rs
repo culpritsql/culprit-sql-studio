@@ -145,7 +145,7 @@ pub fn explain_observations<Request: PageWaitRequest, State>(
     Ok(PageWaitReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: t!("view.page_waits.title"),
+        title: culprit_model::message!("view.page_waits.title").into(),
         summary: if observations.is_empty() {
             t!("view.page_waits.summary.empty")
         } else {

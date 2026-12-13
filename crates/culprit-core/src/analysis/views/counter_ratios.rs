@@ -65,7 +65,7 @@ pub(super) fn explain_borrowed(
         declared_ratios: observed as u32,
         presented_ratios: entries.len() as u32,
         entries_limited: limited,
-        title: t!("view.counter_ratios.title"),
+        title: culprit_model::message!("view.counter_ratios.title").into(),
         summary: if !read_complete
             || source.is_some_and(|source| matches!(source.state, SourceState::Partial | SourceState::Unavailable))
         {

@@ -278,6 +278,7 @@
   "model.absence.combined": "This finding was combined with another observation during analysis; its disappearance does not verify a fix.",
   "model.absence.evidence_incomplete": "The required evidence is incomplete.",
   "model.absence.needs": "Needs {capabilities}.",
+  "model.absence.plan_recovery_unproven": "Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline.",
   "model.absence.plan_regression_unassessed": "The plan-regression check could not assess the affected statement.",
   "model.absence.statement_unmeasured": "The affected statement was not measured sufficiently in the new scan.",
   "model.comparison.different_database": "The scans describe different databases or database incarnations.",
