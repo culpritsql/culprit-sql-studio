@@ -344,7 +344,7 @@ impl Workspace {
         let masker = self.identity_masker_for_route(&route)?;
         crate::presentation::disclosure::redact_verification(
             &mut verified.verification,
-            Some(&verified.masked_finding_ids),
+            Some(&verified.identities),
             &masker,
         );
         self.connections().require_current_route(&route)?;
@@ -390,7 +390,8 @@ impl Workspace {
             })
             .await?
             .ok_or_else(|| verify_unscanned(name))?;
-        let masker = self.identity_masker_for_route(route)?;
+        // A detached baseline needs no key, but taking the fresh scan does.
+        self.identity_masker_for_route(route)?;
         let mut options = before.snapshot.options.clone().unwrap_or_else(SnapshotOptions::default);
         if let Some(population) = before.snapshot.workload.as_ref().and_then(|workload| workload.population.clone()) {
             options.workload_population = Some(population);
@@ -410,35 +411,19 @@ impl Workspace {
         };
         let verification = match observation.finish_call(result).into_result() {
             Ok(after) => {
-                let findings = before.findings.iter().chain(&after.requested.findings);
-                let masker = masker.with_findings(findings.clone());
-                let masked_finding_ids: std::collections::BTreeMap<String, String> = findings
-                    .clone()
-                    .map(|finding| {
-                        (
-                            finding.id.to_string(),
-                            crate::presentation::mask::mask_finding_id_for_redaction(finding, &masker),
-                        )
-                    })
-                    .collect();
-                let resolved_ids: Vec<String> = ids
-                    .iter()
-                    .map(|requested| {
-                        crate::presentation::mask::unique_finding_match(
-                            findings.clone(),
-                            requested,
-                            allows_original,
-                            &masker,
-                        )
-                        .map(|(_, finding)| finding.id.to_string())
-                        .unwrap_or_else(|| if allows_original { requested.clone() } else { "[unknown]".to_owned() })
-                    })
-                    .collect();
+                let targets = ids.to_vec();
                 self.blocking()
                     .run(move || {
+                        let (identities, resolved_ids) =
+                            crate::presentation::disclosure::VerificationIdentities::resolve(
+                                &before,
+                                &after.requested,
+                                &targets,
+                                allows_original,
+                            );
                         Ok(crate::agent::AgentVerification {
-                            verification: compare_reports(before.as_ref(), after.requested.as_ref(), &resolved_ids),
-                            masked_finding_ids,
+                            verification: compare_reports(&before, &after.requested, &resolved_ids),
+                            identities,
                         })
                     })
                     .await

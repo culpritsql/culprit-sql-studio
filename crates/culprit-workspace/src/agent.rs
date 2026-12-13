@@ -40,7 +40,7 @@ use crate::private_fs;
 /// finding's `Subject` and facts (never a check-name heuristic).
 pub struct AgentVerification {
     pub verification: culprit_core::Verification,
-    pub masked_finding_ids: BTreeMap<String, String>,
+    pub identities: crate::presentation::disclosure::VerificationIdentities,
 }
 
 /// How long a person has to answer an approval request.

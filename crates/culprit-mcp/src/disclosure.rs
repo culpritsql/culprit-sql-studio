@@ -1,8 +1,6 @@
 //! Bind SQL publication to the grant checked for the operation's saved connection.
 
-use std::collections::BTreeMap;
-
-use culprit_core::{Drift, Finding, ResolvedReport, Verification};
+use culprit_core::{Drift, Finding, ResolvedReport};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
 use culprit_model::{EngineId, ResolvedEngine, Roster, error::Result, t};
 use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata, presentation::mask::IdentityMasker};
@@ -25,15 +23,6 @@ pub(super) fn unproven_fix_sql(
     policy: SqlDisclosure,
 ) -> Result<Option<String>> {
     sql.filter(|_| policy.allows_original()).map(|value| policy.present_suggested(value)).transpose()
-}
-
-pub(super) fn verification(
-    verification: &mut Verification,
-    masked_finding_ids: &BTreeMap<String, String>,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    culprit_workspace::presentation::disclosure::verification(verification, Some(masked_finding_ids), policy, masker);
 }
 
 pub(super) fn drift(
