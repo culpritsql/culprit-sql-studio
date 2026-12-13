@@ -12,6 +12,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::request_work::page_waits::focus::PageActivityFrame;
 use culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation;
 use culprit_mssql::{
     page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS,

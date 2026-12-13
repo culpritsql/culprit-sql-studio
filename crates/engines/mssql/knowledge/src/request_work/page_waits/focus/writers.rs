@@ -203,12 +203,16 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
     }
 
     /// The frame authenticates request generations and statements for the entire candidate roster.
-    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool {
+    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
         let original = self.waiter.participant();
+        let activity = frame.page_activity();
         self.is_valid()
-            && frame.matches_page_activity(original)
+            && activity.matches_participant(frame.activity_source(), original)
             && self.candidates.iter().all(|candidate| {
-                frame.established_request(&candidate.key).is_some_and(|(request, reference)| {
+                activity.established_request(&candidate.key).is_some_and(|(request, reference)| {
                     reference == &candidate.parent && candidate.matches_request(&original.target, request)
                 })
             })

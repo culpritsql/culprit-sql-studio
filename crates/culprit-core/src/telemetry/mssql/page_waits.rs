@@ -1,10 +1,11 @@
 //! Bind the native page evidence to the exact host capture.
 use super::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus};
+use crate::telemetry::{ActivityFrameEvidence, ActivityObservation};
+use culprit_model::ObservationBounds;
 #[cfg(test)]
 use culprit_model::wait_resources::WaitResourceKind;
-use culprit_model::{ActivityKey, ObservationBounds};
+use culprit_mssql::page_wait_blocking::OriginalFrame;
 use culprit_mssql::request_work::page_waits::focus::{PageActivityFrame, PageCapture};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
@@ -44,13 +45,19 @@ impl PageCapture<ActivityObservation> for CollectionDescription {
 }
 
 impl PageActivityFrame<ActivityObservation> for ActivityFrameEvidence<'_> {
-    fn matches_page_activity(&self, focus: &ActivityRequestFocus) -> bool {
-        self.established_request(&focus.original.key)
-            .is_some_and(|(row, receipt)| focus.matches_parent(self.source(), row, receipt))
+    fn activity_source(&self) -> &impl culprit_protocol::activity::ActivityFocusSource {
+        self.source()
     }
 
-    fn established_request(&self, key: &ActivityKey) -> Option<(&ActivityObservation, &DiagnosticEvidenceRef)> {
-        self.page_activity().established_request(key)
+    fn page_activity(&self) -> OriginalFrame<'_, ActivityObservation> {
+        OriginalFrame {
+            source: &self.source().source,
+            native: self.native(),
+            context: self.native_context(),
+            index: self.index(),
+            references: self.references(),
+            read_complete: self.read_complete(),
+        }
     }
 }
 
