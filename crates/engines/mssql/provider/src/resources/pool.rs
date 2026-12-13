@@ -1,102 +1,15 @@
-//! Native elastic-pool identity and retained history. The member database is a route and a consistency anchor;
-//! it is never substituted for the pool. No undocumented incarnation or sampling period is invented.
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+pub(crate) use culprit_mssql_knowledge::resources::reads::history::pool::*;
 
+#[cfg(test)]
 use super::*;
-use crate::read::one;
-use culprit_mssql_knowledge::resources::pool::{
-    history::{PoolPricing, PoolResourceSample},
-    pool_identity_query,
-};
-
-mod current;
-pub(crate) mod native;
-pub(crate) use current::CurrentContext;
+#[cfg(test)]
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+#[cfg(test)]
+use culprit_mssql_knowledge::resources::pool::history::{PoolPricing, PoolResourceSample};
+#[cfg(test)]
 mod settings;
-pub(crate) use settings::{Context as SettingsContext, read as read_settings};
-
-#[derive(Clone)]
-pub(crate) struct Context {
-    pub identity: SharedResourceIdentity,
-    member: NativeIdentity,
-    pricing: PoolPricing,
-}
-// Membership equality excludes the separately checked observation clock.
-impl PartialEq for Context {
-    fn eq(&self, other: &Self) -> bool {
-        self.identity == other.identity && self.member == other.member && self.pricing == other.pricing
-    }
-}
-impl Eq for Context {}
-
-/// Even an unpooled member needs an exact physical route anchor. It is not substituted for pool identity.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Membership {
-    pub pool: Option<Context>,
-    pub route: NativeIdentity,
-}
-
-pub(crate) async fn identity<R: NativeRead>(io: &mut R) -> Result<(Membership, String)> {
-    decode_membership(&one(io, &pool_identity_query()).await?)
-}
-
-fn decode_membership(row: &Rec) -> Result<(Membership, String)> {
-    crate::read::require_primary(crate::read::database_writable(row)?)?;
-    decode_known_membership(row)
-}
-/// Independent read-only operational DMVs do not inherit the historical primary-only source policy.
-fn decode_known_membership(row: &Rec) -> Result<(Membership, String)> {
-    crate::read::database_writable(row)?.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-    let observed_at = canonical_time(&text(row, "observed_at")?)?;
-    let route = NativeIdentity::new(text(row, "server_name")?)
-        .qualified("logical_database_guid", text(row, "incarnation")?)
-        .qualified("physical_database_guid", text(row, "physical_incarnation")?);
-    if !route.is_valid() {
-        return Err(invalid_data());
-    }
-    let pool_name = match row.columns().find(|(key, _)| *key == "pool_name").map(|(_, value)| value) {
-        Some(crate::value::Val::Null) => {
-            return Ok((Membership { pool: None, route }, observed_at));
-        }
-        Some(crate::value::Val::Text(name)) if !name.trim().is_empty() => name,
-        _ => return Err(invalid_data()),
-    };
-    let context = Context {
-        identity: SharedResourceIdentity {
-            engine: culprit_mssql_knowledge::ID,
-            kind: SharedResourceKind::Pool,
-            namespace: NativeIdentity::new(text(row, "server_name")?).qualified("kind", "azure-sql-logical-server"),
-            native: NativeIdentity::new(pool_name),
-        },
-        member: route.clone(),
-        pricing: PoolPricing::from_membership(row)?,
-    };
-    if !context.identity.is_valid() {
-        return Err(invalid_data());
-    }
-    Ok((Membership { pool: Some(context), route }, observed_at))
-}
-
-pub(crate) async fn inventory<R: NativeRead>(io: &mut R, window: &Window) -> Result<Inventory> {
-    Inventory::shared(&super::inventory_row(io, window, &super::sql::POOL.inventory()).await?, window)
-}
-
-pub(crate) async fn windowed<R: NativeRead>(
-    io: &mut R,
-    context: &Context,
-    window: &Window,
-    after: Option<&str>,
-    limit: u32,
-) -> ReadResult<Vec<PoolResourceSample>> {
-    super::windowed_rows(io, window, after, limit, &super::sql::POOL.windowed())
-        .await?
-        .iter()
-        .map(|row| PoolResourceSample::decode(row, context.pricing))
-        .collect::<Result<Vec<_>>>()
-        .map_err(ReadError::from)
-}
-
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
+
 #[cfg(test)]
 mod tests;

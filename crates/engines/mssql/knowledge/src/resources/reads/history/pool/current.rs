@@ -1,9 +1,9 @@
 //! Original current-pool points reuse the native membership projection, never catalog/DMV ID joins.
 use super::*;
-use crate::read::{integer, optional_boolean};
+use crate::resources::pool::MssqlPoolCurrentPoint;
+use crate::resources::pool::current_pool_identity_query;
+use crate::row::{integer, optional_boolean};
 use culprit_model::time::ObservationBounds;
-use culprit_mssql_knowledge::resources::pool::MssqlPoolCurrentPoint;
-use culprit_mssql_knowledge::resources::pool::current_pool_identity_query;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RolePolicy {
@@ -11,18 +11,18 @@ enum RolePolicy {
     Known,
 }
 #[derive(Clone)]
-pub(crate) struct CurrentContext {
+pub struct CurrentContext {
     pub point: MssqlPoolCurrentPoint,
     generation: u64,
 }
 impl CurrentContext {
-    pub(crate) async fn read(reader: &mut impl NativeRead) -> Result<Self> {
+    pub async fn read(reader: &mut impl SqlServerSession) -> Result<Self> {
         Self::read_role(reader, RolePolicy::PrimaryOnly).await
     }
-    pub(crate) async fn read_native(reader: &mut impl NativeRead) -> Result<Self> {
+    pub async fn read_native(reader: &mut impl SqlServerSession) -> Result<Self> {
         Self::read_role(reader, RolePolicy::Known).await
     }
-    async fn read_role(reader: &mut impl NativeRead, role: RolePolicy) -> Result<Self> {
+    async fn read_role(reader: &mut impl SqlServerSession, role: RolePolicy) -> Result<Self> {
         let generation = reader
             .connection_generation()
             .filter(|generation| *generation > 0)
@@ -46,9 +46,9 @@ impl CurrentContext {
             database_id,
             database_name: text(&row, "database_name")?,
             engine_edition: u32::try_from(integer(&row, "pool_engine_edition")?).map_err(|_| invalid_data())?,
-            native_tier: crate::read::optional_text(&row, "native_tier")?,
+            native_tier: crate::row::optional_text(&row, "native_tier")?,
             server_performance_state: optional_boolean(&row, "server_performance_state")?,
-            database_writable: crate::read::database_writable(&row)?.ok_or_else(invalid_data)?,
+            database_writable: crate::row::database_writable(&row)?.ok_or_else(invalid_data)?,
             observed_at: at,
         };
         let valid = match role {
@@ -62,26 +62,26 @@ impl CurrentContext {
         integer(&row, "metadata_visibility")?;
         Ok(Self { point, generation })
     }
-    pub(crate) fn check_transport(&self, reader: &impl NativeRead) -> Result<()> {
+    pub fn check_transport(&self, reader: &impl SqlServerSession) -> Result<()> {
         if reader.connection_generation() != Some(self.generation) {
             return Err(CollectionStop::SourceChanged.error());
         }
         Ok(())
     }
-    pub(crate) async fn recheck(&self, reader: &mut impl NativeRead) -> Result<Self> {
+    pub async fn recheck(&self, reader: &mut impl SqlServerSession) -> Result<Self> {
         self.check_transport(reader)?;
         Self::read(reader).await
     }
-    pub(crate) async fn recheck_native(&self, reader: &mut impl NativeRead) -> Result<Self> {
+    pub async fn recheck_native(&self, reader: &mut impl SqlServerSession) -> Result<Self> {
         self.check_transport(reader)?;
         Self::read_native(reader).await
     }
-    pub(crate) fn confirms_native(&self, after: &Self, last_at: &str) -> bool {
+    pub fn confirms_native(&self, after: &Self, last_at: &str) -> bool {
         self.generation == after.generation
             && self.point.same_operational_membership(&after.point)
             && ObservationBounds::new(last_at, &after.point.observed_at).is_some()
     }
-    pub(crate) fn confirms(&self, after: &Self, last_at: &str) -> bool {
+    pub fn confirms(&self, after: &Self, last_at: &str) -> bool {
         self.generation == after.generation
             && self.point.same_membership(&after.point)
             && ObservationBounds::new(last_at, &after.point.observed_at).is_some()

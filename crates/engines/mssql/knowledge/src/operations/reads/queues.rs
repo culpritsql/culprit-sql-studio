@@ -4,7 +4,6 @@ use crate::row::{integer, invalid_data, optional_integer};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{MeasurementScope, Result};
-use culprit_protocol::CollectionStop;
 
 const MIN_WORKER_WAIT_MS: u32 = 100;
 const MIN_COMPILATION_WAIT_MS: u32 = 1000;
