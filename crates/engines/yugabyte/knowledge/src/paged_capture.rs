@@ -14,6 +14,8 @@ use culprit_model::{
 use culprit_protocol::{CatalogDefinitionKind, SourcePartition, StatementCounterSample};
 
 mod evidence;
+#[cfg(test)]
+mod tests;
 
 pub const PLAN_CACHE: &str = "yb_pg_stat_plans";
 
