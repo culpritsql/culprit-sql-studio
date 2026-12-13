@@ -1,27 +1,24 @@
 //! Matched current-execution context belongs to the affected/candidate request. It never becomes a culprit.
 use super::super::{Explanation, Result, TelemetryRecord, invalid};
-use crate::retained_synthesis::checks_synthesis::IncidentReferences;
+use super::AnswerCapture;
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
 use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::locate_error;
 pub fn append(
-    originals: &IncidentReferences<'_>,
+    result: &AnswerCapture<'_>,
     answer: &CurrentExecutionProfileAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let Some((original, position)) = originals.resolve(&answer.observation)? else { return Ok(()) };
-    if original.original() != &answer.result {
-        return Err(locate_error!(invalid()));
-    }
+    let Some(record) = result.record(&answer.observation)? else { return Ok(()) };
     let TelemetryRecord::Operational(crate::Observation {
         body:
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
             )),
         ..
-    }) = &original.records()[position].row().record
+    }) = record
     else {
         return Err(locate_error!(invalid()));
     };

@@ -1,7 +1,7 @@
 //! Retained Query Store compilation totals supply bounded per-query compiler context and limitations,
 //! never a historical execution's caller, runtime inputs or a harmful plan-reuse verdict.
 use super::super::{Explanation, MssqlAnswer, Result, Roster, invalid};
-use crate::retained_synthesis::checks_synthesis::IncidentReferences;
+use super::AnswerCapture;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::{CollectionDescription, TelemetryRecord, compilation_counter_point};
 use culprit_core::analysis::compilation::CompilationEvidence;
@@ -28,12 +28,12 @@ impl MssqlAnswer {
 }
 
 pub fn append(
-    originals: &IncidentReferences<'_>,
+    result: &AnswerCapture<'_>,
     answer: &QueryCompilationAnswer,
     roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let Some(result_original) = originals.capture(&answer.result)? else { return Ok(()) };
+    let result_original = result.projection();
     let read = crate::retained_synthesis::original_projection::operational_read(result_original)?;
     let outcome = super::super::super::source(&read, crate::source_id::QUERY_COMPILATION)?;
     let context = result_original.source().snapshot_read_context()?;
@@ -49,7 +49,7 @@ pub fn append(
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
 
     if let QueryCompilationSelection::Observed { observation, .. } = &answer.selection
-        && originals.resolve(observation)?.is_none()
+        && result.position(observation)?.is_none()
     {
         return Ok(());
     }

@@ -4,35 +4,17 @@ use super::{
     locate_error,
 };
 use crate::evidence::NativeProjection;
-use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus, SourceReadStageState};
+use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus};
 mod metadata_locks;
 mod mssql;
 mod postgres;
 mod readable_secondary_recovery;
 
-struct AnswerOriginals<'a> {
-    result: &'a dyn OriginalProjection<NativeProjection>,
+type AnswerCapture<'a> = culprit_evidence::original_projection::references::IndexedCapture<'a, TelemetryRecord>;
+
+struct AnswerOriginals<'index, 'a> {
+    result: &'index AnswerCapture<'a>,
     basis: Option<(&'a dyn OriginalProjection<NativeProjection>, usize)>,
-}
-
-pub(in crate::retained_synthesis::checks_synthesis) fn selected(
-    episode: &DiagnosticEpisode,
-) -> impl Iterator<Item = (&SourceReadFocus, &SourceReadAnswer)> {
-    episode.source_reads.iter().filter_map(|stage| match &stage.state {
-        SourceReadStageState::Answered { answer } if episode.source_reads.get(stage.focus.question) == Some(stage) => {
-            Some((&stage.focus, answer.as_ref()))
-        }
-        _ => None,
-    })
-}
-
-pub(in crate::retained_synthesis::checks_synthesis) fn answered_stages(
-    episode: &DiagnosticEpisode,
-) -> impl Iterator<Item = (&SourceReadFocus, &SourceReadAnswer)> {
-    episode.source_reads.iter().filter_map(|stage| match &stage.state {
-        SourceReadStageState::Answered { answer } => Some((&stage.focus, answer.as_ref())),
-        _ => None,
-    })
 }
 
 pub fn append(
@@ -41,7 +23,7 @@ pub fn append(
     roster: &Roster,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    for (focus, answer) in selected(episode) {
+    for (focus, answer) in episode.source_reads.initial_answers() {
         let Some(selected) = select_originals(originals, focus, answer)? else {
             if matches!(answer, SourceReadAnswer::Mysql(_)) {
                 explanation
@@ -62,13 +44,18 @@ pub fn append(
         }
         let mut followup = Explanation::default();
         match answer {
-            SourceReadAnswer::Mssql(value) => value.append_retained(originals, roster, &mut followup),
-            SourceReadAnswer::Mysql(value) => {
-                metadata_locks::append_context(&mut followup, selected.result, value.metadata_lock(), roster)
+            SourceReadAnswer::Mssql(value) => value.append_retained(selected.result, roster, &mut followup),
+            SourceReadAnswer::Mysql(value) => metadata_locks::append_context(
+                &mut followup,
+                selected.result.projection(),
+                value.metadata_lock(),
+                roster,
+            ),
+            SourceReadAnswer::Postgres(value) => {
+                value.append_retained(selected.result, originals, episode, &mut followup)
             }
-            SourceReadAnswer::Postgres(value) => value.append_retained(originals, episode, &mut followup),
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
-                readable_secondary_recovery::append(originals, value, &mut followup)
+                readable_secondary_recovery::append(selected.result, value, &mut followup)
             }
         }?;
         explanation.merge_followup(followup);
@@ -86,6 +73,7 @@ pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
     let Some(AnswerOriginals { result, basis }) = select_originals(originals, focus, answer)? else {
         return Ok(());
     };
+    let result = result.projection();
     if (basis.is_none() || !result.is_read_complete()) && !focus.selects_result_rows() {
         return Ok(());
     }
@@ -118,21 +106,14 @@ pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
     Ok(())
 }
 
-pub(in crate::retained_synthesis::checks_synthesis) fn has_original(
-    originals: &IncidentReferences<'_>,
+fn select_originals<'index, 'a>(
+    originals: &'index IncidentReferences<'a>,
     focus: &SourceReadFocus,
     answer: &SourceReadAnswer,
-) -> Result<bool> {
-    Ok(select_originals(originals, focus, answer)?.is_some())
-}
-
-fn select_originals<'a>(
-    originals: &IncidentReferences<'a>,
-    focus: &SourceReadFocus,
-    answer: &SourceReadAnswer,
-) -> Result<Option<AnswerOriginals<'a>>> {
-    let Some(original) = originals.capture(answer.result())? else { return Ok(None) };
-    let Some(execution) = answer.retained_execution(focus, original.source()).map_err(|_| locate_error!(invalid()))?
+) -> Result<Option<AnswerOriginals<'index, 'a>>> {
+    let Some(result) = originals.capture(answer.result())? else { return Ok(None) };
+    let Some(execution) =
+        answer.retained_execution(focus, result.projection().source()).map_err(|_| locate_error!(invalid()))?
     else {
         return Err(locate_error!(invalid()));
     };
@@ -142,10 +123,7 @@ fn select_originals<'a>(
     {
         return Err(locate_error!(invalid()));
     }
-    for reference in answer.references().filter(|reference| reference.capture == answer.result().capture) {
-        // A selected original can still have a missing row. Individual answers decide whether
-        // other independently authenticated rows are sufficient for their contribution.
-        originals.resolve(reference)?;
-    }
-    Ok(Some(AnswerOriginals { result: original, basis }))
+    // RevisionEvidence walks every answer receipt, including unopened and superseded
+    // stages. Selected answers consult only their own capture for any usable row.
+    Ok(Some(AnswerOriginals { result, basis }))
 }

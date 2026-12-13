@@ -1,6 +1,6 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
+use super::AnswerCapture;
 use super::{Explanation, Result, TelemetryRecord, invalid};
-use crate::retained_synthesis::checks_synthesis::IncidentReferences;
 use crate::telemetry::ReadableSecondaryRecoveryAnswer;
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::DerivedCausalRole;
@@ -13,23 +13,20 @@ use culprit_model::{
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::secondary_recovery::RecoveryReaderRole;
 pub fn append(
-    originals: &IncidentReferences<'_>,
+    result: &AnswerCapture<'_>,
     answer: &ReadableSecondaryRecoveryAnswer,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let selected = answer.observation.as_ref().map(|reference| originals.resolve(reference)).transpose()?.flatten();
+    let selected = answer.observation.as_ref().map(|reference| result.record(reference)).transpose()?.flatten();
     let point = selected
-        .map(|(original, position)| {
-            if original.original() != &answer.result {
-                return Err(locate_error!(invalid()));
-            }
-            let TelemetryRecord::Operational(observation) = &original.records()[position].row().record else {
+        .map(|record| {
+            let TelemetryRecord::Operational(observation) = record else {
                 return Err(locate_error!(invalid()));
             };
             let (membership, focus_original) = observation
                 .body
                 .engine_fact()
-                .and_then(|fact| fact.recovery_reader(original.source()))
+                .and_then(|fact| fact.recovery_reader(result.projection().source()))
                 .ok_or_else(|| locate_error!(invalid()))?;
             Ok((observation, membership, focus_original))
         })

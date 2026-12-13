@@ -47,26 +47,23 @@ pub(super) fn slru_inputs<'a>(
 }
 
 pub(super) fn resolved_point<'a>(
-    originals: &IncidentReferences<'a>,
+    result: &super::AnswerCapture<'a>,
     answer: &TransactionMetadataAnswer,
 ) -> Result<Option<&'a PostgresTransactionMetadata>> {
-    let selected = answer.observation.as_ref().map(|reference| originals.resolve(reference)).transpose()?.flatten();
+    let selected = answer.observation.as_ref().map(|reference| result.record(reference)).transpose()?.flatten();
     let point = selected
-        .map(|(original, position)| {
-            if original.original() != &answer.result {
-                return Err(locate_error!(invalid()));
-            }
+        .map(|record| {
             let TelemetryRecord::Operational(crate::Observation {
                 body:
                     crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                         crate::facts::PostgresFact::PostgresTransactionMetadata(point),
                     )),
                 ..
-            }) = &original.records()[position].row().record
+            }) = record
             else {
                 return Err(locate_error!(invalid()));
             };
-            if !crate::telemetry::transaction_metadata_fits_source(point, original.source()) {
+            if !crate::telemetry::transaction_metadata_fits_source(point, result.projection().source()) {
                 return Err(locate_error!(invalid()));
             }
             Ok(point.as_ref())
