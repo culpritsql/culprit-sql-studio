@@ -1,9 +1,8 @@
 use super::{
-    BigResultCheck, ConnectionChurnCheck, ESCALATIONS_METRIC, FailingQueryCheck, FileIo, FileKind, Finding,
-    HotRowsCheck, HotUpdatesCheck, JitOverheadCheck, LargeRowsCheck, LastPageInsertCheck, LockEscalationsCheck,
-    LockTimeCheck, LogVolumeCheck, MissingHistogramCheck, PlanningTimeCheck, ReplicaLagCheck, Severity,
-    SlowStorageCheck, TableBloatCheck, UntrustedConstraintCheck, operational_errors, restate_large_rows,
-    sequence_capacity,
+    BigResultCheck, ConnectionChurnCheck, FailingQueryCheck, FileIo, FileKind, Finding, HotRowsCheck, HotUpdatesCheck,
+    JitOverheadCheck, LargeRowsCheck, LastPageInsertCheck, LockEscalationsCheck, LockTimeCheck, LogVolumeCheck,
+    MissingHistogramCheck, PlanningTimeCheck, ReplicaLagCheck, Severity, SlowStorageCheck, TableBloatCheck,
+    UntrustedConstraintCheck, operational_errors, restate_large_rows, sequence_capacity,
 };
 use crate::QueryStat;
 use crate::SnapshotDraft as Snapshot;
@@ -16,6 +15,7 @@ use culprit_model::{
     resources::{Replica, ReplicaRole, Signal, SignalUnit},
 };
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
+use culprit_mssql::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
 use std::collections::BTreeMap;
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -669,6 +669,15 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
     assert_eq!(
         (f[0].metrics[0].key.as_str(), f[0].metrics[0].label.as_str()),
         (ESCALATIONS_METRIC, "Recorded lock escalations")
+    );
+    assert_eq!(
+        f[0].facts.catalog_refs,
+        s.indexes
+            .iter()
+            .filter(|index| index.contention.is_some())
+            .map(|index| culprit_model::finding::CatalogObjectRef::from(&index.base))
+            .collect::<Vec<_>>(),
+        "only positive members of the total can explain the event"
     );
     assert_eq!(f[0].metrics[0].value, 5.0);
     assert!(
