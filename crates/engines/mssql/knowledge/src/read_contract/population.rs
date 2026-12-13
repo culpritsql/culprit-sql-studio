@@ -1,4 +1,4 @@
-//! A cache row belongs to one declared source. A bounded native scope and an incomplete replay
+//! An original row belongs to one declared source. A bounded native scope and an incomplete replay
 //! are independent facts. A complete replay must account for every selected row even in a partial scope.
 
 use std::collections::{BTreeMap, BTreeSet};

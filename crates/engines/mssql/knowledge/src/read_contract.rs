@@ -1,6 +1,8 @@
 //! SQL Server source authority requires an observed database or shared resource.
 use culprit_model::{NativeIdentity, Result};
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext};
+pub mod population;
+
 pub fn target(target: &CollectionTarget) -> Result<CollectionTarget> {
     match target {
         CollectionTarget::Database(_) | CollectionTarget::Shared(_) => Ok(target.clone()),

@@ -3,7 +3,7 @@ use super::{
     cached_statement_read_key, invalid, owner,
 };
 use culprit_model::locate_error;
-use culprit_mssql::plan_cache::runtime::population;
+use culprit_mssql::read_contract::population;
 use culprit_protocol::NativeReadContext;
 
 pub(super) struct BoundRows<Row> {
