@@ -60,17 +60,21 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
         }
         assert!(source.recheck().await.unwrap());
         assert_eq!(source.query_count(), 9);
-        assert_eq!(source.session.calls.iter().filter(|call| call.sql.contains("sys.dm_db_resource_stats")).count(), 3);
+        assert_eq!(
+            source.read.session().calls.iter().filter(|call| call.sql.contains("sys.dm_db_resource_stats")).count(),
+            3
+        );
         assert!(
             !source
-                .session
+                .read
+                .session()
                 .calls
                 .iter()
                 .any(|call| call.sql.contains("sys.resource_stats")
                     || call.sql.contains("sys.query_store_runtime_stats"))
         );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert_eq!(source.session.closed, 1);
+        assert_eq!(source.read.session().closed, 1);
     }
 }
 
@@ -259,7 +263,7 @@ async fn native_failures_cancellation_and_tighter_query_caps_stop_without_a_post
         ));
         assert_eq!(source.query_count(), 6);
         let _ = source.close().await;
-        assert_eq!(source.session.closed, 1);
+        assert_eq!(source.read.session().closed, 1);
     }
     let mut data = replies(1);
     data[5] = Err(Error::new(ErrorCode::PermissionDenied, "scripted resource permission failure").into());

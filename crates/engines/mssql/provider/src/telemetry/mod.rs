@@ -134,7 +134,6 @@ pub(crate) use events::open as open_deadlocks;
 pub use events::{DeadlockCapture, DeadlockSelection};
 mod foreign_keys;
 mod point;
-mod resource_rows;
 mod resources;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use resources::readonly_history_fixture;
