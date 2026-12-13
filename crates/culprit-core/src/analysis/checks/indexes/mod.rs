@@ -53,7 +53,7 @@ pub(crate) use unindexed_fk::{
 pub(crate) use unused_index::bind_unused;
 #[cfg(test)]
 pub(crate) use unused_index::unused_index;
-pub(crate) use unused_index::{UnusedIndexCheck, backs_foreign_key, invalid_index_finding_id, unused_index_finding_id};
+pub(crate) use unused_index::{UnusedIndexCheck, invalid_index_finding_id, unused_index_finding_id};
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] =
@@ -405,20 +405,6 @@ pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &culprit_mode
     watched_days_in(snapshot, profile).is_some_and(|d| d >= MIN_INDEX_DAYS)
 }
 
-/// Days since the latest it may have been created, when a scan found reason to think it may be new.
-fn index_age_days(snapshot: &Snapshot, i: &IndexStat) -> Option<f64> {
-    diagnosis::search_index(i).age_days(&snapshot.taken_at)
-}
-
-/// It may have been created less than a week ago, so its usage counters say little yet.
-pub(crate) fn too_new(snapshot: &Snapshot, i: &IndexStat) -> bool {
-    index_age_days(snapshot, i).is_some_and(|d| d < MIN_INDEX_DAYS)
-}
-
-pub(crate) fn same_keys(a: &IndexStat, b: &IndexStat) -> bool {
-    diagnosis::search_index(a).same_keys(&diagnosis::search_index(b))
-}
-
 /// Whether the index is a partition's copy of a partitioned index (PostgreSQL). Every partition gets one, and a cold
 /// partition reads as unused because queries prune it, not because the index is useless; such copies can't be dropped
 /// one by one either. They are judged at their parent, never alone.
@@ -430,15 +416,9 @@ pub(crate) fn redundant_indexes_in(
     snapshot: &Snapshot,
     engine: culprit_model::engine_access::EngineAccess,
 ) -> Vec<(&IndexStat, &IndexStat)> {
-    let rows = diagnosis::search_rows(snapshot);
-    let profile = engine.profile();
-    culprit_checks::indexes::catalog::redundant(
-        &rows,
-        diagnosis::usage(snapshot, profile),
-        &snapshot.taken_at,
-        profile.supports_vacuum_and_not_valid_constraints(),
-    )
-    .into_iter()
-    .map(|(a, b)| (&snapshot.indexes[a], &snapshot.indexes[b]))
-    .collect()
+    diagnosis::catalog_review(snapshot, engine.profile())
+        .covered()
+        .iter()
+        .map(|&(a, b)| (&snapshot.indexes[a], &snapshot.indexes[b]))
+        .collect()
 }

@@ -1,6 +1,6 @@
 //! Catalog key comparisons over the recorded access shape and observation window.
-use culprit_model::catalog::{IndexFilterFacts, IndexStat};
-use culprit_model::{EngineOwners, format::epoch_seconds};
+use culprit_model::catalog::{ForeignKey, IndexFilterFacts, IndexStat};
+use culprit_model::{EngineOwners, IndexState, Profile, format::epoch_seconds};
 
 pub const MIN_INDEX_DAYS: f64 = 7.0;
 
@@ -52,6 +52,9 @@ pub struct SearchIndex<'a> {
     pub disabled: bool,
     pub partition: bool,
     pub reads: Option<f64>,
+    pub writes: Option<f64>,
+    pub maintained: Option<bool>,
+    pub state: Option<IndexState>,
     pub size: Option<f64>,
     pub created: Option<&'a str>,
 }
@@ -75,6 +78,9 @@ impl<'a> SearchIndex<'a> {
             disabled: row.is_disabled,
             partition: row.partition_of.is_some(),
             reads: row.reads,
+            writes: row.writes,
+            maintained: row.maintained,
+            state: row.state,
             size: row.size_bytes,
             created: row.created_at_latest.as_deref(),
         }
@@ -113,7 +119,11 @@ impl<'a> SearchIndex<'a> {
         self.age_days(taken_at).is_some_and(|age| age < MIN_INDEX_DAYS)
     }
 
-    fn keys(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn identity(&self) -> (&str, &str, &str) {
+        (self.schema, self.table, self.name)
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
         self.columns.iter().map(|column| culprit_model::dialect::strip_direction(column))
     }
 
@@ -182,7 +192,69 @@ impl Usage {
     }
 }
 
-pub fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_invalid: bool) -> Vec<(usize, usize)> {
+/// The diagnosis that owns a finding link can differ from the recommended action.
+#[derive(Clone, Copy)]
+pub enum IndexFinding {
+    Duplicate,
+    Overlapping,
+    Unused,
+    Invalid,
+}
+
+/// One catalog and observation window determine all comparisons. Overlap and unused-index
+/// decisions exclude the same covered indexes that the duplicate diagnosis identifies.
+pub struct CatalogReview<'a> {
+    pub(crate) rows: Vec<SearchIndex<'a>>,
+    pub(crate) usage: Usage,
+    pub(crate) taken_at: &'a str,
+    pub(crate) profile: &'a Profile,
+    foreign_keys: &'a [ForeignKey],
+    covered: Vec<(usize, usize)>,
+}
+
+impl<'a> CatalogReview<'a> {
+    pub fn new(
+        rows: Vec<SearchIndex<'a>>,
+        foreign_keys: &'a [ForeignKey],
+        usage: Usage,
+        taken_at: &'a str,
+        profile: &'a Profile,
+    ) -> Self {
+        let covered = redundant(&rows, usage, taken_at, profile.supports_vacuum_and_not_valid_constraints());
+        Self { rows, usage, taken_at, profile, foreign_keys, covered }
+    }
+
+    pub fn covered(&self) -> &[(usize, usize)] {
+        &self.covered
+    }
+
+    pub fn overlapping(&self) -> Vec<(usize, usize)> {
+        overlapping(&self.rows, self.usage, self.taken_at, &self.covered)
+    }
+
+    pub(crate) fn unused(&self) -> Vec<usize> {
+        let required = self.profile.foreign_key_requires_backing_index();
+        unused(&self.rows, self.usage, self.taken_at, &self.covered, |position| {
+            required && self.backing_foreign_key(position).is_some()
+        })
+    }
+
+    pub(crate) fn backing_foreign_key(&self, position: usize) -> Option<&'a ForeignKey> {
+        if self.foreign_keys.is_empty() {
+            return None;
+        }
+        let index = &self.rows[position];
+        let keys = index.keys().collect::<Vec<_>>();
+        self.foreign_keys.iter().find(|fk| {
+            fk.schema.eq_ignore_ascii_case(index.schema)
+                && fk.table.eq_ignore_ascii_case(index.table)
+                && !fk.columns.is_empty()
+                && super::foreign_keys::leads_with_keys(&keys, index.layout.can_seek(&fk.columns), &fk.columns)
+        })
+    }
+}
+
+fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_invalid: bool) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     for (a, row) in rows.iter().enumerate() {
         if row.primary
@@ -212,7 +284,7 @@ pub fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare
     pairs
 }
 
-pub fn overlapping(
+fn overlapping(
     rows: &[SearchIndex<'_>],
     usage: Usage,
     taken_at: &str,
@@ -223,9 +295,7 @@ pub fn overlapping(
     }
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     for (a, row) in rows.iter().enumerate() {
-        let redundant = redundant
-            .iter()
-            .any(|(i, _)| (rows[*i].schema, rows[*i].table, rows[*i].name) == (row.schema, row.table, row.name));
+        let redundant = redundant.iter().any(|(i, _)| rows[*i].identity() == row.identity());
         if row.primary
             || row.unique
             || row.clustered
@@ -256,7 +326,7 @@ pub fn overlapping(
     pairs
 }
 
-pub fn unused(
+fn unused(
     rows: &[SearchIndex<'_>],
     usage: Usage,
     taken_at: &str,
@@ -269,7 +339,7 @@ pub fn unused(
             usage.proves_unused(row, taken_at)
                 && !redundant.iter().any(|(position, _)| {
                     let other = &rows[*position];
-                    (row.schema, row.table, row.name) == (other.schema, other.table, other.name)
+                    row.identity() == other.identity()
                 })
                 && !required_by_constraint(*i)
         })

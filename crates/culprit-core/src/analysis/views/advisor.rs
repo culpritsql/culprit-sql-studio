@@ -6,19 +6,16 @@ use std::collections::HashSet;
 use crate::{QueryStat, Report, SnapshotDraft as Snapshot};
 use culprit_checks::views::advisor::{
     self as portable, AdvisorNotesInput, EngineBuiltCandidateInput, EngineBuiltGroup, ForeignKeyCandidateInput,
-    ForwardedFetchesTableInput, InvalidCleanupInput, OverIndexedTableInput, OverlapCleanupInput,
-    PlanScanCandidateInput, PruneCandidatesContext, RedundantCleanupInput, ScanHeavyTableInput, UnusedCleanupInput,
+    ForwardedFetchesTableInput, OverIndexedTableInput, PlanScanCandidateInput, PruneCandidatesContext,
+    ScanHeavyTableInput,
 };
 use culprit_model::finding::SubjectKind;
 use culprit_model::reports::advice::{AdviceQuery, IndexAdvice, IndexCandidate, IndexCleanup, TableAdvice};
 use culprit_model::{Capability, Profile};
 use culprit_model::{FindingId, engine_access::EngineAccess};
 
-use crate::analysis::index_health::overlapping_index_finding_id;
 use crate::analysis::indexes::{
-    IndexCatalogRows, backs_foreign_key, duplicate_index_finding_id, filtered_scan_finding_id,
-    invalid_index_finding_id, is_unused_in, same_keys, unindexed_fk_finding_id, unused_index_finding_id,
-    writes_per_day,
+    IndexCatalogRows, diagnosis, filtered_scan_finding_id, unindexed_fk_finding_id, writes_per_day,
 };
 use crate::analysis::queries::automatic_index_finding_id;
 use crate::analysis::support::*;
@@ -84,10 +81,6 @@ impl<'a> AdvisorScope<'a> {
 
     fn write_cost(&self, schema: &str, table: &str) -> Option<String> {
         crate::analysis::indexes::write_cost_in(self.snapshot, self.engine, schema, table)
-    }
-
-    fn hide_index(&self, index: &crate::IndexStat) -> Option<culprit_model::AdviceSql> {
-        crate::analysis::index_health::hide_index_sql_in(self.snapshot, index, self.engine)
     }
 
     fn link(&self, id: Option<FindingId>) -> Option<String> {
@@ -309,88 +302,15 @@ fn collect_foreign_key_inputs(
 
 fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> Vec<IndexCleanup> {
     let s = scope.snapshot;
-    let redundant: Vec<RedundantCleanupInput> = crate::analysis::indexes::redundant_indexes_in(s, scope.engine)
-        .into_iter()
-        .map(|(a, b)| RedundantCleanupInput {
-            schema: a.schema.clone(),
-            table: a.table.clone(),
-            index: a.name.clone(),
-            keys: a.columns.clone(),
-            other: b.name.clone(),
-            other_keys: b.columns.clone(),
-            size_bytes: a.size_bytes,
-            reads: a.reads,
-            writes: a.writes,
-            exact_same_keys: same_keys(a, b),
-            both_unused: is_unused_in(s, b, scope.profile) && a.reads.is_none_or(|r| r == 0.0),
-            hide_sql: scope.hide_index(a),
-            drop_sql: drop_index_for_snapshot_in(s, &a.schema, &a.table, &a.name, scope.profile),
-            finding_id: scope.link(duplicate_index_finding_id(a)),
-        })
-        .collect();
-    let overlapping: Vec<OverlapCleanupInput> = crate::analysis::index_health::overlapping_pairs_in(s, scope.engine)
-        .into_iter()
-        .map(|(a, b)| OverlapCleanupInput {
-            schema: a.schema.clone(),
-            table: a.table.clone(),
-            index: a.name.clone(),
-            keys: a.columns.clone(),
-            leading_key: a.key_names().first().copied().unwrap_or("").to_string(),
-            other: b.name.clone(),
-            other_keys: b.columns.clone(),
-            other_reads: b.reads,
-            size_bytes: a.size_bytes,
-            reads: a.reads,
-            writes: a.writes,
-            hide_sql: scope.hide_index(a),
-            finding_id: scope.link(overlapping_index_finding_id(a)),
-        })
-        .collect();
-    let requires_fk_index = scope.profile.foreign_key_requires_backing_index();
-    let unused: Vec<UnusedCleanupInput> = s
-        .indexes
-        .iter()
-        .filter(|i| is_unused_in(s, i, scope.profile))
-        .filter(|i| !(requires_fk_index && backs_foreign_key(s, i).is_some()))
-        .map(|i| UnusedCleanupInput {
-            schema: i.schema.clone(),
-            table: i.table.clone(),
-            index: i.name.clone(),
-            keys: i.columns.clone(),
-            size_bytes: i.size_bytes,
-            reads: i.reads,
-            writes: i.writes,
-            hide_sql: scope.hide_index(i),
-            backing_fk_name: backs_foreign_key(s, i).map(|fk| fk.name.clone()),
-            finding_id: scope.link(unused_index_finding_id(i)),
-        })
-        .collect();
-    let profile = scope.profile;
-    let invalid: Vec<InvalidCleanupInput> = if profile
-        .server_policy(&s.server)
-        .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid)
-        && crate::analysis::indexes::watched_long_enough_in(s, scope.profile)
-    {
-        s.indexes
-            .iter()
-            .filter(|i| i.is_disabled && !i.is_primary_key && !crate::analysis::indexes::is_partition_copy(i))
-            .map(|i| InvalidCleanupInput {
-                schema: i.schema.clone(),
-                table: i.table.clone(),
-                index: i.name.clone(),
-                keys: i.columns.clone(),
-                size_bytes: i.size_bytes,
-                reads: i.reads,
-                writes: i.writes,
-                maintained_not_false: i.maintained != Some(false),
-                drop_sql: drop_index_for_snapshot_in(s, &i.schema, &i.table, &i.name, scope.profile),
-                finding_id: scope.link(invalid_index_finding_id(i)),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    portable::assemble_cleanups(&scope.since(), redundant, overlapping, unused, invalid, candidates)
+    let catalog = diagnosis::catalog_review(s, scope.profile);
+    portable::cleanup::index_cleanups(
+        &catalog,
+        &s.server,
+        &scope.since(),
+        candidates,
+        |schema, table| scope.catalog.table(schema, table).and_then(|row| row.kind.as_deref()),
+        |position, kind| scope.link(diagnosis::catalog_finding_id(&s.indexes[position], kind)),
+    )
 }
 
 fn collect_table_advice(scope: &AdvisorScope<'_>) -> Vec<TableAdvice> {
@@ -642,6 +562,19 @@ mod tests {
                     assert!(ids.contains(id.as_str()), "{name}: candidate links to a real finding");
                 }
             }
+            let mut reviewed = HashSet::new();
+            for cleanup in &advice.cleanups {
+                assert!(reviewed.insert((&cleanup.schema, &cleanup.table, &cleanup.index)), "{name}: repeated cleanup");
+                if let Some(id) = &cleanup.finding_id {
+                    assert!(ids.contains(id.as_str()), "{name}: cleanup links to a real finding");
+                }
+            }
+            assert!(
+                advice
+                    .cleanups
+                    .windows(2)
+                    .all(|pair| { pair[0].size_bytes.unwrap_or(0.0) >= pair[1].size_bytes.unwrap_or(0.0) })
+            );
             for w in advice.candidates.windows(2) {
                 assert!(
                     w[0].db_time_share.unwrap_or(0.0) >= w[1].db_time_share.unwrap_or(0.0),

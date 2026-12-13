@@ -1,5 +1,4 @@
 use super::{Capability, Category, CheckInfo, Finding, IndexStat};
-use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::diagnosis::{catalog_check, index_subject_key};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::CatalogRule;
@@ -39,23 +38,4 @@ fn run(
 
 pub(crate) fn overlapping_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
     culprit_model::FindingId::new(&overlapping_index_declaration().id, &index_subject_key(index)).ok()
-}
-
-pub(crate) fn overlapping_pairs_in(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-) -> Vec<(&IndexStat, &IndexStat)> {
-    use crate::analysis::checks::indexes::diagnosis::{search_rows, usage};
-    let rows = search_rows(snapshot);
-    let usage = usage(snapshot, access.profile());
-    let redundant = culprit_checks::indexes::catalog::redundant(
-        &rows,
-        usage,
-        &snapshot.taken_at,
-        access.profile().supports_vacuum_and_not_valid_constraints(),
-    );
-    culprit_checks::indexes::catalog::overlapping(&rows, usage, &snapshot.taken_at, &redundant)
-        .into_iter()
-        .map(|(a, b)| (&snapshot.indexes[a], &snapshot.indexes[b]))
-        .collect()
 }
