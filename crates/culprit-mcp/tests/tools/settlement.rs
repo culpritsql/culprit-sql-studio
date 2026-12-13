@@ -123,7 +123,7 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
                 assert_eq!(row.message.as_deref(), Some("The report was saved. The response was not delivered."));
             } else {
                 assert_eq!(row.outcome, AuditOutcome::Error);
-                assert_eq!(row.message.as_deref(), Some("query_failed"));
+                assert_eq!(row.message.as_deref(), Some("query_failed: collection.source_stopped"));
             }
         }
     }
@@ -165,7 +165,7 @@ async fn dropped_query_withdraws_approval_and_records_cleanup_failure() {
             assert_eq!(row.message.as_deref(), Some("The operation was interrupted. A pending approval may remain."));
         } else {
             // The worker settles this cancellation while the runtime is still running.
-            assert_eq!(row.message.as_deref(), Some("query_failed"));
+            assert_eq!(row.message.as_deref(), Some("query_failed: collection.source_stopped"));
         }
     }
 }
