@@ -1,5 +1,5 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
-use super::{CollectionDescription, FocusedRequestResult, SnapshotDataset, StateSnapshotDescription};
+use super::{CollectionDescription, FocusedRequestResult};
 use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
@@ -44,15 +44,15 @@ pub type MaintenanceProgressSnapshot =
 impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<crate::Observation>
     for FocusedRequestResult
 {
-    fn accepts_header(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool {
-        let header = StateSnapshotDescription {
-            dataset: SnapshotDataset::MaintenanceProgress,
-            observed_from: context.observed_from.clone(),
-            observed_until: context.observed_until.clone(),
-            records: coverage.records,
-            sources: vec![coverage.clone()],
-        };
-        supports_target(&context.target) && self.is_valid_header(&header) && self.is_valid_for(context)
+    fn accepts_readback(
+        &self,
+        context: &NativeReadContext,
+        coverage: &StateSourceCoverage,
+        observed: usize,
+        read_complete: bool,
+    ) -> bool {
+        supports_target(&context.target)
+            && FocusedRequestResult::accepts_readback(self, context, coverage, observed, read_complete)
     }
 
     fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &crate::Observation) -> bool {

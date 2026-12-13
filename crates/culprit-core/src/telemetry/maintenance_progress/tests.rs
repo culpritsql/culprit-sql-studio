@@ -1,9 +1,10 @@
 use super::{
     ActivityKey, CollectionDescription, FocusedRequestResult, MaintenanceProgressSnapshot, NativeIdentity,
-    SnapshotDataset, StateSnapshotDescription, StateSourceCoverage, bind_postgres_maintenance,
-    bind_yugabyte_maintenance,
+    StateSourceCoverage, bind_postgres_maintenance, bind_yugabyte_maintenance,
 };
-use crate::telemetry::{ActivityRequestFocus, ExportedRecord, SourceObservation};
+use crate::telemetry::{
+    ActivityRequestFocus, ExportedRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+};
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SharedResourceKind, SourceContinuity,
 };

@@ -2,13 +2,11 @@
 #[cfg(test)]
 export_bindings!(CurrentRequestWorkSnapshot,);
 
-use super::{
-    CollectionDescription, Deserialize, FocusedRequestResult, Serialize, SnapshotDataset, StateSnapshotDescription, TS,
-};
+use super::{CollectionDescription, Deserialize, FocusedRequestResult, Serialize, TS};
 use culprit_model::EngineId;
 use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
+use culprit_protocol::NativeReadContext;
 use culprit_protocol::request_work::RequestWorkEvidence;
-use culprit_protocol::{MAX_FOCUSED_REQUEST_OBSERVATIONS, NativeReadContext};
 
 mod mssql;
 mod mysql;
@@ -50,12 +48,12 @@ impl CurrentRequestWorkProfile {
         self,
         engine: EngineId,
         source: &str,
-        header: &StateSnapshotDescription,
+        sources: &[StateSourceCoverage],
         result: &FocusedRequestResult,
     ) -> bool {
         engine == self.engine()
             && source == self.source()
-            && header.sources.iter().all(|coverage| coverage.source == source)
+            && matches!(sources, [coverage] if coverage.source == source)
             && result.focus.as_deref().is_none_or(|focus| self.accepts_focus(focus))
     }
 }
@@ -66,19 +64,12 @@ impl CurrentRequestWorkSnapshot {
     }
 
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        let header = StateSnapshotDescription {
-            dataset: SnapshotDataset::CurrentRequestWork,
-            observed_from: self.context.observed_from.clone(),
-            observed_until: self.context.observed_until.clone(),
-            records: self.coverage.records,
-            sources: vec![self.coverage.clone()],
-        };
-        self.profile.accepts_receipt(self.context.target.engine(), &self.source, &header, &self.result)
-            && self.result.is_valid_header(&header)
-            && self.result.accepts_read(&self.context, &self.coverage)
-            && self.observations.len() <= self.coverage.records as usize
-            && (!read_complete || self.coverage.records as usize == self.observations.len())
-            && self.observations.len() <= MAX_FOCUSED_REQUEST_OBSERVATIONS
+        self.profile.accepts_receipt(
+            self.context.target.engine(),
+            &self.source,
+            std::slice::from_ref(&self.coverage),
+            &self.result,
+        ) && self.result.accepts_readback(&self.context, &self.coverage, self.observations.len(), read_complete)
             && self.observations.iter().all(|row| {
                 row.is_valid()
                     && row.source == self.source
