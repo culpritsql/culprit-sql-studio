@@ -582,7 +582,7 @@ mod tests {
         setting_text_literal: SettingTextLiteral::DoubledQuote,
         preview_limit: PreviewLimit::TrailingLimit,
         limit_offset_comma: false,
-        counter_update_last_insert_id: false,
+        counter_return: None,
         implicit_statement_boundary: None,
         maintenance: None,
         redact_template_leads: &["SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "VALUES", "TABLE"],

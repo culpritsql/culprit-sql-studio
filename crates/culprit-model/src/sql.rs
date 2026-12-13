@@ -176,9 +176,9 @@ mod session;
 
 #[cfg(not(culprit_browser_catalog))]
 pub use inspect_ext::{
-    ReadDestination, cte_write_target_for_grammar, extract_call_site, has_compilation_directive,
+    ReadDestination, ReturnedUpdate, cte_write_target_for_grammar, extract_call_site, has_compilation_directive,
     isolated_counter_update_for_grammar, read_destination_for_grammar, resolve_write_targets_for_grammar,
-    write_relation_for_grammar,
+    returned_update_for_grammar, write_relation_for_grammar,
 };
 #[cfg(not(culprit_browser_catalog))]
 pub use maintenance::maintenance_statement_for_grammar;

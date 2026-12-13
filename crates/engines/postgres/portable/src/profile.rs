@@ -337,7 +337,11 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     setting_text_literal: SettingTextLiteral::EscapePrefixRejectNul,
     preview_limit: PreviewLimit::TrailingLimit,
     limit_offset_comma: false,
-    counter_update_last_insert_id: false,
+    counter_return: Some(culprit_model::dialect::CounterReturn::Projection {
+        clause: "RETURNING",
+        updated_row: None,
+        add_assignment: false,
+    }),
     implicit_statement_boundary: None,
     #[cfg(feature = "native-profile")]
     maintenance: Some(&MaintenanceGrammar {

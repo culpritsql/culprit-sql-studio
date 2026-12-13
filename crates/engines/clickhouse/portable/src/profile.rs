@@ -93,7 +93,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     setting_text_literal: SettingTextLiteral::EscapedBackslash,
     preview_limit: PreviewLimit::TrailingLimit,
     limit_offset_comma: false,
-    counter_update_last_insert_id: false,
+    counter_return: None,
     implicit_statement_boundary: None,
     #[cfg(feature = "native-profile")]
     maintenance: Some(&MaintenanceGrammar { classify_non_create: classify_maintenance, create_index: None }),
