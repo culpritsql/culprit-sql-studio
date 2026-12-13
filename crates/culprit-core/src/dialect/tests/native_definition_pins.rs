@@ -78,3 +78,32 @@ fn managed_tables_keep_their_owners_capture_and_refusal_rules() {
         assert_eq!(managed.items[0].note, Some(culprit_model::message!("ui.schema_model.timescale")));
     }
 }
+
+#[test]
+fn an_unavailable_sqlite_generated_column_cannot_recommend_exporting_ysql() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine =
+        EngineAccess::admitted(crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::SQLITE));
+    let mut table = base_table("main", "orders");
+    let generated = culprit_model::catalog::ColumnInfo {
+        schema: table.schema.clone(),
+        table: table.name.clone(),
+        name: "total".into(),
+        data_type: "INTEGER".into(),
+        nullable: false,
+        generated: true,
+        default: None,
+        ordinal: 1,
+    };
+    let ddl = table_ddl_refs(engine, &table, &[&generated], &[], &[]);
+    let [item] = ddl.items.as_slice() else { panic!("one missing-definition note") };
+    assert!(item.sql.is_none());
+    assert!(item.note.is_some());
+    assert_ne!(item.note, Some(culprit_model::message!("ui.schema_model.generated_missing")));
+
+    let original = "CREATE TABLE orders (amount INTEGER, total INTEGER AS (amount * 2));";
+    table.definition = Some(original.to_owned());
+    let captured = table_ddl_refs(engine, &table, &[&generated], &[], &[]);
+    assert_eq!(captured.items.len(), 1);
+    assert_eq!(captured.items[0].sql, Some(culprit_model::SuggestedSql::engine_statement(original)));
+}
