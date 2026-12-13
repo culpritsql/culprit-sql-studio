@@ -264,3 +264,18 @@ fn add_plan(plans: &mut Vec<PlanPeriods>, plan: &PlanVariant, earlier: bool) -> 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::nearest;
+    use chrono::DateTime;
+
+    #[test]
+    fn native_period_selection_prefers_a_closer_boundary_even_one_nanosecond_apart() {
+        let requested = "2020-01-01T09:00:00Z";
+        let boundaries =
+            ["2020-01-01T06:00:00Z", "2020-01-01T07:59:59.999999999Z", "2020-01-01T10:00:00Z", "2020-01-01T12:00:00Z"]
+                .map(|at| DateTime::parse_from_rfc3339(at).unwrap());
+        assert_eq!(nearest(&boundaries, 1..3, requested).unwrap(), 2);
+    }
+}
