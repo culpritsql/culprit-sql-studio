@@ -1,7 +1,7 @@
 //! One pure host adapter reuses the existing diagnosis pipeline and original-evidence interpreters.
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
 
-use crate::evidence::NativeProjection;
+use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::{BlockingReport, ChangeEvent, Finding, JobExecutionProjection, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
@@ -19,7 +19,9 @@ use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagno
 use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 
 use culprit_evidence::original_projection::{
-    OriginalProjection, SelectedOriginals, catalog::CatalogSource, settings::ComparisonPlan,
+    OriginalProjection, SelectedOriginals,
+    catalog::{CatalogSource, selection::CatalogInputs},
+    settings::ComparisonPlan,
 };
 use std::sync::Arc;
 mod catalog_findings;
@@ -35,7 +37,11 @@ mod replication_trends;
 mod settings;
 mod statement_counters;
 use crate::retained_synthesis::{
-    collected_evidence::{RetainedCatalogAnalysis, catalogs::CatalogContext, native_operations::NativeMeaning},
+    collected_evidence::{
+        self, RetainedCatalogAnalysis,
+        catalogs::{CatalogContext, selection::policy},
+        native_operations::NativeMeaning,
+    },
     report_parts::ReportPartsBuilder,
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
@@ -110,17 +116,17 @@ impl ChecksSynthesizer {
         culprit_evidence::original_projection::admit_originals_in(originals, roster)?;
         let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
         let builder = self.report_builder.as_deref().unwrap_or(self.pipeline.as_ref());
-        let standalone_catalog = if catalog_findings::supports(primary) {
-            Some(Box::new(catalog_findings::analyze(primary, originals, builder, engine)?))
-        } else {
-            None
+        let catalog = CatalogInputs::<NativeRange>::replay(&selection, policy(engine), roster)?;
+        let role = catalog.selection.role();
+        let context = CatalogContext::project_selection(catalog.selection, engine)?;
+        let (standalone_catalog, catalogs) = match role {
+            culprit_protocol::synthesis_catalog::CatalogRole::Primary => {
+                let report = collected_evidence::catalog_findings::analyze_selected(primary, context, builder, engine)?;
+                (Some(Box::new(report)), CatalogContext::default())
+            }
+            culprit_protocol::synthesis_catalog::CatalogRole::Companion => (None, context),
         };
-        let catalogs = if standalone_catalog.is_some() {
-            CatalogContext::default()
-        } else {
-            CatalogContext::from_originals_with(primary, originals, engine)?
-        };
-        let changes = changes::select(&selection, engine)?;
+        let changes = catalog.changes.compare(&engine.id());
         let job_executions = job_executions::JobExecutionPlan::select(primary)?;
         let replication = replication_trends::ReplicationComparison::select(originals)?;
         Ok(NativeReplay {
