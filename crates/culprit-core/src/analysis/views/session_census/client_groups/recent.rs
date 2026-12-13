@@ -157,17 +157,17 @@ fn limitations(coverage: RecentClientPopulationCoverage) -> Vec<String> {
         t!("view.session_census.recent.limit.clocks"),
         t!("view.session_census.limit.client"),
     ];
-    limitations.push(coverage_message(coverage));
+    limitations.push(coverage_message(coverage).render());
     limitations
 }
-fn coverage_message(coverage: RecentClientPopulationCoverage) -> String {
+fn coverage_message(coverage: RecentClientPopulationCoverage) -> culprit_model::i18n::Message {
     use RecentClientPopulationCoverage::*;
     match coverage {
-        CompleteOriginalCensus => t!("view.session_census.recent.coverage.complete"),
-        PartialOriginalCensus => t!("view.session_census.recent.coverage.partial"),
-        OriginalPopulationSubset => t!("view.session_census.recent.coverage.subset"),
-        UnverifiedOriginalCensus => t!("view.session_census.recent.coverage.unverified"),
-        NativeRecencyUnavailable => t!("view.session_census.recent.coverage.unavailable"),
+        CompleteOriginalCensus => culprit_model::message!("view.session_census.recent.coverage.complete"),
+        PartialOriginalCensus => culprit_model::message!("view.session_census.recent.coverage.partial"),
+        OriginalPopulationSubset => culprit_model::message!("view.session_census.recent.coverage.subset"),
+        UnverifiedOriginalCensus => culprit_model::message!("view.session_census.recent.coverage.unverified"),
+        NativeRecencyUnavailable => culprit_model::message!("view.session_census.recent.coverage.unavailable"),
     }
 }
 fn view_source(
@@ -185,14 +185,14 @@ fn view_source(
         _ => SourceState::Partial,
     };
     let reason = if coverage == CompleteOriginalCensus && unknown > 0 {
-        t!("view.session_census.recent.coverage.unknown_selection")
+        culprit_model::message!("view.session_census.recent.coverage.unknown_selection")
     } else {
         coverage_message(coverage)
     };
     Ok(culprit_model::coverage::SourceOutcome {
         source: frame.native().coverage.source_id()?,
         state,
-        reason: Some(culprit_model::LocalizedText::raw(reason)),
+        reason: Some(culprit_model::LocalizedText::new(reason)),
     })
 }
 
