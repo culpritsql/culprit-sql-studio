@@ -2,11 +2,12 @@
 import type { Message } from "./Message";
 import type { NativeActivityIdentity } from "./NativeActivityIdentity";
 import type { PostgresSlruChange } from "./PostgresSlruChange";
+import type { ReportText } from "./ReportText";
 import type { RetentionObservation } from "./RetentionObservation";
 import type { SourceState } from "./SourceState";
 import type { TransactionMetadataWait } from "./TransactionMetadataWait";
 
-export type TransactionMetadataReport = { mechanism: TransactionMetadataWait, source_state: SourceState, summary: string, investigation: string, verify: string, observed_overflows: Array<NativeActivityIdentity>, slru_changes: Array<PostgresSlruChange>, observed_xmin_sources: Array<RetentionObservation>, limitations: Array<string>, 
+export type TransactionMetadataReport = { mechanism: TransactionMetadataWait, source_state: SourceState, summary: ReportText, investigation: ReportText, verify: ReportText, observed_overflows: Array<NativeActivityIdentity>, slru_changes: Array<PostgresSlruChange>, observed_xmin_sources: Array<RetentionObservation>, limitations: Array<string>, 
 /**
  * Catalog messages whose render is `limitations`. Absent on older rows.
  */

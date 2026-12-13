@@ -4,5 +4,6 @@ import type { MaintenanceCommand } from "./MaintenanceCommand";
 import type { Metric } from "./Metric";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { PostgresIndexBuildWait } from "./PostgresIndexBuildWait";
+import type { ReportText } from "./ReportText";
 
-export type MaintenanceProgressEntry = { observation_key: string, actor: ActivityKey, database_oid: string, relation: NativeIdentity | null, index: NativeIdentity | null, command: MaintenanceCommand, phase: string, wait: PostgresIndexBuildWait | null, title: string, explanation: string, metrics: Array<Metric>, investigation: string, verify: string, };
+export type MaintenanceProgressEntry = { observation_key: string, actor: ActivityKey, database_oid: string, relation: NativeIdentity | null, index: NativeIdentity | null, command: MaintenanceCommand, phase: string, wait: PostgresIndexBuildWait | null, title: string, explanation: ReportText, metrics: Array<Metric>, investigation: ReportText, verify: ReportText, };

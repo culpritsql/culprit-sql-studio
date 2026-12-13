@@ -3,4 +3,4 @@ import type { FullTextPopulationEntry } from "./FullTextPopulationEntry";
 import type { FullTextPopulationOrigin } from "./FullTextPopulationOrigin";
 import type { SourceOutcome } from "./SourceOutcome";
 
-export type FullTextPopulationReport = { original: FullTextPopulationOrigin | null, source: SourceOutcome, read_complete: boolean, native_rows: number | null, observed_rows: number, title: string, summary: string, limitations: Array<string>, investigation: string, verify: string, entries: Array<FullTextPopulationEntry>, };
+export type FullTextPopulationReport<NativeContext> = { original: FullTextPopulationOrigin<NativeContext> | null, source: SourceOutcome, read_complete: boolean, native_rows: number | null, observed_rows: number, title: string, summary: string, limitations: Array<string>, investigation: string, verify: string, entries: Array<FullTextPopulationEntry>, };

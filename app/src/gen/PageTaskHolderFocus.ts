@@ -3,10 +3,11 @@ import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { MappedPageTarget } from "./MappedPageTarget";
 import type { MssqlPageTaskWait } from "./MssqlPageTaskWait";
+import type { NativeReadContext } from "./NativeReadContext";
 import type { PageWaitAddress } from "./PageWaitAddress";
 
 export type PageTaskHolderFocus = { 
 /**
  * The original request owns its generations. A parallel task need not share its coordinator's wait type.
  */
-participant: ActivityRequestFocus, page: DiagnosticEvidenceRef, address: PageWaitAddress, task: MssqlPageTaskWait, target: MappedPageTarget, original_observed_until: string, };
+participant: ActivityRequestFocus, page: DiagnosticEvidenceRef, address: PageWaitAddress, task: MssqlPageTaskWait, target: MappedPageTarget<NativeReadContext>, original_observed_until: string, };

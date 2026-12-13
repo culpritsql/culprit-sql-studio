@@ -2,7 +2,6 @@
 import type { ActivityClient } from "./ActivityClient";
 import type { ActivityKey } from "./ActivityKey";
 import type { DefinitionPayload } from "./DefinitionPayload";
-import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
 
-export type PageWaitRecordedIncident = { original: DiagnosticEvidenceRef, observed_at: string, request: ActivityKey, resource: ObservedWaitResource, sql: DefinitionPayload, client: ActivityClient | null, };
+export type PageWaitRecordedIncident<EvidenceRef> = { original: EvidenceRef, observed_at: string, request: ActivityKey, resource: ObservedWaitResource, sql: DefinitionPayload, client: ActivityClient | null, };
