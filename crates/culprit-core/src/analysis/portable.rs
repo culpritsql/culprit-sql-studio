@@ -8,12 +8,7 @@ use culprit_model::{EngineRefusal, Result, Roster, SectionProvenance, SnapshotBa
 use crate::analysis::{checks, plugin_scan};
 
 /// Run a previously opened scan. A caller may supply owner-bound diagnoses and extension checks.
-fn analyze_builtins(
-    source: ResolvedSnapshot<'_>,
-    scan: &Scan<'_>,
-    roster: &Roster,
-    extra: &[&dyn Check],
-) -> Result<Vec<Finding>> {
+fn analyze_builtins(scan: &Scan<'_>, roster: &Roster, extra: &[&dyn Check]) -> Result<Vec<Finding>> {
     let deadlocks = checks::deadlocks::bind();
     let repeated = checks::queries::repeated_request::bind();
     let regression = checks::queries::regression::bind();
@@ -127,7 +122,7 @@ fn analyze_with_native_signals(
         .chain(native.iter().map(|check| check.as_ref()))
         .chain(extra.iter().copied())
         .collect::<Vec<_>>();
-    analyze_builtins(source, scan, source.roster(), &checks)
+    analyze_builtins(scan, source.roster(), &checks)
 }
 
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
