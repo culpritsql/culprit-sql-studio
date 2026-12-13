@@ -42,7 +42,7 @@ fn statement_inputs(query: &crate::QueryStat, lock_time: bool, planning_disabled
     let costs = query.costs.as_ref();
     let log_bytes = costs.and_then(|costs| costs.log_bytes);
     StatementInputs {
-        unfinished: costs.and_then(crate::QueryCosts::unfinished),
+        unfinished: costs.and_then(|costs| costs.unfinished()),
         failed: costs.and_then(|costs| costs.failed),
         aborted: costs.and_then(|costs| costs.aborted),
         aborted_mean_ms: costs.and_then(|costs| costs.aborted_mean_ms),

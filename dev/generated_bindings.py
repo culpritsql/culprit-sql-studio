@@ -159,6 +159,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
     PreparedEditorSql CapturedEditorQuery EditorPreview
     Summary WorkloadAssessment DailyWorkload StatementAssessment StatementSignal StatementMetric
+    ParallelWorkerCounts StatementWorkBaseline
     ColumnSort SortDirection TablePreview TablePreviewOptions
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance

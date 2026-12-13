@@ -1327,10 +1327,13 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
         q.total_time_ms = 100_000.0;
         q.rows = Some(1000.0);
         q.costs = Some(culprit_core::QueryCosts {
-            jit_ms: Some(60_000.0),
-            jit_functions: Some(1000.0),
-            log_bytes: Some(10_000_000_000.0),
-            log_share: Some(0.8),
+            base: culprit_model::workload::QueryCosts {
+                jit_ms: Some(60_000.0),
+                jit_functions: Some(1000.0),
+                log_bytes: Some(10_000_000_000.0),
+                log_share: Some(0.8),
+                ..Default::default()
+            },
             ..Default::default()
         });
         let before = {

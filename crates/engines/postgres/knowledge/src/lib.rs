@@ -32,7 +32,6 @@ pub mod maintenance_progress;
 pub mod multixact;
 pub mod native_failures;
 pub mod paged_capture;
-pub mod parallel_workers;
 pub mod redact;
 pub mod relation_locks;
 pub mod replication;

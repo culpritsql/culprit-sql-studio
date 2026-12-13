@@ -11,7 +11,6 @@ use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{Roster, locate_error, plan::DefinitionPayload};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::reports::cached_plans::CachedPlanPayload;
 use std::collections::BTreeSet;
 
@@ -89,9 +88,7 @@ fn validate_definition(
             ObjectDefinitionFact::RetainedPlan(native),
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
             | SnapshotDataset::RetainedPlans,
-        ) if native.definition.id != native.definition.identity.definition_id(source)? => {
-            return Err(locate_error!(invalid()));
-        }
+        ) => native.definition.require_source(source).map_err(|_| locate_error!(invalid()))?,
         _ => {}
     }
     Ok(())

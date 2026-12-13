@@ -623,6 +623,30 @@ fn cleanup_question_requires_the_existing_attention_age_on_the_exact_authenticat
 }
 
 #[test]
+fn replay_cannot_introduce_a_cleanup_read_after_the_adverse_boundary_has_advanced() {
+    let seed = fixture(true);
+    let (_, _, earlier) = observed_boundary(&seed, Some("1830"), "2020-01-01T12:30:01Z", None);
+    let (_, _, later) = observed_boundary(&seed, Some("3600"), "2020-01-01T13:00:01Z", Some(&earlier.checkpoint));
+    let before = &earlier.checkpoint.episodes[0];
+    let current = &later.checkpoint.episodes[0];
+    let question = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors);
+    let stale = before.source_read_focus(question).unwrap().unwrap();
+    let fresh = current.source_read_focus(question).unwrap().unwrap();
+    assert_ne!(stale.basis, fresh.basis);
+    assert!(!current.source_read_needs_admission(&stale).unwrap());
+    assert!(current.enroll_source_read(stale.clone()).is_err());
+    let admitted = current.enroll_source_read(fresh).unwrap();
+    assert!(current.accepts_source_read_transition(&admitted));
+
+    // The question and each episode are genuine. Only the predecessor tells us which read was already enrolled.
+    let mut rebound = current.clone();
+    rebound.source_reads = before.enroll_source_read(stale).unwrap().source_reads;
+    assert!(rebound.is_valid());
+    assert!(!current.accepts_source_read_transition(&rebound));
+    assert!(DiagnosticRevision::between(Some(current), rebound, "2020-01-01T13:00:02Z").is_err());
+}
+
+#[test]
 fn a_boundary_first_seen_young_can_pin_its_first_adverse_original_without_rebinding_later() {
     let seed = fixture(true);
     let (_, _, young) = observed_boundary(&seed, Some("30"), "2020-01-01T12:00:01Z", None);

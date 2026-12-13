@@ -70,6 +70,25 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         self.0.iter()
     }
 
+    /// Reorder pending siblings without changing the saved order or granting a route.
+    pub fn admission_order(
+        &self,
+        lifecycle: DiagnosticLifecycle,
+        reusable: impl Fn(&Focus) -> bool,
+    ) -> Vec<&SourceReadStage<Focus, Answer>> {
+        let mut stages = self
+            .iter()
+            .filter(|stage| stage.needs_admission() && stage.owes_work(lifecycle) && !reusable(&stage.focus))
+            .collect::<Vec<_>>();
+        for from in 1..stages.len() {
+            let Some(sibling) = stages[from].focus.question().admit_before() else { continue };
+            if let Some(before) = stages[..from].iter().position(|stage| stage.focus.question() == sibling) {
+                stages[before..=from].rotate_right(1);
+            }
+        }
+        stages
+    }
+
     pub fn needs_admission(&self, focus: &Focus, lifecycle: DiagnosticLifecycle) -> bool {
         focus.question().can_start_during(lifecycle)
             && match self.get_focus(focus) {
@@ -151,7 +170,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
         Ok(())
     }
 
-    pub fn accepts_transition(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
+    pub(super) fn accepts_transition(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
         self.is_valid()
             && next.is_valid()
             && self.iter().all(|before| {
@@ -164,17 +183,15 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
     }
 
     /// A catalog refresh can defer a question, but cannot replace its owner or completed answer.
-    pub fn accepts_admission_refresh(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
-        self.accepts_transition(next, lifecycle)
-            && self.iter().all(|before| {
-                next.get_focus(&before.focus).is_some_and(|after| {
-                    before == after
-                        || before.needs_admission() && matches!(after.state, SourceReadStageState::Deferred { .. })
-                })
+    pub(super) fn is_admission_refresh(&self, next: &Self) -> bool {
+        self.iter().all(|before| {
+            next.get_focus(&before.focus).is_some_and(|after| {
+                before == after
+                    || before.needs_admission() && matches!(after.state, SourceReadStageState::Deferred { .. })
             })
-            && next.iter().all(|after| {
-                self.get_focus(&after.focus).is_some() || matches!(after.state, SourceReadStageState::Deferred { .. })
-            })
+        }) && next.iter().all(|after| {
+            self.get_focus(&after.focus).is_some() || matches!(after.state, SourceReadStageState::Deferred { .. })
+        })
     }
 }
 

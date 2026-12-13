@@ -73,7 +73,10 @@ fn partial_measurements_never_invent_a_denominator_or_lock_duration() {
     query.rows = Some(20_000.0);
     query.total_time_ms = 1200.0;
     query.waits = vec![lock(Some(300.0)), lock(None)];
-    query.costs = Some(QueryCosts { plan_ms: Some(400.0), ..Default::default() });
+    query.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { plan_ms: Some(400.0), ..Default::default() },
+        ..Default::default()
+    });
     let measured = assessment(&scan, &[]).unwrap();
     let statement = &measured.statements[0];
     assert_eq!(statement.lead, None);
@@ -86,10 +89,13 @@ fn partial_measurements_never_invent_a_denominator_or_lock_duration() {
     query.executions = 0.0;
     query.total_time_ms = 0.0;
     query.costs = Some(QueryCosts {
-        plan_ms: Some(0.0),
-        jit_ms: Some(4.0),
-        failed: Some(1.0),
-        log_bytes: Some(65536.0),
+        base: culprit_model::workload::QueryCosts {
+            plan_ms: Some(0.0),
+            jit_ms: Some(4.0),
+            failed: Some(1.0),
+            log_bytes: Some(65536.0),
+            ..Default::default()
+        },
         ..Default::default()
     });
     assert!(assessment(&scan, &[]).unwrap().statements[0].signals.is_empty());
@@ -105,14 +111,17 @@ fn cost_visibility_is_independent_of_finding_severity() {
     query.rows = Some(10_000.0);
     query.waits = vec![lock(Some(200.0))];
     query.costs = Some(QueryCosts {
-        failed: Some(0.0),
-        aborted: Some(10.0),
-        aborted_mean_ms: Some(30_000.0),
-        plan_ms: Some(1000.0),
-        plans: Some(10.0),
-        jit_ms: Some(500.0),
-        log_bytes: Some(655_360.0),
-        row_bytes: Some(24.0),
+        base: culprit_model::workload::QueryCosts {
+            failed: Some(0.0),
+            aborted: Some(10.0),
+            aborted_mean_ms: Some(30_000.0),
+            plan_ms: Some(1000.0),
+            plans: Some(10.0),
+            jit_ms: Some(500.0),
+            log_bytes: Some(655_360.0),
+            row_bytes: Some(24.0),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let measured = assessment(&scan, &[]).unwrap();
@@ -146,10 +155,13 @@ fn only_linked_actionable_facts_may_lead_a_statement_warning() {
     query.rows = Some(10_000.0);
     query.waits = vec![lock(Some(200.0))];
     query.costs = Some(QueryCosts {
-        failed: Some(1.0),
-        plan_ms: Some(600.0),
-        jit_ms: Some(500.0),
-        log_bytes: Some(1_024_000.0),
+        base: culprit_model::workload::QueryCosts {
+            failed: Some(1.0),
+            plan_ms: Some(600.0),
+            jit_ms: Some(500.0),
+            log_bytes: Some(1_024_000.0),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let id = query.id.clone();
@@ -203,7 +215,10 @@ fn native_capabilities_and_sql_classification_control_display() {
     query.rows = Some(10.0);
     query.total_time_ms = 1000.0;
     query.waits = vec![lock(Some(100.0))];
-    query.costs = Some(QueryCosts { log_bytes: Some(40960.0), ..Default::default() });
+    query.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { log_bytes: Some(40960.0), ..Default::default() },
+        ..Default::default()
+    });
     let assessed = assessment(&scan, &[]).unwrap();
     let signals = &assessed.statements[0].signals;
     assert_eq!(signals.len(), 2);

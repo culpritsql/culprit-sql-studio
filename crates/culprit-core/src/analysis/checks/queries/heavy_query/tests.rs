@@ -941,9 +941,12 @@ fn heavy_insert(text: &str, rows: Option<f64>) -> Snapshot {
     (q.executions, q.mean_time_ms, q.total_time_ms) = (2_000.0, 5.0, 10_000.0);
     (q.rows, q.logical_reads) = (rows, Some(15.0 * 2_000.0));
     q.costs = Some(crate::QueryCosts {
-        log_bytes: Some(2_000.0 * 1_700.0),
-        log_share: Some(0.99),
-        log_full_pages: Some(1_350.0),
+        base: culprit_model::workload::QueryCosts {
+            log_bytes: Some(2_000.0 * 1_700.0),
+            log_share: Some(0.99),
+            log_full_pages: Some(1_350.0),
+            ..Default::default()
+        },
         ..Default::default()
     });
     retotal(&mut s);
@@ -2017,8 +2020,11 @@ fn write_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
             q.text = "INSERT INTO [shop].[customers] ([name], [email]) VALUES (@P1, @P2)".into();
             q.rows = Some(750.0);
             q.costs = Some(crate::QueryCosts {
-                log_bytes: Some(3_000.0 * 900.0),
-                log_share: Some(0.6),
+                base: culprit_model::workload::QueryCosts {
+                    log_bytes: Some(3_000.0 * 900.0),
+                    log_share: Some(0.6),
+                    ..Default::default()
+                },
                 ..Default::default()
             });
         }),

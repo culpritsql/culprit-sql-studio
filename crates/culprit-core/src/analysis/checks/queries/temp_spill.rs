@@ -80,18 +80,18 @@ mod tests {
                 write_time_ms: None,
             });
             query.costs.get_or_insert_with(Default::default).parallel_workers =
-                Some(culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts {
-                    requested: String::from(requested),
-                    launched: String::from(launched),
+                Some(culprit_model::workload::ParallelWorkerCounts {
+                    requested: Counter::new(requested),
+                    launched: Counter::new(launched),
                 });
         };
-        observe(&mut snapshot, u64::MAX, "8", "3");
+        observe(&mut snapshot, u64::MAX, 8, 3);
         let observed = project(&live(snapshot.clone()));
         assert!(observed.iter().any(|finding| finding["check"] == "parallel-worker-shortfall"));
         assert!(observed.iter().any(|finding| finding["check"] == "temp-spill"
             && finding["metrics"].as_array().unwrap().iter().any(|metric| metric["text"] == "18446744073709551615")));
         assert_eq!(observed, project(&replay(snapshot.clone())));
-        observe(&mut snapshot, 0, "0", "0");
+        observe(&mut snapshot, 0, 0, 0);
         assert!(project(&replay(snapshot)).iter().all(|finding| {
             !finding["queries"].as_array().unwrap().iter().any(|query| query["id"] == "9065391607317686058")
         }));

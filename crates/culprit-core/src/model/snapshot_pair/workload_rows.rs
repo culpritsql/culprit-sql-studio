@@ -1,7 +1,7 @@
 use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits};
 use crate::{PlanAttachment, QueryCosts, QueryCostsNative, QueryNative, QueryStat, Workload};
 use culprit_model::workload as portable_workload;
-use culprit_model::{Counter, workload::QueryEvidence};
+use culprit_model::workload::QueryEvidence;
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 pub(super) fn split(workload: Option<Workload>) -> Result<(Option<portable_workload::Workload>, WorkloadNative)> {
@@ -110,19 +110,13 @@ fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::Qu
         let plans = split_variants(row.plans, &mut native);
         let (waits, categories) = crate::WaitStat::split(row.waits);
         native.wait_categories = categories;
-        let costs = row
-            .costs
-            .map(|mut row| {
-                if row.compile_history.is_some() || row.clickhouse.is_some() || row.docdb.is_some() {
-                    native.costs = Some(QueryCostsNative {
-                        compile_history: row.compile_history.take(),
-                        clickhouse: row.clickhouse.take(),
-                        docdb: row.docdb.take(),
-                    });
-                }
-                to_portable_costs(row)
-            })
-            .transpose()?;
+        let costs = row.costs.map(|costs| {
+            let QueryCosts { base, compile_history, clickhouse, docdb } = costs;
+            if compile_history.is_some() || clickhouse.is_some() || docdb.is_some() {
+                native.costs = Some(QueryCostsNative { compile_history, clickhouse, docdb });
+            }
+            base
+        });
         evidence = native.into_evidence();
         Ok(QueryEvidence { plan, plan_history, plans, waits, costs })
     })?;
@@ -159,87 +153,10 @@ fn join_query(position: usize, row: portable_workload::QueryStat, mut native: Qu
             .map(|(i, row)| row.map_remote_reads(|_| native.variant_page_server_reads.remove(&i)))
             .collect();
         let waits = join_waits(row.waits, native.wait_categories);
-        let costs = row.costs.map(|costs| to_wire_costs(costs, native.costs.unwrap_or_default()));
+        let costs = row.costs.map(|base| {
+            let QueryCostsNative { compile_history, clickhouse, docdb } = native.costs.unwrap_or_default();
+            QueryCosts { base, compile_history, clickhouse, docdb }
+        });
         Ok(QueryEvidence { plan, plan_history, plans, waits, costs })
     })
-}
-
-fn to_portable_costs(row: QueryCosts) -> Result<portable_workload::QueryCosts> {
-    Ok(portable_workload::QueryCosts {
-        preceding_work: row.preceding_work.map(|baseline| portable_baseline(*baseline).map(Box::new)).transpose()?,
-        parallel_workers: row.parallel_workers.map(portable_workers).transpose()?,
-        failed: row.failed,
-        aborted: row.aborted,
-        aborted_mean_ms: row.aborted_mean_ms,
-        warnings: row.warnings,
-        top_error: row.top_error,
-        plan_ms: row.plan_ms,
-        plans: row.plans,
-        jit_ms: row.jit_ms,
-        jit_functions: row.jit_functions,
-        log_bytes: row.log_bytes,
-        log_share: row.log_share,
-        log_full_pages: row.log_full_pages,
-        row_bytes: row.row_bytes,
-    })
-}
-
-fn to_wire_costs(row: portable_workload::QueryCosts, native: QueryCostsNative) -> QueryCosts {
-    QueryCosts {
-        preceding_work: row.preceding_work.map(|baseline| Box::new(wire_baseline(*baseline))),
-        parallel_workers: row.parallel_workers.map(wire_workers),
-        failed: row.failed,
-        aborted: row.aborted,
-        aborted_mean_ms: row.aborted_mean_ms,
-        warnings: row.warnings,
-        top_error: row.top_error,
-        plan_ms: row.plan_ms,
-        plans: row.plans,
-        jit_ms: row.jit_ms,
-        jit_functions: row.jit_functions,
-        log_bytes: row.log_bytes,
-        log_share: row.log_share,
-        log_full_pages: row.log_full_pages,
-        row_bytes: row.row_bytes,
-        compile_history: native.compile_history,
-        clickhouse: native.clickhouse,
-        docdb: native.docdb,
-    }
-}
-
-fn portable_workers(
-    workers: culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts,
-) -> Result<portable_workload::ParallelWorkerCounts> {
-    Ok(portable_workload::ParallelWorkerCounts {
-        requested: Counter::parse(&workers.requested)?,
-        launched: Counter::parse(&workers.launched)?,
-    })
-}
-
-fn wire_workers(
-    workers: portable_workload::ParallelWorkerCounts,
-) -> culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts {
-    workers.into()
-}
-
-fn portable_baseline(row: crate::signals::StatementWorkBaseline) -> Result<portable_workload::StatementWorkBaseline> {
-    Ok(portable_workload::StatementWorkBaseline {
-        from: row.from,
-        until: row.until,
-        executions: row.executions,
-        mean_time_ms: row.mean_time_ms,
-        temporary_work: row.temporary_work,
-        parallel_workers: row.parallel_workers.map(portable_workers).transpose()?,
-    })
-}
-
-fn wire_baseline(row: portable_workload::StatementWorkBaseline) -> crate::signals::StatementWorkBaseline {
-    crate::signals::StatementWorkBaseline {
-        from: row.from,
-        until: row.until,
-        executions: row.executions,
-        mean_time_ms: row.mean_time_ms,
-        temporary_work: row.temporary_work,
-        parallel_workers: row.parallel_workers.map(wire_workers),
-    }
 }

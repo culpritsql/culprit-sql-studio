@@ -8,11 +8,18 @@ use ts_rs::TS;
 mod focused_result;
 pub use focused_result::{FocusResult, FocusState, FocusedEpisode};
 mod focus;
-pub use focus::{DiagnosticFocusUpdate, FocusIntent, FocusedCheckpoint};
+pub use focus::{FocusIntent, FocusedCheckpoint};
+mod baseline;
+pub use baseline::ObservationBatch;
 mod receipts;
 pub use receipts::RevisionEvidence;
 mod history;
 pub use history::{EpisodeHistory, TransitionViolation};
+
+pub struct DiagnosticCommit<Episode, Event> {
+    pub revisions: Vec<DiagnosticRevision<Episode, Event>>,
+    pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
+}
 
 pub trait RevisionEpisode<Event>: PartialEq + Serialize {
     const CONTROLLER_VERSION: u32;
@@ -23,6 +30,7 @@ pub trait RevisionEpisode<Event>: PartialEq + Serialize {
     type Signal: PartialEq;
 
     fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal>;
+    fn signal_key(&self) -> Result<String>;
     fn accepts_read_transition(&self, next: &Self) -> bool;
     fn revision(&self) -> &str;
     fn advance_to(&mut self, revision: u64);

@@ -806,6 +806,51 @@ async fn missing_rows_and_publication_are_read_gaps_without_a_healthy_plan_verdi
 }
 
 #[tokio::test]
+async fn a_retained_plan_cannot_claim_another_querys_definition_at_export_or_replay() {
+    let (source, rows) = case(2);
+    let roster = crate::fixture_admission::fixture_roster();
+    let fixture = Fixture::new(source.clone(), rows.clone()).await;
+    let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
+    let replay = |row: &TelemetryRecord| {
+        collected_resources::explain_cached_plan_original_in(
+            &source,
+            SnapshotDataset::RetainedPlans,
+            definition(row),
+            roster,
+        )
+    };
+    let export = |row: &TelemetryRecord| ExportedRecord::new(&source, capture.capture(), row.clone());
+    let original = &rows[1];
+    let ObjectDefinitionFact::RetainedPlan(plan) = &definition(original).fact else { panic!() };
+    assert_eq!(
+        plan.definition.query_definition_id,
+        Some(plan.definition.identity.query.definition_id(&source).unwrap())
+    );
+    assert!(replay(original).unwrap().identity.is_some());
+    export(original).unwrap();
+
+    let mut unlinked = original.clone();
+    replace_fact(&mut unlinked, |fact| {
+        let ObjectDefinitionFact::RetainedPlan(plan) = fact else { panic!() };
+        plan.definition.query_definition_id = None;
+    });
+    assert!(replay(&unlinked).unwrap().identity.is_some());
+    export(&unlinked).unwrap();
+
+    let mut foreign = original.clone();
+    replace_fact(&mut foreign, |fact| {
+        let ObjectDefinitionFact::RetainedPlan(plan) = fact else { panic!() };
+        let mut other = plan.definition.identity.query.clone();
+        other.query_id.push_str("-other");
+        plan.definition.query_definition_id = Some(other.definition_id(&source).unwrap());
+    });
+    assert!(definition(&foreign).is_valid(), "the wrapped version digest is authentic");
+    assert!(foreign.validate_retained_native_row(&source).is_err());
+    let refused = (export(&foreign).is_err(), replay(&foreign).is_err());
+    assert_eq!(refused, (true, true), "a matching plan id cannot authenticate an unrelated query parent");
+}
+
+#[tokio::test]
 async fn wrong_dataset_subject_and_foreign_generic_definition_scope_are_rejected() {
     let (source, rows) = case(6);
     let fixture = Fixture::new(source, rows).await;
@@ -831,14 +876,25 @@ async fn wrong_dataset_subject_and_foreign_generic_definition_scope_are_rejected
     assert!(collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).is_err());
 
     let (source, mut rows) = case(2);
+    let fixture = Fixture::new(source.clone(), rows.clone()).await;
+    let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
     replace_fact(&mut rows[1], |fact| {
         let ObjectDefinitionFact::RetainedPlan(native) = fact else { panic!() };
         native.definition.id = "b".repeat(64);
         native.counters.identity.id = native.definition.id.clone();
     });
-    let fixture = Fixture::new(source, rows).await;
-    let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    assert!(collected_resources::cached_plans_in(&capture, crate::fixture_admission::fixture_roster()).is_err());
+    assert!(definition(&rows[1]).is_valid());
+    assert!(ExportedRecord::new(&source, capture.capture(), rows[1].clone()).is_err());
+    assert!(rows[1].validate_retained_native_row(&source).is_err());
+    assert!(
+        collected_resources::explain_cached_plan_original_in(
+            &source,
+            SnapshotDataset::RetainedPlans,
+            definition(&rows[1]),
+            crate::fixture_admission::fixture_roster()
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]

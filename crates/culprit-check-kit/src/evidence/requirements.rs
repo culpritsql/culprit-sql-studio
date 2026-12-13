@@ -183,37 +183,6 @@ impl<S: ?Sized> fmt::Debug for Requirement<'_, S> {
     }
 }
 
-/// Portable cost measurements read from either `culprit_model::workload::QueryCosts` or a native wrapper.
-pub trait EvidenceQueryCosts {
-    fn has_failures(&self) -> bool;
-    fn has_planning(&self) -> bool;
-    fn has_jit(&self) -> bool;
-    fn has_log_bytes(&self) -> bool;
-    fn has_parallel_workers(&self) -> bool;
-}
-
-impl EvidenceQueryCosts for QueryCosts {
-    fn has_failures(&self) -> bool {
-        self.failed.is_some() || self.aborted.is_some()
-    }
-
-    fn has_planning(&self) -> bool {
-        self.plan_ms.is_some()
-    }
-
-    fn has_jit(&self) -> bool {
-        self.jit_ms.is_some()
-    }
-
-    fn has_log_bytes(&self) -> bool {
-        self.log_bytes.is_some()
-    }
-
-    fn has_parallel_workers(&self) -> bool {
-        self.parallel_workers.as_ref().and_then(|w| w.counts()).is_some()
-    }
-}
-
 /// Portable plan-variant measurement check for `culprit_model::workload::PlanVariant` or a native wrapper.
 pub trait EvidencePlanVariant {
     fn is_measured_variant(&self) -> bool;
@@ -241,7 +210,7 @@ pub type EvidenceWorkload<S> = Workload<
 /// implemented for `culprit_model::SnapshotBase` and Core's native snapshot composition.
 pub trait ScanEvidenceSource {
     type Plan;
-    type Costs: EvidenceQueryCosts;
+    type Costs: AsRef<QueryCosts>;
     type Variant: EvidencePlanVariant;
     type Wait: RecordedWait;
 
@@ -559,7 +528,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
     w.queries
         .iter()
         .filter(|q| {
-            let costs = |f: fn(&S::Costs) -> bool| q.costs.as_ref().is_some_and(f);
+            let costs: Option<&QueryCosts> = q.costs.as_ref().map(AsRef::as_ref);
             match measure {
                 QueryMeasure::Timeline => timeline_is_measured(w.timeline.as_ref(), q.trend.as_ref()),
                 QueryMeasure::PlanVariants => {
@@ -570,13 +539,15 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 QueryMeasure::ParameterSpread => {
                     q.workload_plans().len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
                 }
-                QueryMeasure::Failures => costs(EvidenceQueryCosts::has_failures),
-                QueryMeasure::Planning => costs(EvidenceQueryCosts::has_planning),
-                QueryMeasure::Jit => costs(EvidenceQueryCosts::has_jit),
-                QueryMeasure::LogBytes => costs(EvidenceQueryCosts::has_log_bytes),
+                QueryMeasure::Failures => costs.is_some_and(|costs| costs.unfinished().is_some()),
+                QueryMeasure::Planning => costs.is_some_and(|costs| costs.plan_ms.is_some()),
+                QueryMeasure::Jit => costs.is_some_and(|costs| costs.jit_ms.is_some()),
+                QueryMeasure::LogBytes => costs.is_some_and(|costs| costs.log_bytes.is_some()),
                 QueryMeasure::Rows => q.rows_per_execution().is_some(),
                 QueryMeasure::Histograms => s.has_histograms(),
-                QueryMeasure::ParallelWorkers => costs(EvidenceQueryCosts::has_parallel_workers),
+                QueryMeasure::ParallelWorkers => costs.is_some_and(|costs| {
+                    costs.parallel_workers.as_ref().and_then(|workers| workers.counts()).is_some()
+                }),
                 QueryMeasure::InternalRetries => contribution.query_has_internal_retries(s, &q.id),
                 QueryMeasure::TemporaryWork => {
                     q.temporary_work.as_ref().is_some_and(StatementTemporaryWork::has_measurements)

@@ -88,7 +88,10 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     assert_eq!(query.recompile_on_execution, Some(true));
     query.executions = 100.0;
     query.total_time_ms = 1_000.0;
-    query.costs = Some(QueryCosts { plans: Some(12.0), plan_ms: Some(120_000.0), ..Default::default() });
+    query.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { plans: Some(12.0), plan_ms: Some(120_000.0), ..Default::default() },
+        ..Default::default()
+    });
     workload.queries = vec![query];
     snapshot.workload = Some(workload);
     assert!(crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).is_empty());
@@ -143,7 +146,10 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
     workload.queries.truncate(1);
     let query = &mut workload.queries[0];
     query.native_identity = Some(identity);
-    query.costs = Some(QueryCosts { plans: Some(12.0), plan_ms: Some(120_000.0), ..Default::default() });
+    query.costs = Some(QueryCosts {
+        base: culprit_model::workload::QueryCosts { plans: Some(12.0), plan_ms: Some(120_000.0), ..Default::default() },
+        ..Default::default()
+    });
     snapshot.workload = Some(workload);
     crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap().context = None;
     let finding = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).remove(0);

@@ -2324,8 +2324,11 @@ fn redacted_failing_query_finding_withholds_raw_top_error_text() {
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.executions = 200.0;
     query.costs = Some(crate::QueryCosts {
-        failed: Some(50.0),
-        top_error: Some("1062 private_table_canary".into()),
+        base: culprit_model::workload::QueryCosts {
+            failed: Some(50.0),
+            top_error: Some("1062 private_table_canary".into()),
+            ..Default::default()
+        },
         ..Default::default()
     });
 

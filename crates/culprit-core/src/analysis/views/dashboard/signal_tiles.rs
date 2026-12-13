@@ -105,13 +105,7 @@ pub(super) fn failures<P, V, W>(
     if failures.peek().is_some() {
         return portable::logged_errors_tile(failures.map(|f| f.count).sum(), findings);
     }
-    portable::failures(FailuresTileInput {
-        queries,
-        server: &s.server,
-        profile,
-        unfinished: crate::QueryCosts::unfinished,
-        findings,
-    })
+    portable::failures(FailuresTileInput { queries, server: &s.server, profile, findings })
 }
 
 pub(super) fn statistics(

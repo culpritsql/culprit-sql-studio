@@ -1,17 +1,15 @@
 //! Each question retains its own answer while the episode keeps one original identity.
 use super::{
-    CollectionDescription, ExportedRecord, Result, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
-    SourceReadStage, SourceReadStageState, invalid, postgres::PostgresQuestionReceipts,
+    CollectionDescription, ExportedRecord, Result, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
+    SourceReadQuestion, SourceReadStage, SourceReadStageState, invalid, postgres::PostgresQuestionReceipts,
 };
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticReport,
     DiagnosticSignal, SnapshotCaptureHeader, SourceObservation,
 };
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::source_read::ReadQuestion;
-use culprit_protocol::{
-    ActivityCondition, DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
-};
+use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress, StoredReport};
+use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 impl DiagnosticEpisode {
     /// Return this question's immutable enrolled focus, or the one original prerequisite that can nominate it.
@@ -42,44 +40,50 @@ impl DiagnosticEpisode {
         }
     }
 
-    /// Primary interpretation and each child question own independent debt.
-    pub(in crate::telemetry) fn owes_primary_analysis(&self) -> bool {
-        self.signal.has_primary_question()
-            && self.analysis.needs_work()
-            && !(self.lifecycle == DiagnosticLifecycle::Resolved
-                && self.analysis == DiagnosticAnalysisStatus::Partial
-                && self.report.is_some())
-    }
-    pub fn has_owed_question(&self) -> bool {
-        if self.owes_primary_analysis() {
-            return true;
-        }
-        if self.source_reads.is_empty() && !self.signal.has_primary_question() {
-            return self.analysis.needs_work() && self.owes_unenrolled_question();
-        }
-        self.source_reads.iter().any(|stage| self.owes_source_read(stage))
-    }
-    fn owes_unenrolled_question(&self) -> bool {
-        let eligible = |question: SourceReadQuestion| question.can_start_during(self.lifecycle);
-        match &self.signal {
-            DiagnosticSignal::ClientResultOutput { .. } => self.output_grant_question().is_some_and(eligible),
-            DiagnosticSignal::Mssql(signal) => {
-                signal.unenrolled_wait_question().map(SourceReadQuestion::Mssql).is_none_or(eligible)
+    fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer, DiagnosticReport> {
+        let question = match &self.signal {
+            signal if signal.has_primary_question() => EpisodeQuestion::Primary,
+            DiagnosticSignal::ClientResultOutput { .. } => {
+                self.output_grant_question().map_or(EpisodeQuestion::Unsupported, EpisodeQuestion::Followup)
             }
-            _ => true,
+            DiagnosticSignal::Mssql(signal) => {
+                signal.unenrolled_wait_question().map_or(EpisodeQuestion::Observation, |question| {
+                    EpisodeQuestion::Followup(SourceReadQuestion::Mssql(question))
+                })
+            }
+            _ => EpisodeQuestion::Observation,
+        };
+        let report = self.report.as_ref().map(|report| match (&self.signal, report) {
+            (DiagnosticSignal::OriginalObservation { .. }, DiagnosticReport::OriginalObservation { .. }) => {
+                StoredReport::Original(report)
+            }
+            _ => StoredReport::Analysis(report),
+        });
+        ReadProgress {
+            question,
+            lifecycle: self.lifecycle,
+            analysis: self.analysis,
+            issue: self.issue.as_ref(),
+            report,
+            stages: &self.source_reads,
         }
     }
 
-    pub(super) fn owes_source_read(&self, stage: &SourceReadStage) -> bool {
-        stage.owes_work(self.lifecycle) && self.source_read_context_reuse(&stage.focus).is_none()
+    pub(in crate::telemetry) fn owes_primary_analysis(&self) -> bool {
+        self.read_progress().owes_primary_analysis()
     }
+
+    pub fn has_owed_question(&self) -> bool {
+        self.read_progress().has_owed_question(|focus| self.source_read_context_reuse(focus).is_some())
+    }
+
     /// One terminal sibling never changes another question's owed work.
     pub fn needs_question(&self, focus: &DiagnosticFocus) -> bool {
         self.matches_focus(focus)
             && match focus {
-                DiagnosticFocus::SourceRead { focus } => {
-                    self.source_reads.get_focus(focus).is_some_and(|stage| self.owes_source_read(stage))
-                }
+                DiagnosticFocus::SourceRead { focus } => self.source_reads.get_focus(focus).is_some_and(|stage| {
+                    stage.owes_work(self.lifecycle) && self.source_read_context_reuse(focus).is_none()
+                }),
                 _ => self.owes_primary_analysis(),
             }
     }
@@ -89,7 +93,7 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(self.source_reads.needs_admission(focus, self.lifecycle)
-            && focus.qualifies_for_enrollment(self)
+            && focus.qualifies_for_enrollment(&self.source_reads, self)
             && self.source_read_context_reuse(focus).is_none())
     }
 
@@ -140,7 +144,7 @@ impl DiagnosticEpisode {
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) })))
     }
     pub fn enroll_source_read(&self, focus: SourceReadFocus) -> Result<Self> {
-        if !self.is_valid() || !focus.is_valid() || !focus.qualifies_for_enrollment(self) {
+        if !self.is_valid() || !focus.is_valid() || !focus.qualifies_for_enrollment(&self.source_reads, self) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let stage = SourceReadStage { focus, state: SourceReadStageState::Pending };
@@ -200,17 +204,22 @@ impl DiagnosticEpisode {
         self.transition_source_read(focus, SourceReadStageState::Captured { capture: capture.clone() })
     }
     /// Only an already qualified resolved episode can retire unadmitted questions requiring a live participant.
-    pub(in crate::telemetry) fn recover_source_read_stages(&self) -> Result<Self> {
-        if !self.is_valid() || self.lifecycle != DiagnosticLifecycle::Resolved || self.recovery.is_none() {
+    pub(in crate::telemetry) fn into_recovered_source_reads(mut self) -> Result<Self> {
+        if self.lifecycle != DiagnosticLifecycle::Resolved || self.recovery.is_none() || !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let mut next = self.clone();
-        next.source_reads.recover_pending(self.lifecycle)?;
-        if !next.is_valid() {
+        self.source_reads.recover_pending(self.lifecycle)?;
+        if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(next)
+        Ok(self)
     }
+
+    #[cfg(test)]
+    pub(super) fn recover_source_read_stages(&self) -> Result<Self> {
+        self.clone().into_recovered_source_reads()
+    }
+
     pub fn source_read_capture(&self, question: SourceReadQuestion) -> Option<&DiagnosticCaptureRef> {
         self.source_reads.get(question).and_then(SourceReadStage::result)
     }
@@ -218,38 +227,10 @@ impl DiagnosticEpisode {
         self.source_reads.iter().filter_map(SourceReadStage::result)
     }
     pub fn accepts_source_read_transition(&self, next: &Self) -> bool {
-        if !self.source_reads.accepts_transition(&next.source_reads, next.lifecycle)
-            || next.source_reads.iter().any(|stage| !self.permits_source_read_state(&stage.focus, &stage.state))
-        {
-            return false;
-        }
-        // A primary-only update cannot consume, replace or advance a child stage.
-        if self.signal.has_primary_question() && self.source_reads == next.source_reads {
-            return true;
-        }
-        if self.signal.has_primary_question()
-            && matches!(self.analysis, DiagnosticAnalysisStatus::Pending | DiagnosticAnalysisStatus::Deferred)
-            && next.analysis == DiagnosticAnalysisStatus::Deferred
-            && self.report == next.report
-            && self.source_reads.accepts_admission_refresh(&next.source_reads, next.lifecycle)
-        {
-            return true;
-        }
-        if self.source_reads.is_empty() {
-            return next.source_reads.is_empty()
-                || self.report.as_ref().is_none_or(|report| {
-                    next.report.as_ref() == Some(report) && self.analysis == next.analysis && self.issue == next.issue
-                });
-        }
-        self.analysis == next.analysis
-            && match (&self.signal, &self.report, &next.report) {
-                (
-                    DiagnosticSignal::OriginalObservation { .. },
-                    Some(DiagnosticReport::OriginalObservation { .. }),
-                    Some(DiagnosticReport::OriginalObservation { .. }),
-                ) => self.issue == next.issue,
-                _ => self.report == next.report,
-            }
+        self.read_progress().accepts_transition(&next.read_progress(), |stage| {
+            stage.focus.qualifies_for_enrollment(&self.source_reads, next)
+                && self.permits_source_read_state(&stage.focus, &stage.state)
+        })
     }
 }
 

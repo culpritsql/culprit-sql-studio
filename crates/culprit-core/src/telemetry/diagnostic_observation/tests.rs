@@ -156,6 +156,21 @@ fn observe(
 }
 
 #[test]
+fn an_empty_baseline_still_requires_an_analysis_clock() {
+    let (source, input, _) = frame(1, vec![], true);
+    for invalid_at in ["", "not-a-clock", "2020-01-01"] {
+        assert!(
+            observe_diagnostic_activity(&source, &input, &[], None, &ActivityPolicy::default(), invalid_at).is_err()
+        );
+    }
+    let empty =
+        observe_diagnostic_activity(&source, &input, &[], None, &ActivityPolicy::default(), "2020-01-01T01:00:00Z")
+            .unwrap();
+    assert!(empty.revisions.is_empty());
+    assert!(empty.checkpoint.episodes.is_empty());
+}
+
+#[test]
 fn native_wait_signals_keep_the_original_tag_and_require_the_recording_engine() {
     use culprit_model::{OwnerVisitor, OwnerWalkError};
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
