@@ -51,6 +51,23 @@ impl<'a, T> CapturedRows<'a, T> {
         sources.pop().ok_or_else(|| locate_error!(invalid()))
     }
 
+    /// Select a declared source only after checking every sibling. An absent
+    /// source is unsupported, while a declared source with no rows retains its coverage.
+    pub fn selected<D>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+        name: &str,
+    ) -> Result<Self>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        T: SnapshotRow<D::Row>,
+    {
+        Self::sources(capture, dataset)?
+            .into_iter()
+            .find(|group| group.coverage.source == name)
+            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
+    }
+
     pub fn sources<D>(
         capture: &'a EvidenceCapture<D>,
         dataset: <D::Source as SnapshotEnvelope>::Dataset,

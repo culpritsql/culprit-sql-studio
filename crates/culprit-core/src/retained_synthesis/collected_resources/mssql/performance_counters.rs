@@ -11,13 +11,6 @@ pub fn performance_counters_in(
     capture: &EvidenceCapture,
     roster: &culprit_model::Roster,
 ) -> Result<CollectedResourceAnalysis<Box<PerformanceCounterReport>>> {
-    performance_counters_with(capture, roster)
-}
-
-fn performance_counters_with(
-    capture: &EvidenceCapture,
-    roster: &culprit_model::Roster,
-) -> Result<CollectedResourceAnalysis<Box<PerformanceCounterReport>>> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     if !matches!(
         dataset,
@@ -26,10 +19,7 @@ fn performance_counters_with(
     ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    let input = CapturedState::sources(capture, dataset)?
-        .into_iter()
-        .find(|input| input.coverage.source == crate::source_id::PERFORMANCE_COUNTERS)
-        .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+    let input = CapturedState::selected(capture, dataset, crate::source_id::PERFORMANCE_COUNTERS)?;
     let rows = input.rows();
     let engine =
         culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);

@@ -1,5 +1,5 @@
 //! Existing authenticated shared Operational rows enter the same pure tempdb metadata-memory interpretation once.
-use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset};
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_core::analysis::tempdb_metadata_memory::TempdbMetadataMemoryEvidence;
@@ -9,10 +9,8 @@ use culprit_mssql::resources::tempdb_metadata_memory::report::TempdbMetadataMemo
 pub fn tempdb_metadata_memory(
     capture: &EvidenceCapture,
 ) -> Result<CollectedResourceAnalysis<Box<TempdbMetadataMemoryReport>>> {
-    let input = CapturedState::sources(capture, SnapshotDataset::Operational)?
-        .into_iter()
-        .find(|input| input.coverage.source == crate::source_id::TEMPDB_METADATA_MEMORY)
-        .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+    let input =
+        CapturedState::selected(capture, SnapshotDataset::Operational, crate::source_id::TEMPDB_METADATA_MEMORY)?;
     let context = capture
         .source()
         .snapshot_read_context()

@@ -8,10 +8,6 @@ pub fn blocking_in(
     capture: &EvidenceCapture,
     roster: &Roster,
 ) -> Result<CollectedResourceAnalysis<Box<BlockingReport>>> {
-    blocking_with(capture, roster)
-}
-
-fn blocking_with(capture: &EvidenceCapture, roster: &Roster) -> Result<CollectedResourceAnalysis<Box<BlockingReport>>> {
     if capture.source().activity_blocking_result().is_none() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

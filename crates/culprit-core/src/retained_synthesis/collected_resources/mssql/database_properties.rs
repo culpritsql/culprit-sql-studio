@@ -1,6 +1,4 @@
-use super::super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, database_properties_read,
-};
+use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset, database_properties_read};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
@@ -11,17 +9,7 @@ pub fn database_properties_in(
     capture: &EvidenceCapture,
     roster: &culprit_model::Roster,
 ) -> Result<CollectedResourceAnalysis<Box<DatabasePropertiesReport>>> {
-    database_properties_with(capture, roster)
-}
-
-fn database_properties_with(
-    capture: &EvidenceCapture,
-    roster: &culprit_model::Roster,
-) -> Result<CollectedResourceAnalysis<Box<DatabasePropertiesReport>>> {
-    let input = CapturedState::sources(capture, SnapshotDataset::Operational)?
-        .into_iter()
-        .find(|input| input.coverage.source == DATABASE_PROPERTIES_SOURCE)
-        .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+    let input = CapturedState::selected(capture, SnapshotDataset::Operational, DATABASE_PROPERTIES_SOURCE)?;
     let rows = input.into_rows().into_iter().cloned().collect();
     let read = database_properties_read(capture.source(), rows, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
