@@ -6,7 +6,6 @@ use std::sync::Arc;
 pub(crate) type ActivityReader<R = ReadSession> = culprit_mssql_knowledge::activity::reads::held::ActivityReader<R>;
 pub type ActivityApproval =
     culprit_mssql_knowledge::activity::profile::ActivityReadApproval<culprit_read::NativeProfileGuard>;
-pub(crate) mod census;
 
 pub(crate) fn open_collection(
     pool: Arc<Pool>,

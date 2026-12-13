@@ -114,7 +114,7 @@ fn observed_reader(
         1433,
     )
     .with_census_scope(CensusScope::from_subject(subject).unwrap());
-    (CensusReader::new(reader, None), calls)
+    (CensusReader::new(reader, Census(None)), calls)
 }
 
 #[tokio::test]

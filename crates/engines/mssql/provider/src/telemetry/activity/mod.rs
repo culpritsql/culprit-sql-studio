@@ -1,27 +1,20 @@
 //! The baseline persists native metadata before any optional SQL or owner investigation.
-use crate::{SourceReadMetrics, activity::census::CensusReader};
-use crate::{
-    activity::{IdentityDetail, ReadOptions},
-    conn::Pool,
-};
+use crate::SourceReadMetrics;
+#[cfg(test)]
+use crate::activity::{IdentityDetail, ReadOptions};
+use crate::conn::Pool;
 use culprit_model::{ErrorCode, Result};
 use culprit_mssql_knowledge::activity::MssqlActivityPoint;
+use culprit_mssql_knowledge::activity::reads::held::telemetry::participants::Census;
 use culprit_protocol::CollectionBudget;
 use culprit_protocol::activity::ActivityFrame;
 use std::sync::Arc;
 
-const MAX_BASELINE_ROWS: u32 = 500;
-const MAX_BASELINE_READER_QUERIES: u32 = 7;
-const MAX_BASELINE_QUERIES: u32 = MAX_BASELINE_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
-
-pub fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
-    let mut bounded = budget.clone();
-    bounded.max_snapshot_rows = bounded.max_snapshot_rows.min(MAX_BASELINE_ROWS);
-    bounded.page_rows = bounded.page_rows.min(MAX_BASELINE_ROWS);
-    bounded.max_queries = bounded.max_queries.min(MAX_BASELINE_QUERIES);
-    bounded.statement_timeout_ms = bounded.statement_timeout_ms.min(1_000);
-    bounded.total_timeout_ms = bounded.total_timeout_ms.min(15_000);
-    bounded
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    crate::read::ReadSession::budget_including_setup(
+        requested,
+        culprit_mssql_knowledge::activity::reads::held::telemetry::participants::census_budget(requested),
+    )
 }
 
 pub type ActivityCensusCapture =
@@ -40,14 +33,12 @@ pub(crate) fn open(
     if approval.is_some() && budget != *requested {
         return Err(culprit_model::Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
-    let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    let reader = match &approval {
-        Some(profile) => crate::activity::open_profiled_collection(pool, options, host, port, profile.guard().clone())?,
-        None => crate::activity::open_collection(pool, options, host, port)?,
-    }
-    .with_census_scope(scope);
-    Ok(Box::new(CensusReader::new(reader, approval)))
+    let guard = approval.as_ref().map(|profile| profile.guard().clone());
+    let reader = super::held::open(pool, requested, budget, host, port, guard)?.with_census_scope(scope);
+    Ok(Box::new(super::held::Reader::new(reader, Census(approval.map(|profile| profile.binding())))))
 }
 
+#[cfg(test)]
+type CensusReader<R> = super::held::Reader<R, Census>;
 #[cfg(test)]
 mod tests;

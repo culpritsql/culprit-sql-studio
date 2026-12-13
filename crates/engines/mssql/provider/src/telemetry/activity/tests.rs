@@ -4,7 +4,11 @@ use super::*;
 #[test]
 fn baseline_budget_is_shared_by_native_and_frozen_owners_without_loosening_tighter_limits() {
     let bounded = bounded_budget(&CollectionBudget::default());
-    assert_eq!(bounded.max_queries, MAX_BASELINE_QUERIES);
+    assert_eq!(
+        bounded.max_queries,
+        culprit_mssql_knowledge::activity::reads::held::telemetry::participants::MAX_BASELINE_READER_QUERIES
+            + crate::read::ReadSession::SESSION_SETUP_QUERIES
+    );
     assert_eq!(bounded.max_snapshot_rows, 500);
     assert_eq!(bounded.page_rows, 500.min(CollectionBudget::default().page_rows));
     assert_eq!(bounded.statement_timeout_ms, 1_000);
