@@ -184,6 +184,20 @@ mod tests {
     }
 
     #[test]
+    fn missing_engine_edition_cannot_create_a_platform_or_enable_catalog_reads() {
+        let row = NativeRow::of(&[
+            ("engine_edition", Val::Null),
+            ("major", Val::Text("16".into())),
+            ("rds", Val::Bool(false)),
+            ("updateability", Val::Text("READ_WRITE".into())),
+        ]);
+        assert!(
+            PlatformCapabilities::from_probe(&row, "16.0").is_err(),
+            "a null edition cannot be replaced with a synthetic zero"
+        );
+    }
+
+    #[test]
     fn read_only_without_replica_evidence_is_not_a_readable_secondary() {
         let row = NativeRow::of(&[
             ("engine_edition", Val::Int(3)),
