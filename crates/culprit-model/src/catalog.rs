@@ -13,7 +13,7 @@ use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct TableStat {
+pub struct TableStat<Storage = TableStorage> {
     pub schema: String,
     pub name: String,
     pub rows: Option<f64>,
@@ -38,7 +38,7 @@ pub struct TableStat {
     /// (SQL Server).
     pub forwarded_fetches: Option<f64>,
     /// How updates land on its pages and how much is empty space (PostgreSQL).
-    pub storage: Option<TableStorage>,
+    pub storage: Option<Storage>,
     /// Bytes of the table's own rows (its heap or clustered index) kept in the rows' pages. With `lob_bytes` and
     /// `overflow_bytes`, how its data splits between the rows and the large values kept apart from them. `None` where
     /// the engine doesn't say.
@@ -63,7 +63,42 @@ pub struct TableStat {
     pub definition: Option<String>,
 }
 
-impl TableStat {
+impl<Storage> TableStat<Storage> {
+    /// Rebind only the storage detail while keeping the observed columns and their original values.
+    pub fn map_storage<T>(self, project: impl FnOnce(Storage) -> T) -> TableStat<T> {
+        TableStat {
+            schema: self.schema,
+            name: self.name,
+            rows: self.rows,
+            total_bytes: self.total_bytes,
+            data_bytes: self.data_bytes,
+            index_bytes: self.index_bytes,
+            has_primary_key: self.has_primary_key,
+            is_heap: self.is_heap,
+            seq_scans: self.seq_scans,
+            seq_rows_read: self.seq_rows_read,
+            index_scans: self.index_scans,
+            inserts: self.inserts,
+            updates: self.updates,
+            deletes: self.deletes,
+            dead_rows: self.dead_rows,
+            modifications_since_analyze: self.modifications_since_analyze,
+            last_vacuum: self.last_vacuum,
+            last_analyze: self.last_analyze,
+            forwarded_records: self.forwarded_records,
+            xid_age: self.xid_age,
+            forwarded_fetches: self.forwarded_fetches,
+            storage: self.storage.map(project),
+            in_row_bytes: self.in_row_bytes,
+            lob_bytes: self.lob_bytes,
+            overflow_bytes: self.overflow_bytes,
+            partition_of: self.partition_of,
+            counters_since: self.counters_since,
+            kind: self.kind,
+            definition: self.definition,
+        }
+    }
+
     pub fn qualified(&self) -> String {
         format!("{}.{}", self.schema, self.name)
     }
@@ -149,8 +184,18 @@ pub struct IndexStat {
 impl IndexStat {
     pub fn same_filter(&self, other: &Self) -> bool {
         match (&self.filter_facts, &other.filter_facts) {
-            (Some(a), Some(b)) => a.fingerprint == b.fingerprint,
-            (None, None) => self.filter == other.filter,
+            (Some(a), Some(b)) => {
+                !a.fingerprint.trim().is_empty()
+                    && a.fingerprint != crate::REDACTED_PLACEHOLDER
+                    && a.fingerprint == b.fingerprint
+            }
+            (None, None) => {
+                self.filter == other.filter
+                    && self
+                        .filter
+                        .as_deref()
+                        .is_none_or(|value| !value.trim().is_empty() && value != crate::REDACTED_PLACEHOLDER)
+            }
             _ => false,
         }
     }

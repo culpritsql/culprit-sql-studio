@@ -8,12 +8,11 @@ use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
-    CollectionSelection, CompilationAdmissionMembership, CompilerWaiterObservation, DiagnosticEpisode,
-    DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticRecoveryProof,
-    DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal, FocusSourceState, FocusedRecipeKind,
-    PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
-    SourceProfileAdmission, StateSnapshotDescription, TelemetryCollection,
+    CollectionSelection, CompilerWaiterObservation, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
+    DiagnosticInvestigationIntent, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
+    DiagnosticSignal, FocusedRecipeKind, PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt,
+    RecipeCostScope, RecipeDescriptor, RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion,
+    SourceObservation, SourceProfileAdmission, StateSnapshotDescription, TelemetryCollection,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
@@ -24,6 +23,7 @@ use culprit_model::{
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::NativeSourceReadScope;

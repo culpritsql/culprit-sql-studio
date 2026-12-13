@@ -1,5 +1,4 @@
-import type { PageServerReadEntry } from "../gen/PageServerReadEntry";
-import type { PageServerReadReport } from "../gen/PageServerReadReport";
+import type { PageServerReadEntry, PageServerReadReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
 import { healthReportFixture, nativeSection } from "./health-report";

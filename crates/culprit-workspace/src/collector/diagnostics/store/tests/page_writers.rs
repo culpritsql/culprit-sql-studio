@@ -10,6 +10,7 @@ use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, writers::MssqlPageWritePlanProof,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     NativeRecordIdentity, OutboxLimits, SourcePartition, SourceWorkState,

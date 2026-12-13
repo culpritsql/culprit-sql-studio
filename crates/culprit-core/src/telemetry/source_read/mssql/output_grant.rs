@@ -1,7 +1,6 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::MssqlPrerequisite;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticSignal, ExportedRecord, SnapshotDataset,

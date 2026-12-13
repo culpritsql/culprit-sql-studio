@@ -216,13 +216,14 @@ mod tests {
         let total: f64 = s.workload.as_ref().unwrap().queries.iter().map(|q| q.total_time_ms).sum();
         s.workload.as_mut().unwrap().total_time_ms = total;
         let pkey = s.indexes.iter().find(|i| i.name == "order_items_pkey").cloned().expect("demo index");
-        s.indexes.push(crate::IndexStat {
-            mssql: None,
-            filter_facts: None,
-            name: "order_items_order_product_key".into(),
-            columns: vec!["order_id".into(), "product_id".into()],
-            is_primary_key: false,
-            ..pkey
+        s.indexes.push({
+            let mut derived_index = pkey;
+            derived_index.base.filter_facts = None;
+            derived_index.base.name = "order_items_order_product_key".into();
+            derived_index.base.columns = vec!["order_id".into(), "product_id".into()];
+            derived_index.base.is_primary_key = false;
+            derived_index.mssql = None;
+            derived_index
         });
         s
     }

@@ -1,6 +1,6 @@
 //! Catalog key comparisons over the recorded access shape and observation window.
-use culprit_model::catalog::{ForeignKey, IndexFilterFacts, IndexStat};
-use culprit_model::{EngineOwners, IndexState, Profile, format::epoch_seconds};
+use culprit_model::catalog::{ForeignKey, IndexStat};
+use culprit_model::{EngineOwners, Profile, format::epoch_seconds};
 use std::sync::OnceLock;
 
 /// Both an index and the counters watching it must have existed for a week before absence is evidence.
@@ -36,80 +36,38 @@ impl KeyLayout<'_> {
     }
 }
 
-/// The shared comparison input borrows catalog fields. It contains no native index or snapshot.
+/// A borrowed catalog row and its independently admitted layout. The row owns
+/// the predicate proof used for duplicate and redundant index comparisons.
 pub struct SearchIndex<'a> {
-    pub schema: &'a str,
-    pub table: &'a str,
-    pub name: &'a str,
-    pub kind: &'a str,
-    pub columns: &'a [String],
-    pub include: &'a [String],
-    pub opclasses: Option<&'a [String]>,
-    pub filter: Option<&'a str>,
-    pub filter_facts: Option<&'a IndexFilterFacts>,
+    pub index: &'a IndexStat,
     pub layout: KeyLayout<'a>,
-    pub unique: bool,
-    pub primary: bool,
-    pub clustered: bool,
-    pub disabled: bool,
-    pub partition: bool,
-    pub reads: Option<f64>,
-    pub writes: Option<f64>,
-    pub maintained: Option<bool>,
-    pub state: Option<IndexState>,
-    pub size: Option<f64>,
-    pub created: Option<&'a str>,
 }
 
 impl<'a> SearchIndex<'a> {
-    pub fn from_catalog(row: &'a IndexStat, layout: KeyLayout<'a>) -> Self {
-        Self {
-            schema: &row.schema,
-            table: &row.table,
-            name: &row.name,
-            kind: &row.kind,
-            columns: &row.columns,
-            include: &row.include,
-            opclasses: row.opclasses.as_deref(),
-            filter: row.filter.as_deref(),
-            filter_facts: row.filter_facts.as_ref(),
-            layout,
-            unique: row.is_unique,
-            primary: row.is_primary_key,
-            clustered: row.is_clustered,
-            disabled: row.is_disabled,
-            partition: row.partition_of.is_some(),
-            reads: row.reads,
-            writes: row.writes,
-            maintained: row.maintained,
-            state: row.state,
-            size: row.size_bytes,
-            created: row.created_at_latest.as_deref(),
-        }
+    pub fn from_catalog(index: &'a IndexStat, layout: KeyLayout<'a>) -> Self {
+        Self { index, layout }
     }
 
-    /// Equality columns may occur in any order in the prefix. A hash group
-    /// must have every member bound before the ordered suffix can be sought.
     pub(super) fn leads_with(&self, equality: &[String], wanted: &[String]) -> bool {
-        self.columns.len() >= wanted.len()
+        self.index.columns.len() >= wanted.len()
             && self.layout.can_seek(equality)
             && culprit_check_kit::index_findings::same_key_set(self.keys().take(wanted.len()), wanted)
     }
 
     pub(super) fn leads_foreign_key(&self, fk: &ForeignKey) -> bool {
-        self.schema.eq_ignore_ascii_case(&fk.schema)
-            && self.table.eq_ignore_ascii_case(&fk.table)
+        self.index.schema.eq_ignore_ascii_case(&fk.schema)
+            && self.index.table.eq_ignore_ascii_case(&fk.table)
             && !fk.columns.is_empty()
             && self.leads_with(&fk.columns, &fk.columns)
     }
 
     pub fn same_keys(&self, other: &Self) -> bool {
-        self.columns.len() == other.columns.len() && self.matches_prefix(other)
+        self.index.columns.len() == other.index.columns.len() && self.matches_prefix(other)
     }
 
     fn matches_prefix(&self, other: &Self) -> bool {
-        self.columns.iter().zip(other.columns).all(|(a, b)| a.eq_ignore_ascii_case(b))
-            && self.same_opclasses(other, self.columns.len())
+        self.index.columns.iter().zip(&other.index.columns).all(|(a, b)| a.eq_ignore_ascii_case(b))
+            && self.same_opclasses(other, self.index.columns.len())
     }
 
     pub fn same_opclasses(&self, other: &Self, prefix: usize) -> bool {
@@ -117,19 +75,12 @@ impl<'a> SearchIndex<'a> {
     }
 
     fn opclass(&self, position: usize) -> &str {
-        self.opclasses.and_then(|classes| classes.get(position)).map_or("", |class| class.trim())
-    }
-
-    fn same_filter(&self, other: &Self) -> bool {
-        match (self.filter_facts, other.filter_facts) {
-            (Some(a), Some(b)) => a.fingerprint == b.fingerprint,
-            (None, None) => self.filter == other.filter,
-            _ => false,
-        }
+        self.index.opclasses.as_deref().and_then(|classes| classes.get(position)).map_or("", |class| class.trim())
     }
 
     pub fn age_days(&self, taken_at: &str) -> Option<f64> {
-        Some(((epoch_seconds(taken_at)? - epoch_seconds(self.created?)?) / 86_400.0).max(0.0))
+        let created = epoch_seconds(self.index.created_at_latest.as_deref()?)?;
+        Some(((epoch_seconds(taken_at)? - created) / 86_400.0).max(0.0))
     }
 
     pub fn too_new(&self, taken_at: &str) -> bool {
@@ -137,47 +88,47 @@ impl<'a> SearchIndex<'a> {
     }
 
     pub(crate) fn identity(&self) -> (&str, &str, &str) {
-        (self.schema, self.table, self.name)
+        (self.index.schema.as_str(), self.index.table.as_str(), self.index.name.as_str())
     }
 
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> + Clone {
-        self.columns.iter().map(|column| culprit_model::dialect::strip_direction(column))
+        self.index.columns.iter().map(|column| culprit_model::dialect::strip_direction(column))
     }
 
     fn comparable(&self, keeper: &Self) -> bool {
-        keeper.schema.eq_ignore_ascii_case(self.schema)
-            && keeper.table.eq_ignore_ascii_case(self.table)
-            && keeper.name != self.name
-            && !keeper.disabled
-            && !keeper.clustered
-            && keeper.kind == self.kind
-            && keeper.same_filter(self)
+        keeper.index.schema.eq_ignore_ascii_case(self.index.schema.as_str())
+            && keeper.index.table.eq_ignore_ascii_case(self.index.table.as_str())
+            && keeper.index.name != self.index.name
+            && !keeper.index.is_disabled
+            && !keeper.index.is_clustered
+            && keeper.index.kind == self.index.kind
+            && keeper.index.same_filter(self.index)
     }
 
     fn preferred_drop(&self, keeper: &Self) -> bool {
-        if keeper.unique || keeper.primary {
+        if keeper.index.is_unique || keeper.index.is_primary_key {
             return true;
         }
-        let (reads, kept_reads) = (self.reads.unwrap_or(0.0), keeper.reads.unwrap_or(0.0));
+        let (reads, kept_reads) = (self.index.reads.unwrap_or(0.0), keeper.index.reads.unwrap_or(0.0));
         if reads != kept_reads {
             return reads < kept_reads;
         }
-        self.name > keeper.name
+        self.index.name > keeper.index.name
     }
 
     fn redundant_to(&self, keeper: &Self) -> bool {
-        if keeper.columns.len() < self.columns.len() {
+        if keeper.index.columns.len() < self.index.columns.len() {
             return false;
         }
-        let hash = |i: &Self| i.kind.to_ascii_lowercase().contains("hash");
-        if (hash(self) || hash(keeper)) && keeper.columns.len() != self.columns.len() {
+        let hash = |i: &Self| i.index.kind.to_ascii_lowercase().contains("hash");
+        if (hash(self) || hash(keeper)) && keeper.index.columns.len() != self.index.columns.len() {
             return false;
         }
         self.matches_prefix(keeper)
-            && self.include.iter().all(|column| {
+            && self.index.include.iter().all(|column| {
                 keeper
                     .keys()
-                    .chain(keeper.include.iter().map(String::as_str))
+                    .chain(keeper.index.include.iter().map(String::as_str))
                     .any(|held| held.eq_ignore_ascii_case(column))
             })
     }
@@ -196,15 +147,15 @@ impl Usage {
     }
 
     pub fn proves_unused(self, row: &SearchIndex<'_>, taken_at: &str) -> bool {
-        !row.primary
-            && !row.unique
-            && !row.clustered
-            && !row.disabled
-            && !row.partition
+        !row.index.is_primary_key
+            && !row.index.is_unique
+            && !row.index.is_clustered
+            && !row.index.is_disabled
+            && row.index.partition_of.is_none()
             && self.all_read_members
             && self.covers_week()
-            && row.reads == Some(0.0)
-            && row.size.unwrap_or(0.0) >= 64.0 * 1024.0
+            && row.index.reads == Some(0.0)
+            && row.index.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
             && !row.too_new(taken_at)
     }
 }
@@ -271,12 +222,12 @@ impl<'a> CatalogReview<'a> {
 fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_invalid: bool) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     for (a, row) in rows.iter().enumerate() {
-        if row.primary
-            || (row.unique && !(compare_invalid && row.disabled))
-            || row.clustered
-            || (row.disabled && !compare_invalid)
-            || row.columns.is_empty()
-            || row.partition
+        if row.index.is_primary_key
+            || (row.index.is_unique && !(compare_invalid && row.index.is_disabled))
+            || row.index.is_clustered
+            || (row.index.is_disabled && !compare_invalid)
+            || row.index.columns.is_empty()
+            || row.index.partition_of.is_some()
         {
             continue;
         }
@@ -284,12 +235,13 @@ fn redundant(rows: &[SearchIndex<'_>], usage: Usage, taken_at: &str, compare_inv
             .iter()
             .enumerate()
             .filter(|(_, other)| row.comparable(other))
-            .filter(|(_, other)| !row.unique || (other.unique && row.same_keys(other)))
+            .filter(|(_, other)| !row.index.is_unique || (other.index.is_unique && row.same_keys(other)))
             .find(|(_, other)| {
-                row.redundant_to(other) && (row.disabled || !row.same_keys(other) || row.preferred_drop(other))
+                row.redundant_to(other) && (row.index.is_disabled || !row.same_keys(other) || row.preferred_drop(other))
             })
             .filter(|(_, other)| {
-                row.disabled || !(usage.proves_unused(other, taken_at) && row.reads.is_some_and(|r| r > 0.0))
+                row.index.is_disabled
+                    || !(usage.proves_unused(other, taken_at) && row.index.reads.is_some_and(|r| r > 0.0))
             });
         if let Some((b, _)) = keeper {
             pairs.push((a, b));
@@ -311,27 +263,27 @@ fn overlapping(
     let mut reported = std::collections::HashSet::new();
     for (a, row) in rows.iter().enumerate() {
         let redundant = redundant.iter().any(|(i, _)| rows[*i].identity() == row.identity());
-        if row.primary
-            || row.unique
-            || row.clustered
-            || row.disabled
-            || row.filter.is_some()
-            || row.partition
+        if row.index.is_primary_key
+            || row.index.is_unique
+            || row.index.is_clustered
+            || row.index.is_disabled
+            || row.index.filter.is_some()
+            || row.index.partition_of.is_some()
             || redundant
             || usage.proves_unused(row, taken_at)
             || row.too_new(taken_at)
         {
             continue;
         }
-        let (Some(lead), Some(reads)) = (row.keys().next(), row.reads) else { continue };
+        let (Some(lead), Some(reads)) = (row.keys().next(), row.index.reads) else { continue };
         let keeper = rows
             .iter()
             .enumerate()
             .filter(|(_, other)| row.comparable(other) && row.layout.same(other.layout) && !row.same_keys(other))
             .filter(|(_, other)| other.keys().next().is_some_and(|key| key.eq_ignore_ascii_case(lead)))
             .filter(|(_, other)| row.keys().all(|key| other.keys().any(|held| held.eq_ignore_ascii_case(key))))
-            .filter(|(_, other)| other.reads.is_some_and(|r| r >= 1000.0 && reads * 100.0 <= r))
-            .max_by(|(_, x), (_, y)| x.reads.unwrap_or(0.0).total_cmp(&y.reads.unwrap_or(0.0)));
+            .filter(|(_, other)| other.index.reads.is_some_and(|r| r >= 1000.0 && reads * 100.0 <= r))
+            .max_by(|(_, x), (_, y)| x.index.reads.unwrap_or(0.0).total_cmp(&y.index.reads.unwrap_or(0.0)));
         if let Some((b, _)) = keeper
             && reported.insert(row.identity())
         {

@@ -6,6 +6,7 @@ use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
 use culprit_protocol::TelemetryStream;
 use culprit_workspace::collected_resources;
 

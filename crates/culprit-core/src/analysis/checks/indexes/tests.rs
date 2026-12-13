@@ -10,6 +10,39 @@ mod filter_proof;
 mod usage_scope;
 
 #[test]
+fn missing_filter_proof_cannot_establish_a_duplicate_index() {
+    let mut snapshot: Snapshot =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut index = snapshot.indexes[0].clone();
+    index.is_primary_key = false;
+    index.is_unique = false;
+    index.is_clustered = false;
+    index.is_disabled = false;
+    index.partition_of = None;
+    index.created_at_latest = None;
+    index.filter = Some("tenant = '?'".into());
+    index.filter_facts = Some(culprit_model::catalog::IndexFilterFacts {
+        fingerprint: "retained-filter".into(),
+        matching_queries: Vec::new(),
+        equalities: None,
+    });
+    let second = index.clone();
+    snapshot.indexes = vec![index, second];
+    snapshot.indexes[1].name.push_str("_other");
+    let redundant = |snapshot: &Snapshot| {
+        super::redundant_indexes_in(snapshot, crate::analysis::test_engine_access(snapshot)).len()
+    };
+    assert_eq!(redundant(&snapshot), 1, "the same retained predicate establishes equivalence");
+    for missing in [culprit_model::REDACTED_PLACEHOLDER, ""] {
+        for index in &mut snapshot.indexes {
+            index.filter_facts.as_mut().unwrap().fingerprint = missing.into();
+        }
+        assert!(!snapshot.indexes[0].same_filter(&snapshot.indexes[1]));
+        assert_eq!(redundant(&snapshot), 0);
+    }
+}
+
+#[test]
 fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut template = s.indexes[0].clone();

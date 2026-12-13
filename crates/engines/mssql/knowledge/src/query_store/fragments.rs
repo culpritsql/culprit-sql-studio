@@ -14,19 +14,22 @@ pub struct FragmentRead<Read, Description> {
     pub collected_until: String,
 }
 
-impl<Read, Description> FragmentRead<Read, Description> {
-    pub(super) fn source_state(&self, observed: usize) -> Result<SourceState> {
-        if observed > self.selected_rows as usize || self.read_complete && observed != self.selected_rows as usize {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok(if !self.read_complete || !self.references_complete {
-            SourceState::Partial
-        } else if observed == 0 {
-            SourceState::Empty
-        } else {
-            SourceState::Collected
-        })
+pub(super) fn source_state(
+    selected: u32,
+    observed: usize,
+    read_complete: bool,
+    references_complete: bool,
+) -> Result<SourceState> {
+    if observed > selected as usize || read_complete && observed != selected as usize {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
+    Ok(if !read_complete || !references_complete {
+        SourceState::Partial
+    } else if observed == 0 {
+        SourceState::Empty
+    } else {
+        SourceState::Collected
+    })
 }
 
 /// Preserve row errors after the displayed prefix without building entries for the whole population.
@@ -78,10 +81,10 @@ mod tests {
 
     #[test]
     fn original_counts_and_reference_availability_are_independent() {
-        assert!(recorded(1, true, true).source_state(0).is_err());
-        assert!(recorded(0, false, false).source_state(1).is_err());
-        assert_eq!(recorded(1, true, false).source_state(1).unwrap(), SourceState::Partial);
-        assert_eq!(recorded(1, false, true).source_state(1).unwrap(), SourceState::Partial);
-        assert_eq!(recorded(1, true, true).source_state(1).unwrap(), SourceState::Collected);
+        assert!(source_state(1, 0, true, true).is_err());
+        assert!(source_state(0, 1, false, false).is_err());
+        assert_eq!(source_state(1, 1, true, false).unwrap(), SourceState::Partial);
+        assert_eq!(source_state(1, 1, false, true).unwrap(), SourceState::Partial);
+        assert_eq!(source_state(1, 1, true, true).unwrap(), SourceState::Collected);
     }
 }

@@ -38,6 +38,7 @@ pub fn date_new_indexes(
         counters_since(history, snapshot, now, &mut inputs, engine).unwrap_or_else(|| snapshot.taken_at.clone())
     });
     for index in &mut snapshot.indexes {
+        let index = &mut index.base;
         let dates = ages::index_dates(
             &index.qualified_table(),
             &index.name,
@@ -105,7 +106,7 @@ fn counters_since(
 /// Replica reads cannot establish index usage across the database. Some replica owners also
 /// lack counters for writes that they replay.
 pub fn set_aside_replica_usage(snapshot: &mut Snapshot, engine: ResolvedEngine) {
-    let Some(role) = snapshot.setting(crate::REPLICA_SETTING).map(|s| s.value.clone()) else { return };
+    let Some(role) = snapshot.setting(culprit_model::catalog::REPLICA_SETTING).map(|s| s.value.clone()) else { return };
     replica::withhold_usage(&mut snapshot.server, &role);
     let standby = engine.replica_table_write_counters_unavailable();
     for i in &mut snapshot.indexes {

@@ -7,9 +7,7 @@ use super::{CollectionDescription, mssql_pool_current_authority};
 use crate::telemetry::StateSnapshotDescription;
 use culprit_model::ObservationBounds;
 use culprit_mssql::resources::pool::MssqlPoolCurrentAuthority;
-use culprit_mssql::resources::space::StoragePopulation;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 use ts_rs::TS;
 
 pub(crate) fn pool_accepts_operational(
@@ -17,22 +15,25 @@ pub(crate) fn pool_accepts_operational(
     snapshot: &StateSnapshotDescription,
     row: &crate::Observation,
 ) -> bool {
+    authority.matches_snapshot(snapshot) && accepts_row(authority, snapshot, row)
+}
+
+fn accepts_row(
+    authority: &MssqlPoolCurrentAuthority,
+    snapshot: &StateSnapshotDescription,
+    row: &crate::Observation,
+) -> bool {
     let Some(native) = authority.native.as_deref() else {
         return false;
     };
-    if native.before.observed().is_none() || !authority.matches_snapshot(snapshot) || !row.is_valid() {
+    if native.before.observed().is_none() || !row.is_valid() {
         return false;
     }
     match (&row.body, row.source.as_str()) {
         (crate::ObservationBody::CounterSet(sample), source) => authority.accepts_counter_set(source, sample),
         (crate::ObservationBody::OperationalSpace(space), crate::source_id::TEMP_CAPACITY) => {
-            space.population == StoragePopulation::SharedTempdbDataFiles
-                && space.kind == culprit_model::FileKind::Temp
-                && space.scope == culprit_model::resources::FileScope::Server
-                && space.database.is_none()
-                && space.native_name.is_none()
-                && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
-                    .is_some_and(|bounds| bounds.contains(&space.observed_at))
+            ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+                .is_some_and(|bounds| authority.accepts_tempdb_capacity(space, &bounds))
         }
         (
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))),
@@ -57,15 +58,24 @@ impl MssqlPoolOperationalRead {
         let Some(snapshot) = self.source.observation.snapshot() else {
             return false;
         };
-        if authority.native.is_none() || self.observations.len() != snapshot.records as usize {
+        Self::accepts(authority, snapshot, &self.observations, true)
+    }
+
+    pub(crate) fn accepts<'a>(
+        authority: &MssqlPoolCurrentAuthority,
+        snapshot: &StateSnapshotDescription,
+        rows: impl IntoIterator<Item = &'a crate::Observation>,
+        complete: bool,
+    ) -> bool {
+        if authority.native.is_none() || !authority.matches_snapshot(snapshot) {
             return false;
         }
-        let mut keys = BTreeSet::new();
-        self.observations
-            .iter()
-            .all(|row| pool_accepts_operational(authority, snapshot, row) && keys.insert((&row.source, &row.key)))
-            && snapshot.sources.iter().all(|source| {
-                self.observations.iter().filter(|row| row.source == source.source).count() == source.records as usize
-            })
+        let keys = rows.into_iter().map(|row| {
+            if !accepts_row(authority, snapshot, row) {
+                return Err(culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()));
+            }
+            Ok((row.source.as_str(), row.key.as_str()))
+        });
+        culprit_mssql::read_contract::population::validate(&snapshot.sources, complete, keys, None).is_ok()
     }
 }

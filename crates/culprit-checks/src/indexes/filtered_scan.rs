@@ -479,10 +479,10 @@ pub fn scan_rows_in(
         node.index.as_deref().is_some_and(|index| {
             let name = index.trim_matches(['[', ']', '"']);
             catalog.indexes().any(|row| {
-                row.schema.eq_ignore_ascii_case(schema)
-                    && row.table.eq_ignore_ascii_case(table)
-                    && row.name.eq_ignore_ascii_case(name)
-                    && row.filter.is_some()
+                row.index.schema.eq_ignore_ascii_case(schema)
+                    && row.index.table.eq_ignore_ascii_case(table)
+                    && row.index.name.eq_ignore_ascii_case(name)
+                    && row.index.filter.is_some()
             })
         })
     };
@@ -503,9 +503,9 @@ pub fn leading_index(
 ) -> Option<usize> {
     let wanted = if equality.is_empty() { keys.get(..1)? } else { equality };
     catalog.indexes().position(|row| {
-        !row.disabled
-            && row.schema.eq_ignore_ascii_case(schema)
-            && row.table.eq_ignore_ascii_case(table)
+        !row.index.is_disabled
+            && row.index.schema.eq_ignore_ascii_case(schema)
+            && row.index.table.eq_ignore_ascii_case(table)
             && row.leads_with(equality, wanted)
     })
 }
@@ -522,9 +522,9 @@ pub fn disabled_leading_index(catalog: &impl ScanCatalog, group: &ScanGroup<'_>)
         &columns.equality
     };
     catalog.indexes().position(|row| {
-        row.disabled
-            && row.schema.eq_ignore_ascii_case(&group.schema)
-            && row.table.eq_ignore_ascii_case(&group.table)
+        row.index.is_disabled
+            && row.index.schema.eq_ignore_ascii_case(&group.schema)
+            && row.index.table.eq_ignore_ascii_case(&group.table)
             && row.leads_with(&columns.equality, wanted)
     })
 }

@@ -6,6 +6,7 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::StateSourceCoverage, wait_resources::WaitResourceKind};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,

@@ -91,7 +91,7 @@ impl<'a> MssqlProcessCpuPoint<'a> {
         if !sample.is_valid()
             || sample.scope != MeasurementScope::Server
             || sample.identity.qualifiers.len() != 4
-            || sample.identity.qualifiers.get("kind").map(String::as_str) != Some(MSSQL_PROCESS_CPU_KIND)
+            || !process_cpu_candidate(sample)
             || sample.identity.qualifiers.get("native_object").map(String::as_str) != Some(MSSQL_PROCESS_CPU_OBJECT)
             || sample.identity.qualifiers.get("instance_id").is_none_or(|value| !valid_digest(value))
             || sample.identity.qualifiers.get("instance_epoch").is_none_or(|value| !valid_digest(value))
@@ -195,6 +195,10 @@ pub const MSSQL_CPU_HISTORY_OBJECT: &str = "sys.dm_os_ring_buffers";
 const FULL_CPU_PERCENT: u32 = 100;
 const COMMON: [&str; 5] = ["observed_at", "started_at_ticks", "sample_ms_ticks", "engine_edition", "major"];
 
+pub(crate) fn process_cpu_candidate(sample: &NativeCounterSet) -> bool {
+    sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND)
+}
+
 pub fn cpu_pool_candidate(sample: &NativeCounterSet) -> bool {
     candidate(sample, MSSQL_CPU_POOL_KIND, MSSQL_CPU_POOL_OBJECT)
 }
@@ -202,14 +206,49 @@ pub fn cpu_history_candidate(sample: &NativeCounterSet) -> bool {
     candidate(sample, MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT)
 }
 
-/// Bind CPU totals, history and pools to the specific source and original process that produced them.
-pub fn cpu_profile_point_fits(source: &str, sample: &NativeCounterSet, context: &NativeReadContext) -> bool {
-    if cpu_pool_candidate(sample) {
-        source == MSSQL_CPU_POOLS_SOURCE && MssqlCpuPoolPoint::from_original(sample, context).is_ok()
-    } else if cpu_history_candidate(sample) {
-        source == MSSQL_CPU_HISTORY_SOURCE && MssqlCpuHistoryPoint::from_original(sample, context).is_ok()
-    } else {
-        source == PROCESSOR_TOPOLOGY_SOURCE && MssqlProcessCpuPoint::from_original(sample, context).is_ok()
+/// Operational and dedicated CPU captures use the same source, gauge and process binding.
+pub struct CpuProfileRow<'a> {
+    pub source: &'a str,
+    pub key: &'a str,
+    pub sample: CpuSample<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub enum CpuSample<'a> {
+    Gauge(&'a NativeCounterSample),
+    Counters(&'a NativeCounterSet),
+}
+
+pub(super) enum CpuPoint<'a> {
+    Gauge,
+    Totals(MssqlProcessCpuPoint<'a>),
+    Pool(MssqlCpuPoolPoint<'a>),
+    History(MssqlCpuHistoryPoint<'a>),
+}
+
+impl<'a> CpuProfileRow<'a> {
+    pub fn fits(&self, context: &NativeReadContext) -> bool {
+        self.point(context).is_ok()
+    }
+
+    pub(super) fn point(&self, context: &NativeReadContext) -> Result<CpuPoint<'a>> {
+        match (self.source, self.sample) {
+            (PROCESSOR_TOPOLOGY_SOURCE, CpuSample::Gauge(gauge))
+                if Topology::accepts_gauge(self.source, self.key, gauge) =>
+            {
+                Ok(CpuPoint::Gauge)
+            }
+            (PROCESSOR_TOPOLOGY_SOURCE, CpuSample::Counters(sample)) => {
+                MssqlProcessCpuPoint::from_original(sample, context).map(CpuPoint::Totals)
+            }
+            (MSSQL_CPU_POOLS_SOURCE, CpuSample::Counters(sample)) => {
+                MssqlCpuPoolPoint::from_original(sample, context).map(CpuPoint::Pool)
+            }
+            (MSSQL_CPU_HISTORY_SOURCE, CpuSample::Counters(sample)) => {
+                MssqlCpuHistoryPoint::from_original(sample, context).map(CpuPoint::History)
+            }
+            _ => Err(culprit_model::locate_error!(invalid())),
+        }
     }
 }
 

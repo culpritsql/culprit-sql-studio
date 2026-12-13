@@ -1,16 +1,9 @@
 //! Authenticate the original capture and each canonical row before binding a Query Store statement.
 use crate::telemetry::*;
+use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Error, Result, locate_error};
-use culprit_model::{
-    error_detail::CollectionStop,
-    identity::{NativePlanIdentity, NativeQueryIdentity},
-    runtime_measurement::NativeMeasurementKey,
-};
-use culprit_mssql::query_store::{
-    definitions::binding::{DefinitionIndex, DefinitionRow, StatementScope},
-    identity::{query_store_query_identity_is_complete, runtime_query_reference},
-};
-use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
+use culprit_mssql::query_store::definitions::binding::{DefinitionIndex, DefinitionRow, StatementScope};
+use culprit_protocol::query_definitions::QueryDefinition;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
 pub struct QueryStoreDefinitionRecord<'a> {
@@ -62,10 +55,7 @@ impl<'a> QueryStoreDefinitionEvidence<'a> {
         let rows = self.rows.iter().map(|row| {
             let definition = row.definition;
             let native = TelemetryRecord::QueryDefinition(definition.clone());
-            if !native.is_valid()
-                || definition.identity.definition_id(self.source).map_err(|_| locate_error!(invalid()))?
-                    != definition.id
-            {
+            if !native.is_valid() || !definition.matches_source(self.source).map_err(|_| locate_error!(invalid()))? {
                 return Err(locate_error!(invalid()));
             }
             receipt.validate_canonical_record(
@@ -101,39 +91,6 @@ fn validate_history(source: &CollectionDescription) -> Result<()> {
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
-}
-
-/// This checks internal native-reference consistency after the caller validated the original runtime receipt.
-/// It does not authenticate a source or synthesize an identity from SQL, hashes or a plan number.
-pub(crate) fn runtime_query_identity(
-    source: &CollectionDescription,
-    key: &NativeMeasurementKey,
-) -> Result<Option<NativeQueryIdentity>> {
-    let Some(identity) = runtime_query_reference(key)? else { return Ok(None) };
-    if key
-        .references
-        .query
-        .as_ref()
-        .and_then(|reference| reference.definition_id.as_ref())
-        .is_some_and(|actual| !identity.definition_id(source).is_ok_and(|expected| &expected == actual))
-    {
-        return Err(locate_error!(invalid()));
-    }
-    if let Some(plan) = &key.references.plan {
-        let original = NativePlanIdentity {
-            plan_id: plan.native.id.clone(),
-            query: identity.clone(),
-            qualifiers: plan.native.qualifiers.clone(),
-        };
-        if plan
-            .definition_id
-            .as_ref()
-            .is_some_and(|actual| !original.definition_id(source).is_ok_and(|expected| &expected == actual))
-        {
-            return Err(locate_error!(invalid()));
-        }
-    }
-    Ok(query_store_query_identity_is_complete(&identity).then_some(identity))
 }
 
 #[cfg(test)]

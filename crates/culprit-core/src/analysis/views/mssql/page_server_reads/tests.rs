@@ -1,8 +1,5 @@
-use super::{
-    MAX_DETAIL_ENTRIES, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, Workload,
-    explain_archive, explain_workload,
-};
-use crate::{SnapshotDraft as Snapshot, telemetry::*};
+use super::{PageServerReadEvidence, RuntimeEvidence, Workload, explain_archive, explain_workload};
+use crate::{SnapshotDraft as Snapshot, page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
 use culprit_model::{
@@ -12,6 +9,7 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     time::{SourceContinuity, TelemetryInterval},
 };
+use culprit_mssql::query_store::fragments::MAX_FRAGMENT_ENTRIES;
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql::query_store::page_server_reads::report::explain_statistics;
 use culprit_mssql_portable::reports::page_reads::{
@@ -480,7 +478,7 @@ fn plan_summaries_keep_exact_counts_and_never_average_distinct_plans_or_outcomes
 
 #[test]
 fn bounded_presentation_still_validates_every_original_row_and_retains_full_counts() {
-    let mut evidence = Evidence::new(MAX_DETAIL_ENTRIES + 1);
+    let mut evidence = Evidence::new(MAX_FRAGMENT_ENTRIES + 1);
     let report = explain_archive(PageServerReadEvidence {
         source: &evidence.source,
         read: &evidence.read,
@@ -491,8 +489,8 @@ fn bounded_presentation_still_validates_every_original_row_and_retains_full_coun
         definitions: None,
     })
     .unwrap();
-    assert_eq!(report.entries.len(), MAX_DETAIL_ENTRIES);
-    assert_eq!(report.observed_rows, MAX_DETAIL_ENTRIES as u32 + 1);
+    assert_eq!(report.entries.len(), MAX_FRAGMENT_ENTRIES);
+    assert_eq!(report.observed_rows, MAX_FRAGMENT_ENTRIES as u32 + 1);
     assert!(report.presentation_limited && report.read_complete);
     evidence.records.last_mut().unwrap().page_server_reads.as_mut().unwrap().last_pages = Some("0".into());
     assert!(

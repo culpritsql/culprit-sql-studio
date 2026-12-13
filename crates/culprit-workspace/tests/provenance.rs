@@ -192,7 +192,7 @@ impl Provider for ReplicaReplay {
 fn replica() -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
     s.settings.push(Setting {
-        name: culprit_core::REPLICA_SETTING.into(),
+        name: culprit_model::catalog::REPLICA_SETTING.into(),
         value: "standby".into(),
         default_value: None,
         scope: "server".into(),

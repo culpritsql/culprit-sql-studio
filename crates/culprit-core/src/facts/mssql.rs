@@ -1,8 +1,7 @@
 //! SQL Server native facts (`MssqlFact`).
 
 use culprit_mssql::{
-    operations::transactions::MssqlCleanupHorizon,
-    request_work::{page_waits::capture::ActivityRequestSelector, task_space::TaskRequestContext},
+    operations::transactions::MssqlCleanupHorizon, request_work::task_space::TaskRequestContext,
     resources::files::MssqlDatabaseFile,
 };
 
@@ -12,7 +11,6 @@ use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 use culprit_model::{ActivityKey, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
-mod focus;
 mod logical_capture;
 pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
@@ -173,8 +171,6 @@ use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     ActivityObservation,
-    ActivityRequestFocus,
-    ActivityRequestMemoryFocusResult,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
     RecordedPoolSettingsRead,
@@ -189,11 +185,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlQualificationReadWork,
-    ActivityWaitFocusResult,
-    PageTaskHolderFocus,
-    PageWaitWriterFocus,
-    ActivityCompilationAdmissionFocusResult,
-    ActivityRequestSelector,
 >;
 
 pub(crate) trait MssqlHostFact {

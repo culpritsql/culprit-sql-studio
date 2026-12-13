@@ -17,10 +17,10 @@ use {
     culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue,
 };
 
-impl ActivityWaitFocusResult {
-    pub fn blocking_contexts_from_originals(
+impl CollectionDescription {
+    pub fn page_wait_blocking_contexts(
         &self,
-        source: &CollectionDescription,
+        result: &ActivityWaitFocusResult,
         row: &TelemetryRecord,
         frame: &ActivityFrameEvidence<'_>,
     ) -> Result<Vec<DiagnosticEvidenceRef>> {
@@ -28,7 +28,7 @@ impl ActivityWaitFocusResult {
             .operational()
             .and_then(|row| row.body.page_wait())
             .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        let participation = page_wait_blocking_participation(source, page, &self.focus.participant, frame)?;
+        let participation = page_wait_blocking_participation(self, page, &result.focus.participant, frame)?;
         Ok(participation.references().cloned().collect())
     }
 }

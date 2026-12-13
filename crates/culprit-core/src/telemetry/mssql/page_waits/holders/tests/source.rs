@@ -42,7 +42,7 @@ fn description(focus: &PageTaskHolderFocus, context: &NativeReadContext) -> Coll
 fn request(focus: &PageTaskHolderFocus) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: focus.selection(),
+        selection: crate::facts::mssql::page_task_holders_selection(focus.clone()),
         budget: CollectionBudget::default(),
     }
 }

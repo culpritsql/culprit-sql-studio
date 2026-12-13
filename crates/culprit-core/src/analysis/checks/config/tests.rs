@@ -418,8 +418,13 @@ fn autovacuum_scale_skips_append_only_tables_and_their_own_settings() {
     s.tables[0].updates = Some(2_000_000.0);
     let f = found(&postgres::check(&s), "config:autovacuum-scale").cloned().unwrap();
     assert!(f.title.starts_with("Autovacuum waits for 30% of"), "{}", f.title);
-    s.tables[0].storage =
-        Some(TableStorage { options: vec!["autovacuum_vacuum_scale_factor=0.01".into()], ..Default::default() });
+    s.tables[0].storage = Some(TableStorage {
+        base: culprit_model::catalog::TableStorage {
+            options: vec!["autovacuum_vacuum_scale_factor=0.01".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     assert!(found(&postgres::check(&s), "config:autovacuum-scale").is_none(), "it has its own factor");
 }
 
@@ -536,7 +541,7 @@ fn postgres_config_uses_the_same_settings_role_not_probe_replica_or_session_perm
     for writable in [true, false] {
         let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         set(&mut snapshot, "autovacuum", "off");
-        set(&mut snapshot, crate::REPLICA_SETTING, if writable { "standby" } else { "primary" });
+        set(&mut snapshot, culprit_model::catalog::REPLICA_SETTING, if writable { "standby" } else { "primary" });
         snapshot.server.read_only_session = writable;
         record_settings_acquisition(&mut snapshot, writable);
         let original = serde_json::to_vec(&crate::facts::postgres::settings_read(&snapshot)).unwrap();

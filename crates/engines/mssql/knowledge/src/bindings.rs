@@ -203,31 +203,12 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlPendingIoPoint::export(&config).unwrap();
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
-    crate::facts::MssqlFact::<
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-    >::export(&config)
-    .unwrap();
+    crate::request_work::compiler::focus::ActivityCompilationAdmissionFocusResult::<()>::export(&config).unwrap();
+    crate::request_work::memory::focused::ActivityRequestMemoryFocusResult::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::focus::ActivityWaitFocusResult::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::focus::writers::PageWaitWriterFocus::<()>::export(&config).unwrap();
+    crate::request_work::page_waits::focus::holders::PageTaskHolderFocus::<()>::export(&config).unwrap();
+    crate::facts::MssqlFact::<(), (), (), (), (), (), (), (), (), (), (), (), (), (), ()>::export(&config).unwrap();
     crate::catalog::check_constraints::MssqlCheckConstraint::export(&config).unwrap();
     crate::catalog::columns::MssqlColumnDefinition::export(&config).unwrap();
     crate::catalog::foreign_keys::MssqlForeignKeyAction::export(&config).unwrap();

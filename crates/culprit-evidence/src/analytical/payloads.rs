@@ -46,13 +46,15 @@ impl PreparedPayloads {
         ActivityPoint<Session, Lock>: serde::Serialize,
     {
         let [reference] = self.references.as_slice() else {
-            return Err(locate_error!(invalid(), "evidence.projection.activity"));
+            return Err(locate_error!(invalid(), "evidence.projection.activity.cardinality"));
         };
         if reference.location != ACTIVITY_STATEMENT_POINTER {
-            return Err(locate_error!(invalid(), "evidence.projection.activity"));
+            return Err(locate_error!(invalid(), "evidence.projection.activity.reference"));
         }
         let mut facts = cell(row)?;
-        *facts.get_mut("statement").ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity"))? =
+        *facts
+            .get_mut("statement")
+            .ok_or_else(|| locate_error!(invalid(), "evidence.projection.activity.statement"))? =
             reference.public.clone();
         Ok(facts)
     }

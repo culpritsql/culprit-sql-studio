@@ -1,9 +1,7 @@
 use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
 use culprit_model::{
-    coverage::StateSourceCoverage,
-    native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
-    plan::digest,
+    coverage::StateSourceCoverage, native_counters::NativeCounterSet, plan::digest,
     runtime_measurement::MeasurementValue,
 };
 use culprit_mssql::resources::{
@@ -11,7 +9,7 @@ use culprit_mssql::resources::{
         INSTANCE_RESOURCES_SOURCE, MAX_INSTANCE_RESOURCE_GRANT_REQUESTS, MAX_INSTANCE_RESOURCE_SCHEDULERS,
         MAX_INSTANCE_RESOURCE_WAITING_TASKS, MssqlInstanceResourceObservation,
     },
-    processor::MSSQL_PROCESS_CPU_OBJECT,
+    processor::Topology,
 };
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
@@ -47,30 +45,16 @@ pub fn instance_resource_cpu_evidence(case: ProcessCpuCase) -> (CollectionDescri
             None,
         )
     } else {
-        for (key, name, value) in [
-            ("host-logical-processors", "cpu_count", 64),
-            ("visible-online-user-schedulers", "online_schedulers", 8),
-            ("visible-online-numa-nodes", "numa_nodes", 2),
-        ] {
-            rows.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                culprit_core::source_id::PROCESSOR_TOPOLOGY,
-                key,
-                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
-                    key,
-                    value,
-                    CounterUnit::Count,
-                    culprit_model::MeasurementScope::Server,
-                    MSSQL_PROCESS_CPU_OBJECT,
-                    name,
-                )),
-            )));
-        }
-        rows.push(TelemetryRecord::Operational(
-            culprit_core::Observation::from_counters(culprit_core::source_id::PROCESSOR_TOPOLOGY, sample).unwrap(),
-        ));
+        let topology = Topology::new(64, 8, 2, Some(sample)).unwrap();
+        rows.extend(
+            culprit_core::facts::mssql::bind_processor_topology(&topology)
+                .unwrap()
+                .into_iter()
+                .map(TelemetryRecord::Operational),
+        );
         StateSourceCoverage::observed(
             culprit_core::source_id::PROCESSOR_TOPOLOGY.into(),
-            4,
+            u32::try_from(topology.record_count()).unwrap(),
             case != ProcessCpuCase::Partial,
         )
     };

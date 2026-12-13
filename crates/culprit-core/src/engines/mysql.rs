@@ -218,7 +218,7 @@ impl NativeEngineSpec for Mysql {
     }
 
     fn native_wait_class(&self, native_type: &str) -> Option<culprit_model::waits::WaitClass> {
-        culprit_mysql_knowledge::activity::wait_instrument(native_type).map(|(class, _)| class)
+        culprit_mysql_knowledge::activity::native_wait_class(native_type)
     }
 
     fn connection_outcome_profile(

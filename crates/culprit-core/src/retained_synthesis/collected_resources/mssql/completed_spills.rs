@@ -1,7 +1,7 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
 use super::super::{
-    CachedRuntimeRead, CachedRuntimeReadOrigin, CapturedSnapshotPosition, DeliveryProblem, EvidenceCapture,
-    ObjectDefinitionRecord, Result, SnapshotDataset, SourceOutcome, TelemetryRecord, cached_statement_read_id, invalid,
+    DeliveryProblem, EvidenceCapture, ObjectDefinitionRecord, Result, SnapshotDataset, SourceOutcome, TelemetryRecord,
+    cached_statement_read_id, invalid,
 };
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
 use crate::telemetry::NativeDataset;
@@ -9,7 +9,6 @@ use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, Completed
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::DiagnosticCaptureRef;
 
 pub fn completed_spills(
     capture: &EvidenceCapture,
@@ -60,7 +59,6 @@ pub fn completed_spills(
 struct CapturedSpills<'a> {
     capture: &'a EvidenceCapture,
     read_id: String,
-    runtime: Option<CachedRuntimeRead>,
     sources: Vec<SourceOutcome>,
 }
 impl<'a> CapturedSpills<'a> {
@@ -77,95 +75,27 @@ impl<'a> CapturedSpills<'a> {
             input.bounds()?;
             sources.push(input.outcome()?);
         }
-        let runtime = if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) {
-            let observations = capture
-                .records()
-                .iter()
-                .map(|record| match &record.row().record {
-                    TelemetryRecord::Operational(row)
-                        if matches!(
-                            row.body,
-                            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                                crate::facts::MssqlFact::MssqlCachedRuntime(_)
-                            ))
-                        ) =>
-                    {
-                        Ok(row.clone())
-                    }
-                    _ => Err(locate_error!(invalid())),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let read = CachedRuntimeRead {
-                origin: CachedRuntimeReadOrigin::captured(
-                    capture.source(),
-                    DiagnosticCaptureRef {
-                        capture: capture.capture().clone(),
-                        manifest_sha256: capture.capture_manifest_sha256().into(),
-                        source_scope_id: capture.source().captured_range()?.scope_id,
-                    },
-                    capture
-                        .records()
-                        .iter()
-                        .map(|record| {
-                            let ordinal =
-                                record.row_ordinal().checked_sub(1).ok_or_else(|| locate_error!(invalid()))?;
-                            CapturedSnapshotPosition::from_export(record.row(), ordinal)
-                        })
-                        .collect::<Result<Vec<_>>>()?,
-                )?,
-                description: capture.source().clone(),
-                observations,
-                read_complete: capture.is_read_complete(),
-            };
-            if !read.is_valid() {
-                return Err(locate_error!(invalid()));
-            }
-            Some(read)
-        } else {
-            None
-        };
-        Ok(Self { capture, read_id, runtime, sources })
+        Ok(Self { capture, read_id, sources })
     }
     fn rows(&self) -> Result<Vec<CompletedSpillRecord<'_>>> {
-        match &self.runtime {
-            Some(read) => {
-                if read.observations.len() != self.capture.records().len() {
-                    return Err(locate_error!(invalid()));
-                }
-                read.observations
-                    .iter()
-                    .zip(self.capture.records())
-                    .map(|(row, record)| {
-                        Ok(CompletedSpillRecord::captured_runtime(
-                            culprit_evidence::original_projection::references::from_record(self.capture, record)?,
-                            row,
-                        ))
-                    })
-                    .collect()
-            }
-            None => self
-                .capture
-                .records()
-                .iter()
-                .map(|record| {
-                    CompletedSpillRecord::captured(
-                        culprit_evidence::original_projection::references::from_record(self.capture, record)?,
-                        &record.row().record,
-                    )
-                })
-                .collect(),
-        }
+        self.capture
+            .records()
+            .iter()
+            .map(|record| {
+                CompletedSpillRecord::captured(
+                    culprit_evidence::original_projection::references::from_record(self.capture, record)?,
+                    &record.row().record,
+                )
+            })
+            .collect()
     }
     fn evidence<'s>(&'s self, rows: &'s [CompletedSpillRecord<'s>]) -> CompletedSpillEvidence<'s> {
         CompletedSpillEvidence {
             read_id: &self.read_id,
-            source: self.runtime.as_ref().map(|read| &read.description).unwrap_or_else(|| self.capture.source()),
+            source: self.capture.source(),
             rows,
             sources: &self.sources,
-            read_complete: self
-                .runtime
-                .as_ref()
-                .map_or_else(|| self.capture.is_read_complete(), |read| read.read_complete),
+            read_complete: self.capture.is_read_complete(),
         }
     }
 }

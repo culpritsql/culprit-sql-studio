@@ -153,6 +153,7 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("index availability and maintenance follow the engine", |s, engine| {
             let profile = engine.profile();
             for index in &mut s.indexes {
+                let index = &mut index.base;
                 prepare_index_state(index.is_disabled, &mut index.state, &mut index.maintained, profile, &s.server);
             }
         }),

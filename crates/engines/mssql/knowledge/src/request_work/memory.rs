@@ -17,6 +17,7 @@ use ts_rs::TS;
 
 pub mod capture;
 pub mod focus;
+pub mod focused;
 pub mod output_retention;
 pub mod participants;
 pub mod receipts;

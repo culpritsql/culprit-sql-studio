@@ -215,30 +215,35 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
 
 /// Performance Schema names encode their instrument class in the path. A lock protecting a redo
 /// structure measures synchronization, even when its object name contains "redo".
-pub fn wait_instrument(event: &str) -> Option<(culprit_model::waits::WaitClass, &'static str)> {
-    use culprit_model::waits::WaitClass;
+fn wait_instrument(event: &str) -> Option<&'static str> {
     let path = event.to_ascii_lowercase();
-    let (class, category) = if path.starts_with("wait/synch/") {
-        (WaitClass::Latch, "Latch")
+    let category = if path.starts_with("wait/synch/") {
+        "Latch"
     } else if path.starts_with("wait/lock/") {
-        (WaitClass::Lock, "Lock")
+        "Lock"
     } else if path.starts_with("wait/io/file/innodb/innodb_log_file")
         || path.starts_with("wait/io/file/innodb/innodb_redo")
     {
-        (WaitClass::Log, "Log")
+        "Log"
     } else if path.starts_with("wait/io/file/") {
-        (WaitClass::Io, "IO")
+        "IO"
     } else if path.starts_with("wait/io/table/") {
-        (WaitClass::Io, "Table IO")
+        "Table IO"
     } else if path.starts_with("wait/io/socket/") {
-        (WaitClass::Network, "Network")
+        "Network"
     } else {
         return None;
     };
-    Some((class, category))
+    Some(category)
 }
+
+/// The scan retains native category names. Attribute live samples using the same classification.
+pub fn native_wait_class(event: &str) -> Option<culprit_model::WaitClass> {
+    wait_instrument(event).and_then(culprit_model::WaitClass::from_label)
+}
+
 pub fn wait_category(event: &str) -> &'static str {
-    wait_instrument(event).map_or("Other", |(_, category)| category)
+    wait_instrument(event).unwrap_or("Other")
 }
 
 pub fn consumers_query(stages: bool) -> &'static str {

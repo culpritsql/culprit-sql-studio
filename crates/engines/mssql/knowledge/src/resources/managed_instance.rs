@@ -75,6 +75,18 @@ impl MssqlManagedInstanceResourceSample {
         visitor.check_integrity(self.is_valid())
     }
 
+    /// The historical interval cannot supply current replica identity, role or database-level I/O accounting.
+    pub fn analytical_measurement<Role>(&self) -> culprit_model::resources::ResourceMeasurement<Role> {
+        use culprit_model::resources::{DataIoAccounting, ResourceMeasurement};
+        ResourceMeasurement {
+            data_io_accounting: DataIoAccounting::Unknown,
+            at: self.ended_at.clone(),
+            replica_id: None,
+            replica_role: None,
+            metrics: vec![self.cpu_metric()],
+        }
+    }
+
     pub fn cpu_metric(&self) -> culprit_model::resources::ResourceMetricSample {
         use culprit_model::resources::{ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit};
         ResourceMetricSample {

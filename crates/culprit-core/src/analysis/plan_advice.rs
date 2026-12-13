@@ -848,7 +848,7 @@ mod tests {
             .clone();
         let mut seek = plan.root.clone();
         seek.id = 401;
-        seek.index = Some(index.name);
+        seek.index = Some(index.base.name);
         crate::analysis::plan_fixture::edit(&mut plan, |plan| {
             plan.root.children.push(seek);
             plan.root.id = 400;

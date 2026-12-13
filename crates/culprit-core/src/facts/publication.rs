@@ -2,7 +2,7 @@ use super::{EngineFact, mysql::MysqlRecords, postgres::PostgresRecords};
 use crate::telemetry::{SourceObservation, publication};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use publication::{MssqlPreparedFact, MssqlPublicationContext};
+use publication::MssqlPreparedFact;
 use serde_json::Value;
 
 impl EngineFact {
@@ -20,7 +20,21 @@ impl EngineFact {
                 };
                 publication::serialize(fact.published_investigation(snapshot)?.ok_or_else(invalid)?)
             }
-            Self::Mssql(fact) => fact.project_observation(source),
+            Self::Mssql(fact) => {
+                let projected = match source {
+                    SourceObservation::SampleHistory { header, .. } => {
+                        return publication::serialize(fact.published_history(header)?);
+                    }
+                    SourceObservation::Snapshot { snapshot, header: None, .. } => fact.published_snapshot(snapshot)?,
+                    _ => None,
+                };
+                publication::serialize(projected.ok_or_else(|| {
+                    culprit_model::locate_error!(
+                        DeliveryProblem::Integrity.error(),
+                        "evidence.publication_context.mssql_fact"
+                    )
+                })?)
+            }
             Self::Mysql(fact) => fact.project_observation(source),
             Self::Postgres(fact) => fact.project_observation(source),
             Self::Sqlite(_) => Err(culprit_model::locate_error!(

@@ -5,43 +5,42 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, NativeReadContext, ObservationReadContext};
 
 use super::{InstanceResourceField, ProcessCpuReport};
-use crate::resources::processor::{MAX_MSSQL_PROCESSOR_OBSERVATIONS, MssqlProcessCpuPoint, PROCESSOR_TOPOLOGY_SOURCE};
+use crate::resources::processor::{
+    CpuProfileRow, MAX_MSSQL_PROCESSOR_OBSERVATIONS, MssqlProcessCpuPoint, PROCESSOR_TOPOLOGY_SOURCE,
+};
 
 pub mod interval;
 pub mod profile;
 
-pub fn explain_source_samples(
+pub fn explain_source_rows<'a>(
     context: NativeReadContext,
     coverage: &StateSourceCoverage,
-    samples: &[&NativeCounterSet],
-    observed_rows: usize,
+    rows: impl IntoIterator<Item = Result<CpuProfileRow<'a>>>,
     read_complete: bool,
 ) -> Result<ProcessCpuReport> {
-    if context.target.engine() != crate::ID
+    if !context.is_valid()
+        || context.target.engine() != crate::ID
         || coverage.source != PROCESSOR_TOPOLOGY_SOURCE
         || coverage.records > MAX_MSSQL_PROCESSOR_OBSERVATIONS
-        || observed_rows > coverage.records as usize
-        || read_complete && observed_rows != coverage.records as usize
-        || observed_rows > 0 && !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
     {
         return Err(locate_error!(invalid()));
     }
+    let points = profile::CpuPopulations::read(&context, std::slice::from_ref(coverage), rows, read_complete)?;
     let mut report = empty(coverage.state);
-    report.context = Some(ObservationReadContext::Native { context: Box::new(context.clone()) });
+    report.context = Some(ObservationReadContext::Native { context: Box::new(context) });
     report.native_source = Some(coverage.clone());
     report.read_complete = Some(read_complete);
     if !read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Partial) {
         report.source_state = SourceState::Partial;
     }
-    for sample in samples {
-        MssqlProcessCpuPoint::from_original(sample, &context)?;
+    if let Some(point) = points.totals {
+        fill_point(&mut report, &point);
     }
-    fill(&mut report, samples)?;
     qualify(&mut report);
     Ok(report)
 }
 
-pub fn explain_snapshot_samples(
+pub(super) fn explain_snapshot_samples(
     samples: &[&NativeCounterSet],
     source: Option<&SourceOutcome>,
 ) -> Result<ProcessCpuReport> {
@@ -61,7 +60,11 @@ pub(crate) fn fill(report: &mut ProcessCpuReport, samples: &[&NativeCounterSet])
         return Err(locate_error!(invalid()));
     }
     let Some(sample) = samples.first() else { return Ok(()) };
-    let point = MssqlProcessCpuPoint::from_sample(sample)?;
+    fill_point(report, &MssqlProcessCpuPoint::from_sample(sample)?);
+    Ok(())
+}
+
+fn fill_point(report: &mut ProcessCpuReport, point: &MssqlProcessCpuPoint<'_>) {
     report.observed_at = Some(point.observed_at().into());
     report.summary = if point.user_ms().is_none() && point.kernel_ms().is_none() {
         t!("view.process_cpu.summary.unavailable")
@@ -75,7 +78,6 @@ pub(crate) fn fill(report: &mut ProcessCpuReport, samples: &[&NativeCounterSet])
         field("started_ticks", t!("view.process_cpu.field.started_ticks"), Some(point.started_ticks())),
         field("sampled_ticks", t!("view.process_cpu.field.sampled_ticks"), Some(point.sampled_ticks())),
     ];
-    Ok(())
 }
 
 pub(crate) fn field(key: &str, label: String, value: Option<&str>) -> InstanceResourceField {
@@ -127,6 +129,33 @@ mod tests {
             "/../../../../fixtures/process-cpu.sample.json"
         )))
         .unwrap()
+    }
+
+    #[test]
+    fn ordinary_cpu_totals_require_both_a_matching_engine_and_the_recorded_population() {
+        use crate::resources::instance::report::snapshot::InstanceSnapshot;
+        use culprit_model::{EngineId, SourceId};
+        let counters = [sample()];
+        let sources = [SourceOutcome {
+            source: SourceId::parse(PROCESSOR_TOPOLOGY_SOURCE).unwrap(),
+            state: SourceState::Collected,
+            reason: None,
+        }];
+        let snapshot = InstanceSnapshot { engine: &crate::ID, aggregate: None, counters: &counters, sources: &sources };
+        let report = snapshot.explain().unwrap().unwrap().process_cpu.unwrap();
+        assert_eq!(report.fields[1].value.as_deref(), Some("9007199254740993"));
+
+        let foreign = EngineId::from_static("other-owner");
+        for (engine, sources) in [(&foreign, &sources[..]), (&crate::ID, &[][..])] {
+            let input = InstanceSnapshot { engine, aggregate: None, counters: &counters, sources };
+            let report = input.explain().unwrap().unwrap().process_cpu.unwrap();
+            assert!(report.fields.is_empty());
+            assert_eq!(report.source_state, SourceState::Unavailable);
+            assert!(report.limitations.contains(&t!("view.process_cpu.invalid")));
+        }
+
+        let foreign_source = InstanceSnapshot { engine: &foreign, aggregate: None, counters: &[], sources: &sources };
+        assert!(foreign_source.explain().unwrap().is_none());
     }
 
     #[test]

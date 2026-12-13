@@ -1016,10 +1016,10 @@ impl SearchIndex<'_> {
         if !self.leads_foreign_key(key) {
             return KeyAccess::Unavailable;
         }
-        if self.filter.is_some_and(|filter| !only_excludes_null_keys(filter, &key.columns)) {
+        if self.index.filter.as_deref().is_some_and(|filter| !only_excludes_null_keys(filter, &key.columns)) {
             return KeyAccess::Filtered;
         }
-        if self.disabled { KeyAccess::Unavailable } else { KeyAccess::Covered }
+        if self.index.is_disabled { KeyAccess::Unavailable } else { KeyAccess::Covered }
     }
 
     pub fn serves_foreign_key(&self, key: &ForeignKey) -> bool {

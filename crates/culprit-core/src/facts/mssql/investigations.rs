@@ -108,10 +108,10 @@ impl ObservationBody {
     }
 }
 
-impl PageWaitWriterFocus {
-    pub fn blocking_contexts_from_originals(
+impl CollectionDescription {
+    pub fn writer_blocking_contexts(
         &self,
-        source: &CollectionDescription,
+        focus: &PageWaitWriterFocus,
         record: &TelemetryRecord,
         frame: &ActivityFrameEvidence<'_>,
     ) -> Result<Vec<DiagnosticEvidenceRef>> {
@@ -119,27 +119,24 @@ impl PageWaitWriterFocus {
             .operational()
             .and_then(|row| row.body.page_wait())
             .ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        if !self.matches_activity_frame(frame) || !self.matches_page(source, page, &self.page) {
+        if !focus.matches_activity_frame(frame) || !focus.matches_page(self, page, &focus.page) {
             return Err(DeliveryProblem::Integrity.error());
         }
-        let participation = crate::page_wait_blocking_participation(source, page, self.waiter.participant(), frame)?;
+        let participation = crate::page_wait_blocking_participation(self, page, focus.waiter.participant(), frame)?;
         Ok(participation.references().cloned().collect())
     }
-}
 
-impl PageTaskHolderFocus {
-    pub fn authenticates_originals(
+    pub fn authenticates_task_holder(
         &self,
-        source: &CollectionDescription,
+        focus: &PageTaskHolderFocus,
         record: &TelemetryRecord,
         frame: &ActivityFrameEvidence<'_>,
     ) -> bool {
-        source.page_wait_targets().is_some_and(|parent| {
-            parent.original_activity.is_none_or(|activity| *activity == self.participant.parent.capture_ref())
-        }) && self.matches_activity_frame(frame)
+        self.page_wait_targets().is_some()
+            && focus.matches_activity_frame(frame)
             && record
                 .operational()
                 .and_then(|row| row.body.page_wait())
-                .is_some_and(|page| self.matches_page(source, page, &self.page))
+                .is_some_and(|page| focus.matches_page(self, page, &focus.page))
     }
 }

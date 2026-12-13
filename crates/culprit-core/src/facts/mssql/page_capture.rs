@@ -2,6 +2,7 @@
 use super::bind_activity_point;
 use crate::telemetry::{PageWaitObservation, PageWaitSnapshot};
 use culprit_mssql::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 
 pub fn bind_page_wait(row: NativePageWait) -> PageWaitObservation {
     row.map_request(bind_activity_point)
@@ -43,7 +44,7 @@ pub fn bind_page_wait_check(
     focus: &crate::telemetry::ActivityWaitFocus,
     check: PageWaitFocusCheck,
 ) -> culprit_model::error::Result<crate::telemetry::ActivityWaitFocusResult> {
-    use crate::telemetry::{ActivityWaitFocusResult, FocusSourceState};
+    use crate::telemetry::ActivityWaitFocusResult;
     let result = ActivityWaitFocusResult {
         focus: focus.clone(),
         observed_from: check.observed_from,
