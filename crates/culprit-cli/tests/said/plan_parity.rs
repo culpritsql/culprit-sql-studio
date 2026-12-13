@@ -117,8 +117,8 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         let cost_share =
             culprit_core::analysis::plan_presentation::PlanInput::from_view(admitted).step_share(node).unwrap();
         // Both public projections word the admitted operator kind.
-        let op = format!("{:?}", node.kind);
-        let mut label = op.clone();
+        let op = node.kind.public_operator();
+        let mut label = op.to_owned();
         if let Some(object) = &node.object {
             label.push(' ');
             label.push_str(object);

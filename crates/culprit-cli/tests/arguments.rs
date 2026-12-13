@@ -31,6 +31,17 @@ fn rejected_arguments_hide_input_and_keep_the_command_syntax_and_catalog_guidanc
 }
 
 #[test]
+fn finding_gates_document_the_same_exit_code_as_verification() {
+    let h = home("finding-exits");
+    for command in ["scan", "lint-sql", "verify"] {
+        let out = cli(&h).args(["--lang", "en", command, "--help"]).output().unwrap();
+        assert!(out.status.success(), "{command}");
+        let text = String::from_utf8(out.stdout).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.contains("Exit with code 3"), "{command} help: {text}");
+    }
+}
+
+#[test]
 fn public_help_and_version_do_not_echo_environment_values() {
     let h = home("private-help");
     for (flag, expected) in [("--help", "--lang"), ("--version", env!("CARGO_PKG_VERSION"))] {

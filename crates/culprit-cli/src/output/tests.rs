@@ -336,6 +336,24 @@ fn cli_storage_diagnostics_use_the_admitted_namespace_display() {
 }
 
 #[test]
+fn public_plan_operators_remain_stable_across_redacted_consumers() {
+    use culprit_model::plan::NodeKind::*;
+    let kinds = [Scan, Seek, Lookup, Join, Sort, Aggregate, Spool, Parallelism, Modify, Compute, Other];
+    assert_eq!(
+        kinds.map(|kind| kind.public_operator()),
+        ["Scan", "Seek", "Lookup", "Join", "Sort", "Aggregate", "Spool", "Parallelism", "Modify", "Compute", "Other"]
+    );
+}
+
+#[test]
+fn environment_selectors_match_the_serialized_snapshot() {
+    use Environment::*;
+    for environment in [Production, Staging, Development, Local] {
+        assert_eq!(json!(environment), environment.as_str());
+    }
+}
+
+#[test]
 fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
     let report: Report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
     let scanned = serde_json::to_value(report_json(&report, Some(Path::new("fixture.json")))).unwrap();
@@ -343,6 +361,14 @@ fn report_json_has_one_version_and_shape_with_or_without_a_saved_path() {
     assert_eq!(analyzed["schema_version"], 1);
     assert!(analyzed["snapshot"].is_object());
     assert!(analyzed["findings"].is_array());
+    assert!(analyzed.get("report_path").is_none());
+    assert!(analyzed.get("report").is_none());
+    for key in ["index_configuration", "indexed_views", "source_acquisitions", "performance_counters"] {
+        assert!(analyzed[key].is_array(), "missing required CLI v1 array {key}");
+    }
+    let generic = report.sections.generic().collect::<Vec<_>>();
+    assert_eq!(analyzed.get("sections"), (!generic.is_empty()).then(|| json!(generic)).as_ref());
+    assert!(analyzed.get("evidence").is_none());
     analyzed["report_path"] = json!("fixture.json");
     assert_eq!(analyzed, scanned);
 }

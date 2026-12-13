@@ -169,8 +169,7 @@ enum Command {
     /// Read plans saved by other tools (.sqlplan, EXPLAIN JSON or text) and compare any two plans.
     #[command(subcommand)]
     Plan(plan_cmd::PlanCommand),
-    /// Did the fix work? Re-scan and report each finding as fixed, still present or can't tell, plus new findings.
-    /// Exits 2 when a finding you named is still present.
+    #[command(about = t!("cli.verify.about", code = EXIT_FINDINGS.to_string()))]
     Verify(share_cmd::VerifyArgs),
     /// A scan in a few facts, as JSON for a scheduled job to format and post: what the database looks like, what changed
     /// since the previous digest (new, fixed and worse findings, and lock escalations that happened again), the findings
@@ -283,11 +282,9 @@ struct ScanArgs {
     collect_page_wait_targets: bool,
     #[arg(long, help = t!("cli.scan.task_space"))]
     collect_task_space: bool,
-    /// Exit with code 3 if any finding is at least this severe (for CI).
-    #[arg(long, value_enum)]
+    #[arg(long, value_enum, help = culprit_model::t!("cli.scan.fail_on", code = crate::EXIT_FINDINGS.to_string()))]
     fail_on: Option<SeverityArg>,
-    /// Print the whole report, including the snapshot.
-    #[arg(long)]
+    #[arg(long, help = t!("cli.scan.full"))]
     full: bool,
     /// For a database that keeps no statement history (SQLite): a log the application's framework already writes, read
     /// for the statements and their times, instead of the connection's saved one (`culprit conn set --query-log`).

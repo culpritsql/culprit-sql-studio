@@ -340,7 +340,7 @@ fn warnings(plan: &Plan) -> Vec<String> {
 }
 
 fn node_label(node: &PlanNode, policy: SqlDisclosure) -> String {
-    let mut label = if policy.allows_original() { node.op.clone() } else { format!("{:?}", node.kind) };
+    let mut label = if policy.allows_original() { node.op.clone() } else { node.kind.public_operator().to_owned() };
     let (object, index) = policy.plan_labels(node);
     if let Some(object) = object {
         label.push(' ');
