@@ -1,4 +1,5 @@
 use super::*;
+use crate::reports::mssql::QueryStoreStatementExplanation;
 use culprit_core::{page_server_read_report::*, telemetry::*};
 use culprit_model::Metric;
 use culprit_model::{
@@ -8,6 +9,9 @@ use culprit_model::{
     plan::{PayloadUnavailable, digest},
     t,
     workload::StatementOrigin,
+};
+use culprit_mssql_portable::reports::compilation::{
+    QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
 };
 use culprit_protocol::{DefinitionCoverage, ReferenceCoverage, TelemetryStream};
 
