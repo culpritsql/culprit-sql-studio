@@ -96,8 +96,8 @@ fn rebuild_timeline<P, C, V, W, T>(workload: &mut Workload<P, C, V, W, T>, curre
     }
 }
 
-/// The heaviest queries get a trend line; the rest would only grow the report.
-const TREND_QUERIES: usize = 40;
+/// The number of queries ranked by total cost that receive a trend line.
+pub const TREND_QUERIES: usize = 40;
 /// And so do the statements that grew most since the oldest scan among the rest: what is heavy now, whose entry's
 /// running total may not be (an entry the application began sending days ago).
 const RECENT_QUERIES: usize = 10;
