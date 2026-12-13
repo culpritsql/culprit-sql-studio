@@ -4,6 +4,10 @@ use super::{
     relational_inputs::{AccessComparison, exact_count, serial_executions},
     *,
 };
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 /// A repeated single-row seek can be an efficient implementation. Require materially more native access per
 /// invocation as well as the existing loop-count policy before diagnosing this particular mechanism.
@@ -66,31 +70,33 @@ impl<'a> ObservedTvpLoop<'a> {
         draft.cap = Severity::Medium;
         draft.title = t!("insight.nested_loops.tvp.title", inner = &inner);
         let mut detail = vec![
-            t!(
+            message!(
                 "insight.nested_loops.tvp.outer",
                 input = &input,
-                estimated = rows_text(self.estimated_output),
-                actual = rows_text(self.actual_output)
+                estimated = format::plan_rows(self.estimated_output),
+                actual = format::plan_rows(self.actual_output)
             ),
             self.access.detail(),
-            t!(
+            message!(
                 "insight.nested_loops.tvp.inner",
                 inner = &inner,
-                executions = format::count(self.inner_executions),
-                accessed = rows_text(self.inner_accessed),
-                per_execution = rows_text(self.inner_accessed / self.inner_executions)
+                executions = MessageValue::Count(self.inner_executions),
+                accessed = format::plan_rows(self.inner_accessed),
+                per_execution = format::plan_rows(self.inner_accessed / self.inner_executions)
             ),
         ];
         if self.join.id != cx.plan.root.id
             && let Some(output) = cx.plan.root.act_rows.filter(|rows| exact_count(*rows))
         {
-            detail.push(t!("insight.nested_loops.tvp.result", actual = rows_text(output)));
+            detail.push(message!("insight.nested_loops.tvp.result", actual = format::plan_rows(output)));
         }
-        detail.push(t!("insight.nested_loops.tvp.limit"));
-        draft.detail = detail.join(" ");
-        draft.fix =
-            statistics::relational_input_advice(culprit_model::plan::RelationalInputKind::TableValuedParameter, &input);
-        draft.verify = t!("insight.nested_loops.tvp.verify");
+        detail.push(message!("insight.nested_loops.tvp.limit"));
+        draft.detail = Message::paragraph(detail);
+        draft.fix = statistics::relational_input_advice_message(
+            culprit_model::plan::RelationalInputKind::TableValuedParameter,
+            &input,
+        );
+        draft.verify = message!("insight.nested_loops.tvp.verify");
         draft
     }
 }

@@ -200,7 +200,8 @@ fn decision(case: InsightGroup<'_>) -> Decision<InsightGroup<'_>> {
 
 fn words(case: &InsightGroup<'_>, handle: Handle, label: String) -> Words {
     let insight = &case.first.insight;
-    let mut summary = vec![insight.detail.clone(), t!("check.plan_insights.summary.seen_in", query = handle.words())];
+    let mut summary =
+        vec![insight.detail.to_string(), t!("check.plan_insights.summary.seen_in", query = handle.words())];
     let mut words = Words {
         title: insight.title.clone(),
         metric_labels: metrics(case)
@@ -210,11 +211,11 @@ fn words(case: &InsightGroup<'_>, handle: Handle, label: String) -> Words {
             .collect(),
         query_notes: case.references.iter().map(|_| Some(label.clone())).collect(),
         fix: Some(Fix {
-            summary: insight.fix.clone(),
+            summary: insight.fix.to_string(),
             sql: insight.fix_sql.clone().map(culprit_model::SuggestedSql::advice),
             cost: None,
         }),
-        verify: vec![insight.verify.clone(), t!("check.plan_insights.verify.rescan")],
+        verify: vec![insight.verify.to_string(), t!("check.plan_insights.verify.rescan")],
         ..Words::default()
     };
     if let Some(impact) = &case.impact {

@@ -6,6 +6,10 @@ use culprit_model::{
     NotInWorkKind, PlanNotInWork,
     i18n::{Arg, CatalogKey},
 };
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 fn word(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
     culprit_model::i18n::t(key, args)
@@ -26,17 +30,17 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
             t!("insight.non_sargable.title", function = &func, column = &col, table = &leaf)
         };
         let read = rows_read(n);
-        let mut detail = vec![t!(
+        let mut detail = vec![message!(
             "insight.non_sargable.detail",
             column = &col,
             filter = format::predicate(&filter),
             op = &n.op,
             n = read,
-            rows = format::count(read),
-            kept = format::percent(filter_keeps(cx, n).unwrap_or(1.0))
+            rows = MessageValue::Count(read),
+            kept = MessageValue::Percent(filter_keeps(cx, n).unwrap_or(1.0))
         )];
         detail.extend(cx.work_sentence(impact, &[n.id]));
-        d.detail = detail.join(" ");
+        d.detail = Message::paragraph(detail);
         let lower = func.to_ascii_lowercase();
         d.fix = if matches!(
             lower.as_str(),
@@ -52,11 +56,11 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
                 | "to_char"
         ) || lower == "::date"
         {
-            t!("insight.non_sargable.fix.date_range", column = &col)
+            message!("insight.non_sargable.fix.date_range", column = &col)
         } else if matches!(lower.as_str(), "isnull" | "ifnull" | "coalesce" | "nvl") {
-            t!("insight.non_sargable.fix.null_replacement", column = &col)
+            message!("insight.non_sargable.fix.null_replacement", column = &col)
         } else if cast {
-            t!("insight.non_sargable.fix.cast", column = &col)
+            message!("insight.non_sargable.fix.cast", column = &col)
         } else {
             let facts = cx.plan.facts();
             cx.input.policy().non_sargable_advice(culprit_model::NonSargableAdviceInput {
@@ -68,7 +72,7 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
                 server_version: facts.server_version.as_deref(),
             })
         };
-        d.verify = t!("insight.non_sargable.verify", table = &leaf, column = &col);
+        d.verify = message!("insight.non_sargable.verify", table = &leaf, column = &col);
         out.push(d);
     }
     out
@@ -88,16 +92,16 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
         let mut d = Draft::new(PortablePlanRule::LeadingWildcard.id(), InsightArea::Query, impact, vec![n.id]);
         d.title = t!("insight.leading_wildcard.title", named = named, column = col, table = &leaf);
         let read = rows_read(n);
-        d.detail = t!(
+        d.detail = message!(
             "insight.leading_wildcard.detail",
             op = &n.op,
-            named = named,
+            named = MessageValue::keyword(named),
             column = col,
             n = read,
-            rows = format::count(read),
-            kept = format::percent(filter_keeps(cx, n).unwrap_or(1.0))
+            rows = MessageValue::Count(read),
+            kept = MessageValue::Percent(filter_keeps(cx, n).unwrap_or(1.0))
         );
-        d.fix = (advice.wording)(named, col);
+        d.fix = (advice.wording)(column.is_some(), col);
         d.fix_sql = advice.index_sql.and_then(|sql| {
             let column = culprit_model::SqlIdent::new(column.as_deref()?).ok()?;
             let parts = n.advice_relation(cx.input.policy().plan)?.qualified_parts()?;
@@ -109,7 +113,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
                 table_kind: n.facts().table_kind.as_deref(),
             })
         });
-        d.verify = t!("insight.leading_wildcard.verify", table = &leaf);
+        d.verify = message!("insight.leading_wildcard.verify", table = &leaf);
         out.push(d);
     }
     out
@@ -191,11 +195,11 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
         let mut d = Draft::new(PortablePlanRule::NotIn.id(), InsightArea::Query, impact, nodes);
         d.title = word(rule.title, &[]);
         d.detail = match rule.kind {
-            NotInWorkKind::AntiJoin => word(rule.detail, &[("op", n.op.as_str().into())]),
-            _ => word(rule.detail, &[]),
+            NotInWorkKind::AntiJoin => Message::catalog(rule.detail, &[("op", n.op.as_str().into())]),
+            _ => Message::catalog(rule.detail, &[]),
         };
-        d.fix = t!("insight.not_in.fix");
-        d.verify = t!("insight.not_in.verify");
+        d.fix = message!("insight.not_in.fix");
+        d.verify = message!("insight.not_in.verify");
         out.push(d);
     }
     out
@@ -317,80 +321,79 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         };
         let work = cx.work_sentence(impact, &[n.id, inner.id]);
         d.detail = if hinted && repeated {
-            t!("insight.nested_loops.forced")
+            message!("insight.nested_loops.forced")
         } else if misjudged && repeated {
-            [
-                t!(
+            Message::paragraph(vec![
+                message!(
                     "insight.nested_loops.detail.misjudged",
                     n = expected,
-                    expected = format::count(expected),
+                    expected = MessageValue::Count(expected),
                     outer = &outer_name,
-                    got = rows_text(rows_out(outer))
+                    got = format::plan_rows(rows_out(outer))
                 ),
                 if let Some(wording) = loop_wording {
-                    word(wording.misjudged_detail, &[])
+                    Message::catalog(wording.misjudged_detail, &[])
                 } else {
-                    t!("insight.nested_loops.detail.misjudged_hash")
+                    message!("insight.nested_loops.detail.misjudged_hash")
                 },
-            ]
-            .join(" ")
+            ])
         } else if repeated {
             let per_read = per_read.unwrap_or(0.0);
             let reread = match table {
-                Some(t) => t!(
+                Some(t) => message!(
                     "insight.nested_loops.detail.rereads_share",
                     n = per_read,
-                    rows = format::count(per_read),
+                    rows = MessageValue::Count(per_read),
                     inner = &inner_name,
-                    share = format::percent((per_read / t).min(1.0)),
-                    times = format::count(reads)
+                    share = MessageValue::Percent((per_read / t).min(1.0)),
+                    times = MessageValue::Count(reads)
                 ),
-                None => t!(
+                None => message!(
                     "insight.nested_loops.detail.rereads",
                     n = per_read,
-                    rows = format::count(per_read),
+                    rows = MessageValue::Count(per_read),
                     inner = &inner_name,
-                    times = format::count(reads)
+                    times = MessageValue::Count(reads)
                 ),
             };
-            std::iter::once(reread).chain(work).collect::<Vec<_>>().join(" ")
+            Message::paragraph(std::iter::once(reread).chain(work).collect())
         } else {
-            let replays = t!(
+            let replays = message!(
                 "insight.nested_loops.detail.replays",
                 op = inner_op,
                 inner = &inner_name,
                 n = per_replay,
-                rows = format::count(per_replay),
+                rows = MessageValue::Count(per_replay),
                 outer = &outer_name,
                 predicate = format::predicate(n.predicate.as_deref().unwrap_or_default())
             );
-            let forced = hinted.then(|| t!("insight.nested_loops.forced"));
-            std::iter::once(replays).chain(work).chain(forced).collect::<Vec<_>>().join(" ")
+            let forced = hinted.then(|| message!("insight.nested_loops.forced"));
+            Message::paragraph(std::iter::once(replays).chain(work).chain(forced).collect())
         };
         d.fix = if hinted {
-            t!("insight.nested_loops.fix.hint")
+            message!("insight.nested_loops.fix.hint")
         } else if misjudged && repeated {
             if let Some(wording) = loop_wording {
-                word(wording.estimate_fix, &[("outer", outer_name.as_str().into())])
+                Message::catalog(wording.estimate_fix, &[("outer", outer_name.as_str().into())])
             } else {
-                t!("insight.nested_loops.fix.estimate", outer = &outer_name)
+                message!("insight.nested_loops.fix.estimate", outer = &outer_name)
             }
         } else if repeated && leaf.is_some_and(|l| l.kind == NodeKind::Seek) {
             // It already seeks an index, one that narrows each run too little.
-            t!("insight.nested_loops.fix.narrower_index", inner = &inner_name, outer = &outer_name)
+            message!("insight.nested_loops.fix.narrower_index", inner = &inner_name, outer = &outer_name)
         } else if repeated {
-            t!("insight.nested_loops.fix.index", inner = &inner_name, outer = &outer_name)
+            message!("insight.nested_loops.fix.index", inner = &inner_name, outer = &outer_name)
         } else {
-            t!("insight.nested_loops.fix.condition", outer = &outer_name)
+            message!("insight.nested_loops.fix.condition", outer = &outer_name)
         };
         d.verify = if let Some(wording) = loop_wording {
-            word(wording.verify, &[("inner", inner_name.as_str().into())])
+            Message::catalog(wording.verify, &[("inner", inner_name.as_str().into())])
         } else if hinted {
-            t!("insight.nested_loops.verify.hint")
+            message!("insight.nested_loops.verify.hint")
         } else if repeated {
-            t!("insight.nested_loops.verify.repeats", inner = &inner_name)
+            message!("insight.nested_loops.verify.repeats", inner = &inner_name)
         } else {
-            t!("insight.nested_loops.verify.pairs", op = inner_op)
+            message!("insight.nested_loops.verify.pairs", op = inner_op)
         };
         out.push(d);
     }
@@ -435,9 +438,10 @@ pub(super) fn no_join_predicate(cx: &Cx) -> Vec<Draft> {
                 t!("insight.no_join_predicate.title")
             };
             let rows = rows_out(n);
-            d.detail = t!("insight.no_join_predicate.detail", op = &n.op, n = rows, rows = format::count(rows));
-            d.fix = t!("insight.no_join_predicate.fix");
-            d.verify = t!("insight.no_join_predicate.verify");
+            d.detail =
+                message!("insight.no_join_predicate.detail", op = &n.op, n = rows, rows = MessageValue::Count(rows));
+            d.fix = message!("insight.no_join_predicate.fix");
+            d.verify = message!("insight.no_join_predicate.verify");
             d
         })
         .collect()
@@ -473,17 +477,17 @@ pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
         ),
         _ => t!("insight.slow_compile.title", planning = format::duration(planning)),
     };
-    let mut detail = vec![t!("insight.slow_compile.detail")];
+    let mut detail = vec![message!("insight.slow_compile.detail")];
     if cold {
-        detail.push(t!("insight.slow_compile.detail_cold"));
+        detail.push(message!("insight.slow_compile.detail_cold"));
     }
-    d.detail = detail.join(" ");
+    d.detail = Message::paragraph(detail);
     d.fix = if facts.planning_ms.is_some() {
-        t!("insight.slow_compile.fix_prepared")
+        message!("insight.slow_compile.fix_prepared")
     } else {
-        t!("insight.slow_compile.fix")
+        message!("insight.slow_compile.fix")
     };
-    d.verify = t!("insight.slow_compile.verify");
+    d.verify = message!("insight.slow_compile.verify");
     vec![d]
 }
 
@@ -584,11 +588,11 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
             t!("insight.correlated_subquery.title", n = runs, count = count, named = named, outer = &outer_name)
         };
         d.detail = match first_object_label(cx.input.policy().grammar(), n) {
-            Some(table) => word(rule.detail_with_table, &[("table", table.as_str().into())]),
-            None => word(rule.detail, &[]),
+            Some(table) => Message::catalog(rule.detail_with_table, &[("table", table.as_str().into())]),
+            None => Message::catalog(rule.detail, &[]),
         };
-        d.fix = t!("insight.correlated_subquery.fix");
-        d.verify = t!("insight.correlated_subquery.verify");
+        d.fix = message!("insight.correlated_subquery.fix");
+        d.verify = message!("insight.correlated_subquery.verify");
         out.push(d);
     }
     out.into_iter().take(2).collect()

@@ -1,5 +1,9 @@
 //! PostgreSQL-specific advice from the selected plan's typed measurements.
 
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
@@ -120,14 +124,14 @@ fn partition_filtering(
                 count = format::digits(count.to_string()),
                 table = display_relation(parent, grammar)
             );
-            draft.detail = t!(
+            draft.detail = message!(
                 "insight.partition_filtering.detail",
                 n = read,
-                read = format::count(read),
-                returned = format::count(returned)
+                read = MessageValue::Count(read),
+                returned = MessageValue::Count(returned)
             );
-            draft.fix = t!("insight.partition_filtering.fix");
-            draft.verify = t!("insight.partition_filtering.verify");
+            draft.fix = message!("insight.partition_filtering.fix");
+            draft.verify = message!("insight.partition_filtering.verify");
             Some(draft)
         })
         .collect()
@@ -159,8 +163,8 @@ fn heap_fetches(input: &ContributionInput<'_>, nodes: &[&PlanNode]) -> Option<In
     draft.cap = Severity::Medium;
     let table = table_label(node, input.policy.grammar());
     draft.title = t!("insight.heap_fetches.title", table = &table, n = fetches, times = format::count(fetches));
-    draft.detail = t!("insight.heap_fetches.detail");
-    draft.fix = t!("insight.heap_fetches.fix", table = &table);
+    draft.detail = message!("insight.heap_fetches.detail");
+    draft.fix = message!("insight.heap_fetches.fix", table = &table);
     draft.fix_sql = table_target(node).and_then(|target| {
         if target.catalog.is_some() {
             return None;
@@ -176,7 +180,7 @@ fn heap_fetches(input: &ContributionInput<'_>, nodes: &[&PlanNode]) -> Option<In
             .fragment(sql::family::SEMICOLON);
         Some(b.build())
     });
-    draft.verify = t!("insight.heap_fetches.verify");
+    draft.verify = message!("insight.heap_fetches.verify");
     Some(draft)
 }
 
@@ -231,17 +235,21 @@ fn lossy_bitmap(
     };
     let rechecked = node.facts.rows_removed_by_recheck.unwrap_or(0.0) * node.act_executions.unwrap_or(1.0).max(1.0);
     draft.detail = if rechecked > 0.0 {
-        t!("insight.lossy_bitmap.detail_rechecked", n = lossy, pages = &pages, rechecked = format::count(rechecked))
+        message!(
+            "insight.lossy_bitmap.detail_rechecked",
+            n = lossy,
+            pages = MessageValue::Count(lossy),
+            rechecked = MessageValue::Count(rechecked)
+        )
     } else {
-        t!("insight.lossy_bitmap.detail", n = lossy, pages = &pages)
+        message!("insight.lossy_bitmap.detail", n = lossy, pages = MessageValue::Count(lossy))
     };
     if maybe_brin {
-        draft.detail.push(' ');
-        draft.detail.push_str(&t!("insight.lossy_bitmap.detail_brin"));
+        draft.detail = Message::append_paragraph(draft.detail, message!("insight.lossy_bitmap.detail_brin"));
     }
-    draft.fix = t!("insight.lossy_bitmap.fix");
+    draft.fix = message!("insight.lossy_bitmap.fix");
     draft.fix_sql = Some(culprit_model::AdviceSql::from_fragment(crate::advice_fragments::WORK_MEM_PROBE));
-    draft.verify = t!("insight.lossy_bitmap.verify");
+    draft.verify = message!("insight.lossy_bitmap.verify");
     Some(draft)
 }
 
@@ -265,9 +273,9 @@ fn workers_short(plan: &PortablePlan, nodes: &[&PlanNode]) -> Option<InsightDraf
         planned = format::count(planned),
         launched = format::count(launched)
     );
-    draft.detail = t!("insight.workers_short.detail");
-    draft.fix = t!("insight.workers_short.fix");
-    draft.verify = t!("insight.workers_short.verify");
+    draft.detail = message!("insight.workers_short.detail");
+    draft.fix = message!("insight.workers_short.fix");
+    draft.verify = message!("insight.workers_short.verify");
     Some(draft)
 }
 
@@ -289,15 +297,14 @@ fn jit(plan: &PortablePlan) -> Option<InsightDraft> {
         Some(elapsed) => t!("insight.jit.title_of", time = format::duration(total), ran = format::duration(elapsed)),
         None => t!("insight.jit.title", time = format::duration(total)),
     };
-    draft.detail = [
-        t!("insight.jit.detail"),
-        if dominates { t!("insight.jit.detail_dominates") } else { t!("insight.jit.detail_may_pay") },
-    ]
-    .join(" ");
-    draft.fix = if dominates { t!("insight.jit.fix_dominates") } else { t!("insight.jit.fix") };
+    draft.detail = Message::paragraph(vec![
+        message!("insight.jit.detail"),
+        if dominates { message!("insight.jit.detail_dominates") } else { message!("insight.jit.detail_may_pay") },
+    ]);
+    draft.fix = if dominates { message!("insight.jit.fix_dominates") } else { message!("insight.jit.fix") };
     let advice = if dominates { crate::advice_fragments::JIT_ROLE } else { crate::advice_fragments::JIT_SESSION };
     draft.fix_sql = Some(culprit_model::AdviceSql::from_fragment(advice));
-    draft.verify = t!("insight.jit.verify");
+    draft.verify = message!("insight.jit.verify");
     Some(draft)
 }
 

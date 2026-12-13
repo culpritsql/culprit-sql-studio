@@ -401,20 +401,22 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
             fixed_weight: false,
             nodes: vec![0],
             title: "SQL Server builds a temporary index on orders every time this runs".into(),
-            detail: concat!(
+            detail: culprit_model::i18n::ReportText::display_only(concat!(
                 "The Index Spool copies 100 rows of orders into a temporary index in tempdb on each run ",
                 "and drops it afterwards, because no index fits the lookup on customer_id."
-            )
-            .into(),
-            fix: "Create that index permanently, so the work happens once instead of on every run.".into(),
-            fix_message: None,
+            )),
+            fix: culprit_model::i18n::ReportText::display_only(
+                "Create that index permanently, so the work happens once instead of on every run.",
+            ),
             fix_sql: roster.require(plan.engine_id()).unwrap().plan_policy().index_advice(
                 &["app", "orders"],
                 &["customer_id".into()],
                 &[],
                 None,
             ),
-            verify: "Explain again: the Index Spool is gone and the lookup seeks the new index.".into(),
+            verify: culprit_model::i18n::ReportText::display_only(
+                "Explain again: the Index Spool is gone and the lookup seeks the new index.",
+            ),
             index_hint: None,
             scan_context: Some(false),
         };

@@ -151,7 +151,7 @@ pub struct PlanProfile {
     pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
     pub coverage_wording: PlanCoverageWording,
     pub leading_wildcard_advice: Option<LeadingWildcardAdvice>,
-    pub non_sargable_advice: fn(NonSargableAdviceInput<'_>) -> String,
+    pub non_sargable_advice: fn(NonSargableAdviceInput<'_>) -> crate::i18n::Message,
     pub statistics_advice: Option<StatisticsAdviceFn>,
     pub spill_advice: Option<PlanSpillAdvice>,
     pub query_work: &'static PlanQueryWork,
@@ -212,12 +212,12 @@ pub struct PlanProfile {
 /// Advice an owner can give for a leading wildcard on a filtered column.
 #[derive(Clone, Copy)]
 pub struct LeadingWildcardAdvice {
-    pub wording: fn(&str, &str) -> String,
+    pub wording: fn(bool, &str) -> crate::i18n::Message,
     pub index_sql: Option<fn(LeadingWildcardIndexInput<'_>) -> Option<crate::AdviceSql>>,
 }
 
 impl LeadingWildcardAdvice {
-    pub const fn text(wording: fn(&str, &str) -> String) -> Self {
+    pub const fn text(wording: fn(bool, &str) -> crate::i18n::Message) -> Self {
         Self { wording, index_sql: None }
     }
 }
@@ -242,7 +242,7 @@ pub struct NonSargableAdviceInput<'a> {
 }
 
 /// Render statistics advice and any supported maintenance SQL.
-pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (String, Option<crate::AdviceSql>);
+pub type StatisticsAdviceFn = fn(StatisticsAdviceInput<'_>) -> (crate::i18n::Message, Option<crate::AdviceSql>);
 
 /// An actionable relation and plain predicate columns, already resolved by the plan rule.
 pub struct StatisticsAdviceInput<'a> {

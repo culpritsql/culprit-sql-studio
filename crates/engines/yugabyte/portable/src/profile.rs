@@ -21,6 +21,7 @@ use culprit_model::{
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
+use culprit_model::{i18n::Message, message};
 use culprit_postgres_family_portable as family;
 
 pub(crate) static PRODUCTS: &[ProductDescriptor] = &[ProductDescriptor {
@@ -651,12 +652,12 @@ fn validate_session_id(session: &str) -> culprit_model::Result<()> {
     session_target(session).map(|_| ())
 }
 
-fn leading_wildcard_wording(_: &str, _: &str) -> String {
-    culprit_model::t!("insight.leading_wildcard.fix.yugabyte")
+fn leading_wildcard_wording(_: bool, _: &str) -> Message {
+    message!("insight.leading_wildcard.fix.yugabyte")
 }
 
-fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
-    culprit_model::t!(
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
+    message!(
         "insight.non_sargable.fix.yugabyte",
         column = input.column,
         table = input.table,
@@ -664,6 +665,6 @@ fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Stri
     )
 }
 
-fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<culprit_model::AdviceSql>) {
-    (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_label()), input.refresh())
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Message, Option<culprit_model::AdviceSql>) {
+    (message!("insight.misestimate.fix.yugabyte", table = input.table_label()), input.refresh())
 }

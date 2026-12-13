@@ -1,7 +1,8 @@
 //! Render the temporary index evidence SQLite attaches to its operators.
 use culprit_model::plan::{ContributionInput, InsightArea, InsightDraft, PlanContributions, PlanInsight, PortablePlan};
 use culprit_model::sql::clean_identifier;
-use culprit_model::{PlanRuleId, Result, format, t};
+use culprit_model::{PlanRuleId, Result, t};
+use culprit_model::{i18n::MessageValue, message};
 
 use super::OwnerFacts;
 
@@ -35,15 +36,15 @@ fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<
             "search"
         };
         let detail = if keys.is_empty() {
-            t!("insight.automatic_index.detail", table = &leaf, serves = serves)
+            message!("insight.automatic_index.detail", table = &leaf, serves = MessageValue::keyword(serves))
         } else {
             let formatted_keys: Vec<_> =
                 keys.iter().map(|key| culprit_model::plan::format_plan_ident_for_grammar(key, grammar)).collect();
-            t!(
+            message!(
                 "insight.automatic_index.detail_keys",
                 table = &leaf,
-                serves = serves,
-                keys = format::list(&formatted_keys)
+                serves = MessageValue::keyword(serves),
+                keys = MessageValue::list(&formatted_keys)
             )
         };
         let policy = input.policy;
@@ -51,9 +52,9 @@ fn insights(input: ContributionInput<'_>, _: Option<&OwnerFacts>, out: &mut Vec<
         draft.fixed_weight = true;
         draft.title = t!("insight.automatic_index.title", table = &leaf);
         draft.detail = detail;
-        draft.fix = t!("insight.automatic_index.fix");
+        draft.fix = message!("insight.automatic_index.fix");
         draft.fix_sql = policy.index_advice(&[&table], &keys, &[], None);
-        draft.verify = t!("insight.automatic_index.verify");
+        draft.verify = message!("insight.automatic_index.verify");
         out.push(draft.finish(input.plan, policy));
     }
     Ok(())

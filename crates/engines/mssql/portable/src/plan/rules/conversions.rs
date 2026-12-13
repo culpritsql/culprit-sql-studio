@@ -1,6 +1,7 @@
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::plan_facts::{PlanConversion, PlanConversionIssue};
 use culprit_model::{Dialect, PlanPolicy, t};
+use culprit_model::{i18n::Message, message};
 
 use super::conditions;
 use super::predicates::{column_reference, current_conversions, native_conversion_owner, native_conversion_references};
@@ -25,9 +26,12 @@ impl ConversionEffect {
         }
     }
     pub fn consequence(self) -> Option<String> {
+        self.consequence_message().map(|message| message.render())
+    }
+    pub(super) fn consequence_message(self) -> Option<Message> {
         match self {
-            Self::SeekObserved => Some(t!("insight.implicit_conversion.consequence.seek_observed")),
-            Self::OtherWarning => Some(t!("insight.implicit_conversion.consequence.other_warning")),
+            Self::SeekObserved => Some(message!("insight.implicit_conversion.consequence.seek_observed")),
+            Self::OtherWarning => Some(message!("insight.implicit_conversion.consequence.other_warning")),
             _ => None,
         }
     }

@@ -272,7 +272,7 @@ fn known(yes: bool) -> &'static str {
 }
 
 fn rows_text(n: f64) -> String {
-    if n >= 10.0 { format::count(n.round()) } else { format::count((n * 10.0).round() / 10.0) }
+    format::plan_rows(n).render_text()
 }
 
 fn conditions(n: &PlanNode) -> String {

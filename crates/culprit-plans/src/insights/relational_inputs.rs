@@ -1,5 +1,6 @@
 //! Discriminate native access volume from rows kept without treating operator output as parameter cardinality.
 use super::*;
+use culprit_model::{i18n::Message, message};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AccessDifference {
@@ -64,38 +65,34 @@ impl AccessComparison {
         self.actual
     }
 
-    pub(super) fn detail(&self) -> String {
+    pub(super) fn detail(&self) -> Message {
         let counts = if self.completed_input {
-            t!(
+            message!(
                 "insight.relational_input.completed_input_counts",
-                estimated = rows_text(self.estimated),
-                actual = rows_text(self.actual)
+                estimated = format::plan_rows(self.estimated),
+                actual = format::plan_rows(self.actual)
             )
         } else {
-            t!(
+            message!(
                 "insight.relational_input.access_counts",
-                estimated = rows_text(self.estimated),
-                actual = rows_text(self.actual)
+                estimated = format::plan_rows(self.estimated),
+                actual = format::plan_rows(self.actual)
             )
         };
         let distinction = match self.difference {
             Some(AccessDifference::Volume) if self.completed_input => {
-                t!("insight.relational_input.completed_input_volume")
+                message!("insight.relational_input.completed_input_volume")
             }
             Some(AccessDifference::Undetermined) if self.completed_input => {
-                t!("insight.relational_input.completed_input_undetermined")
+                message!("insight.relational_input.completed_input_undetermined")
             }
-            Some(AccessDifference::Volume) => t!("insight.relational_input.access_volume"),
-            Some(AccessDifference::Selectivity) => t!("insight.relational_input.selectivity"),
-            Some(AccessDifference::Both) => t!("insight.relational_input.access_and_selectivity"),
-            Some(AccessDifference::Undetermined) => t!("insight.relational_input.access_undetermined"),
+            Some(AccessDifference::Volume) => message!("insight.relational_input.access_volume"),
+            Some(AccessDifference::Selectivity) => message!("insight.relational_input.selectivity"),
+            Some(AccessDifference::Both) => message!("insight.relational_input.access_and_selectivity"),
+            Some(AccessDifference::Undetermined) => message!("insight.relational_input.access_undetermined"),
             None => self.unavailable_output_detail(),
         };
-        format!("{counts} {distinction}")
-    }
-
-    pub(super) fn investigation(&self) -> String {
-        self.investigation_message().render()
+        Message::paragraph(vec![counts, distinction])
     }
 
     pub(super) fn investigation_message(&self) -> culprit_model::i18n::Message {
@@ -119,32 +116,38 @@ impl AccessComparison {
             && differs_materially(self.estimated, self.actual)
     }
 
-    fn output_detail(&self) -> Option<String> {
+    fn output_detail(&self) -> Option<Message> {
         let (estimated, actual) = self.estimated_output.zip(self.actual_output)?;
-        Some(t!(
+        Some(message!(
             "insight.relational_input_access.output_counts",
-            estimated = rows_text(estimated),
-            actual = rows_text(actual)
+            estimated = format::plan_rows(estimated),
+            actual = format::plan_rows(actual)
         ))
     }
 
-    pub(super) fn root_output_detail(&self, cx: &Cx, node: &PlanNode) -> Option<String> {
+    pub(super) fn root_output_detail(&self, cx: &Cx, node: &PlanNode) -> Option<Message> {
         (self.completed_input && cx.plan.root.id != node.id)
             .then_some(cx.plan.root.act_rows)
             .flatten()
             .filter(|value| exact_observed_rows(*value))
-            .map(|rows| t!("insight.relational_input.root_output", actual = rows_text(rows)))
+            .map(|rows| message!("insight.relational_input.root_output", actual = format::plan_rows(rows)))
     }
 
-    fn unavailable_output_detail(&self) -> String {
+    fn unavailable_output_detail(&self) -> Message {
         match (self.estimated_output, self.actual_output) {
             (Some(estimated), None) => {
-                t!("insight.relational_input_access.actual_output_unavailable", estimated = rows_text(estimated))
+                message!(
+                    "insight.relational_input_access.actual_output_unavailable",
+                    estimated = format::plan_rows(estimated)
+                )
             }
             (None, Some(actual)) => {
-                t!("insight.relational_input_access.estimated_output_unavailable", actual = rows_text(actual))
+                message!(
+                    "insight.relational_input_access.estimated_output_unavailable",
+                    actual = format::plan_rows(actual)
+                )
             }
-            _ => t!("insight.relational_input_access.output_unavailable"),
+            _ => message!("insight.relational_input_access.output_unavailable"),
         }
     }
 }
@@ -281,12 +284,11 @@ fn access_concern(
     let mut detail = vec![access.detail()];
     detail.extend(access.output_detail());
     detail.extend(access.root_output_detail(cx, node));
-    concern.detail = detail.join(" ");
+    concern.detail = Message::paragraph(detail);
     let leaf = node_table_label(cx.input.policy(), node).unwrap_or_else(|| table_leaf(&input));
     let advice = statistics::relational_input_advice_message(kind, &leaf);
-    concern.fix_message = Some(culprit_model::i18n::Message::paragraph(vec![access.investigation_message(), advice]));
-    concern.fix = concern.fix_message.as_ref().map(culprit_model::i18n::Message::render).unwrap_or_default();
-    concern.verify = t!("insight.relational_input.verify");
+    concern.fix = Message::paragraph(vec![access.investigation_message(), advice]);
+    concern.verify = message!("insight.relational_input.verify");
     concern
 }
 

@@ -653,18 +653,17 @@ pub struct PlanInsight {
     /// One plain sentence.
     pub title: String,
     /// Why it matters, with the plan's own numbers.
-    pub detail: String,
+    #[ts(as = "String")]
+    pub detail: crate::i18n::ReportText,
     /// What to change.
-    pub fix: String,
-    /// Catalog form of `fix`, kept while a derived incident records the action. Not part of the saved plan.
-    #[serde(skip, default)]
-    #[ts(skip)]
-    pub fix_message: Option<crate::i18n::Message>,
+    #[ts(as = "String")]
+    pub fix: crate::i18n::ReportText,
     /// Copy-ready SQL for the fix, when there is a statement to run. Culprit never runs it.
     #[ts(as = "Option<String>")]
     pub fix_sql: Option<crate::AdviceSql>,
     /// How to tell the fix worked.
-    pub verify: String,
+    #[ts(as = "String")]
+    pub verify: crate::i18n::ReportText,
     // The exact optimizer request: several requests can share a table/operator. Never infer keys from the node
     // or the human title. Kept last so ts-rs exports it with the existing final field on one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]

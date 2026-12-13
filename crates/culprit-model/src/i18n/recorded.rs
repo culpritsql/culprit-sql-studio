@@ -170,9 +170,17 @@ impl Message {
 
     pub(crate) fn joined_list(messages: &[Message], pair: CatalogKey<'static>) -> Self {
         let Some((last, rest)) = messages.split_last() else { return Self::from("") };
-        let Some((before, rest)) = rest.split_last() else { return last.clone() };
-        let tail = Self::catalog(pair, &[("first", before.into()), ("last", last.into())]);
-        rest.iter().rev().fold(tail, |tail, first| crate::message!("common.list.more", first = first, rest = tail))
+        if rest.is_empty() {
+            return last.clone();
+        }
+        Self::joined_values(messages.iter().rev().map(MessageValue::from), pair)
+    }
+
+    fn joined_values(mut reverse: impl Iterator<Item = MessageValue>, pair: CatalogKey<'static>) -> Self {
+        let last = reverse.next().expect("a pair has a last item");
+        let first = reverse.next().expect("a pair has a first item");
+        let tail = Self::catalog(pair, &[("first", first), ("last", last)]);
+        reverse.fold(tail, |tail, first| crate::message!("common.list.more", first = first, rest = tail))
     }
 
     /// Render the recipe and all nested arguments using the request's language.
@@ -327,6 +335,23 @@ impl MessageValue {
         Self::EngineError(text.into())
     }
 
+    /// Keep identifiers as individual arguments so each can be masked and the list can be translated.
+    pub fn list(items: &[String]) -> Self {
+        Self::joined_text(items, crate::catalog_key!("common.list.pair"))
+    }
+
+    pub fn list_or(items: &[String]) -> Self {
+        Self::joined_text(items, crate::catalog_key!("common.list.pair_or"))
+    }
+
+    fn joined_text(items: &[String], pair: CatalogKey<'static>) -> Self {
+        match items {
+            [] => Self::Text(String::new()),
+            [only] => only.into(),
+            _ => Message::joined_values(items.iter().rev().map(Self::from), pair).into(),
+        }
+    }
+
     /// Construct a closed select-branch keyword from a static string literal.
     pub fn keyword(value: &'static str) -> Self {
         Self::Keyword(MessageKeyword::new(value))
@@ -384,6 +409,11 @@ impl From<&String> for Message {
 impl From<&Message> for Message {
     fn from(message: &Message) -> Self {
         message.clone()
+    }
+}
+impl From<&MessageValue> for MessageValue {
+    fn from(value: &MessageValue) -> Self {
+        value.clone()
     }
 }
 impl From<String> for MessageValue {

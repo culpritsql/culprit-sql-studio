@@ -203,7 +203,7 @@ impl Remedy<'_> {
                 KindAdvice::Read => t!("check.heavy_query.fix.kind.read"),
             }),
             Remedy::StatisticsMaintenance => advice(t!("check.heavy_query.fix.statistics_maintenance")),
-            Remedy::Rewrite(rewrite) => advice(rewrite.fix.clone()),
+            Remedy::Rewrite(rewrite) => advice(rewrite.fix.to_string()),
         }
     }
 }

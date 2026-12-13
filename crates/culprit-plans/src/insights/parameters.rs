@@ -2,6 +2,10 @@
 use super::relational_inputs::{AccessComparison, exact_count, serial_executions};
 use super::*;
 use culprit_model::plan::{PlanParameter, PlanParameterComparison, PlanParameterContext};
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 mod lookup;
 pub(super) use lookup::LookupWork;
@@ -160,24 +164,24 @@ pub(super) fn context(cx: &Cx) -> Vec<Draft> {
     concern.fixed_weight = true;
     concern.cap = Severity::Low;
     concern.title = t!("insight.parameter_context.title");
-    let mut detail = vec![t!(
+    let mut detail = vec![message!(
         "insight.parameter_context.detail",
-        count = format::count(differences.len() as f64),
-        parameters = format::list(&examples)
+        count = MessageValue::Count(differences.len() as f64),
+        parameters = Message::list(examples)
     )];
     if let Some(cached) = context.retrieved_from_cache {
         detail.push(if cached {
-            t!("insight.parameter_context.cache.used")
+            message!("insight.parameter_context.cache.used")
         } else {
-            t!("insight.parameter_context.cache.not_used")
+            message!("insight.parameter_context.cache.not_used")
         });
     }
     for parameter in differences.iter().take(MAX_PARAMETER_EXAMPLES) {
         if let Some(equal) = parameter.integer_values_equal {
             detail.push(if equal {
-                t!("insight.parameter_context.integer.same", parameter = parameter_label(parameter))
+                message!("insight.parameter_context.integer.same", parameter = parameter_label(parameter))
             } else {
-                t!("insight.parameter_context.integer.different", parameter = parameter_label(parameter))
+                message!("insight.parameter_context.integer.different", parameter = parameter_label(parameter))
             });
         }
     }
@@ -194,15 +198,15 @@ pub(super) fn context(cx: &Cx) -> Vec<Draft> {
                 | culprit_model::plan::PlanParameterIssue::MetadataLimit
         )
     }) {
-        detail.push(t!("insight.parameter_context.binding_withheld"));
+        detail.push(message!("insight.parameter_context.binding_withheld"));
     }
-    concern.detail = detail.join(" ");
-    concern.fix = t!("insight.parameter_context.fix");
-    concern.verify = t!("insight.parameter_context.verify");
+    concern.detail = Message::paragraph(detail);
+    concern.fix = message!("insight.parameter_context.fix");
+    concern.verify = message!("insight.parameter_context.verify");
     vec![concern]
 }
 
-fn access_details(cx: &Cx<'_>, detail: &mut Vec<String>) -> Vec<u32> {
+fn access_details(cx: &Cx<'_>, detail: &mut Vec<Message>) -> Vec<u32> {
     let accesses = cx
         .nodes
         .iter()
@@ -210,9 +214,9 @@ fn access_details(cx: &Cx<'_>, detail: &mut Vec<String>) -> Vec<u32> {
         .take(MAX_PARAMETER_EXAMPLES)
         .collect::<Vec<_>>();
     for (node, access) in &accesses {
-        detail.push(t!(
+        detail.push(message!(
             "insight.parameter_context.access",
-            node = format::digits(node.id.to_string()),
+            node = MessageValue::Digits(node.id.to_string()),
             parameter = parameter_label(access.parameter)
         ));
         detail.push(access.comparison.detail());
@@ -260,15 +264,15 @@ fn bound_access_mismatch<'a>(cx: &Cx<'a>, node: &PlanNode) -> Option<ParameterAc
     comparison.underestimated().then_some(ParameterAccess { parameter, comparison })
 }
 
-pub(super) fn access_advice() -> String {
-    t!("insight.parameter_context.access_fix")
+pub(super) fn access_advice() -> Message {
+    message!("insight.parameter_context.access_fix")
 }
 
-fn parameter_label(parameter: &PlanParameter) -> String {
+fn parameter_label(parameter: &PlanParameter) -> Message {
     let name = parameter.name.as_deref().expect("a valid comparison requires its native parameter name");
     match parameter.data_type.as_deref() {
-        Some(data_type) => t!("insight.parameter_context.named_type", parameter = name, data_type = data_type),
-        None => t!("insight.parameter_context.unknown_type", parameter = name),
+        Some(data_type) => message!("insight.parameter_context.named_type", parameter = name, data_type = data_type),
+        None => message!("insight.parameter_context.unknown_type", parameter = name),
     }
 }
 

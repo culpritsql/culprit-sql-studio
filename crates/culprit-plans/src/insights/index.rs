@@ -2,6 +2,10 @@
 //! the indexes an engine builds for itself.
 
 use super::*;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    message,
+};
 
 fn index_sql_in(
     input: PlanInput<'_>,
@@ -82,14 +86,14 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         let measured = estimated && n.facts().measured_kept_share.is_some();
         let (op, checked) = (&n.op, format::predicate(&filter));
         let mut detail = vec![if measured {
-            t!("insight.scan_filter.detail.measured", op = op, filter = checked)
+            message!("insight.scan_filter.detail.measured", op = op, filter = checked)
         } else if estimated {
-            t!("insight.scan_filter.detail.planned", op = op, filter = checked)
+            message!("insight.scan_filter.detail.planned", op = op, filter = checked)
         } else {
-            t!("insight.scan_filter.detail.actual", op = op, filter = checked)
+            message!("insight.scan_filter.detail.actual", op = op, filter = checked)
         }];
         detail.extend(cx.work_sentence(impact, &[n.id]));
-        d.detail = detail.join(" ");
+        d.detail = Message::paragraph(detail);
         // What the catalog says the table has, where the snapshot marked it: an index that already starts with one of
         // these columns (or for a seek, covers all of them), or none.
         let has = table_indexes(n).and_then(|list| {
@@ -122,10 +126,14 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         // the note says so rather than advise an order the SQL doesn't have.
         let order = if equality.len() >= 2 {
             vec![
-                t!("insight.scan_filter.order.any", columns = format::list(&equality), first = &equality[0]),
-                t!(
+                message!(
+                    "insight.scan_filter.order.any",
+                    columns = MessageValue::list(&equality),
+                    first = &equality[0]
+                ),
+                message!(
                     "insight.scan_filter.order.instead",
-                    pair = known(equality.len() == 2),
+                    pair = MessageValue::keyword(known(equality.len() == 2)),
                     second = &equality[1],
                     table = &leaf
                 ),
@@ -137,20 +145,21 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
             Some(Some((index, keys))) => {
                 let index = culprit_model::plan::format_plan_ident_for_grammar(&index, grammar);
                 let key = culprit_model::plan::format_plan_ident_for_grammar(&keys[0], grammar);
-                d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &key, table = &leaf);
+                d.fix = message!("insight.scan_filter.fix.has_index", index = &index, key = &key, table = &leaf);
                 d.fix_sql = n.advice_relation(cx.input.policy().plan).and_then(|name| name.qualified_parts()).and_then(
                     |parts| cx.input.dialect().refresh_statistics_advice(culprit_model::AdviceRelation::Parts(&parts)),
                 );
             }
             Some(None) => {
-                let starts_with = if n.kind == NodeKind::Seek { format::list(&cols) } else { format::list_or(&cols) };
-                let fix = t!(
+                let starts_with =
+                    if n.kind == NodeKind::Seek { MessageValue::list(&cols) } else { MessageValue::list_or(&cols) };
+                let fix = message!(
                     "insight.scan_filter.fix.no_index",
                     table = &leaf,
                     starts_with = starts_with,
-                    columns = format::list(&cols)
+                    columns = MessageValue::list(&cols)
                 );
-                d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
+                d.fix = Message::paragraph(std::iter::once(fix).chain(order).collect());
                 d.fix_sql = index_sql_in(
                     cx.input,
                     n.advice_relation(cx.input.policy().plan),
@@ -160,8 +169,8 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
                 );
             }
             None => {
-                let fix = t!("insight.scan_filter.fix.index", columns = format::list(&cols));
-                d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
+                let fix = message!("insight.scan_filter.fix.index", columns = MessageValue::list(&cols));
+                d.fix = Message::paragraph(std::iter::once(fix).chain(order).collect());
                 d.fix_sql = index_sql_in(
                     cx.input,
                     n.advice_relation(cx.input.policy().plan),
@@ -173,12 +182,11 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         }
         if let Some(input) = relational_input_kind(n) {
             let advice = statistics::relational_input_advice_message(input, &leaf);
-            d.fix = advice.render();
-            d.fix_message = Some(advice);
+            d.fix = advice;
             d.fix_sql = None;
-            d.verify = t!("insight.relational_input.verify");
+            d.verify = message!("insight.relational_input.verify");
         } else {
-            d.verify = t!("insight.scan_filter.verify", table = &leaf);
+            d.verify = message!("insight.scan_filter.verify", table = &leaf);
         }
         out.push(d);
     }
@@ -218,11 +226,11 @@ pub(super) fn big_sort(cx: &Cx) -> Vec<Draft> {
         let key =
             n.detail.as_deref().and_then(|d| d.split(" · ").find(|p| p.starts_with("sort key")).map(str::to_string));
         d.detail = match key {
-            Some(key) => t!("insight.big_sort.detail_key", key = key),
-            None => t!("insight.big_sort.detail"),
+            Some(key) => message!("insight.big_sort.detail_key", key = key),
+            None => message!("insight.big_sort.detail"),
         };
-        d.fix = t!("insight.big_sort.fix");
-        d.verify = t!("insight.big_sort.verify");
+        d.fix = message!("insight.big_sort.fix");
+        d.verify = message!("insight.big_sort.verify");
         out.push(d);
     }
     out

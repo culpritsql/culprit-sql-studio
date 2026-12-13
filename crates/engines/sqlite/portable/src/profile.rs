@@ -23,6 +23,7 @@ use culprit_model::{
     StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog,
     WriteRows, catalog_key, key, t,
 };
+use culprit_model::{i18n::Message, message};
 
 const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
     id: "sqlite",
@@ -558,12 +559,12 @@ fn connection_churn_spec(_server: ServerPolicyInput<'_>) -> Option<ConnectionChu
     })
 }
 
-fn leading_wildcard_wording(_: &str, _: &str) -> String {
-    culprit_model::t!("insight.leading_wildcard.fix.sqlite")
+fn leading_wildcard_wording(_: bool, _: &str) -> Message {
+    message!("insight.leading_wildcard.fix.sqlite")
 }
 
-fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
-    culprit_model::t!(
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> Message {
+    message!(
         "insight.non_sargable.fix.sqlite",
         column = input.column,
         table = input.table,

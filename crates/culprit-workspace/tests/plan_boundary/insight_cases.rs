@@ -2262,11 +2262,10 @@ fn a_cheap_plan_states_no_share() {
         index_hint: None,
         nodes: vec![1],
         title: String::new(),
-        detail: String::new(),
-        fix: String::new(),
-        fix_message: None,
+        detail: culprit_model::i18n::ReportText::display_only(String::new()),
+        fix: culprit_model::i18n::ReportText::display_only(String::new()),
         fix_sql: None,
-        verify: String::new(),
+        verify: culprit_model::i18n::ReportText::display_only(String::new()),
     };
     let share = |plan: &Plan| {
         let evidence = culprit_core::PlanInsights { scan_context: None, items: vec![insight.clone()], note: None };
