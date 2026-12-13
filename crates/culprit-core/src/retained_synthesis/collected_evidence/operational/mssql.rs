@@ -120,12 +120,23 @@ impl NativeDataset {
     }
 }
 
-pub(super) fn install_retained_storage(read: StorageRead, snapshot: &mut Snapshot) {
-    snapshot.set_spaces(crate::facts::mssql::projected_spaces(&read));
-    crate::facts::mssql::set_storage_read(snapshot, Some(Box::new(read)));
-}
-
 impl CapturedOperationalRead {
+    fn apply_retained_storage(&self, snapshot: &mut Snapshot, complete: bool) -> Result<()> {
+        let Some(header) = self.description.observation.snapshot() else {
+            return Ok(());
+        };
+        if !header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
+            return Ok(());
+        }
+        let storage = StorageRead::from_source(&self.description, self.observations.clone(), self.read_complete)?;
+        for coverage in &storage.sources {
+            set_source_state(snapshot, &coverage.source, coverage.state, complete);
+        }
+        snapshot.set_spaces(crate::facts::mssql::projected_spaces(&storage));
+        crate::facts::mssql::set_storage_read(snapshot, Some(Box::new(storage)));
+        Ok(())
+    }
+
     pub(super) fn apply_retained_cleanup(&self, snapshot: &mut Snapshot) -> Result<()> {
         if snapshot.server.engine != culprit_portable_roster::engine_ids::MSSQL {
             return Ok(());
@@ -163,6 +174,7 @@ impl CapturedOperationalRead {
         snapshot: &mut Snapshot,
         measured: &mut OperationalEvidence,
     ) -> Result<()> {
+        self.apply_retained_storage(snapshot, original.is_read_complete())?;
         self.apply_retained_cleanup(snapshot)?;
         if original.is_read_complete() {
             let is_azure_sql_db = original.source().partition == SourcePartition::Target;
