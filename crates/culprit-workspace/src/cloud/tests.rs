@@ -1,6 +1,6 @@
 use super::*;
 use culprit_cloud::{Cloud, DiscoveryProvider, DiscoveryRequest, DiscoveryResult};
-use culprit_model::error::Result;
+use culprit_model::error::{ErrorCode, Result};
 use std::sync::{Arc, Mutex};
 
 #[test]
