@@ -24,10 +24,12 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
                         culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
                     )),
                 ..
-            }) => Some(point.as_ref().clone()),
+            }) => Some(point.as_ref()),
             _ => None,
         });
-        let read = configured_log_rate_read(&source, point).unwrap();
+        let read =
+            configured_log_rate_read(&source, rows.iter().map(|record| record.operational().unwrap()), true).unwrap();
+        assert_eq!(read.observation.as_deref(), point);
         let expected = culprit_mssql::configured_log_rates::explain(&read, true).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(
@@ -64,18 +66,20 @@ async fn missing_configuration_body_retains_original_source_counts_and_never_bec
 
 #[test]
 fn report_display_omits_absent_configuration_and_preserves_the_present_exact_report() {
-    let (source, mut rows) = configured_log_rate_evidence_cases().remove(0);
+    let (source, rows) = configured_log_rate_evidence_cases().remove(0);
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
             )),
         ..
-    }) = rows.remove(0)
+    }) = &rows[0]
     else {
         panic!("the first shared case retains a native configuration point")
     };
-    let read = configured_log_rate_read(&source, Some(*point)).unwrap();
+    let read =
+        configured_log_rate_read(&source, rows.iter().map(|record| record.operational().unwrap()), true).unwrap();
+    assert_eq!(read.observation.as_ref(), Some(point));
     let database = source.target.database().unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.server.database = database.database.clone();

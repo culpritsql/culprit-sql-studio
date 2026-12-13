@@ -39,6 +39,25 @@ fn source() -> CollectionDescription {
     }
 }
 
+fn observation(point: ConfiguredLogRateLimits) -> crate::Observation {
+    crate::Observation::engine_sample(
+        CONFIGURED_LOG_RATES_SOURCE,
+        point.key().unwrap(),
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ConfiguredLogRateLimits(Box::new(point))),
+    )
+}
+
+#[test]
+fn one_original_point_requires_its_exact_native_key_and_an_honest_body_count() {
+    let source = source();
+    let mut row = observation(point());
+    assert!(configured_log_rate_read(&source, [&row], true).is_ok());
+    assert!(configured_log_rate_read(&source, [&row, &row], false).is_err());
+    assert!(configured_log_rate_read(&source, [], true).is_err());
+    row.key = "substituted-point".into();
+    assert!(configured_log_rate_read(&source, [&row], false).is_err());
+}
+
 #[test]
 fn exact_native_rates_keep_zero_null_and_distinct_scopes_without_approximation() {
     let original = point();
@@ -56,11 +75,7 @@ fn exact_native_rates_keep_zero_null_and_distinct_scopes_without_approximation()
 fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limits() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = source();
-    let original = TelemetryRecord::Operational(crate::Observation::engine_sample(
-        CONFIGURED_LOG_RATES_SOURCE,
-        point().key().unwrap(),
-        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ConfiguredLogRateLimits(Box::new(point()))),
-    ));
+    let original = TelemetryRecord::Operational(observation(point()));
     let capture = CaptureIdentity {
         observation_id: "configured-limits-original".into(),
         revision: Some(CaptureRevision {
@@ -94,14 +109,14 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
         let mut point = point();
         point.database_incarnation = incarnation.into();
         point.observed_at = Some(canonical_time(at).unwrap());
-        assert!(configured_log_rate_read(&source, Some(point)).is_err());
+        assert!(configured_log_rate_read(&source, [&observation(point)], true).is_err());
     }
 }
 
 #[test]
 fn same_logical_incarnation_cannot_bind_a_configuration_point_to_a_foreign_owner() {
     let source = source();
-    let captured = configured_log_rate_read(&source, Some(point())).unwrap();
+    let captured = configured_log_rate_read(&source, [&observation(point())], true).unwrap();
     let mut foreign = captured.context.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!("database context") };
     database.engine = culprit_portable_roster::engine_ids::POSTGRES;
@@ -117,7 +132,7 @@ fn same_logical_incarnation_cannot_bind_a_configuration_point_to_a_foreign_owner
 #[test]
 fn missing_archived_body_keeps_original_count_and_cannot_be_a_complete_empty_read() {
     let source = source();
-    let read = configured_log_rate_read(&source, None).unwrap();
+    let read = configured_log_rate_read(&source, [], false).unwrap();
     assert!(read.is_valid_read(false));
     assert!(!read.is_valid_read(true));
     assert_eq!(read.source.records, 1);
