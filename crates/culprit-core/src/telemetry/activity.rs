@@ -85,7 +85,7 @@ impl CollectionDescription {
     /// Canonical publication and retained frames use the same source/clock guard for optional native points.
     pub(crate) fn accepts_activity_locks(&self, row: &ActivityObservation) -> bool {
         row.wait.as_ref().and_then(|wait| wait.resources.as_ref()).is_none_or(|resources| {
-            resources.iter().all(|resource| reself.native.as_deref().is_none_or(|native| native.accepts_source(self)))
+            resources.iter().all(|resource| resource.native.as_deref().is_none_or(|native| native.accepts_source(self)))
         })
     }
 }

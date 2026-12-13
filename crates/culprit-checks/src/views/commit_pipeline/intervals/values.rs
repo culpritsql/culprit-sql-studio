@@ -9,7 +9,7 @@ pub(super) fn compare(
     first: &Point<'_>,
     last: &Point<'_>,
     before_context: &NativeReadContext,
-    report: &mut CommitPipelineReport,
+    report: &mut CommitPipelineReport<impl Sized>,
 ) -> Vec<CommitPipelineIntervalValue> {
     let mut result = Vec::new();
     for after in &last.values {
@@ -22,7 +22,7 @@ pub(super) fn compare(
             gap(report, Some(first.reference), Some(last.reference), Some(after.kind), Issue::CounterMeaningChanged);
             continue;
         }
-        let (a, b) = (&before.sample, &after.sample);
+        let (a, b) = (before.sample, after.sample);
         let reason = if a.key != b.key
             || a.native_object != b.native_object
             || a.native_name != b.native_name
@@ -114,4 +114,40 @@ pub(super) fn mechanisms(values: &[CommitPipelineIntervalValue]) -> Vec<CommitPi
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CounterUnit, MeasurementValue, ResetMarker, difference, same_reset};
+
+    #[test]
+    fn exact_delta_above_the_browser_integer_limit_does_not_round_to_zero() {
+        let before = MeasurementValue::Integer("9007199254740992".into());
+        let after = MeasurementValue::Integer("9007199254740993".into());
+        assert_eq!(difference(&before, &after, CounterUnit::Bytes), Some(MeasurementValue::Integer("1".into())));
+        assert_eq!(difference(&after, &before, CounterUnit::Bytes), None);
+        assert_eq!(difference(&after, &after, CounterUnit::Bytes), Some(MeasurementValue::Integer("0".into())));
+    }
+
+    #[test]
+    fn fractional_time_requires_a_finite_native_duration_in_milliseconds() {
+        let before = MeasurementValue::Real(0.5);
+        let after = MeasurementValue::Real(1.75);
+        assert_eq!(difference(&before, &after, CounterUnit::Milliseconds), Some(MeasurementValue::Real(1.25)));
+        assert_eq!(difference(&before, &after, CounterUnit::Count), None);
+        assert_eq!(difference(&before, &MeasurementValue::Real(f64::INFINITY), CounterUnit::Milliseconds), None);
+        assert_eq!(difference(&after, &before, CounterUnit::Milliseconds), None);
+    }
+
+    #[test]
+    fn only_a_proven_common_epoch_can_authorize_counter_subtraction() {
+        let timestamp = ResetMarker::At("2026-03-20T13:00:00Z".into());
+        let same = ResetMarker::At("2026-03-20T14:00:00+01:00".into());
+        assert!(same_reset(&timestamp, &same));
+        let generation = ResetMarker::Generation("epoch-a".into());
+        assert!(same_reset(&generation, &generation));
+        assert!(!same_reset(&generation, &ResetMarker::Generation("epoch-b".into())));
+        assert!(!same_reset(&timestamp, &generation));
+        assert!(!same_reset(&ResetMarker::Unknown, &ResetMarker::Unknown));
+    }
 }

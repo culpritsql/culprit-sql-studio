@@ -5,12 +5,6 @@ use super::{ObjectDefinitionFact, TelemetryRecord, TuningFact};
 use culprit_model::plan::DefinitionPayload;
 use std::borrow::Cow;
 
-impl StatementPayload for super::ActivityObservation {
-    fn recorded_statement(&self) -> &DefinitionPayload {
-        &self.statement
-    }
-}
-
 impl StatementPayload for super::ActivityRequestFocus {
     fn recorded_statement(&self) -> &DefinitionPayload {
         self.original.recorded_statement()

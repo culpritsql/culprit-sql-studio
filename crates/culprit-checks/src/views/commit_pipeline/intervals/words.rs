@@ -11,7 +11,7 @@ use culprit_protocol::reports::commit_pipeline::{
 };
 use std::collections::BTreeSet;
 
-pub(in crate::analysis::views::commit_pipeline) fn render(report: &mut CommitPipelineReport) {
+pub(in crate::views::commit_pipeline) fn render(report: &mut CommitPipelineReport<impl Sized>) {
     let mut mechanisms = BTreeSet::new();
     for interval in &report.intervals {
         for mechanism in &interval.mechanisms {

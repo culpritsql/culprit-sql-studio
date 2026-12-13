@@ -390,7 +390,7 @@ async fn measure<A: CensusArchive>(
         if found.next().is_some() || !row.idle || row.key.request.is_some() {
             return Err(invalid_data());
         }
-        let Some(native) = row.session.as_deref().and_then(|context| context.native.as_deref()) else {
+        let Some(native) = row.session_context.as_deref().and_then(|context| context.native.as_deref()) else {
             return Err(invalid_data());
         };
         if native.request_connection_id.is_some() {
@@ -408,7 +408,7 @@ async fn measure<A: CensusArchive>(
     let mars = read.rows.iter().filter(|row| row.key.session == controls.mars).collect::<Vec<_>>();
     if controls_idle {
         let [row] = mars.as_slice() else { return Err(invalid_data()) };
-        let Some(native) = row.session.as_deref().and_then(|context| context.native.as_deref()) else {
+        let Some(native) = row.session_context.as_deref().and_then(|context| context.native.as_deref()) else {
             return Err(invalid_data());
         };
         let Some(MssqlIdleSessionConnection::Observed { connection_id, .. }) = native.idle_connection.as_ref() else {
@@ -432,7 +432,7 @@ async fn measure<A: CensusArchive>(
         return Err(invalid_data());
     }
     for row in mars.into_iter().chain(std::iter::once(foreign)) {
-        let Some(native) = row.session.as_deref().and_then(|context| context.native.as_deref()) else {
+        let Some(native) = row.session_context.as_deref().and_then(|context| context.native.as_deref()) else {
             return Err(invalid_data());
         };
         if native.idle_connection.is_some() {

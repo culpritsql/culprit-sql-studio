@@ -51,6 +51,18 @@ pub struct CommitPipelineInterval {
     pub mechanisms: Vec<CommitPipelineIntervalMechanism>,
 }
 
+impl CommitPipelineInterval {
+    /// Stable source identity deliberately excludes acquisition owner and counter identity.
+    /// A replacement capture must take part in endpoint selection before those claims are compared.
+    pub fn source_key(
+        target: &crate::CollectionTarget,
+        collection: &str,
+        native_source: &str,
+    ) -> culprit_model::Result<String> {
+        crate::custody::digest_value(&(target, collection, native_source))
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 pub enum CommitPipelineIntervalIssue {

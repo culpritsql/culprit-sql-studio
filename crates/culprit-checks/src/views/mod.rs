@@ -4,6 +4,7 @@ pub mod activity;
 pub mod advisor;
 pub mod brief;
 pub mod cleanup;
+pub mod commit_pipeline;
 pub mod connection_outcomes;
 pub mod dashboard;
 pub mod digest;
