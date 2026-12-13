@@ -1,26 +1,26 @@
 //! Length-bounded native definitions. Identity and payload availability precede consumer redaction.
-use super::{catalog_sql, decode, payload::Payload, reader::Reader};
-use crate::read::SqlServerSession;
-use crate::{
-    read::{NativeRead, Parameter, ReadError, ReadResult, integer, invalid_data},
-    value::Rec,
-};
-use culprit_model::{
-    NativePlanIdentity, NativeQueryIdentity, Result,
-    workload::{QueryVariantFamily, StatementOrigin},
-};
+use super::catalog_sql;
+use super::payload::Payload;
+use super::reader::Reader;
+use crate::query_store::identity as decode;
+use crate::row::NativeRow;
+use crate::row::{integer, invalid_data};
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
+use culprit_model::workload::{QueryVariantFamily, StatementOrigin};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
 use std::collections::BTreeMap;
 const LENGTH_BATCH: usize = 128;
 const PAGE_NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const METADATA_ALLOWANCE: usize = 16 * 1024;
 const ENCODING_ALLOWANCE: usize = 3;
 #[derive(Clone, Copy)]
-pub(crate) enum Kind {
+pub enum Kind {
     Query,
     Plan,
 }
 #[derive(Clone)]
-pub(crate) struct Definition {
+pub struct Definition {
     pub id: String,
     pub origin: StatementOrigin,
     pub query: Option<NativeQueryIdentity>,
@@ -32,13 +32,13 @@ pub(crate) struct Definition {
 
 /// One referenced batch, including optional native family metadata. Both interactive and telemetry readers use the
 /// same projection and exact one-row-per-ID admission before either interprets payloads.
-pub(crate) async fn read_payload<R: NativeRead>(
+pub async fn read_payload<R: SqlServerSession>(
     reader: &mut R,
     ids: &[String],
     kind: Kind,
     limit: usize,
     layout: Option<super::layout::NativeLayout>,
-) -> ReadResult<Vec<Rec>> {
+) -> ReadResult<Vec<NativeRow>> {
     let sql = match kind {
         Kind::Query => catalog_sql::query_definitions(
             layout.is_some_and(|l| l.variants == super::variants_sql::Availability::Readable),
@@ -47,8 +47,9 @@ pub(crate) async fn read_payload<R: NativeRead>(
     };
     let native_limit = i64::try_from(limit).map_err(|_| invalid_data())?;
     let row_limit = ids.len().checked_add(1).ok_or_else(invalid_data)?;
-    let result =
-        reader.query(&sql, vec![super::reader::ids_parameter(ids)?, Parameter::Integer(native_limit)], row_limit).await;
+    let result = reader
+        .query(&sql, vec![super::reader::ids_parameter(ids)?, SqlParameter::Integer(native_limit)], row_limit)
+        .await;
     let rows = match result {
         Err(ReadError::Stopped(culprit_protocol::CollectionStop::RowLimit)) => {
             return Err(ReadError::Stopped(culprit_protocol::CollectionStop::SourceChanged));
@@ -62,7 +63,7 @@ pub(crate) async fn read_payload<R: NativeRead>(
     }
     Ok(rows)
 }
-pub(crate) async fn read<R: NativeRead>(
+pub async fn read<R: SqlServerSession>(
     reader: &mut Reader<R>,
     ids: &[String],
     kind: Kind,
@@ -159,8 +160,8 @@ pub(crate) async fn read<R: NativeRead>(
     }
     Ok(definitions)
 }
-fn size(row: &Rec) -> Result<Option<usize>> {
-    use crate::value::Val;
+fn size(row: &NativeRow) -> Result<Option<usize>> {
+    use crate::row::Val;
     match row.columns().find(|(name, _)| *name == "source_bytes").map(|(_, value)| value) {
         Some(Val::Null) => Ok(None),
         Some(Val::Int(value)) if *value >= 0 => Ok(Some((*value).try_into().map_err(|_| invalid_data())?)),

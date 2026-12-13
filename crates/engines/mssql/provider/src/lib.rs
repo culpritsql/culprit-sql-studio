@@ -100,7 +100,6 @@ mod schedulers;
 mod settings;
 mod signals;
 pub mod sources;
-mod spread;
 pub(crate) use culprit_mssql_knowledge::sql_time;
 mod statement;
 mod statement_origin;
@@ -125,7 +124,6 @@ pub use telemetry::{
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;
-mod timeline;
 mod triggers;
 mod value;
 mod version_store;
@@ -787,7 +785,7 @@ impl MssqlProvider {
         recent: &culprit_model::period::Period,
         population: Option<&culprit_model::NativeIdentity>,
     ) -> Result<Option<culprit_model::period::PeriodData>> {
-        let mut reader = query_store::Reader::open(self.pool.clone());
+        let mut reader = crate::query_store::reader::open(self.pool.clone());
         reader.select_population(population)?;
         let result = periods::collect(&mut reader, baseline, recent).await;
         if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
@@ -801,7 +799,7 @@ impl MssqlProvider {
         if !numeric(query_id) || !numeric(plan_id) {
             return Err(actual::ids_are_numbers());
         }
-        let mut reader = query_store::Reader::open(self.pool.clone());
+        let mut reader = crate::query_store::reader::open(self.pool.clone());
         let result =
             reader.definitions(&[plan_id.to_owned()], query_store::definitions::Kind::Plan, 2 * 1024 * 1024).await;
         if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {

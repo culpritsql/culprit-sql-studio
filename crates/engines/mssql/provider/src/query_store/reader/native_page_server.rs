@@ -45,10 +45,10 @@ async fn owned_page_server_runtime_projection_keeps_native_profile_and_settles_t
     let mut reader = Reader::new(io);
     let result = AssertUnwindSafe(projection(&mut reader)).catch_unwind().await;
     let shutdown = reader.close().await;
-    let quiet = reader.io.is_quiet().await;
+    let quiet = reader.fixture_session_mut().is_quiet().await;
     let receipt = json!({
-        "scope":reader.io.scope(),"shutdown":shutdown_state(shutdown),"independently_observed_quiet":quiet.as_ref().ok(),
-        "source_queries":reader.queries(),"accounting":reader.io.report(),
+        "scope":reader.session().scope(),"shutdown":shutdown_state(shutdown),"independently_observed_quiet":quiet.as_ref().ok(),
+        "source_queries":reader.queries(),"accounting":reader.session().report(),
         "full_profile_including_preparation_and_observer_client_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
         "projection":result.as_ref().ok().and_then(|result|result.as_ref().ok()),
         "error":result.as_ref().ok().and_then(|result|result.as_ref().err()).map(|error|error.code),
