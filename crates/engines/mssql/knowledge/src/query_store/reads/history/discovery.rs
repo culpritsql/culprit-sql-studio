@@ -120,9 +120,19 @@ mod tests {
     fn cursors_bind_the_observed_native_owner_window_and_fixed_discovery_time() {
         let request = request();
         let (from, until) = request.bounds().unwrap();
-        let (owner, _) = crate::authority::fixture::local();
+        let (local, _) = crate::authority::fixture::local();
+        let initial = NativeReadContext {
+            observed_from: "2026-11-10T08:00:58Z".into(),
+            observed_until: "2026-11-10T08:00:59Z".into(),
+            ..local
+        };
+        let owner = NativeReadContext {
+            observed_from: "2026-11-10T08:01:58Z".into(),
+            observed_until: "2026-11-10T08:01:59Z".into(),
+            ..initial.clone()
+        };
         let cursor = Cursor {
-            acquisition_owner: owner.clone(),
+            acquisition_owner: initial.clone(),
             from: from.to_rfc3339(),
             until: until.to_rfc3339(),
             observed_at: "2026-11-10T08:01:00Z".into(),
@@ -131,6 +141,11 @@ mod tests {
         let mut request = request;
         request.cursor = Some(cursor.encode().unwrap());
         assert!(Cursor::read(&request, &owner, "2026-11-10T08:02:00Z").unwrap().is_some());
+        assert_eq!(
+            CollectionStop::from_error(&Cursor::read(&request, &initial, "2026-11-10T08:02:00Z").err().unwrap()),
+            CollectionStop::SourceChanged,
+            "a second acquisition cannot start before the first completes"
+        );
         let mut changed = owner.clone();
         let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition else { panic!("qualified owner") };
         *epoch = Some("another-native-epoch".into());
