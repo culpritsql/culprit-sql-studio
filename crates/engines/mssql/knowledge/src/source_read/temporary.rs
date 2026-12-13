@@ -19,7 +19,6 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 mod report;
-pub use report::TemporaryResourceExplanation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]

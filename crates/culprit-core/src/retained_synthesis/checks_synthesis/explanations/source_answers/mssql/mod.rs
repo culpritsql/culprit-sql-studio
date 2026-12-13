@@ -5,8 +5,9 @@ mod query_compilation;
 mod relational_inputs;
 mod workers;
 
-use super::super::mssql::{task_space_report, task_space_request};
+use super::super::mssql::task_space_report;
 use super::{Explanation, MssqlAnswer, Result, Roster, TelemetryRecord, invalid};
+use crate::retained_synthesis::checks_synthesis::causal_actors::mssql::bind_request;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use culprit_model::locate_error;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
@@ -27,6 +28,7 @@ fn temporary(
     }
     let access = RetainedAccess::resolve(roster, original.source().target.engine())?;
     let report = task_space_report(original, access)?;
+    let mut tasks = Vec::new();
     for reference in &answer.checked_task_contexts {
         let Some((selected, position)) = originals.resolve(reference)? else { continue };
         if selected.original() != original.original() {
@@ -35,25 +37,13 @@ fn temporary(
         let TelemetryRecord::Operational(point) = &selected.records()[position].row().record else {
             return Err(locate_error!(invalid()));
         };
-        let entry = report
-            .entries
-            .iter()
-            .find(|entry| entry.observation_key == point.key)
-            .ok_or_else(|| locate_error!(invalid()))?;
-        // The answer's checked-context claim must still match the shared interpreter over the full raw roster.
-        let candidate = task_space_request(selected, position, entry)?.ok_or_else(|| locate_error!(invalid()))?;
-        explanation.candidates.push(candidate);
+        let task = point.body.task_allocation().ok_or_else(|| locate_error!(invalid()))?;
+        tasks.push((position, task));
     }
-    let native = answer.retained_explanation(&report);
-    if native.mechanism.is_some() {
-        explanation.mechanism = native.mechanism;
-    }
-    if native.action.is_some() {
-        explanation.action = native.action;
-    }
-    for limitation in report.limitations {
-        explanation.add_limitation(limitation.into_message());
-    }
+    let incident = answer.retained_explanation(*report, tasks)?;
+    explanation.merge_followup(
+        incident.try_map_queries(|(position, participant)| bind_request(original, position, participant))?,
+    );
     Ok(())
 }
 

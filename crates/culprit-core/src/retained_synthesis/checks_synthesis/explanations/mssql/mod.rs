@@ -1,23 +1,23 @@
 use super::{
-    DefinitionPayload, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact,
-    Explanation, LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster,
-    TelemetryRecord, invalid, native_rows, source,
+    DefinitionPayload, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation,
+    LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, TelemetryRecord, invalid,
+    native_rows, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 use crate::local_capture_analysis::MssqlSnapshotReport;
-use crate::retained_synthesis::checks_synthesis::queries;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, CompilerAdmissionSnapshot, ExportedRecord, PageWaitObservation, SourceObservation,
+    TaskSpaceObservation,
 };
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
 use culprit_model::plan::ActivityClient;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::{memory, page_waits::report::incident};
-use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 pub(super) mod agent_steps;
@@ -175,7 +175,7 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
 
 /// The source owner selects a family. Bind only the locator carried by that family's native row.
 pub(super) enum IncidentSample<'a> {
-    TaskSpace(&'a str),
+    TaskSpace(&'a TaskSpaceObservation),
     MemoryFailure(u32),
     NoExplanation,
 }
@@ -191,7 +191,7 @@ impl NativeDataset {
             return Err(locate_error!(invalid()));
         };
         match (family, fact) {
-            (IncidentFamily::TaskSpace, MssqlFact::TaskSpace(_)) => Ok(IncidentSample::TaskSpace(&point.key)),
+            (IncidentFamily::TaskSpace, MssqlFact::TaskSpace(task)) => Ok(IncidentSample::TaskSpace(task)),
             (IncidentFamily::MemoryFailures, MssqlFact::MssqlOutOfMemory(failure)) => {
                 Ok(IncidentSample::MemoryFailure(failure.position))
             }
@@ -208,7 +208,11 @@ impl IncidentSample<'_> {
         access: RetainedAccess<'_>,
     ) -> Result<Explanation> {
         match self {
-            Self::TaskSpace(key) => task_space_observation(original, position, key, access),
+            Self::TaskSpace(task) => {
+                let report = task_space_report(original, access)?;
+                let incident = task.retained_incident(*report)?;
+                super::super::causal_actors::mssql::bind(incident, original, position)
+            }
             Self::MemoryFailure(failure) => memory_failure_observation(original, failure),
             Self::NoExplanation => Ok(Explanation::default()),
         }
@@ -229,24 +233,6 @@ fn memory_failure_observation(
     Ok(explanation)
 }
 
-fn task_space_observation(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    key: &str,
-    access: RetainedAccess<'_>,
-) -> Result<Explanation> {
-    let report = task_space_report(original, access)?;
-    let Some(entry) = report.entries.iter().find(|entry| entry.observation_key == key) else {
-        return Ok(Explanation::default());
-    };
-    let mut explanation = Explanation::words(&entry.explanation, &entry.investigation, &entry.verify);
-    explanation.add_limits(report.limitations.clone());
-    if let Some(request) = task_space_request(original, position, entry)? {
-        explanation.candidates.push(request);
-    }
-    Ok(explanation)
-}
-
 pub(super) fn task_space_report(
     original: &dyn OriginalProjection<NativeProjection>,
     access: RetainedAccess<'_>,
@@ -264,29 +250,6 @@ pub(super) fn task_space_report(
         return Err(locate_error!(invalid()));
     };
     Ok(report)
-}
-
-pub(super) fn task_space_request(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    entry: &TaskSpaceExplanation,
-) -> Result<Option<DerivedIncidentQuery>> {
-    let Some(qualified) = &entry.current_request else { return Ok(None) };
-    let Some(TelemetryRecord::Operational(crate::Observation {
-        body: crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(task))),
-        ..
-    })) = original.records().get(position).map(|row| &row.row().record)
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    let request = task
-        .request
-        .as_ref()
-        .filter(|request| request.key == qualified.request)
-        .ok_or_else(|| locate_error!(invalid()))?;
-    let mut candidate = queries::from_qualified_request(request, original.reference(position)?);
-    candidate.sql = qualified.statement.clone();
-    Ok(Some(candidate))
 }
 
 // The selected page is independently authenticated and remains distinct from the focused report body.
@@ -420,7 +383,7 @@ mod dataset_tests {
         let task_dataset = NativeDataset::Mssql(MssqlDataset::TaskSpace);
         let memory_dataset = NativeDataset::Mssql(MssqlDataset::MemoryFailures);
         assert!(
-            matches!(task_dataset.incident_sample(Some(task)), Ok(IncidentSample::TaskSpace(key)) if key == task.key)
+            matches!(task_dataset.incident_sample(Some(task)), Ok(IncidentSample::TaskSpace(row)) if row.key().unwrap() == task.key)
         );
         assert!(matches!(memory_dataset.incident_sample(Some(memory)), Ok(IncidentSample::MemoryFailure(_))));
         assert!(task_dataset.incident_sample(Some(memory)).is_err());

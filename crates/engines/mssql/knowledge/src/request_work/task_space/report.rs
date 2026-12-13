@@ -16,7 +16,8 @@ use culprit_model::{
 use culprit_protocol::CollectionStop;
 
 use super::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation};
-use crate::request_work::participant::RequestObservation;
+use crate::request_work::participant::{RequestObservation, RequestParticipant};
+use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 
 pub use culprit_mssql_portable::reports::task_space::{
     TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
@@ -123,6 +124,39 @@ pub fn explain<R: TaskSpaceRequest>(
         limitations,
         entries,
     })
+}
+
+impl<R: TaskSpaceRequest> TaskSpaceObservation<R> {
+    /// Use the statement from the full-population interpreter. A task row alone
+    /// cannot authorize joined SQL or overrule a refused peer session.
+    pub(crate) fn reported_task<'a>(
+        &self,
+        report: &'a TaskSpaceReport,
+    ) -> Result<(&'a TaskSpaceExplanation, Option<RequestParticipant<'_, R>>)> {
+        let key = self.key()?;
+        let entry = report
+            .entries
+            .iter()
+            .find(|entry| entry.observation_key == key && entry.task == self.task)
+            .ok_or_else(|| locate_error!(invalid()))?;
+        let Some(checked) = &entry.current_request else {
+            return Ok((entry, None));
+        };
+        let request = self
+            .request
+            .as_ref()
+            .filter(|request| request.key() == &checked.request)
+            .ok_or_else(|| locate_error!(invalid()))?;
+        Ok((entry, Some(RequestParticipant::Statement { request, sql: checked.statement.clone() })))
+    }
+
+    pub fn retained_incident(&self, report: TaskSpaceReport) -> Result<IncidentExplanation<RequestParticipant<'_, R>>> {
+        let (entry, request) = self.reported_task(&report)?;
+        let mut answer = IncidentExplanation::words(&entry.explanation, &entry.investigation, &entry.verify);
+        answer.add_limits(report.limitations);
+        answer.candidates.extend(request);
+        Ok(answer)
+    }
 }
 
 /// A refused login generation withdraws that session's context from every row in the same read.
