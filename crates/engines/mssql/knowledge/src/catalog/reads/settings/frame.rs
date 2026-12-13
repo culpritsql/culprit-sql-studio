@@ -1,9 +1,7 @@
 //! One catalog result carries its batch-start authority. Native control fields never become settings.
-use crate::{
-    local_source::Context,
-    read::{NativeRead, ReadError, database_writable_field, integer, invalid_data, text},
-    value::Rec,
-};
+use crate::local_source::Context;
+use crate::row::{NativeRow, database_writable_field, integer, invalid_data, text};
+use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 
@@ -16,7 +14,7 @@ pub(super) const COLUMNS: &str = "CAST(1 AS int) AS culprit_settings_frame,\
  @culprit_settings_database_id AS culprit_settings_database_id,\
  @culprit_settings_database_name AS culprit_settings_database_name,\
  @culprit_settings_updateability AS culprit_settings_updateability,";
-pub(super) const EXECUTION_PARAMETERS: &str = ",N'@culprit_settings_database_id int,\
+pub const EXECUTION_PARAMETERS: &str = ",N'@culprit_settings_database_id int,\
  @culprit_settings_database_name sysname,@culprit_settings_updateability nvarchar(60)',\
  @culprit_settings_database_id=@culprit_settings_database_id,\
  @culprit_settings_database_name=@culprit_settings_database_name,\
@@ -25,7 +23,12 @@ const FRAME: &str = "DECLARE /* culprit */ @culprit_settings_database_id int=DB_
  @culprit_settings_database_name sysname=DB_NAME(),\
  @culprit_settings_updateability nvarchar(60)=CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability'));";
 
-pub(super) async fn read<R: NativeRead>(reader: &mut R, sql: &str, limit: usize, owner: &Context) -> Result<Vec<Rec>> {
+pub(super) async fn read<R: SqlServerSession>(
+    reader: &mut R,
+    sql: &str,
+    limit: usize,
+    owner: &Context,
+) -> Result<Vec<NativeRow>> {
     if !owner.is_qualified() || owner.connection_generation().is_none() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
@@ -43,14 +46,14 @@ pub(super) async fn read<R: NativeRead>(reader: &mut R, sql: &str, limit: usize,
     Ok(rows)
 }
 
-fn require_frame(row: &Rec, owner: &Context) -> Result<()> {
+fn require_frame(row: &NativeRow, owner: &Context) -> Result<()> {
     if CONTROL_COLUMNS.iter().any(|name| row.columns().filter(|(column, _)| column == name).count() != 1) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     if integer(row, MARKER)? != 1 {
         return Err(invalid_data());
     }
-    crate::cached_statements::acquisition_frame::require_writable(
+    crate::plan_cache::reads::cached_statements::acquisition_frame::require_writable(
         database_writable_field(row, UPDATEABILITY)?,
         owner.activity.writable,
     )?;

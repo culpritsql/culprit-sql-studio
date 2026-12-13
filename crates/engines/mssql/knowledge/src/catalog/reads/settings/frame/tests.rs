@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{Kind, query};
+use crate::catalog::reads::settings::{Kind, query};
 
 #[test]
 fn authority_is_part_of_the_catalog_projection_instead_of_a_second_native_result_set() {
@@ -33,8 +33,8 @@ fn authority_is_part_of_the_catalog_projection_instead_of_a_second_native_result
 
 #[test]
 fn ordinary_query_store_options_share_the_native_projection_without_a_settings_frame() {
-    assert_eq!(query(Kind::QueryStore, ""), crate::query_store::catalog_sql::options());
-    assert_eq!(query(Kind::Database, ""), crate::database_properties::query());
+    assert_eq!(query(Kind::QueryStore, ""), crate::query_store::reads::catalog_sql::options());
+    assert_eq!(query(Kind::Database, ""), crate::catalog::reads::database_properties::query());
     assert!(query(Kind::Scoped, "").starts_with("SELECT c.*"));
     assert!(query(Kind::Server, "").starts_with("SELECT name,"));
     assert!(!query(Kind::QueryStore, "").contains(MARKER));
