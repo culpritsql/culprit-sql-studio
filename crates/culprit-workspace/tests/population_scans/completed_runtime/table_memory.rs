@@ -1,9 +1,9 @@
 use super::*;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::TableMemoryCase;
-use culprit_core::evidence::test_support::table_memory_evidence;
 use culprit_core::reports::mssql::TableMemoryReport;
 use culprit_workspace::LocalSnapshotAnalysis;
+use culprit_workspace::capture_fixtures::table_memory::TableMemoryCase;
+use culprit_workspace::capture_fixtures::table_memory::table_memory_evidence;
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured
         .analyze(LocalCaptureAnalysisKind::Mssql(

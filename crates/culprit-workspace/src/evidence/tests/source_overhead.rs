@@ -1,5 +1,5 @@
 use super::{super::EvidenceSession, lifecycle::fixture::Fixture};
-use culprit_core::evidence::test_support;
+
 use culprit_core::{
     ErrorDetail, t,
     telemetry::{CollectionStatus, CollectionStop, DeliveryProblem, ReadWorkMetrics},
@@ -11,7 +11,7 @@ use culprit_read::cancellation::CollectionCancellation;
 use std::{sync::atomic::Ordering, time::Duration};
 
 async fn fixture(metrics: Option<ReadWorkMetrics>) -> Fixture {
-    let (source, records) = test_support::memory_failure_evidence();
+    let (source, records) = crate::capture_fixtures::observations::memory_failure_evidence();
     Fixture::capture_with_read_metrics(source, records, 100, metrics).await
 }
 fn payload_reads(fixture: &Fixture) -> usize {
@@ -33,7 +33,7 @@ async fn metadata(
 
 #[tokio::test]
 async fn original_overhead_is_authenticated_without_rows_audit_proofs_or_payloads() {
-    let original = test_support::source_overhead_read_metrics();
+    let original = crate::capture_fixtures::source_overhead::source_overhead_read_metrics();
     let fixture = fixture(Some(original.clone())).await;
     let history = fixture.objects.snapshot();
     fixture.objects.remove_proofs();
@@ -97,7 +97,7 @@ async fn missing_and_recorded_empty_metrics_preserve_the_independent_original_qu
 
 #[tokio::test]
 async fn absent_publication_is_explicit_without_claiming_native_rows_or_losing_authenticated_metadata() {
-    let fixture = fixture(Some(test_support::source_overhead_read_metrics())).await;
+    let fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
     fixture.store.publication.lock().unwrap().take();
     let cancellation = CollectionCancellation::default();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
@@ -116,7 +116,7 @@ async fn absent_publication_is_explicit_without_claiming_native_rows_or_losing_a
 #[tokio::test]
 async fn altered_total_or_template_metrics_and_changed_original_manifest_are_integrity_errors() {
     for field in ["SourceQueries", "ReadMetrics", "manifest"] {
-        let fixture = fixture(Some(test_support::source_overhead_read_metrics())).await;
+        let fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
         match field {
             "SourceQueries" => fixture.store.replace_publication(field, serde_json::json!(101)),
             "ReadMetrics" => fixture
@@ -210,7 +210,7 @@ async fn metadata_does_not_make_an_empty_native_family_read_a_valid_request() {
 
 #[tokio::test]
 async fn complete_publication_response_bytes_are_cumulative_across_metadata_reads() {
-    let fixture = fixture(Some(test_support::source_overhead_read_metrics())).await;
+    let fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
     let cancellation = CollectionCancellation::default();
     let mut calibration = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let original = metadata(&mut calibration, &fixture).await;
@@ -234,7 +234,7 @@ async fn complete_publication_response_bytes_are_cumulative_across_metadata_read
 
 #[tokio::test]
 async fn permitting_recovery_payloads_does_not_make_metadata_open_them() {
-    let fixture = fixture(Some(test_support::source_overhead_read_metrics())).await;
+    let fixture = fixture(Some(crate::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
     let cancellation = CollectionCancellation::default();
     let mut session = fixture
         .service
@@ -251,7 +251,7 @@ async fn permitting_recovery_payloads_does_not_make_metadata_open_them() {
 
 #[tokio::test]
 async fn private_native_proof_is_authenticated_but_only_numeric_summary_and_opaque_receipt_leave_the_sdk() {
-    let original = test_support::native_source_overhead_read_metrics();
+    let original = crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics();
     let fixture = fixture(Some(original.clone())).await;
     fixture.objects.remove_proofs();
     let objects = fixture.objects.snapshot();
@@ -261,7 +261,10 @@ async fn private_native_proof_is_authenticated_but_only_numeric_summary_and_opaq
     assert_eq!(captured.source_read_metrics(), Some(&original));
     let analysis = crate::collected_resources::source_overhead(&captured).unwrap();
     let public = serde_json::to_value(&analysis).unwrap();
-    test_support::assert_native_source_overhead_summary(&public["report"]["evidence"]["read_metrics"], &original);
+    crate::capture_fixtures::source_overhead::assert_native_source_overhead_summary(
+        &public["report"]["evidence"]["read_metrics"],
+        &original,
+    );
     let native = analysis.report.native_interval.as_ref().unwrap();
     assert_eq!(native.summary, t!("view.source_overhead.native.summary.settled"));
     assert!(native.limitations.contains(&t!("view.source_overhead.native.limit.interval")));
@@ -274,7 +277,7 @@ async fn private_native_proof_is_authenticated_but_only_numeric_summary_and_opaq
 
 #[tokio::test]
 async fn warehouse_native_summary_changes_cannot_replace_the_original_private_session_proof() {
-    let fixture = fixture(Some(test_support::native_source_overhead_read_metrics())).await;
+    let fixture = fixture(Some(crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics())).await;
     let cancellation = CollectionCancellation::default();
     let mut calibration = fixture.service.session(fixture.request.budget, &cancellation).unwrap();
     let captured = metadata(&mut calibration, &fixture).await;
@@ -297,7 +300,7 @@ async fn warehouse_native_summary_changes_cannot_replace_the_original_private_se
 
 #[tokio::test]
 async fn authenticated_acquisition_observation_replays_separately_from_native_identity_and_query_population() {
-    let original = test_support::connection_source_overhead_read_metrics();
+    let original = crate::capture_fixtures::source_overhead::connection_source_overhead_read_metrics();
     let fixture = fixture(Some(original.clone())).await;
     let cancellation = CollectionCancellation::default();
     let mut session = fixture.service.session(fixture.request.budget, &cancellation).unwrap();

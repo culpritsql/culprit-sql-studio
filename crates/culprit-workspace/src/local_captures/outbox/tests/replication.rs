@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::ReplicationCase;
-use culprit_core::evidence::test_support::replication_evidence;
+use crate::capture_fixtures::replication::ReplicationCase;
+use crate::capture_fixtures::replication::replication_evidence;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalReplication>> {
     let operation = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader

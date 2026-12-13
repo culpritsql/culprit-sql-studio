@@ -1,8 +1,8 @@
 use super::*;
-use culprit_core::evidence::test_support::MYSQL_DIGEST_FIXTURE_BIRTH as BIRTH;
-use culprit_core::evidence::test_support::MYSQL_DIGEST_FIXTURE_ID as DIGEST;
-use culprit_core::evidence::test_support::mysql_digest_sample;
 use culprit_model::MeasurementScope;
+use culprit_workspace::capture_fixtures::mysql_digest::MYSQL_DIGEST_FIXTURE_BIRTH as BIRTH;
+use culprit_workspace::capture_fixtures::mysql_digest::MYSQL_DIGEST_FIXTURE_ID as DIGEST;
+use culprit_workspace::capture_fixtures::mysql_digest::mysql_digest_sample;
 
 fn digest_frame(second: u32, calls: u64, elapsed_ms: u64, tables: u64, birth: &str) -> Frame {
     let (source, records) = mysql_digest_sample(second, calls, elapsed_ms, tables, birth);

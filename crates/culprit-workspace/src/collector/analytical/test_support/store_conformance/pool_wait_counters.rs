@@ -4,8 +4,8 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::WaitCounterSamples];
 pub async fn pool_wait_current_authority_exact_integer_reset_and_partial_coverage_roundtrip_without_recovery<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::PoolWaitCounterCase::ALL {
-        let (source, records) = test_support::pool_wait_counter_evidence(case);
+    for case in crate::capture_fixtures::wait_counters::PoolWaitCounterCase::ALL {
+        let (source, records) = crate::capture_fixtures::wait_counters::pool_wait_counter_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -26,7 +26,9 @@ pub async fn pool_wait_current_authority_exact_integer_reset_and_partial_coverag
     }
 }
 pub async fn edited_pool_wait_total_cannot_borrow_the_original_native_row_receipt<H: StoreEvidenceHarness>() {
-    let (source, records) = test_support::pool_wait_counter_evidence(test_support::PoolWaitCounterCase::GeneralPurpose);
+    let (source, records) = crate::capture_fixtures::wait_counters::pool_wait_counter_evidence(
+        crate::capture_fixtures::wait_counters::PoolWaitCounterCase::GeneralPurpose,
+    );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let column = fixture
         .catalog

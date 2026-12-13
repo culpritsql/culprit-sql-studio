@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::ReplicationCase;
-use culprit_core::evidence::test_support::replication_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::capture_fixtures::replication::ReplicationCase;
+use culprit_workspace::capture_fixtures::replication::replication_evidence;
 #[tokio::test]
 async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_without_source_or_native_proof() {
     for case in [

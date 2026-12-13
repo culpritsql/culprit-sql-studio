@@ -1,22 +1,24 @@
 use super::fixture::Fixture;
 use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::PerformanceCounterCase;
+
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_workspace::capture_fixtures::performance_counters::PerformanceCounterCase;
 use culprit_workspace::collected_resources;
 use culprit_workspace::reports::fixtures::ReportFixture;
 
 #[tokio::test]
 async fn original_governor_counters_keep_native_group_pool_ids_without_database_ownership_or_cooked_rates() {
-    use test_support::{ResourceGovernorCounterCase as Case, resource_governor_counter_evidence};
+    use culprit_workspace::capture_fixtures::performance_counters::resource_governor::{
+        ResourceGovernorCounterCase as Case, resource_governor_counter_evidence,
+    };
     for case in Case::ALL {
         let (source, rows) = resource_governor_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         let analysis =
             collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let report = analysis.report;
@@ -58,7 +60,7 @@ async fn original_governor_counters_keep_native_group_pool_ids_without_database_
 #[tokio::test]
 async fn missing_governor_body_keeps_original_native_counts_and_never_falls_back_to_current_metadata() {
     let (source, rows) =
-        test_support::resource_governor_counter_evidence(test_support::ResourceGovernorCounterCase::Exact);
+        culprit_workspace::capture_fixtures::performance_counters::resource_governor::resource_governor_counter_evidence(culprit_workspace::capture_fixtures::performance_counters::resource_governor::ResourceGovernorCounterCase::Exact);
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_row(TelemetryStream::OperationalSamples, 2);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -83,11 +85,12 @@ async fn missing_governor_body_keeps_original_native_counts_and_never_falls_back
 #[tokio::test]
 async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native_rows_and_no_extra_recovery_reads() {
     for case in PerformanceCounterCase::ALL {
-        let (source, records) = test_support::performance_counter_evidence(case);
+        let (source, records) =
+            culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         let analysis =
             collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let context = source.snapshot_read_context().unwrap();
@@ -180,7 +183,9 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
 
 #[tokio::test]
 async fn a_missing_aggregate_body_retains_original_source_counts_and_unrelated_rows_without_fake_zero() {
-    let (source, records) = test_support::performance_counter_evidence(PerformanceCounterCase::Exact);
+    let (source, records) = culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence(
+        PerformanceCounterCase::Exact,
+    );
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let opened = fixture.recovery_object_reads();
@@ -202,7 +207,10 @@ async fn a_missing_aggregate_body_retains_original_source_counts_and_unrelated_r
 #[tokio::test]
 async fn authenticated_counter_sets_with_contradictory_native_semantics_are_refused_not_repaired() {
     for cause in ["unit", "scope", "floating", "duplicate-native"] {
-        let (source, mut records) = test_support::performance_counter_evidence(PerformanceCounterCase::Exact);
+        let (source, mut records) =
+            culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence(
+                PerformanceCounterCase::Exact,
+            );
         let TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::CounterSet(set),
             ..
@@ -255,7 +263,9 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
         culprit_workspace::reports::displayed_detail(&empty, "native", "performance_counters"),
         Some(&serde_json::json!([]))
     );
-    let (source, records) = test_support::performance_counter_evidence(PerformanceCounterCase::Exact);
+    let (source, records) = culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence(
+        PerformanceCounterCase::Exact,
+    );
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     report.put_native_fixture(culprit_core::NativeDetail::PerformanceCounters(vec![
@@ -274,13 +284,15 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
 #[tokio::test]
 async fn selected_database_counter_captures_preserve_original_identity_partial_scope_and_unavailable_without_hydration()
 {
-    use test_support::{DatabasePerformanceCounterCase as Case, database_performance_counter_evidence};
+    use culprit_workspace::capture_fixtures::performance_counters::database::{
+        DatabasePerformanceCounterCase as Case, database_performance_counter_evidence,
+    };
     for case in Case::ALL {
         let (source, records) = database_performance_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         let analysis =
             collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
@@ -323,7 +335,9 @@ async fn selected_database_counter_captures_preserve_original_identity_partial_s
 #[tokio::test]
 async fn a_missing_selected_database_counter_body_keeps_authenticated_database_without_zero_or_shared_total() {
     let (source, records) =
-        test_support::database_performance_counter_evidence(test_support::DatabasePerformanceCounterCase::Exact);
+        culprit_workspace::capture_fixtures::performance_counters::database::database_performance_counter_evidence(
+            culprit_workspace::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase::Exact,
+        );
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -340,13 +354,17 @@ async fn a_missing_selected_database_counter_body_keeps_authenticated_database_w
 
 #[tokio::test]
 async fn original_common_counter_inputs_share_canonical_semantics_without_rates_health_or_hydration() {
-    use test_support::{CommonPerformanceCounterCase as Case, common_performance_counter_evidence};
+    use culprit_workspace::capture_fixtures::performance_counters::common::{
+        CommonPerformanceCounterCase as Case, common_performance_counter_evidence,
+    };
     for case in Case::ALL {
         let (source, rows) = common_performance_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_common_performance_counter_capture(&capture, &source, &rows, case);
+        culprit_workspace::capture_fixtures::performance_counters::common::assert_common_performance_counter_capture(
+            &capture, &source, &rows, case,
+        );
         let analysis =
             collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let report = &analysis.report;
@@ -468,7 +486,9 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
 #[tokio::test]
 async fn a_missing_common_original_body_withholds_its_fraction_but_keeps_original_counts_and_other_sources() {
     let (source, rows) =
-        test_support::common_performance_counter_evidence(test_support::CommonPerformanceCounterCase::Observed);
+        culprit_workspace::capture_fixtures::performance_counters::common::common_performance_counter_evidence(
+            culprit_workspace::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase::Observed,
+        );
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let opened = fixture.recovery_object_reads();

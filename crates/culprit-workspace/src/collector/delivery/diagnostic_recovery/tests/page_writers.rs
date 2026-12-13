@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::page_writers::PageWriterCase;
+use crate::capture_fixtures::page_writers::page_writer_fixture;
 use culprit_core::evidence::RangeManifest;
-use culprit_core::evidence::test_support::PageWriterCase;
-use culprit_core::evidence::test_support::page_writer_fixture;
 use culprit_core::telemetry::MssqlDataset;
 
 struct WriterArchive {

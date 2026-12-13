@@ -6,12 +6,12 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn separate_compilation_reads_preserve_exact_counters_native_namespaces_and_receipts<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::compilation_interval_evidence() {
+    for (source, records) in crate::capture_fixtures::compilation_intervals::compilation_interval_evidence() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let reads = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.reply_families(FAMILY, 250);
         let capture = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
         assert_eq!(capture.records()[0].row().record, records[0]);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), reads);
@@ -36,7 +36,7 @@ pub async fn separate_compilation_reads_preserve_exact_counters_native_namespace
 pub async fn compilation_policy_requires_complete_authenticated_sql_and_rejects_changed_payload_proof<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::query_compilation_policy_evidence();
+    let (source, records) = crate::capture_fixtures::query_compilation_policy_evidence();
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     fixture.reply_families(FAMILY, 250);
@@ -51,7 +51,7 @@ pub async fn compilation_policy_requires_complete_authenticated_sql_and_rejects_
     let options = EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..budget() };
     let capture =
         fixture.reader().read_capture(&fixture.range, FAMILY, options, Some(fixture.recovery.as_ref())).await.unwrap();
-    test_support::assert_operational_capture(&capture, &source, &records);
+    crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
     assert_eq!(capture.records()[0].row().record, records[0]);
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:

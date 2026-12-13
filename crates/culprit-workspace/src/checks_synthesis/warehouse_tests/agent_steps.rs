@@ -5,7 +5,9 @@ use culprit_evidence::original_projection::OriginalProjection;
 
 #[tokio::test]
 async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_database() {
-    let (mut source, mut records) = test_support::mssql_agent_jobs_evidence(test_support::MssqlAgentJobsCase::Failed);
+    let (mut source, mut records) = crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence(
+        crate::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase::Failed,
+    );
     let mut summary = None;
     for record in &mut records {
         let TelemetryRecord::Operational(row) = record else { continue };

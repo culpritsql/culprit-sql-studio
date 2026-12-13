@@ -1,8 +1,14 @@
 use super::*;
 
 async fn fixture(metrics: Option<ReadWorkMetrics>) -> Fixture {
-    let (source, records) = test_support::memory_failure_evidence();
-    Fixture::with_read_metrics(source, records, test_support::SOURCE_OVERHEAD_QUERY_COUNT, metrics).await
+    let (source, records) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
+    Fixture::with_read_metrics(
+        source,
+        records,
+        culprit_workspace::capture_fixtures::source_overhead::SOURCE_OVERHEAD_QUERY_COUNT,
+        metrics,
+    )
+    .await
 }
 fn publication(fixture: &Fixture, rows: Vec<Vec<Value>>) {
     fixture.query.replies.lock().unwrap().push_back(Reply::Rows(rows));
@@ -11,9 +17,9 @@ fn publication(fixture: &Fixture, rows: Vec<Vec<Value>>) {
 #[tokio::test]
 async fn metadata_only_read_authenticates_source_totals_and_bounded_metrics_without_native_row_or_payload_reads() {
     for metrics in [
-        Some(test_support::source_overhead_read_metrics()),
-        Some(test_support::native_source_overhead_read_metrics()),
-        Some(test_support::connection_source_overhead_read_metrics()),
+        Some(culprit_workspace::capture_fixtures::source_overhead::source_overhead_read_metrics()),
+        Some(culprit_workspace::capture_fixtures::source_overhead::native_source_overhead_read_metrics()),
+        Some(culprit_workspace::capture_fixtures::source_overhead::connection_source_overhead_read_metrics()),
         None,
         Some(ReadWorkMetrics {
             connection_work: None,
@@ -31,7 +37,10 @@ async fn metadata_only_read_authenticates_source_totals_and_bounded_metrics_with
             .await
             .unwrap();
         assert!(captured.is_read_complete());
-        assert_eq!(captured.source_queries(), test_support::SOURCE_OVERHEAD_QUERY_COUNT);
+        assert_eq!(
+            captured.source_queries(),
+            culprit_workspace::capture_fixtures::source_overhead::SOURCE_OVERHEAD_QUERY_COUNT
+        );
         assert_eq!(captured.source_read_metrics(), metrics.as_ref());
         if let Some(metrics) = metrics.as_ref().filter(|metrics| metrics.native_session_work.is_some()) {
             let schema = fixture.catalog.publication();
@@ -41,7 +50,9 @@ async fn metadata_only_read_authenticates_source_totals_and_bounded_metrics_with
                 .as_str()
                 .map(|text| serde_json::from_str::<Value>(text).unwrap())
                 .unwrap_or_else(|| public.clone());
-            test_support::assert_native_source_overhead_summary(&public, metrics);
+            culprit_workspace::capture_fixtures::source_overhead::assert_native_source_overhead_summary(
+                &public, metrics,
+            );
         }
         assert_eq!(captured.metrics().queries, 1);
         assert_eq!(captured.metrics().selected_rows, 0);
@@ -64,7 +75,8 @@ async fn metadata_only_read_authenticates_source_totals_and_bounded_metrics_with
 #[tokio::test]
 async fn altered_source_query_total_or_read_metrics_cannot_be_substituted_by_the_warehouse() {
     for field in ["SourceQueries", "ReadMetrics"] {
-        let mut fixture = fixture(Some(test_support::source_overhead_read_metrics())).await;
+        let mut fixture =
+            fixture(Some(culprit_workspace::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
         let schema = fixture.catalog.publication();
         let column = schema.columns().iter().position(|column| column.name == field).unwrap();
         fixture.publication[column] = if field == "SourceQueries" {
@@ -86,13 +98,17 @@ async fn altered_source_query_total_or_read_metrics_cannot_be_substituted_by_the
 
 #[tokio::test]
 async fn an_unpublished_completion_is_an_explicit_metadata_gap() {
-    let fixture = fixture(Some(test_support::source_overhead_read_metrics())).await;
+    let fixture =
+        fixture(Some(culprit_workspace::capture_fixtures::source_overhead::source_overhead_read_metrics())).await;
     publication(&fixture, vec![]);
     let captured = fixture.reader().read_metadata(&fixture.range, EvidenceReadBudget::default()).await.unwrap();
     assert!(!captured.is_read_complete());
     assert_eq!(captured.gaps().len(), 1);
     assert_eq!(captured.gaps()[0].reason, EvidenceGapReason::NotPublished);
-    assert_eq!(captured.source_queries(), test_support::SOURCE_OVERHEAD_QUERY_COUNT);
+    assert_eq!(
+        captured.source_queries(),
+        culprit_workspace::capture_fixtures::source_overhead::SOURCE_OVERHEAD_QUERY_COUNT
+    );
     assert_eq!(captured.metrics().queries, 1);
     assert_eq!(captured.metrics().selected_rows, 0);
 }
@@ -100,7 +116,9 @@ async fn an_unpublished_completion_is_an_explicit_metadata_gap() {
 #[tokio::test]
 async fn numeric_native_summary_or_opaque_proof_tampering_is_not_authenticated_as_original_source_work() {
     for field in ["reference", "cpu_ms", "state"] {
-        let mut fixture = fixture(Some(test_support::native_source_overhead_read_metrics())).await;
+        let mut fixture =
+            fixture(Some(culprit_workspace::capture_fixtures::source_overhead::native_source_overhead_read_metrics()))
+                .await;
         let column =
             fixture.catalog.publication().columns().iter().position(|column| column.name == "ReadMetrics").unwrap();
         let original = &fixture.publication[column];
@@ -130,7 +148,7 @@ async fn numeric_native_summary_or_opaque_proof_tampering_is_not_authenticated_a
 
 #[tokio::test]
 async fn original_acquisition_codes_cannot_be_changed_into_a_successful_login_by_publication() {
-    let original = test_support::connection_source_overhead_read_metrics();
+    let original = culprit_workspace::capture_fixtures::source_overhead::connection_source_overhead_read_metrics();
     let mut fixture = fixture(Some(original)).await;
     let schema = fixture.catalog.publication();
     let column = schema.columns().iter().position(|column| column.name == "ReadMetrics").unwrap();

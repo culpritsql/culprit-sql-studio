@@ -1,12 +1,29 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
 use super::*;
 use culprit_core::facts::mssql as binding;
-use culprit_core::{
-    evidence::test_support::*,
-    facts::{EngineFact, MssqlFact},
-};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql::source_read::MssqlQuestion;
+use {
+    crate::capture_fixtures::{
+        cache_entry_memory::cache_entry_memory_comparison_evidence,
+        columnstore_rowgroups::{ColumnstoreRowgroupCase, columnstore_rowgroup_evidence},
+        current_execution_profile::{ExecutionProfileCase, current_execution_profile_fixture},
+        current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
+        full_text_populations::{FullTextPopulationCase, full_text_population_evidence},
+        investigations::{
+            InvestigationFixture, compiler_admission::compiler_admission_investigation_fixture,
+            memory::request_memory_investigation_fixture,
+        },
+        mssql_metadata_queue::{MssqlMetadataQueueCase, mssql_metadata_queue_evidence},
+        page_task_holders::{PageTaskHolderCase, page_task_holder_evidence},
+        page_waits::shared_page_wait_evidence_cases,
+        page_writers::{PageWriterCase, page_writer_evidence},
+        readable_secondary_recovery::readable_secondary_original,
+        table_memory::{TableMemoryCase, table_memory_evidence},
+        worker_starvation::worker_starvation_basis,
+    },
+    culprit_core::facts::{EngineFact, MssqlFact},
+};
 
 fn record_selection(source: CollectionDescription) -> CollectionSelection {
     source.observation.diagnostic_focus().unwrap().activity_selection().unwrap()

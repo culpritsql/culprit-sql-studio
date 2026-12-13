@@ -1,10 +1,10 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::MaintenanceBlockingCase;
-use culprit_core::evidence::test_support::MaintenanceBlockingFixture;
-use culprit_core::evidence::test_support::maintenance_blocking_evidence;
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_workspace::capture_fixtures::maintenance_blocking::MaintenanceBlockingCase;
+use culprit_workspace::capture_fixtures::maintenance_blocking::MaintenanceBlockingFixture;
+use culprit_workspace::capture_fixtures::maintenance_blocking::maintenance_blocking_evidence;
 use culprit_workspace::collected_resources;
 
 const PROGRESS: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];

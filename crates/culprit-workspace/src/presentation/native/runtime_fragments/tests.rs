@@ -1,6 +1,6 @@
 use super::*;
+use crate::capture_fixtures::queries::query_runtime_fragment_evidence;
 use crate::presentation::query_history::Fragment;
-use culprit_core::evidence::test_support::query_runtime_fragment_evidence;
 use culprit_core::telemetry::*;
 fn report() -> QueryRuntimeFragmentReport {
     let (source, records) = query_runtime_fragment_evidence(true);

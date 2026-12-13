@@ -1,5 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::{TvpLoopCase, relational_input_question_fixture_for_owner};
+use crate::capture_fixtures::{
+    object_definitions::tvp_loops::TvpLoopCase, relational_input_question::relational_input_question_fixture_for_owner,
+};
 fn authority(at: &str, writable: bool) -> NativeRow {
     replace(
         &database_context(3),

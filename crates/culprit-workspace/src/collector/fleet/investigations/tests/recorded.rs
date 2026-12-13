@@ -2,11 +2,11 @@ use super::{
     runtime::Runtime,
     support::{Frame, Harness, seal},
 };
+use crate::capture_fixtures::clickhouse::clickhouse_incident_capture;
 use crate::collector::{
     diagnostics::{DiagnosticPolicies, drain_pending},
     fleet::scheduler::Outcome,
 };
-use culprit_core::evidence::test_support::clickhouse_incident_capture;
 use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 

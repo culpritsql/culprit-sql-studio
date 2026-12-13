@@ -4,7 +4,9 @@ use culprit_evidence::original_projection::OriginalProjection;
 
 async fn digest_originals() -> Vec<EvidenceCapture> {
     let mut captures = Vec::new();
-    for (sequence, (source, records)) in test_support::mysql_digest_windows().into_iter().enumerate() {
+    for (sequence, (source, records)) in
+        crate::capture_fixtures::mysql_digest::mysql_digest_windows().into_iter().enumerate()
+    {
         let header = source.observation.snapshot().unwrap();
         let (from, until) = (header.observed_from.clone(), header.observed_until.clone());
         let fixture = ReadOnlyFixture::capture_at(source, records, sequence as u64 + 20, &from, &until).await;

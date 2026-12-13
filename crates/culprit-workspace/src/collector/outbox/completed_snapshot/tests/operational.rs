@@ -3,9 +3,9 @@ use crate::collector::outbox::CompletedCaptureLookup;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 mod hyperscale_log_components;
+use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
+use crate::capture_fixtures::memory_clerks::memory_clerk_evidence;
 use crate::collector::analytical::test_support::{LocalCaptureFixture, fixture_capture_route};
-use culprit_core::evidence::test_support::MemoryClerkCase;
-use culprit_core::evidence::test_support::memory_clerk_evidence;
 use culprit_model::SourceState;
 use culprit_model::limits::OperationGuard;
 
@@ -225,8 +225,8 @@ async fn cancellation_after_verification_cannot_publish_a_finished_operational_p
 
 #[tokio::test]
 async fn snapshot_lookup_accepts_only_explicit_unique_same_layout_datasets_and_authenticates_the_original_once() {
-    use culprit_core::evidence::test_support::DatabasePerformanceCounterCase;
-    use culprit_core::evidence::test_support::database_performance_counter_evidence;
+    use crate::capture_fixtures::performance_counters::database::DatabasePerformanceCounterCase;
+    use crate::capture_fixtures::performance_counters::database::database_performance_counter_evidence;
     let (source, rows) = database_performance_counter_evidence(DatabasePerformanceCounterCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     for datasets in [
@@ -375,7 +375,9 @@ async fn read_at_route(
 
 #[tokio::test]
 async fn scoped_attempts_require_both_saved_generation_and_original_seal_for_snapshots_and_samples() {
-    use culprit_core::evidence::test_support::{ManagedInstanceResourceCase, managed_instance_resource_case};
+    use crate::capture_fixtures::managed_instance_resources::{
+        ManagedInstanceResourceCase, managed_instance_resource_case,
+    };
     let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let samples = LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Quiescent).await;
     for fixture in [original().await, samples] {

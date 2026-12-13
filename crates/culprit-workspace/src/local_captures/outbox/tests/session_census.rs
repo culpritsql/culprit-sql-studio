@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::SessionCensusCase;
-use culprit_core::evidence::test_support::session_census_evidence;
+use crate::capture_fixtures::session_census::SessionCensusCase;
+use crate::capture_fixtures::session_census::session_census_evidence;
 
 async fn census(reader: &OutboxCaptureReader, id: &str) -> Result<LocalSessionCensus> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();

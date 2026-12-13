@@ -34,7 +34,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FixtureSour
 
     async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let (mut description, records) =
-            culprit_core::evidence::test_support::statement_work_evidence_cases().remove(0);
+            crate::capture_fixtures::statement_work::statement_work_evidence_cases().remove(0);
         if matches!(self.refusal, Refusal::Description) {
             description.observation = SourceObservation::paged(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Settings,

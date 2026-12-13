@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::PoolWaitCounterCase;
-use culprit_core::evidence::test_support::pool_wait_counter_evidence;
+use crate::capture_fixtures::wait_counters::PoolWaitCounterCase;
+use crate::capture_fixtures::wait_counters::pool_wait_counter_evidence;
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalWaitCounters>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader

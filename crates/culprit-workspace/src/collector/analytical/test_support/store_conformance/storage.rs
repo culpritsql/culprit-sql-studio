@@ -1,10 +1,10 @@
 use super::*;
+use crate::capture_fixtures::storage::StorageCase;
 use std::sync::atomic::Ordering;
-use test_support::StorageCase;
 async fn collected<H: StoreEvidenceHarness>(
     case: StorageCase,
 ) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, rows) = test_support::storage_evidence(case);
+    let (source, rows) = crate::capture_fixtures::storage::storage_evidence(case);
     let catalog = CatalogView::new_for::<H>();
     let recovery = crate::collector::analytical::test_support::collected_resource_recovery(
         H::DESTINATION,
@@ -28,7 +28,7 @@ pub async fn collected_sealed_restarted_published_storage_keeps_all_original_fie
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         assert!(capture.is_read_complete());
         for (actual, native) in capture.records().iter().zip(&rows) {
             assert_eq!(actual.row(), &ExportedRecord::new(&source, capture.capture(), native.clone()).unwrap());

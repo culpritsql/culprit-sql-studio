@@ -18,7 +18,7 @@ pub(super) fn display() -> DerivedDisplayContext {
     }
 }
 pub(super) async fn query() -> EvidenceCapture {
-    let original = test_support::query_compilation_followup_original();
+    let original = crate::capture_fixtures::query_compilation_followup::query_compilation_followup_original();
     let fixture = Fixture::with_collector_bounds_and_sequence(
         original.source,
         original.records,
@@ -71,7 +71,9 @@ fn source(
     source
 }
 fn native_table() -> MssqlTableSnapshot {
-    let (_, rows) = test_support::table_full_text_evidence(test_support::TableFullTextCase::Enabled);
+    let (_, rows) = crate::capture_fixtures::table_full_text::table_full_text_evidence(
+        crate::capture_fixtures::table_full_text::TableFullTextCase::Enabled,
+    );
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -115,7 +117,9 @@ pub(super) async fn index(
     other_literal: bool,
     unavailable: bool,
 ) -> EvidenceCapture {
-    let (_, mut rows) = test_support::index_configuration_evidence(test_support::IndexConfigurationCase::Mixed);
+    let (_, mut rows) = crate::capture_fixtures::index_configuration::index_configuration_evidence(
+        crate::capture_fixtures::index_configuration::IndexConfigurationCase::Mixed,
+    );
     let table = native_table();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

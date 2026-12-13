@@ -2,10 +2,10 @@ use super::*;
 
 #[tokio::test]
 async fn activity_readback_preserves_exact_originals_unknowns_empty_populations_and_native_coverage() {
-    for (source, records) in test_support::activity_evidence_cases()
+    for (source, records) in culprit_workspace::capture_fixtures::activity::activity_evidence_cases()
         .into_iter()
-        .chain([test_support::scalar_blocking_activity_evidence()])
-        .chain(test_support::instance_activity_evidence_cases())
+        .chain([culprit_workspace::capture_fixtures::activity::scalar_blocking_activity_evidence()])
+        .chain(culprit_workspace::capture_fixtures::source_partitions::instance_activity_evidence_cases())
     {
         let fixture =
             Fixture::new_for_stream(source.clone(), records.clone(), TelemetryStream::ActivityObservations).await;
@@ -20,7 +20,7 @@ async fn activity_readback_preserves_exact_originals_unknowns_empty_populations_
             )
             .await
             .unwrap();
-        test_support::assert_activity_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::activity::assert_activity_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.catalog.get(TelemetryStream::ActivityObservations).unwrap().table(), "CulpritActivityV1");
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));

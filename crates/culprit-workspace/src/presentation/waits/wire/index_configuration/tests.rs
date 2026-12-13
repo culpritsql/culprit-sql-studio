@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::IndexConfigurationCase;
-use culprit_core::evidence::test_support::index_configuration_evidence;
+use crate::capture_fixtures::index_configuration::IndexConfigurationCase;
+use crate::capture_fixtures::index_configuration::index_configuration_evidence;
 use culprit_core::telemetry::*;
 use culprit_model::disclosure::QueryAccess;
 

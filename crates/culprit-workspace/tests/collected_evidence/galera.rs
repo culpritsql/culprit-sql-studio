@@ -1,16 +1,16 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::GaleraCase;
+
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_workspace::capture_fixtures::galera::GaleraCase;
 #[tokio::test]
 async fn galera_native_member_roles_queues_and_unknown_totals_replay_one_canonical_report() {
     for case in GaleraCase::ALL {
-        let (source, records) = test_support::galera_evidence(case);
+        let (source, records) = culprit_workspace::capture_fixtures::galera::galera_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         let analysis = culprit_workspace::collected_resources::galera(&capture).unwrap();
         let rows = records
             .iter()
@@ -34,7 +34,7 @@ async fn galera_native_member_roles_queues_and_unknown_totals_replay_one_canonic
 }
 #[tokio::test]
 async fn galera_raw_original_rejects_foreign_group_member_scope_clock_and_async_relabelling() {
-    let (source, records) = test_support::galera_evidence(GaleraCase::Queued);
+    let (source, records) = culprit_workspace::capture_fixtures::galera::galera_evidence(GaleraCase::Queued);
     for change in ["disabled", "member", "clock", "dataset", "generic"] {
         let mut altered = source.clone();
         if change == "member" {

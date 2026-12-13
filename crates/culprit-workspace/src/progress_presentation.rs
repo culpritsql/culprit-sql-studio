@@ -304,7 +304,8 @@ mod tests {
 
     #[test]
     fn native_current_work_cannot_supply_another_displayed_sessions_report_or_cache() {
-        let (source, records) = culprit_core::evidence::test_support::current_request_work_evidence_cases().remove(0);
+        let (source, records) =
+            crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0);
         let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
         let [TelemetryRecord::Operational(obs)] = records.as_slice() else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(

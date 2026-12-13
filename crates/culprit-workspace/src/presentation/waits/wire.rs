@@ -1906,8 +1906,8 @@ mod tests {
             telemetry::*,
         };
         let mut data = compilation_report_data(2);
-        let pool_ev = culprit_core::evidence::test_support::pool_settings_evidence(
-            culprit_core::evidence::test_support::PoolSettingsCase::Exact,
+        let pool_ev = crate::capture_fixtures::pool_settings::pool_settings_evidence(
+            crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
         );
         let pool_rows = pool_ev
             .1
@@ -1927,8 +1927,8 @@ mod tests {
             )
             .unwrap(),
         )));
-        let idx_ev = culprit_core::evidence::test_support::index_configuration_evidence(
-            culprit_core::evidence::test_support::IndexConfigurationCase::Partial,
+        let idx_ev = crate::capture_fixtures::index_configuration::index_configuration_evidence(
+            crate::capture_fixtures::index_configuration::IndexConfigurationCase::Partial,
         );
         let idx_cov = &idx_ev.0.observation.snapshot().unwrap().sources[0];
         let idx_src = culprit_core::SourceOutcome {

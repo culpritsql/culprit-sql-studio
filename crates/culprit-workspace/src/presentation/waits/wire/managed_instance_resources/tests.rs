@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
-use culprit_core::evidence::test_support::managed_instance_resource_case;
+use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
+use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     let (source, rows) = managed_instance_resource_case(case);
     let rows = rows

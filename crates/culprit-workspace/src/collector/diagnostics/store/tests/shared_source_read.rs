@@ -1,8 +1,8 @@
 //! Structural retained-result eligibility only. Controlled receipts confer no native cost approval.
 use super::*;
-use culprit_core::evidence::test_support::investigation_fixture;
-use culprit_core::evidence::test_support::worker_starvation_basis;
-use culprit_core::evidence::test_support::worker_starvation_result;
+use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
+use crate::capture_fixtures::worker_starvation::worker_starvation_result;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 fn fixture() -> (CollectionDescription, DiagnosticInvestigationLineage) {

@@ -1,9 +1,9 @@
 //! The actual controller, journal and bounded source pipeline over controlled native-shaped originals.
 use super::*;
-use culprit_core::evidence::test_support::ExecutionProfileCase;
-use culprit_core::evidence::test_support::current_execution_profile_basis;
-use culprit_core::evidence::test_support::current_execution_profile_result;
-use culprit_core::evidence::test_support::current_execution_profile_work;
+use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
+use crate::capture_fixtures::current_execution_profile::current_execution_profile_basis;
+use crate::capture_fixtures::current_execution_profile::current_execution_profile_result;
+use crate::capture_fixtures::current_execution_profile::current_execution_profile_work;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 async fn prepared(qualified: bool) -> Runtime {

@@ -189,8 +189,8 @@ async fn recovery_request() -> CollectionRequest {
     let owner =
         native::original_owner(instance_metadata(), instance_epoch(100), read_only_authority("2020-01-01T06:00:00Z"))
             .await;
-    let (source, _) = culprit_core::evidence::test_support::mssql_current_work_evidence(
-        culprit_core::evidence::test_support::MssqlWorkCase::Observed,
+    let (source, _) = crate::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence(
+        crate::capture_fixtures::current_request_work::mssql::MssqlWorkCase::Observed,
     );
     let (_, _, result) = source.observation.current_request_work_result().unwrap();
     let mut focus = *result.focus.clone().unwrap();

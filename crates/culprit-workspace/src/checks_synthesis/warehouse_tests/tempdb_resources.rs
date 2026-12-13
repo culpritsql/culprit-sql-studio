@@ -4,6 +4,16 @@
 //! PVS/ADR retention vs tempdb data/log capacity vs XTP metadata memory vs shared PFS/GAM/SGAM,
 //! missing task generations, request reuse, and recovery before enrichment.
 use super::*;
+use crate::capture_fixtures::{
+    cleanup::{CleanupCase, cleanup_evidence},
+    page_waits::shared_page_wait_evidence_cases,
+    request_memory::{
+        maintenance_memory_evidence_cases, request_memory_evidence_cases, reservation_demand_evidence_cases,
+    },
+    storage::{StorageCase, storage_evidence},
+    tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
+    temporary_resources::{temporary_resource_basis, temporary_resource_result},
+};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
@@ -11,11 +21,6 @@ use culprit_core::{
     SourceOutcome, SourceState, TaskAllocationActivity, collected_analysis::EvidenceGapReason, source_id,
 };
 use culprit_evidence::original_projection::OriginalProjection;
-use test_support::{
-    CleanupCase, StorageCase, TempdbMetadataMemoryCase, cleanup_evidence, maintenance_memory_evidence_cases,
-    request_memory_evidence_cases, reservation_demand_evidence_cases, shared_page_wait_evidence_cases,
-    storage_evidence, tempdb_metadata_memory_evidence, temporary_resource_basis, temporary_resource_result,
-};
 
 fn reference(capture: &EvidenceCapture, position: usize) -> DiagnosticEvidenceRef {
     capture.verified_original().unwrap().reference(position).unwrap()

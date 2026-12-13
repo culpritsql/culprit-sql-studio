@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and_restore_exact_originals<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::diagnostic_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::diagnostics::diagnostic_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let encoded = serde_json::to_string(&fixture.rows).unwrap();
         assert!(!encoded.contains("private-diagnostic") && !encoded.contains("/private/diagnostics"));
@@ -18,7 +18,7 @@ pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], budget(), None)
             .await
             .unwrap();
-        test_support::assert_diagnostic_capture(&captured, &source, &records);
+        crate::capture_fixtures::diagnostics::assert_diagnostic_capture(&captured, &source, &records);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
 
         assert_eq!(native["episode"]["scope"].as_object().unwrap().len(), 1);
@@ -50,7 +50,7 @@ pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and
 pub async fn shared_investigation_provenance_stays_private_and_requires_explicit_native_recovery<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::shared_investigation_evidence();
+    let (source, records) = crate::capture_fixtures::investigations::shared::shared_investigation_evidence();
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     assert!(!serde_json::to_string(&fixture.rows).unwrap().contains("private-diagnostic"));
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -76,7 +76,7 @@ pub async fn shared_investigation_provenance_stays_private_and_requires_explicit
         )
         .await
         .unwrap();
-    test_support::assert_diagnostic_capture(&restored, &source, &records);
+    crate::capture_fixtures::diagnostics::assert_diagnostic_capture(&restored, &source, &records);
     assert_eq!(restored.metrics().recovery_objects, 1);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before + 1);
     let TelemetryRecord::Operational(row) = &restored.records()[0].row().record else { panic!() };
@@ -91,8 +91,8 @@ pub async fn shared_investigation_provenance_stays_private_and_requires_explicit
 pub async fn selected_incident_revisions_survive_recovery_even_when_resolved_episodes_leave_working_set<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::IncidentHistoryCase::ALL {
-        let (source, rows) = test_support::incident_history_evidence(*case);
+    for case in crate::capture_fixtures::incident_history::IncidentHistoryCase::ALL {
+        let (source, rows) = crate::capture_fixtures::incident_history::incident_history_evidence(*case);
         let fixture = Fixture::new::<H>(source.clone(), rows.clone()).await;
         assert!(!serde_json::to_string(&fixture.rows).unwrap().contains("private-diagnostic"));
         fixture.replies(vec![fixture.rows.clone()]);
@@ -121,15 +121,16 @@ pub async fn selected_incident_revisions_survive_recovery_even_when_resolved_epi
             assert_eq!(restored.metrics().recovery_objects, 1);
             restored
         };
-        test_support::assert_incident_history_capture(&captured, &source, &rows);
+        crate::capture_fixtures::incident_history::assert_incident_history_capture(&captured, &source, &rows);
     }
 }
 
 pub async fn automatic_query_compilation_answers_require_original_recovery_and_preserve_context<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::QueryCompilationFollowupCase::ALL {
-        let (source, records) = test_support::query_compilation_followup_evidence(*case);
+    for case in crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase::ALL {
+        let (source, records) =
+            crate::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence(*case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.replies(vec![fixture.rows.clone()]);
         let preview = fixture
@@ -151,7 +152,9 @@ pub async fn automatic_query_compilation_answers_require_original_recovery_and_p
             )
             .await
             .unwrap();
-        test_support::assert_query_compilation_followup_capture(&restored, &source, &records, *case);
+        crate::capture_fixtures::query_compilation_followup::assert_query_compilation_followup_capture(
+            &restored, &source, &records, *case,
+        );
         assert_eq!(restored.metrics().recovery_objects, 1);
     }
 }
@@ -160,7 +163,7 @@ pub async fn worker_point_requires_exact_original_recovery_and_preserves_shared_
     H: StoreEvidenceHarness,
 >() {
     for shared in [false, true] {
-        let (source, records) = test_support::worker_starvation_evidence(shared);
+        let (source, records) = crate::capture_fixtures::worker_starvation::worker_starvation_evidence(shared);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.replies(vec![fixture.rows.clone()]);
         let preview = fixture
@@ -183,6 +186,6 @@ pub async fn worker_point_requires_exact_original_recovery_and_preserves_shared_
             )
             .await
             .unwrap();
-        test_support::assert_worker_starvation_capture(&restored, &source, &records);
+        crate::capture_fixtures::worker_starvation::assert_worker_starvation_capture(&restored, &source, &records);
     }
 }

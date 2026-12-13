@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::SessionCensusCase;
-use culprit_core::evidence::test_support::session_census_evidence;
+use crate::capture_fixtures::session_census::SessionCensusCase;
+use crate::capture_fixtures::session_census::session_census_evidence;
 use culprit_core::telemetry::*;
 
 fn report(case: SessionCensusCase) -> SessionCensusReport {
@@ -204,8 +204,8 @@ fn idle_connection_disclosure_does_not_fabricate_request_identity_for_unavailabl
 
 #[test]
 fn recent_client_text_keeps_named_selection_native_clocks_partialness_and_reported_labels_explicit() {
-    use culprit_core::evidence::test_support::RecentClientCase;
-    use culprit_core::evidence::test_support::recent_client_evidence;
+    use crate::capture_fixtures::session_census::recent::RecentClientCase;
+    use crate::capture_fixtures::session_census::recent::recent_client_evidence;
     for case in RecentClientCase::ALL {
         let (source, rows) = recent_client_evidence(case);
         let report = report_original(source, rows);

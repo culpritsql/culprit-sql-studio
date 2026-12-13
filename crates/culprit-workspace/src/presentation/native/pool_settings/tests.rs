@@ -19,14 +19,14 @@ fn redacted_policy() -> SqlDisclosure {
     let engine = culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap();
     SqlDisclosure::redacted(engine)
 }
+use crate::capture_fixtures::pool_settings::PoolSettingsCase;
+use crate::capture_fixtures::pool_settings::pool_settings_evidence;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalPoolSettings,
     OutboxCaptureReader,
 };
-use culprit_core::evidence::test_support::PoolSettingsCase;
-use culprit_core::evidence::test_support::pool_settings_evidence;
 use culprit_core::limits::OperationGuard;
 async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
     let (source, rows) = pool_settings_evidence(case);

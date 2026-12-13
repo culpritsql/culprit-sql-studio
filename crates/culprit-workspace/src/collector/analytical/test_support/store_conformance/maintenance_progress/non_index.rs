@@ -2,24 +2,26 @@ use super::*;
 use std::collections::BTreeSet;
 
 fn non_index_cases() -> impl Iterator<Item = (CollectionDescription, Vec<TelemetryRecord>)> {
-    test_support::maintenance_progress_evidence_cases().into_iter().filter(|(_, rows)| {
-        rows.iter().any(|row| {
-            matches!(
-                row,
-                TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::MaintenanceProgress(point),
-                    )),
-                    ..
-                }) if matches!(
-                    point.work,
-                    PostgresMaintenanceWork::Vacuum { .. }
-                        | PostgresMaintenanceWork::Analyze { .. }
-                        | PostgresMaintenanceWork::Cluster { .. }
+    crate::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases().into_iter().filter(
+        |(_, rows)| {
+            rows.iter().any(|row| {
+                matches!(
+                    row,
+                    TelemetryRecord::Operational(culprit_core::Observation {
+                        body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                        )),
+                        ..
+                    }) if matches!(
+                        point.work,
+                        PostgresMaintenanceWork::Vacuum { .. }
+                            | PostgresMaintenanceWork::Analyze { .. }
+                            | PostgresMaintenanceWork::Cluster { .. }
+                    )
                 )
-            )
-        })
-    })
+            })
+        },
+    )
 }
 
 pub async fn non_index_command_work_counter_and_original_request_tampering_fail_the_native_receipt<

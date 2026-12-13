@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::evidence::test_support::task_space_evidence_cases;
+use crate::capture_fixtures::task_space::task_space_evidence_cases;
 use culprit_core::{TaskAllocationActivity, telemetry::*};
 
 fn observation() -> TaskSpaceObservation {

@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::change_feed::ChangeFeedCase;
+use crate::capture_fixtures::change_feed::change_feed_evidence;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::evidence::test_support::ChangeFeedCase;
-use culprit_core::evidence::test_support::change_feed_evidence;
 use culprit_core::{t, telemetry::*};
 fn report(case: ChangeFeedCase) -> ChangeFeedReport {
     let (source, rows) = change_feed_evidence(case);

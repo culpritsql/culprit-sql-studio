@@ -1,10 +1,10 @@
 use super::*;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::PageTaskHolderFixture;
-use culprit_core::evidence::test_support::page_task_holder_fixture;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use culprit_workspace::capture_fixtures::page_task_holders::PageTaskHolderFixture;
+use culprit_workspace::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;

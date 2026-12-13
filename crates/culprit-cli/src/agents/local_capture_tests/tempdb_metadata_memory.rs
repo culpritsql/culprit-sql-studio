@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::TempdbMetadataMemoryCase;
-use culprit_core::evidence::test_support::tempdb_metadata_memory_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
+use culprit_workspace::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
 use serde_json::Value;
 
 #[tokio::test]

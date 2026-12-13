@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 pub async fn compiler_and_original_definition_corpora_preserve_each_source_native_row_and_exact_receipt<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::compilation_definition_evidence_cases() {
+    for case in crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases() {
         let unicode = case.name == "short_unicode_sql";
         for (is_definition, (source, records)) in
             std::iter::once((false, case.current)).chain(case.definitions.map(|definition| (true, definition)))
@@ -21,7 +21,7 @@ pub async fn compiler_and_original_definition_corpora_preserve_each_source_nativ
                 assert!(capture.records().is_empty());
                 assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::DetailInRecovery));
             } else {
-                test_support::assert_operational_capture(&capture, &source, &records);
+                crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
             }
             assert_eq!(capture.source(), &source);
             assert_eq!(capture.metrics().recovery_objects, 0);
@@ -40,7 +40,7 @@ pub async fn compiler_and_original_definition_corpora_preserve_each_source_nativ
                     .read_capture(&fixture.range, &[family], options, Some(fixture.recovery.as_ref()))
                     .await
                     .unwrap();
-                test_support::assert_operational_capture(&hydrated, &source, &records);
+                crate::capture_fixtures::assert_operational_capture(&hydrated, &source, &records);
                 assert_eq!(hydrated.metrics().recovery_objects, 1);
                 assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens + 1);
             }
@@ -52,7 +52,7 @@ pub async fn changed_definition_incarnation_origin_or_sql_cannot_borrow_the_orig
     H: StoreEvidenceHarness,
 >() {
     for field in ["context_settings_id", "initial_compile_at", "origin", "sql"] {
-        let case = test_support::compilation_definition_evidence_cases()
+        let case = crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases()
             .into_iter()
             .find(|case| case.name == "matched")
             .unwrap();
@@ -101,8 +101,10 @@ pub async fn changed_definition_incarnation_origin_or_sql_cannot_borrow_the_orig
 pub async fn missing_original_definition_preserves_the_selected_manifest_count_and_explicit_read_gap<
     H: StoreEvidenceHarness,
 >() {
-    let case =
-        test_support::compilation_definition_evidence_cases().into_iter().find(|case| case.name == "matched").unwrap();
+    let case = crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases()
+        .into_iter()
+        .find(|case| case.name == "matched")
+        .unwrap();
     let (source, records) = case.definitions.unwrap();
     let family = EvidenceFamily::QueryDefinitions;
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;

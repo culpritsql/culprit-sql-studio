@@ -9,13 +9,13 @@ use super::*;
 use culprit_core::ObservedWaitResource;
 use culprit_core::WaitResourceKind;
 use culprit_core::evidence::capture_context;
-use culprit_core::evidence::test_support;
+
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::delivery::recovery::reopen;
 
 fn focused_source() -> CollectionDescription {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut baseline = test_support::activity_evidence_cases().remove(0).0;
+    let mut baseline = culprit_workspace::capture_fixtures::activity::activity_evidence_cases().remove(0).0;
     baseline.target = culprit_model::DatabaseIdentity::server(
         culprit_core::engine_ids::MSSQL,
         "private-target-db",
@@ -24,10 +24,11 @@ fn focused_source() -> CollectionDescription {
         Some("private-native-guid".into()),
     )
     .into();
-    let mut original = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
-        "SELECT private_original_query FROM dbo.orders WHERE id=9264",
-        roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
-    ));
+    let mut original =
+        culprit_workspace::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
+            "SELECT private_original_query FROM dbo.orders WHERE id=9264",
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        ));
     original.database = Some("private-target-db".into());
     original.client = Some(ActivityClient {
         application: Some("private-client-app".into()),
@@ -46,7 +47,7 @@ fn focused_source() -> CollectionDescription {
     let snapshot = baseline.observation.activity().unwrap();
     let at = snapshot.at.clone();
     let epoch = snapshot.epoch.clone().unwrap();
-    let capture = test_support::fixture().0.capture;
+    let capture = culprit_workspace::capture_fixtures::fixture().0.capture;
     let row = ExportedRecord::new_in(
         &baseline,
         &capture,
@@ -104,7 +105,13 @@ fn focused_source() -> CollectionDescription {
 async fn public_focus_context_keeps_exact_work_identity_without_private_target_or_original_payload() {
     let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
     let source = focused_source();
-    let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), vec![], 240_000);
+    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "fixture:test",
+        catalog.digest(),
+        source.clone(),
+        vec![],
+        240_000,
+    );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
     let public = &published["source"]["observation"];
@@ -153,7 +160,7 @@ async fn public_focus_context_keeps_exact_work_identity_without_private_target_o
 
 #[test]
 fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_observation_clock() {
-    let (mut manifest, _) = test_support::fixture();
+    let (mut manifest, _) = culprit_workspace::capture_fixtures::fixture();
     let parent = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
         manifest_sha256: digest(b"native manifest"),
@@ -201,7 +208,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     else {
         panic!()
     };
-    let mut intent = test_support::investigation_fixture().intent;
+    let mut intent = culprit_workspace::capture_fixtures::investigations::investigation_fixture().intent;
     intent.focus = result.focus.clone().into();
     let RecipeCostScope::Activity(scope) = &mut intent.qualification.measured_mut().unwrap().scope else { panic!() };
     scope.target = intent.focus.target().clone();
@@ -213,11 +220,11 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
             roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         );
     intent.qualification.measured_mut().unwrap().read_metrics.native_session_work =
-        test_support::native_source_overhead_read_metrics().native_session_work;
+        culprit_workspace::capture_fixtures::source_overhead::native_source_overhead_read_metrics().native_session_work;
     assert!(intent.is_valid());
     let original = serde_json::to_vec(&intent).unwrap();
     let owner = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
-    let mut manifest = test_support::fixture().0;
+    let mut manifest = culprit_workspace::capture_fixtures::fixture().0;
     manifest.source = source.clone();
     manifest.investigation = Some(owner);
     let public = capture_context(&manifest, &digest(b"owner recovery manifest")).unwrap();
@@ -261,17 +268,25 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
 #[tokio::test]
 async fn native_source_work_publication_and_capture_context_never_embed_private_reader_authority() {
     let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-    let (source, rows) = test_support::memory_failure_evidence();
-    let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, rows, 240_001);
-    let metrics = test_support::native_source_overhead_read_metrics();
-    recovery.manifest.source_queries = test_support::SOURCE_OVERHEAD_QUERY_COUNT;
+    let (source, rows) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
+    let mut recovery =
+        culprit_workspace::capture_fixtures::Recovery::capture("fixture:test", catalog.digest(), source, rows, 240_001);
+    let metrics = culprit_workspace::capture_fixtures::source_overhead::native_source_overhead_read_metrics();
+    recovery.manifest.source_queries =
+        culprit_workspace::capture_fixtures::source_overhead::SOURCE_OVERHEAD_QUERY_COUNT;
     recovery.manifest.read_metrics = Some(metrics.clone());
     recovery.manifest.validate().unwrap();
     let original = serde_json::to_vec(&recovery.manifest).unwrap();
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
-    test_support::assert_native_source_overhead_summary(&published["read_metrics"], &metrics);
-    assert_eq!(published["source_queries"], test_support::SOURCE_OVERHEAD_QUERY_COUNT);
+    culprit_workspace::capture_fixtures::source_overhead::assert_native_source_overhead_summary(
+        &published["read_metrics"],
+        &metrics,
+    );
+    assert_eq!(
+        published["source_queries"],
+        culprit_workspace::capture_fixtures::source_overhead::SOURCE_OVERHEAD_QUERY_COUNT
+    );
     assert_eq!(
         published["read_metrics"],
         serde_json::to_value(metrics.summary(Some(&recovery.manifest.source)).unwrap()).unwrap()
@@ -290,7 +305,8 @@ async fn native_source_work_publication_and_capture_context_never_embed_private_
 
 #[test]
 fn managed_instance_history_publication_keeps_native_availability_without_current_reader_authority() {
-    let (source, rows) = test_support::managed_instance_resource_evidence();
+    let (source, rows) =
+        culprit_workspace::capture_fixtures::managed_instance_resources::managed_instance_resource_evidence();
     let public = observation(&source.observation).unwrap();
     assert_eq!(public["kind"], "mssql-managed-instance-resources");
     assert_eq!(public["data"]["native_engine_edition"], 8);
@@ -300,7 +316,8 @@ fn managed_instance_history_publication_keeps_native_availability_without_curren
     {
         assert!(!encoded.contains(private), "{private}");
     }
-    let recovery = test_support::Recovery::capture("fixture:mi", &digest(b"mi schema"), source, rows, 2);
+    let recovery =
+        culprit_workspace::capture_fixtures::Recovery::capture("fixture:mi", &digest(b"mi schema"), source, rows, 2);
     let context = capture_context(&recovery.manifest, &digest(b"mi original manifest")).unwrap();
     assert_eq!(context["observed_at"], "2020-01-01T06:10:00Z");
     assert_eq!(context["interval_from"], "2020-01-01T06:00:00.000000000Z");

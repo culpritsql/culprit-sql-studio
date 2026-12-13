@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::Report;
-use culprit_core::evidence::test_support::GaleraCase;
-use culprit_core::evidence::test_support::galera_evidence;
 use culprit_workspace::LocalSnapshotAnalysis;
+use culprit_workspace::capture_fixtures::galera::GaleraCase;
+use culprit_workspace::capture_fixtures::galera::galera_evidence;
 
 async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured

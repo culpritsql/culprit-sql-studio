@@ -94,11 +94,11 @@ fn every_stream_has_one_physical_schema_without_adx_presence_columns() {
 
 #[tokio::test]
 async fn recovered_shared_resources_preserve_subject_and_scope_in_the_clickhouse_projection() {
+    use crate::common::collector::shared_resource;
     use culprit_core::evidence::Envelope;
-    use culprit_core::evidence::test_support::Recovery;
-    use culprit_core::evidence::test_support::shared_resource;
     use culprit_core::telemetry::{SharedResourceKind, TelemetryStream};
     use culprit_evidence::delivery::recovery::reopen;
+    use culprit_workspace::capture_fixtures::Recovery;
     let catalog = culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap();
     let schema = catalog.get(TelemetryStream::ResourceSamples).unwrap();
     for kind in
@@ -139,13 +139,19 @@ async fn recovered_shared_resources_preserve_subject_and_scope_in_the_clickhouse
 #[tokio::test]
 async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_receipts() {
     use culprit_core::evidence::Envelope;
-    use culprit_core::evidence::test_support;
+
     use culprit_core::telemetry::{DeliveryProblem, ExportedRecord, TelemetryStream};
     use culprit_evidence::delivery::recovery::reopen;
     let catalog = culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap();
     let schema = catalog.get(TelemetryStream::TuningObservations).unwrap();
-    let (source, records) = test_support::tuning_scope_evidence();
-    let recovery = test_support::Recovery::capture("clickhouse:test", catalog.digest(), source, records.clone(), 2);
+    let (source, records) = culprit_workspace::capture_fixtures::tuning::tuning_scope_evidence();
+    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "clickhouse:test",
+        catalog.digest(),
+        source,
+        records.clone(),
+        2,
+    );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let envelope = Envelope::committed(&range, &batch.batch_id).unwrap();
@@ -165,7 +171,10 @@ async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_recei
                 _ => encoded[&column.name].clone(),
             })
             .collect::<Vec<_>>();
-        test_support::assert_tuning_scope_projection(&row, &schema.logical_values(&returned).unwrap());
+        culprit_workspace::capture_fixtures::tuning::assert_tuning_scope_projection(
+            &row,
+            &schema.logical_values(&returned).unwrap(),
+        );
         let expected = projection::digest(&values).unwrap();
         assert_eq!(schema.returned_digest(&returned).unwrap(), expected);
         let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -175,7 +184,7 @@ async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_recei
         changed[column] = json!(details.to_string());
         assert_ne!(schema.returned_digest(&changed).unwrap(), expected);
         let mut forged = row;
-        test_support::change_tuning_plan_scope(&mut forged);
+        culprit_workspace::capture_fixtures::tuning::change_tuning_plan_scope(&mut forged);
         assert_eq!(
             envelope.input(index + 1, &forged).unwrap_err().detail,
             Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))

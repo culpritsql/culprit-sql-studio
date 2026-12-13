@@ -1,11 +1,11 @@
 use super::*;
 use culprit_admission::recovery_config::{RecoveryConfig, RecoveryOptions};
 use culprit_auth::CredentialProfile;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
+
 use culprit_core::{Roster, telemetry::*};
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
+use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use culprit_workspace::evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider};
 use culprit_workspace::presentation::native;
 use std::sync::Arc;
@@ -93,7 +93,8 @@ async fn analyze(
 
 #[tokio::test]
 async fn admitted_derived_advice_is_text_only_at_the_bounded_output_boundary() {
-    let (source, mut diagnosis) = test_support::derived_diagnosis_output(false, false);
+    let (source, mut diagnosis) =
+        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     let engine = source.target.engine();
     let mut builder = culprit_model::AdviceSql::builder();
     builder.schema_object("order details", culprit_model::AdviceIdentifierQuote::Strict);
@@ -150,7 +151,9 @@ const FOREIGN_PLAN: &str = r#"{"query_block":{"select_id":1,"table":{"table_name
 async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters() {
     // The writer strips Showplan under a PostgreSQL owner. The Plans codec seam tests that shape directly.
     // These captured MySQL bodies retain their authenticated text through the command's ordinary read path.
-    let (source, mut query_rows) = test_support::query_cohort_evidence(test_support::QueryCohortCase::PlanVariation);
+    let (source, mut query_rows) = culprit_workspace::capture_fixtures::query_cohorts::query_cohort_evidence(
+        culprit_workspace::capture_fixtures::query_cohorts::QueryCohortCase::PlanVariation,
+    );
     assert_eq!(source.target.engine(), culprit_core::engine_ids::POSTGRES);
     for row in &mut query_rows {
         if let TelemetryRecord::PlanDefinition(plan) = row {
@@ -165,10 +168,11 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     }
     let query_fixture = ReadOnlyFixture::capture(source, query_rows).await;
 
-    let (source, mut cached_rows) = test_support::object_definition_evidence_cases()
-        .into_iter()
-        .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::POSTGRES)
-        .unwrap();
+    let (source, mut cached_rows) =
+        culprit_workspace::capture_fixtures::object_definitions::object_definition_evidence_cases()
+            .into_iter()
+            .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::POSTGRES)
+            .unwrap();
     let mut found = false;
     for row in &mut cached_rows {
         let TelemetryRecord::ObjectDefinition(definition) = row else { continue };
@@ -213,9 +217,12 @@ fn query_limitations(reply: &serde_json::Value) -> serde_json::Value {
 
 #[tokio::test]
 async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_capture() {
-    let (source, rows) = test_support::wait_counter_evidence(test_support::WaitCounterCase::Exact);
+    let (source, rows) = culprit_workspace::capture_fixtures::wait_counters::wait_counter_evidence(
+        culprit_workspace::capture_fixtures::wait_counters::WaitCounterCase::Exact,
+    );
     let waits = ReadOnlyFixture::capture(source, rows).await;
-    let (mut source, _) = test_support::object_definition_retained_input_evidence();
+    let (mut source, _) =
+        culprit_workspace::capture_fixtures::object_definitions::object_definition_retained_input_evidence();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("expected snapshot") };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::observed(source.source.clone(), 0, true)];
@@ -281,7 +288,9 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
 
 #[tokio::test]
 async fn command_does_not_disclose_an_owner_for_a_missing_original() {
-    let (source, rows) = test_support::wait_counter_evidence(test_support::WaitCounterCase::Exact);
+    let (source, rows) = culprit_workspace::capture_fixtures::wait_counters::wait_counter_evidence(
+        culprit_workspace::capture_fixtures::wait_counters::WaitCounterCase::Exact,
+    );
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let request = EvidenceRequest {
         range_id: digest(b"absent archival wait capture"),
@@ -324,7 +333,7 @@ async fn compiler_selectors_refuse_duplicate_ranges_before_the_archive_opens() {
 
 #[tokio::test]
 async fn metadata_only_source_overhead_refuses_before_emitting() {
-    let (source, rows) = test_support::task_space_evidence_cases().remove(0);
+    let (source, rows) = culprit_workspace::capture_fixtures::task_space::task_space_evidence_cases().remove(0);
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let admitted = service(&fixture, culprit_portable_roster::builtin_roster());
     let token = CollectionCancellation::default();
@@ -347,12 +356,15 @@ async fn metadata_only_source_overhead_refuses_before_emitting() {
 #[tokio::test]
 async fn command_admits_retained_history_and_resources_before_output() {
     let cases = [
-        ("incident-history", test_support::diagnostic_evidence_cases().remove(0)),
-        ("session-memory", test_support::session_memory_evidence_cases().remove(0)),
-        ("page-waits", test_support::page_wait_evidence_cases().remove(0)),
-        ("task-space", test_support::task_space_evidence_cases().remove(0)),
-        ("jobs", test_support::jobs_evidence_cases().remove(0)),
-        ("replication", test_support::replication_evidence_cases().remove(0)),
+        ("incident-history", culprit_workspace::capture_fixtures::diagnostics::diagnostic_evidence_cases().remove(0)),
+        (
+            "session-memory",
+            culprit_workspace::capture_fixtures::session_memory::session_memory_evidence_cases().remove(0),
+        ),
+        ("page-waits", culprit_workspace::capture_fixtures::page_waits::page_wait_evidence_cases().remove(0)),
+        ("task-space", culprit_workspace::capture_fixtures::task_space::task_space_evidence_cases().remove(0)),
+        ("jobs", culprit_workspace::capture_fixtures::jobs::jobs_evidence_cases().remove(0)),
+        ("replication", culprit_workspace::capture_fixtures::replication::replication_evidence_cases().remove(0)),
     ];
     for (mode, (source, rows)) in cases {
         let owner = source.target.engine();
@@ -372,7 +384,9 @@ async fn command_admits_retained_history_and_resources_before_output() {
 
 #[tokio::test]
 async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output() {
-    let (source, rows) = test_support::storage_evidence(test_support::StorageCase::Exact);
+    let (source, rows) = culprit_workspace::capture_fixtures::storage::storage_evidence(
+        culprit_workspace::capture_fixtures::storage::StorageCase::Exact,
+    );
     let owner = source.target.engine();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     for (analysis, format) in [(None, Format::Text), (Some(Analysis::Storage), Format::Json)] {
@@ -411,12 +425,12 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
 
 #[tokio::test]
 async fn memory_failures_qualifies_the_native_dataset_before_admission() {
-    let (source, rows) = test_support::native_failure_evidence_cases()
+    let (source, rows) = culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases()
         .into_iter()
         .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MSSQL)
         .unwrap();
     let wrong = ReadOnlyFixture::capture(source, rows).await;
-    let (source, rows) = test_support::memory_failure_evidence();
+    let (source, rows) = culprit_workspace::capture_fixtures::observations::memory_failure_evidence();
     let matching = ReadOnlyFixture::capture(source, rows).await;
     let restricted = || culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
     for (fixture, roster, expected) in [
@@ -439,7 +453,8 @@ async fn memory_failures_qualifies_the_native_dataset_before_admission() {
 
 #[tokio::test]
 async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_first() {
-    let (parent, records) = test_support::replica_activity_evidence_cases().remove(0);
+    let (parent, records) =
+        culprit_workspace::capture_fixtures::source_partitions::replica_activity_evidence_cases().remove(0);
     let fixture =
         ReadOnlyFixture::capture_at(parent.clone(), records, 770_021, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z")
             .await;
@@ -451,7 +466,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
     let bounds = parent.observation.activity().unwrap();
     for wrong_scope in [true, false] {
         // A task point is partial even with zero rows. The acquired frame is its separate companion.
-        let (mut page, rows) = test_support::page_wait_evidence_cases()
+        let (mut page, rows) = culprit_workspace::capture_fixtures::page_waits::page_wait_evidence_cases()
             .into_iter()
             .find(|(source, rows)| {
                 rows.is_empty()
@@ -532,7 +547,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
 
 #[tokio::test]
 async fn blocking_command_keeps_the_focused_postgres_backend_context() {
-    let (source, rows) = test_support::blocking_evidence_with_backend_context();
+    let (source, rows) = culprit_workspace::capture_fixtures::blocking::blocking_evidence_with_backend_context();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let full = service(&fixture, culprit_portable_roster::builtin_roster());
     let original = full
@@ -565,7 +580,9 @@ async fn blocking_command_keeps_the_focused_postgres_backend_context() {
 
 #[tokio::test]
 async fn malformed_focus_refuses_before_excluded_owner_on_retained_blocking() {
-    let (source, mut rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (source, mut rows) = culprit_workspace::capture_fixtures::blocking::blocking_evidence(
+        culprit_workspace::capture_fixtures::blocking::BlockingCase::Matched,
+    );
     let TelemetryRecord::Activity(waiter) = &mut rows[0] else { panic!() };
     // Both rows remain exportable, but the complete frame retains a blocker disconnected from the focus.
     waiter.wait.as_mut().unwrap().owners.clear();
@@ -586,7 +603,8 @@ async fn malformed_focus_refuses_before_excluded_owner_on_retained_blocking() {
 #[tokio::test]
 async fn compilation_checks_conflicting_original_sql_before_admission_and_baseline() {
     use culprit_core::facts::{EngineFact, MssqlFact};
-    let fixture = test_support::compilation_definition_evidence_cases().remove(0);
+    let fixture =
+        culprit_workspace::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases().remove(0);
     let (definition_source, definition_rows) = fixture.definitions.unwrap();
     let mut conflicting = fixture.current.1.clone();
     let TelemetryRecord::Operational(observation) = &mut conflicting[0] else { panic!() };
@@ -624,7 +642,7 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
         "2020-01-01T12:00:01Z",
     )
     .await;
-    let (source, rows) = test_support::task_space_evidence_cases().remove(0);
+    let (source, rows) = culprit_workspace::capture_fixtures::task_space::task_space_evidence_cases().remove(0);
     let bad_baseline =
         ReadOnlyFixture::capture_at(source, rows, 813, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
     let token = CollectionCancellation::default();
@@ -685,9 +703,11 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
 
 #[tokio::test]
 async fn command_admits_failures_compilation_and_maintenance_before_presentation() {
-    let (source, records) = test_support::native_failure_evidence_cases().remove(0);
+    let (source, records) =
+        culprit_workspace::capture_fixtures::native_failures::native_failure_evidence_cases().remove(0);
     let failures = ReadOnlyFixture::capture(source, records).await;
-    let compilation = test_support::compilation_definition_evidence_cases().remove(0);
+    let compilation =
+        culprit_workspace::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases().remove(0);
     let compilation = ReadOnlyFixture::capture(compilation.current.0, compilation.current.1).await;
     for (mode, fixture) in [("native-failures", &failures), ("compilation", &compilation)] {
         let original_engine = fixture.manifest.source.target.engine();
@@ -743,7 +763,9 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
         }
     }
 
-    let fixture = test_support::maintenance_blocking_evidence(test_support::MaintenanceBlockingCase::Matched);
+    let fixture = culprit_workspace::capture_fixtures::maintenance_blocking::maintenance_blocking_evidence(
+        culprit_workspace::capture_fixtures::maintenance_blocking::MaintenanceBlockingCase::Matched,
+    );
     let maintenance = ReadOnlyFixture::capture_at(
         fixture.maintenance_source,
         fixture.maintenance_rows,

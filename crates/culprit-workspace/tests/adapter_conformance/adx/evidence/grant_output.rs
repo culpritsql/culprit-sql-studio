@@ -15,8 +15,8 @@ async fn collected(source: CollectionDescription, records: Vec<TelemetryRecord>,
 }
 
 fn cases() -> [(CollectionDescription, Vec<TelemetryRecord>, EvidenceFamily); 2] {
-    let (counter_source, counters) = test_support::output_wait_counter_evidence();
-    let (grant_source, grants) = test_support::output_wait_grant_evidence();
+    let (counter_source, counters) = culprit_workspace::capture_fixtures::grant_output::output_wait_counter_evidence();
+    let (grant_source, grants) = culprit_workspace::capture_fixtures::grant_output::output_wait_grant_evidence();
     [
         (counter_source, counters, EvidenceFamily::WaitCounterSamples),
         (grant_source, grants, EvidenceFamily::OperationalSamples),
@@ -34,7 +34,7 @@ async fn sealed_restarted_committed_replay_preserves_separate_cumulative_output_
             .read_capture(&fixture.range, &[family], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_grant_output_capture(&capture, &source, &records);
+        culprit_workspace::capture_fixtures::grant_output::assert_grant_output_capture(&capture, &source, &records);
         assert_eq!(capture.captured_rows(family.stream()), Some(records.len() as u32));
         assert_eq!(capture.metrics().queries, 3);
         assert_eq!(capture.metrics().pages, 1);
@@ -57,7 +57,7 @@ async fn changed_output_mechanism_raw_wait_or_current_grant_body_cannot_borrow_o
         ("WaitTimeMs", json!("9007199254740992")),
         ("MeasurementScope", json!("server")),
     ] {
-        let (source, records) = test_support::output_wait_counter_evidence();
+        let (source, records) = culprit_workspace::capture_fixtures::grant_output::output_wait_counter_evidence();
         let family = EvidenceFamily::WaitCounterSamples;
         let fixture = collected(source, records, family).await;
         let schema = fixture.catalog.get(family.stream()).unwrap();
@@ -75,7 +75,7 @@ async fn changed_output_mechanism_raw_wait_or_current_grant_body_cannot_borrow_o
         ("/observed_at", json!("2020-01-01T12:00:00.000000006Z")),
         ("/granted_kibibytes", json!("9007199254740992")),
     ] {
-        let (source, records) = test_support::output_wait_grant_evidence();
+        let (source, records) = culprit_workspace::capture_fixtures::grant_output::output_wait_grant_evidence();
         let family = EvidenceFamily::OperationalSamples;
         let fixture = collected(source, records, family).await;
         let schema = fixture.catalog.get(family.stream()).unwrap();

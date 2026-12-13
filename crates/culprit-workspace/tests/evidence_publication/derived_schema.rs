@@ -1,5 +1,5 @@
 use culprit_core::evidence::Envelope;
-use culprit_core::evidence::test_support;
+
 use culprit_core::telemetry::{ExportedRecord, SourceObservation, TelemetryStream};
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::recovery::reopen;
@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 #[test]
 fn every_derived_row_rejects_labels_that_differ_from_the_authenticated_analysis_header() {
     let roster = culprit_portable_roster::builtin_roster();
-    let (source, output) = test_support::derived_diagnosis_output(false, false);
-    let capture = test_support::fixture().0.capture;
+    let (source, output) =
+        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
+    let capture = culprit_workspace::capture_fixtures::fixture().0.capture;
     for mut record in output.into_records() {
         assert!(
             ExportedRecord::new_in(&source, &capture, record.clone(), roster.require(&source.target.engine()).unwrap())
@@ -33,11 +34,16 @@ fn every_derived_row_rejects_labels_that_differ_from_the_authenticated_analysis_
 async fn derived_projection_is_dispatched_by_the_same_catalog_and_keeps_partial_and_shared_scope_explicit() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
-    let cases = test_support::derived_diagnosis_evidence_cases();
+    let cases = culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases();
     assert_eq!(cases.len(), 3);
     for (source, records) in cases {
-        let recovery =
-            test_support::Recovery::capture("logical:gold", catalog.digest(), source.clone(), records.clone(), 1);
+        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+            "logical:gold",
+            catalog.digest(),
+            source.clone(),
+            records.clone(),
+            1,
+        );
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let SourceObservation::DerivedDiagnosis(header) = &source.observation else { panic!() };
         for record in records {
@@ -57,7 +63,7 @@ async fn derived_projection_is_dispatched_by_the_same_catalog_and_keeps_partial_
                 .zip(&values)
                 .map(|(column, value)| (column.name.clone(), value.clone()))
                 .collect();
-            test_support::assert_derived_projection(&logical, &row.record);
+            culprit_workspace::capture_fixtures::derived_diagnoses::assert_derived_projection(&logical, &row.record);
             let encoded: Value = serde_json::from_slice(&schema.encode(&values).unwrap()).unwrap();
             assert_eq!(encoded["InputReadComplete"], header.input_read_complete);
             assert_eq!(
@@ -125,7 +131,8 @@ fn every_derived_table_requires_the_common_developer_contract_and_does_not_modif
 #[test]
 fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_analyzed_query_evidence() {
     let roster = culprit_portable_roster::builtin_roster();
-    let (mut source, mut output) = test_support::unresolved_derived_diagnosis_output();
+    let (mut source, mut output) =
+        culprit_workspace::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
     assert_eq!(output.incidents[0].entry.analysis, culprit_core::telemetry::DiagnosticAnalysisStatus::Unresolved);
     let original = output.incidents[0].entry.evidence[0].reference.clone().unwrap();
     let revision = output.incidents[0].revision_reference.clone();
@@ -139,7 +146,7 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     assert!(!output.description.contains_capture_for(&original));
     assert!(output.validate().is_ok());
     source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
-    let capture = test_support::fixture().0.capture;
+    let capture = culprit_workspace::capture_fixtures::fixture().0.capture;
     let row = ExportedRecord::new_in(
         &source,
         &capture,
@@ -166,7 +173,8 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
 
 #[test]
 fn capture_wide_findings_keep_mandatory_capture_authority_without_dummy_rows_or_unproved_causes() {
-    let (_, mut output) = test_support::derived_diagnosis_output(false, false);
+    let (_, mut output) =
+        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     output.findings[0].inputs.clear();
     assert!(output.validate().is_ok(), "the fully authenticated input captures remain declared in the header");
     output.findings[0].cause = Some(culprit_core::DerivedCause { summary: "Unproved cause".into(), evidence: vec![] });
@@ -184,7 +192,7 @@ fn capture_wide_findings_keep_mandatory_capture_authority_without_dummy_rows_or_
 
 #[test]
 fn an_incident_entry_original_is_the_revision_receipt_not_its_native_ancestry() {
-    let (_, mut output) = test_support::unresolved_derived_diagnosis_output();
+    let (_, mut output) = culprit_workspace::capture_fixtures::derived_diagnoses::unresolved_derived_diagnosis_output();
     assert_eq!(output.incidents[0].entry.original.as_ref(), Some(&output.incidents[0].revision_reference));
     assert!(output.validate().is_ok());
     output.incidents[0].entry.original = output.incidents[0].entry.evidence[0].reference.clone();
@@ -194,7 +202,8 @@ fn an_incident_entry_original_is_the_revision_receipt_not_its_native_ancestry() 
 #[tokio::test]
 async fn zero_finding_rows_retain_locked_and_partial_evaluation_in_the_same_authenticated_range_header() {
     use culprit_core::{DerivedContextIssue, DerivedFindingEvaluations};
-    let (mut source, mut output) = test_support::derived_diagnosis_output(false, false);
+    let (mut source, mut output) =
+        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     output.incidents.clear();
     output.findings.clear();
     output.changes.clear();
@@ -206,7 +215,13 @@ async fn zero_finding_rows_retain_locked_and_partial_evaluation_in_the_same_auth
     output.validate().unwrap();
     source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
     let catalog = LogicalCatalog::new().unwrap();
-    let recovery = test_support::Recovery::capture("logical:gold", catalog.digest(), source.clone(), vec![], 1);
+    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "logical:gold",
+        catalog.digest(),
+        source.clone(),
+        vec![],
+        1,
+    );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let SourceObservation::DerivedDiagnosis(restored) = &range.manifest().source.observation else { panic!() };
     assert_eq!(**restored, output.description);
@@ -224,7 +239,8 @@ async fn zero_change_rows_retain_settings_only_evaluation_through_the_same_range
         DerivedCatalogProvenance, DerivedChangeEvaluation, DerivedDiagnosisCounts, DerivedInputRole,
         DerivedOutputCoverage,
     };
-    let (mut source, mut output) = test_support::derived_diagnosis_output(false, false);
+    let (mut source, mut output) =
+        culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     output.incidents.clear();
     output.findings.clear();
     output.changes.clear();
@@ -253,7 +269,8 @@ async fn zero_change_rows_retain_settings_only_evaluation_through_the_same_range
     output.validate().unwrap();
     source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
     let catalog = LogicalCatalog::new().unwrap();
-    let recovery = test_support::Recovery::capture("logical:gold", catalog.digest(), source, vec![], 1);
+    let recovery =
+        culprit_workspace::capture_fixtures::Recovery::capture("logical:gold", catalog.digest(), source, vec![], 1);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let SourceObservation::DerivedDiagnosis(header) = &range.manifest().source.observation else { panic!() };
     assert_eq!(header.change_evaluations, output.description.change_evaluations);

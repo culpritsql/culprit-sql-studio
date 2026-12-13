@@ -1,6 +1,6 @@
 //! Shared Gold and incident history interpret the same verified originals; no new warehouse/native reader.
 use super::*;
-use test_support::ExecutionProfileCase;
+use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 
 #[tokio::test]
 async fn authenticated_shared_context_is_explicit_in_history_gold_and_source_free_developer_fields() {

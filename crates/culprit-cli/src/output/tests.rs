@@ -87,8 +87,8 @@ fn stopped_findings_get_their_own_section_and_text_stays_text() {
 #[test]
 fn compact_saved_scan_json_preserves_both_counter_populations_without_private_originals() {
     let mut report = report();
-    let (source, records) = culprit_core::evidence::test_support::performance_counter_evidence(
-        culprit_core::evidence::test_support::PerformanceCounterCase::Exact,
+    let (source, records) = culprit_workspace::capture_fixtures::performance_counters::performance_counter_evidence(
+        culprit_workspace::capture_fixtures::performance_counters::PerformanceCounterCase::Exact,
     );
     let coverage = source
         .observation
@@ -132,7 +132,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
     assert!(value.get("operations").is_none(), "compact scan output does not include private original receipts");
 }
 
-use culprit_core::evidence::test_support::suspect_page_history_section as suspect_history;
+use culprit_workspace::capture_fixtures::suspect_pages::suspect_page_history_section as suspect_history;
 
 #[test]
 fn public_section_headers_withhold_the_original_database_address_and_preserve_the_admitted_source() {
@@ -163,7 +163,7 @@ fn public_section_headers_withhold_the_original_database_address_and_preserve_th
 
 #[test]
 fn compact_scan_history_stays_visible_without_an_event_finding_or_private_original_proof() {
-    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
+    use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     for case in SuspectPageHistoryCase::ALL {
         let mut scan = report();
         scan.findings.clear();
@@ -210,7 +210,7 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
 
 #[test]
 fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_an_event_finding() {
-    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
+    use culprit_workspace::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     for case in SuspectPageHistoryCase::ALL {
         let mut scan = report();
         scan.findings.clear();

@@ -50,7 +50,7 @@ fn request() -> CollectionRequest {
 fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
     use culprit_core::telemetry::*;
 
-    let (source, _) = culprit_core::evidence::test_support::runtime_distribution_evidence_cases().remove(2);
+    let (source, _) = crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(2);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
@@ -73,7 +73,7 @@ fn a_valid_header_cannot_fall_back_to_a_builtin_outside_the_supplied_roster() {
 fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
     use culprit_core::telemetry::*;
 
-    let (owned, rows) = culprit_core::evidence::test_support::runtime_distribution_evidence_cases().remove(2);
+    let (owned, rows) = crate::common::runtime_distributions::runtime_distribution_evidence_cases().remove(2);
     assert!(rows.is_empty());
     let mut foreign = owned.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
@@ -104,9 +104,9 @@ fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
 
 #[test]
 fn foreign_rows_are_refused_during_append_and_record_reopen() {
-    use culprit_core::evidence::test_support::node_statement_work_evidence_cases;
-    use culprit_core::evidence::test_support::runtime_distribution_evidence_cases;
+    use crate::common::runtime_distributions::runtime_distribution_evidence_cases;
     use culprit_core::telemetry::*;
+    use culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases;
 
     let (source, rows) = runtime_distribution_evidence_cases().remove(0);
     let (_, mut other) = node_statement_work_evidence_cases().remove(0);
@@ -196,7 +196,8 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
     for change in ["clock", "member", "source", "bytes", "hash", "count"] {
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("observation");
-        let (completed, records) = culprit_core::evidence::test_support::node_statement_work_evidence_cases().remove(0);
+        let (completed, records) =
+            culprit_workspace::capture_fixtures::statement_work::node_statement_work_evidence_cases().remove(0);
         let snapshot = completed.observation.snapshot().unwrap().clone();
         let mut provisional = completed.clone();
         provisional.observation = SourceObservation::paged(PagedSnapshotDescription {

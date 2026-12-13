@@ -16,7 +16,7 @@ fn column(fixture: &Fixture, name: &str) -> usize {
 pub async fn native_outcome_counts_clocks_scopes_layout_and_unrelated_source_rows_round_trip_without_object_reads<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::connection_outcome_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -25,7 +25,7 @@ pub async fn native_outcome_counts_clocks_scopes_layout_and_unrelated_source_row
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
             .await
             .unwrap();
-        test_support::assert_connection_outcome_capture(&capture, &source, &records);
+        crate::capture_fixtures::connection_outcomes::assert_connection_outcome_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(capture.metrics().recovery_bytes, 0);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
@@ -33,7 +33,7 @@ pub async fn native_outcome_counts_clocks_scopes_layout_and_unrelated_source_row
 }
 
 pub async fn missing_mapped_or_unrelated_rows_preserve_original_counts_as_archive_gaps<H: StoreEvidenceHarness>() {
-    let (source, records) = test_support::connection_outcome_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases().remove(0);
     for missing in 0..records.len() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -67,7 +67,7 @@ pub async fn missing_mapped_or_unrelated_rows_preserve_original_counts_as_archiv
 pub async fn altered_native_integer_reset_source_clock_scope_or_generation_fails_receipts_without_recovery<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::connection_outcome_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);

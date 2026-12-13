@@ -2,8 +2,8 @@ use super::*;
 pub async fn group_replication_preserves_shared_original_and_independent_empty_partial_denied_native_sources<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::GroupReplicationCase::ALL {
-        let (source, records) = test_support::group_replication_evidence(case);
+    for case in crate::capture_fixtures::group_replication::GroupReplicationCase::ALL {
+        let (source, records) = crate::capture_fixtures::group_replication::group_replication_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.reply_families(&[EvidenceFamily::OperationalSamples], 1);
         let capture = fixture
@@ -16,7 +16,7 @@ pub async fn group_replication_preserves_shared_original_and_independent_empty_p
             )
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
 }

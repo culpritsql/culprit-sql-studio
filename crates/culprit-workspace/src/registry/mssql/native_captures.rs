@@ -196,6 +196,6 @@ fn require_readable_capture(capture: &Captured) -> Result<()> {
         .read_metrics
         .as_ref()
         .ok_or_else(|| culprit_core::Error::invalid("native source accounting absent"))?;
-    culprit_core::evidence::test_support::require_successful_reads(metrics)?;
-    culprit_core::evidence::test_support::require_readable_source(capture.source()?)
+    crate::capture_fixtures::compatible_read::require_successful_reads(metrics)?;
+    crate::capture_fixtures::compatible_read::require_readable_source(capture.source()?)
 }

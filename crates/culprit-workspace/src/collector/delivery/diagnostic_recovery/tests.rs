@@ -1,9 +1,9 @@
 use super::*;
+use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::delivery::evidence::PreparedRange;
 use crate::collector::delivery::file_store::FileOwnership;
 use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
-use culprit_core::evidence::test_support::investigation_fixture;
 use culprit_core::evidence::{CommittedRange, RangeManifest};
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::delivery::contract::Contract;

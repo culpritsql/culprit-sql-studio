@@ -1,9 +1,9 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::BlockingCase;
-use culprit_core::evidence::test_support::GrantOutputCase;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
+
+use crate::capture_fixtures::blocking::BlockingCase;
+use crate::capture_fixtures::grant_output::GrantOutputCase;
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 #[tokio::test]
@@ -11,7 +11,7 @@ async fn exact_native_blocking_owner_is_established_while_its_current_sql_remain
     for case in
         [BlockingCase::Matched, BlockingCase::IdleOwner, BlockingCase::RequestChanged, BlockingCase::RequestMissing]
     {
-        let (source, records) = test_support::blocking_evidence(case);
+        let (source, records) = crate::capture_fixtures::blocking::blocking_evidence(case);
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let original = captured.verified_original().unwrap();
@@ -39,7 +39,7 @@ async fn victim_only_unknown_owner_zero_transaction_or_unverified_original_never
         BlockingCase::ParticipantGone,
         BlockingCase::Unavailable,
     ] {
-        let (source, records) = test_support::blocking_evidence(case);
+        let (source, records) = crate::capture_fixtures::blocking::blocking_evidence(case);
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let original = captured.verified_original().unwrap();
@@ -62,7 +62,7 @@ async fn native_reported_task_holder_survives_unavailable_sql_without_promoting_
         (PageTaskHolderCase::ChangedPage, 0),
         (PageTaskHolderCase::Ambiguous, 0),
     ] {
-        let (source, records) = test_support::page_task_holder_evidence(case);
+        let (source, records) = crate::capture_fixtures::page_task_holders::page_task_holder_evidence(case);
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let original = captured.verified_original().unwrap();
@@ -88,7 +88,7 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
         (GrantOutputCase::MissingResource, 0),
         (GrantOutputCase::UnknownOwner, 0),
     ] {
-        let (source, records) = test_support::grant_output_evidence(case);
+        let (source, records) = crate::capture_fixtures::grant_output::grant_output_evidence(case);
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let original = captured.verified_original().unwrap();

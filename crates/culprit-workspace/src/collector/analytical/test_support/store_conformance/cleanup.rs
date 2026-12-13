@@ -5,7 +5,7 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn cleanup_points_preserve_exact_native_fields_scope_horizon_coverage_and_source_failures<
     H: StoreEvidenceHarness,
 >() {
-    for (case, source, records) in test_support::cleanup_evidence_cases() {
+    for (case, source, records) in crate::capture_fixtures::cleanup::cleanup_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
         let capture = fixture
@@ -13,7 +13,7 @@ pub async fn cleanup_points_preserve_exact_native_fields_scope_horizon_coverage_
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap();
-        test_support::assert_cleanup_capture(&capture, &source, &records);
+        crate::capture_fixtures::cleanup::assert_cleanup_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len(), "{case:?}");
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
@@ -22,8 +22,8 @@ pub async fn cleanup_points_preserve_exact_native_fields_scope_horizon_coverage_
 pub async fn native_counter_clock_generation_or_horizon_changes_fail_the_original_cleanup_receipt<
     H: StoreEvidenceHarness,
 >() {
-    for (case, kind, pointer, replacement) in test_support::cleanup_tamper_cases() {
-        let (source, records) = test_support::cleanup_evidence(case);
+    for (case, kind, pointer, replacement) in crate::capture_fixtures::cleanup::cleanup_tamper_cases() {
+        let (source, records) = crate::capture_fixtures::cleanup::cleanup_evidence(case);
         let fixture = Fixture::new::<H>(source, records).await;
         let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
         let kind_column = schema.columns().iter().position(|column| column.name == "FactKind").unwrap();

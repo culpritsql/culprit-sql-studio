@@ -1,16 +1,16 @@
 use super::*;
 use culprit_core::evidence::Envelope;
-use culprit_core::evidence::test_support;
+
 use culprit_core::telemetry::{ExportedRecord, TelemetryStream};
 use culprit_evidence::delivery::recovery::reopen;
 
 #[tokio::test]
 async fn gold_typed_details_developer_columns_and_partial_shared_originals_use_the_existing_proof_projection() {
     let catalog = culprit_store_clickhouse::catalog::SchemaCatalog::new().unwrap();
-    let cases = test_support::derived_diagnosis_evidence_cases();
+    let cases = culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_evidence_cases();
     assert_eq!(cases.len(), 3);
     for (source, records) in cases {
-        let recovery = test_support::Recovery::capture(
+        let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
             "clickhouse:gold-test",
             catalog.digest(),
             source.clone(),
@@ -37,7 +37,7 @@ async fn gold_typed_details_developer_columns_and_partial_shared_originals_use_t
                 .collect::<Vec<_>>();
             assert_eq!(schema.returned_digest(&returned).unwrap(), projection::digest(&values).unwrap());
             let logical = schema.logical_values(&returned).unwrap();
-            test_support::assert_derived_projection(&logical, &row.record);
+            culprit_workspace::capture_fixtures::derived_diagnoses::assert_derived_projection(&logical, &row.record);
             let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
             let mut altered = returned.clone();
             altered[column] = json!("{}");

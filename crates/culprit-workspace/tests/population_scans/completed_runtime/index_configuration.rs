@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::IndexConfigurationCase;
-use culprit_core::evidence::test_support::index_configuration_evidence;
+use culprit_workspace::capture_fixtures::index_configuration::IndexConfigurationCase;
+use culprit_workspace::capture_fixtures::index_configuration::index_configuration_evidence;
 
 #[tokio::test]
 async fn original_catalog_configuration_survives_scan_shutdown_and_saved_reanalysis_without_recovery() {

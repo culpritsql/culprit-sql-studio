@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::evidence::test_support::configured_log_rate_evidence_cases;
+use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
 use culprit_core::telemetry::*;
 
 fn report(case: usize) -> ConfiguredLogRateReport {

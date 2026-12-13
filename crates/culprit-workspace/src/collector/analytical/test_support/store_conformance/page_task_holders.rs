@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::page_task_holders::{PageTaskHolderCase, page_task_holder_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
 use std::sync::atomic::Ordering;
-use test_support::{PageTaskHolderCase, page_task_holder_evidence};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
@@ -35,12 +35,12 @@ pub async fn all_native_holder_points_keep_exact_receipts_unknowns_and_clocks_th
                 EvidenceGapReason::DetailInRecovery | EvidenceGapReason::NativeRepresentationRequired
             ));
         } else {
-            test_support::assert_operational_capture(&preview, &source, &records);
+            crate::capture_fixtures::assert_operational_capture(&preview, &source, &records);
         }
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.replies(vec![rows]);
         let capture = read(&fixture, Some(RecoveryPayloadBudget::default())).await.unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete(), "{case:?}: {:?}", capture.gaps());
         assert_eq!(capture.metrics().recovery_objects, u32::from(needs_body));
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst) - opens, usize::from(needs_body));

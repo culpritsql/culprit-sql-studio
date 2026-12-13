@@ -312,7 +312,7 @@ fn resource_metrics_preserve_scope_units_aggregation_and_unknown_values() {
     };
     let record = TelemetryRecord::from(native);
     let mut input = json!({"record":record});
-    let (manifest, _) = culprit_core::evidence::test_support::fixture();
+    let (manifest, _) = culprit_workspace::capture_fixtures::fixture();
     culprit_core::telemetry::publication::prepare(&mut input, &record, &manifest.source.target).unwrap();
     let schema = Schema::from_logical(culprit_evidence::analytical::schema::samples::resources(&[]).unwrap()).unwrap();
     let projected: Value = serde_json::from_slice(&schema.encode(&schema.project(&input).unwrap()).unwrap()).unwrap();
@@ -327,7 +327,7 @@ fn resource_metrics_preserve_scope_units_aggregation_and_unknown_values() {
 
 #[test]
 fn pool_history_keeps_absent_replica_storage_units_and_broader_host_context_in_exact_readback() {
-    let (source, record) = culprit_core::evidence::test_support::pool_history();
+    let (source, record) = crate::common::collector::pool_history();
     let mut input = json!({"record": record});
     culprit_core::telemetry::publication::prepare(&mut input, &record, &source.target).unwrap();
     let schema = Schema::from_logical(culprit_evidence::analytical::schema::samples::resources(&[]).unwrap()).unwrap();
@@ -422,13 +422,19 @@ fn settings_keep_configured_active_and_absent_default_values_separate() {
 #[tokio::test]
 async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_receipts() {
     use culprit_core::evidence::Envelope;
-    use culprit_core::evidence::test_support;
+
     use culprit_core::telemetry::{DeliveryProblem, ExportedRecord, TelemetryStream};
     use culprit_evidence::delivery::recovery::reopen;
     let catalog = culprit_store_adx::catalog::SchemaCatalog::new().unwrap();
     let schema = catalog.get(TelemetryStream::TuningObservations).unwrap();
-    let (source, records) = test_support::tuning_scope_evidence();
-    let recovery = test_support::Recovery::capture("adx:test", catalog.digest(), source, records.clone(), 2);
+    let (source, records) = culprit_workspace::capture_fixtures::tuning::tuning_scope_evidence();
+    let recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "adx:test",
+        catalog.digest(),
+        source,
+        records.clone(),
+        2,
+    );
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let envelope = Envelope::committed(&range, &batch.batch_id).unwrap();
@@ -440,7 +446,10 @@ async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_recei
         let values = schema.project(&input).unwrap();
         let encoded: Value = serde_json::from_slice(&schema.encode(&values).unwrap()).unwrap();
         let returned = crate::adapter_conformance::adx::test_support::returned(schema, &encoded);
-        test_support::assert_tuning_scope_projection(&row, &schema.logical_values(&returned).unwrap());
+        culprit_workspace::capture_fixtures::tuning::assert_tuning_scope_projection(
+            &row,
+            &schema.logical_values(&returned).unwrap(),
+        );
         let expected = projection::digest(&values).unwrap();
         assert_eq!(schema.returned_digest(&returned).unwrap(), expected);
         let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -450,7 +459,7 @@ async fn raw_tuning_plan_scopes_roundtrip_and_cannot_change_under_existing_recei
         changed[column] = json!(details.to_string());
         assert_ne!(schema.returned_digest(&changed).unwrap(), expected);
         let mut forged = row;
-        test_support::change_tuning_plan_scope(&mut forged);
+        culprit_workspace::capture_fixtures::tuning::change_tuning_plan_scope(&mut forged);
         assert_eq!(
             envelope.input(index + 1, &forged).unwrap_err().detail,
             Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))

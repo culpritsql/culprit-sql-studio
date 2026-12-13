@@ -29,6 +29,3 @@ pub type EvidenceDefinitionLink = analytical::evidence::EvidenceDefinitionLink<N
 pub type VerifiedOriginal<'a> = original_projection::VerifiedOriginal<'a, NativeRange>;
 pub type NativeProjection = original_projection::ExportProjection<TelemetryRecord>;
 pub type OriginalProjectionRecord<'a> = original_projection::OriginalProjectionRecord<'a, ExportedRecord>;
-
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support;

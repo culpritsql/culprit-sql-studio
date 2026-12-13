@@ -1,8 +1,8 @@
 //! Genuine canonical reopening exercises the existing common queue proof and Gold actor roles.
 use super::*;
+use crate::capture_fixtures::mssql_metadata_queue::MssqlMetadataQueueCase as Case;
+use crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence;
 use culprit_core::blocking::{MetadataQueueResource, NativeLockEvidence};
-use culprit_core::evidence::test_support::MssqlMetadataQueueCase as Case;
-use culprit_core::evidence::test_support::mssql_metadata_queue_evidence;
 #[tokio::test]
 async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_causes_separate_without_a_global_incarnation()
  {
@@ -12,7 +12,7 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        test_support::assert_blocking_capture(&capture, &source, &records);
+        crate::capture_fixtures::blocking::assert_blocking_capture(&capture, &source, &records);
         let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
             .unwrap()
             .report;
@@ -63,7 +63,9 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
 #[tokio::test]
 async fn resource_groups_conversion_mars_reused_transactions_prefixes_missing_native_edges_and_ended_requests_refuse_a_schema_cascade()
  {
-    for (source, records) in test_support::mssql_metadata_queue_evidence_cases().into_iter().skip(5) {
+    for (source, records) in
+        crate::capture_fixtures::mssql_metadata_queue::mssql_metadata_queue_evidence_cases().into_iter().skip(5)
+    {
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())

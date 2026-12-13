@@ -89,10 +89,10 @@ pub(crate) use publication::publication_domain;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture_fixtures::clickhouse::clickhouse_failure;
+    use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
+    use crate::capture_fixtures::suspect_pages::suspect_page_history_evidence;
     use culprit_core::engine_ids;
-    use culprit_core::evidence::test_support::SuspectPageHistoryCase;
-    use culprit_core::evidence::test_support::clickhouse_failure;
-    use culprit_core::evidence::test_support::suspect_page_history_evidence;
 
     #[test]
     fn a_reserved_file_source_is_checked_even_before_paging() {

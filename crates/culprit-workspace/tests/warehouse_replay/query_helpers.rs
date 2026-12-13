@@ -1,15 +1,15 @@
 use super::{CollectionCancellation, EvidenceReadBudget, EvidenceService};
 use culprit_core::evidence::ObjectRecoveryReader;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
+
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::query_helpers::QueryHelperPolicy;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{ComponentVersion, error_detail::DeliveryProblem};
+use culprit_workspace::capture_fixtures::ReadOnlyFixture;
 use std::sync::Arc;
 async fn service() -> (EvidenceService, ReadOnlyFixture) {
-    let (source, rows) = test_support::informational_query_evidence();
+    let (source, rows) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let service = EvidenceService::from_test_reader(
         Arc::new(culprit_portable_roster::builtin_roster()),

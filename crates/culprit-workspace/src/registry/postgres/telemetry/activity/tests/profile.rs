@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use culprit_core::TelemetryProvider;
 use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::baseline_profile_expectation;
 use culprit_core::read_adapter::SourceProfileGuard;
 use std::sync::{
     Arc,

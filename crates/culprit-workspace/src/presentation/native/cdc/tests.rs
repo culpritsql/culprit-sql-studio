@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::CdcCase;
-use culprit_core::evidence::test_support::cdc_evidence;
+use crate::capture_fixtures::cdc::CdcCase;
+use crate::capture_fixtures::cdc::cdc_evidence;
 use culprit_core::telemetry::*;
 fn report(case: CdcCase) -> CdcReport {
     let (source, rows) = cdc_evidence(case);

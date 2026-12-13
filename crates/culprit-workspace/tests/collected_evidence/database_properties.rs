@@ -1,19 +1,20 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::DatabasePropertiesCase;
+
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_workspace::capture_fixtures::database_properties::DatabasePropertiesCase;
 use culprit_workspace::collected_resources;
 
 #[tokio::test]
 async fn database_properties_replay_keeps_original_native_namespace_codes_unknowns_and_pure_meanings() {
     for case in DatabasePropertiesCase::ALL {
-        let (source, rows) = test_support::database_properties_evidence(case);
+        let (source, rows) =
+            culprit_workspace::capture_fixtures::database_properties::database_properties_evidence(case);
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        test_support::assert_operational_capture(&capture, &source, &rows);
+        culprit_workspace::capture_fixtures::assert_operational_capture(&capture, &source, &rows);
         let analysis =
             collected_resources::database_properties_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
@@ -207,7 +208,9 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
 
 #[tokio::test]
 async fn missing_property_body_preserves_original_source_count_and_partial_read_without_hydration() {
-    let (source, rows) = test_support::database_properties_evidence(DatabasePropertiesCase::Exact);
+    let (source, rows) = culprit_workspace::capture_fixtures::database_properties::database_properties_evidence(
+        DatabasePropertiesCase::Exact,
+    );
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let opened = fixture.recovery_object_reads();

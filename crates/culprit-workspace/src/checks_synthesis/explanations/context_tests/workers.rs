@@ -1,8 +1,8 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 use super::*;
+use crate::capture_fixtures::worker_starvation::{worker_starvation_basis, worker_starvation_result};
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MssqlQuestion;
-use test_support::{worker_starvation_basis, worker_starvation_result};
 
 async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpisode) {
     let (source, records) = worker_starvation_basis(shared);

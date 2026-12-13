@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::maintenance_blocking::MaintenanceBlockingCase;
+use crate::capture_fixtures::maintenance_blocking::maintenance_blocking_evidence;
 use culprit_core::analysis::maintenance_blocking::{MaintenanceProgressEvidence, explain};
-use culprit_core::evidence::test_support::MaintenanceBlockingCase;
-use culprit_core::evidence::test_support::maintenance_blocking_evidence;
 use culprit_core::telemetry::*;
 
 // The native source relationships come from the shared corpus. These canonical refs exercise the pure report;

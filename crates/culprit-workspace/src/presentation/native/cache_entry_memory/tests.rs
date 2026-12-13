@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::CacheEntryMemoryCase;
-use culprit_core::evidence::test_support::cache_entry_memory_evidence;
+use crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase;
+use crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence;
 use culprit_core::telemetry::*;
 
 fn report(case: CacheEntryMemoryCase) -> CacheEntryMemoryReport {
@@ -36,7 +36,7 @@ fn assert_no_original_sql(text: &str) {
 
 fn population_report() -> CacheEntryMemoryReport {
     let [(before_source, before_records), (after_source, after_records)] =
-        culprit_core::evidence::test_support::cache_entry_memory_comparison_evidence();
+        crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
     let evidence = |source: &CollectionDescription| {
         let mut context = source.snapshot_read_context().unwrap();
         let SourceObservation::Snapshot {

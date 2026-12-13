@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::runtime_distribution_evidence_cases;
+use crate::common::runtime_distributions::runtime_distribution_evidence_cases;
 use culprit_core::{ErrorDetail, MeasurementScope, ResetMarker, SourceOutcome, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;

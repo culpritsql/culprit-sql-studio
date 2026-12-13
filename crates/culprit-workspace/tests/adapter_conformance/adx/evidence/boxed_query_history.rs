@@ -5,14 +5,14 @@ const FAMILIES: [EvidenceFamily; 3] =
     [EvidenceFamily::QueryRuntime, EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions];
 #[tokio::test]
 async fn boxed_history_retains_completed_owner_original_ids_and_observed_membership_without_recovery() {
-    let (source, records) = test_support::boxed_query_history_evidence();
+    let (source, records) = crate::common::boxed_query_history::boxed_query_history_evidence();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     fixture.reply_families(&FAMILIES, 250);
     let capture =
         fixture.reader().read_capture(&fixture.range, &FAMILIES, EvidenceReadBudget::default(), None).await.unwrap();
-    test_support::assert_query_cohort_capture(&capture, &source, &records);
+    culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture(&capture, &source, &records);
     assert_eq!(capture.source(), &source);
     assert_eq!(capture.metrics().selected_rows, 3);
     assert_eq!(capture.metrics().recovery_objects, 0);

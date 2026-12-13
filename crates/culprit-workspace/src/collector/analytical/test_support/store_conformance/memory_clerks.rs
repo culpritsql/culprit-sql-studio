@@ -1,12 +1,12 @@
 //! Native clerk sets reuse the existing physical codec, publication proof and exact original receipts.
 use super::*;
+use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use std::sync::atomic::Ordering;
-use test_support::MemoryClerkCase;
 
 async fn collected<H: StoreEvidenceHarness>(
     case: MemoryClerkCase,
 ) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, records) = test_support::memory_clerk_evidence(case);
+    let (source, records) = crate::capture_fixtures::memory_clerks::memory_clerk_evidence(case);
     let catalog = CatalogView::new_for::<H>();
     let recovery = crate::collector::analytical::test_support::collected_resource_recovery(
         H::DESTINATION,
@@ -30,7 +30,7 @@ pub async fn original_clerk_groups_keep_exact_independent_allocations_scope_cove
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete());
         if case == MemoryClerkCase::SharedInstance {
             let CollectionTarget::Shared(instance) = &capture.source().target else {

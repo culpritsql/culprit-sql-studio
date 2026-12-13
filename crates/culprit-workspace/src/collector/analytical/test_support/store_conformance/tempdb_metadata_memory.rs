@@ -1,12 +1,12 @@
 //! Destination codecs retain original metadata-memory evidence without reinterpreting native ownership.
 use super::*;
+use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use std::sync::atomic::Ordering;
-use test_support::TempdbMetadataMemoryCase;
 
 async fn collected<H: StoreEvidenceHarness>(
     case: TempdbMetadataMemoryCase,
 ) -> (Fixture, CollectionDescription, Vec<TelemetryRecord>) {
-    let (source, records) = test_support::tempdb_metadata_memory_evidence(case);
+    let (source, records) = crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence(case);
     let catalog = CatalogView::new_for::<H>();
     let recovery = crate::collector::analytical::test_support::collected_resource_recovery(
         H::DESTINATION,
@@ -30,7 +30,9 @@ pub async fn native_feature_and_consumer_points_preserve_exact_scope_bytes_and_i
             .read_capture(&fixture.range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
             .await
             .unwrap();
-        test_support::assert_tempdb_metadata_memory_capture(&capture, &source, &records, case);
+        crate::capture_fixtures::tempdb_metadata_memory::assert_tempdb_metadata_memory_capture(
+            &capture, &source, &records, case,
+        );
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
     }

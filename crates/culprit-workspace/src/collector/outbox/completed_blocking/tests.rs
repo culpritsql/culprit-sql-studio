@@ -1,9 +1,9 @@
 use super::super::completed_capture::{CompletedCaptureLookup, ReadControl};
 use super::*;
+use crate::capture_fixtures::blocking::BlockingCase;
+use crate::capture_fixtures::blocking::blocking_evidence;
+use crate::capture_fixtures::blocking::blocking_evidence_cases;
 use crate::collector::analytical::test_support::LocalCaptureFixture;
-use culprit_core::evidence::test_support::BlockingCase;
-use culprit_core::evidence::test_support::blocking_evidence;
-use culprit_core::evidence::test_support::blocking_evidence_cases;
 use culprit_model::{ErrorDetail, limits::OperationGuard};
 use std::path::PathBuf;
 

@@ -8,7 +8,7 @@ const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 pub async fn native_object_definitions_preserve_identity_versions_payload_availability_and_source_visibility<
     H: StoreEvidenceHarness,
 >() {
-    let cases = test_support::object_definition_evidence_cases();
+    let cases = crate::capture_fixtures::object_definitions::object_definition_evidence_cases();
     let first = &cases[0].1[0];
     let changed = &cases[4].1[0];
     assert_eq!(first.native_identity(), changed.native_identity());
@@ -28,7 +28,7 @@ pub async fn native_object_definitions_preserve_identity_versions_payload_availa
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..budget() }, None)
             .await
             .unwrap();
-        test_support::assert_object_definition_capture(&capture, &source, &records);
+        crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(capture.source().observation.snapshot(), source.observation.snapshot());
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
@@ -38,7 +38,7 @@ pub async fn native_object_definitions_preserve_identity_versions_payload_availa
 pub async fn changed_native_handles_module_metadata_fingerprints_versions_or_keys_fail_original_object_proof<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::object_definition_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::object_definitions::object_definition_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let schema = fixture.catalog.get(TelemetryStream::ObjectDefinitions).unwrap();
     let details_column = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -96,7 +96,7 @@ pub async fn changed_native_handles_module_metadata_fingerprints_versions_or_key
 pub async fn truncated_object_preview_requires_native_representation_without_rereading_payloads<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::object_definition_recovery_only_evidence();
+    let (source, records) = crate::capture_fixtures::object_definitions::object_definition_recovery_only_evidence();
     let fixture = Fixture::new::<H>(source.clone(), records).await;
     fixture.reply_families(FAMILY, 250);
     let capture = fixture.reader().read_capture(&fixture.range, FAMILY, budget(), None).await.unwrap();
@@ -113,13 +113,13 @@ pub async fn explicit_recovery_hydrates_large_native_plans_from_one_exact_batch_
     H: StoreEvidenceHarness,
 >() {
     for (source, records) in [
-        test_support::object_definition_hydration_evidence(),
-        test_support::object_definition_retained_input_evidence(),
+        crate::capture_fixtures::object_definitions::object_definition_hydration_evidence(),
+        crate::capture_fixtures::object_definitions::object_definition_retained_input_evidence(),
     ]
     .into_iter()
-    .chain(test_support::object_definition_bound_join_evidence())
-    .chain(test_support::tvp_loop_evidence_cases())
-    .chain(test_support::relational_input_result_evidence_cases())
+    .chain(crate::capture_fixtures::object_definitions::bound_joins::object_definition_bound_join_evidence())
+    .chain(crate::capture_fixtures::object_definitions::tvp_loops::tvp_loop_evidence_cases())
+    .chain(crate::capture_fixtures::relational_input_question::relational_input_result_evidence_cases())
     {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let reads_before = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -149,7 +149,7 @@ pub async fn explicit_recovery_hydrates_large_native_plans_from_one_exact_batch_
             )
             .await
             .unwrap();
-        test_support::assert_object_definition_capture(&hydrated, &source, &records);
+        crate::capture_fixtures::object_definitions::assert_object_definition_capture(&hydrated, &source, &records);
         assert_eq!(hydrated.metrics().pages as usize, records.len());
         assert_eq!(hydrated.metrics().recovery_objects, 1);
         assert_eq!(hydrated.metrics().recovery_bytes, batch.bytes);
@@ -162,13 +162,13 @@ pub async fn explicit_recovery_hydrates_large_native_plans_from_one_exact_batch_
 
 pub async fn recovery_hydration_cannot_repair_a_changed_native_definition_receipt<H: StoreEvidenceHarness>() {
     for (source, records) in [
-        test_support::object_definition_hydration_evidence(),
-        test_support::object_definition_retained_input_evidence(),
+        crate::capture_fixtures::object_definitions::object_definition_hydration_evidence(),
+        crate::capture_fixtures::object_definitions::object_definition_retained_input_evidence(),
     ]
     .into_iter()
-    .chain(test_support::object_definition_bound_join_evidence())
-    .chain(test_support::tvp_loop_evidence_cases())
-    .chain(test_support::relational_input_result_evidence_cases())
+    .chain(crate::capture_fixtures::object_definitions::bound_joins::object_definition_bound_join_evidence())
+    .chain(crate::capture_fixtures::object_definitions::tvp_loops::tvp_loop_evidence_cases())
+    .chain(crate::capture_fixtures::relational_input_question::relational_input_result_evidence_cases())
     {
         let fixture = Fixture::new::<H>(source, records).await;
         let reads_before = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -195,7 +195,7 @@ pub async fn recovery_hydration_cannot_repair_a_changed_native_definition_receip
 }
 
 pub async fn missing_warehouse_definition_rows_do_not_become_native_empty_or_complete_read<H: StoreEvidenceHarness>() {
-    let (source, records) = test_support::object_definition_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::object_definitions::object_definition_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source.clone(), records).await;
     let mut rows = fixture.rows_for(EvidenceFamily::ObjectDefinitions);
     rows.remove(1);

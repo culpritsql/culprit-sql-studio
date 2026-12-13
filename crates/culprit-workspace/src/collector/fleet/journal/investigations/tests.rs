@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::fleet::scheduler::ADMISSION_START_WINDOW;
 use crate::collector::fleet::scheduler::FocusEnrollment;
 use crate::collector::fleet::scheduler::FocusedJob;
@@ -7,7 +8,6 @@ use crate::collector::fleet::scheduler::Scheduler;
 use crate::collector::fleet::scheduler::Work;
 use crate::collector::fleet::scheduler::WorkKey;
 use chrono::{DateTime, TimeDelta, Utc};
-use culprit_core::evidence::test_support::investigation_fixture;
 use culprit_core::telemetry::*;
 use std::time::Duration;
 

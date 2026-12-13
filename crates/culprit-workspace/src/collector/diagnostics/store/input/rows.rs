@@ -103,7 +103,7 @@ mod tests {
     use super::*;
 
     fn originals() -> (DiagnosticCaptureRef, CollectionDescription, Vec<ExportedRecord>) {
-        let (source, records) = culprit_core::evidence::test_support::activity_evidence_cases()
+        let (source, records) = crate::capture_fixtures::activity::activity_evidence_cases()
             .into_iter()
             .find(|(_, rows)| rows.len() > 1)
             .unwrap();

@@ -8,7 +8,7 @@ fn tuning_budget() -> EvidenceReadBudget {
 pub async fn authenticated_tuning_readback_preserves_scope_counts_definitions_and_native_source_outcomes<
     H: StoreEvidenceHarness,
 >() {
-    for (_, source, records) in test_support::tuning_evidence_cases() {
+    for (_, source, records) in crate::capture_fixtures::tuning::tuning_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -17,7 +17,7 @@ pub async fn authenticated_tuning_readback_preserves_scope_counts_definitions_an
             .read_capture(&fixture.range, FAMILIES, EvidenceReadBudget { page_rows: 1, ..tuning_budget() }, None)
             .await
             .unwrap();
-        test_support::assert_tuning_capture(&capture, &source, &records);
+        crate::capture_fixtures::tuning::assert_tuning_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
@@ -27,7 +27,8 @@ pub async fn authenticated_tuning_readback_preserves_scope_counts_definitions_an
 pub async fn changed_tuning_scopes_plan_ids_counts_keys_or_source_fail_the_original_warehouse_proof<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::tuning_evidence(test_support::TuningCase::Complete);
+    let (source, records) =
+        crate::capture_fixtures::tuning::tuning_evidence(crate::capture_fixtures::tuning::TuningCase::Complete);
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let schema = fixture.catalog.get(TelemetryStream::TuningObservations).unwrap();
     let details = schema.columns().iter().position(|column| column.name == "Details").unwrap();
@@ -60,8 +61,11 @@ pub async fn changed_tuning_scopes_plan_ids_counts_keys_or_source_fail_the_origi
 pub async fn tuning_previews_stay_gaps_until_bounded_recovery_restores_the_exact_whole_batch<
     H: StoreEvidenceHarness,
 >() {
-    for case in [test_support::TuningCase::LargeDefinition, test_support::TuningCase::LocalForcedRecovery] {
-        let (source, records) = test_support::tuning_evidence(case);
+    for case in [
+        crate::capture_fixtures::tuning::TuningCase::LargeDefinition,
+        crate::capture_fixtures::tuning::TuningCase::LocalForcedRecovery,
+    ] {
+        let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(vec![fixture.rows.clone()]);
@@ -81,7 +85,7 @@ pub async fn tuning_previews_stay_gaps_until_bounded_recovery_restores_the_exact
             )
             .await
             .unwrap();
-        test_support::assert_tuning_capture(&capture, &source, &records);
+        crate::capture_fixtures::tuning::assert_tuning_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(capture.metrics().recovery_bytes, fixture.range.manifest().batches[0].bytes);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before + 1);

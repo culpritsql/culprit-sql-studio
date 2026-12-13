@@ -1,6 +1,8 @@
 //! Same canonical EOF/original/history owners as the existing profile path; no alternate diagnosis or source.
 use super::*;
-use test_support::{ParallelOperatorCase as Case, parallel_operator_fixture, parallel_operator_result};
+use crate::capture_fixtures::current_execution_profile::operator_context::{
+    ParallelOperatorCase as Case, parallel_operator_fixture, parallel_operator_result,
+};
 async fn originals(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, EvidenceCapture, EvidenceCapture) {
     captures_from_fixture(parallel_operator_fixture(case), sequence, false, |focus, execution| {
         parallel_operator_result(focus, execution, case)

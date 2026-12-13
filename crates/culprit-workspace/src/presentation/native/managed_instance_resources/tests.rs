@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
+use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
 use crate::presentation::waits::wire::managed_instance_resources::value as public_json;
 use crate::reports::fixtures::ReportFixture;
-use culprit_core::evidence::test_support::ManagedInstanceResourceCase;
-use culprit_core::evidence::test_support::managed_instance_resource_case;
 use culprit_model::disclosure::SqlDisclosure;
 
 fn granted_policy() -> SqlDisclosure {

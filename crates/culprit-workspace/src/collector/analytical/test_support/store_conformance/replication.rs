@@ -1,6 +1,8 @@
 use super::*;
+use crate::capture_fixtures::replication::{
+    ReplicationCase, assert_replication_capture, replication_evidence, replication_evidence_cases,
+};
 use std::sync::atomic::Ordering;
-use test_support::{ReplicationCase, assert_replication_capture, replication_evidence, replication_evidence_cases};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ReplicationSamples];
 

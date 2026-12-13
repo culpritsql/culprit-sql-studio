@@ -1,14 +1,16 @@
 //! Composed writer binding and focused counter-role admission tests over `MssqlBinding`.
 use super::writer_focus;
 use crate::registry::mssql::MssqlBinding;
-use culprit_core::{
-    Observation, ObservationBody, TelemetryProvider,
-    evidence::test_support::page_writer::focused_role_matches,
-    facts::{EngineFact, MssqlFact},
-    telemetry::*,
-};
 use culprit_mssql::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
+use {
+    crate::capture_fixtures::page_writer::focused_role_matches,
+    culprit_core::{
+        Observation, ObservationBody, TelemetryProvider,
+        facts::{EngineFact, MssqlFact},
+        telemetry::*,
+    },
+};
 
 #[tokio::test]
 async fn bound_writer_investigation_accepts_observation_through_installed_binding() {

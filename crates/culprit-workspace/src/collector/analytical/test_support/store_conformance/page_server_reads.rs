@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 pub async fn page_server_runtime_fragments_keep_native_precision_scope_and_missing_values_without_recovery<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::page_server_read_evidence_cases() {
+    for case in crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases() {
         let fixture = Fixture::new::<H>(case.source.clone(), case.records.clone()).await;
         let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
@@ -19,7 +19,11 @@ pub async fn page_server_runtime_fragments_keep_native_precision_scope_and_missi
             )
             .await
             .unwrap();
-        test_support::assert_page_server_read_capture(&capture, &case.source, &case.records);
+        crate::capture_fixtures::page_server_reads::assert_page_server_read_capture(
+            &capture,
+            &case.source,
+            &case.records,
+        );
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opens, "{}", case.name);
         if case.name == "native_fragment" {
             let TelemetryRecord::QueryRuntime(row) = &capture.records()[0].row().record else { panic!() };
@@ -35,7 +39,7 @@ pub async fn page_server_runtime_fragments_keep_native_precision_scope_and_missi
 pub async fn page_server_body_native_population_clock_and_namespace_tampering_fail_original_receipts<
     H: StoreEvidenceHarness,
 >() {
-    let case = test_support::page_server_read_evidence_cases().remove(0);
+    let case = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(case.source.clone(), case.records.clone()).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();
@@ -80,7 +84,7 @@ pub async fn page_server_body_native_population_clock_and_namespace_tampering_fa
 }
 
 pub async fn missing_remote_read_fragment_keeps_original_selected_count_and_explicit_gap<H: StoreEvidenceHarness>() {
-    let case = test_support::page_server_read_evidence_cases().remove(0);
+    let case = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(case.source.clone(), case.records.clone()).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     fixture.replies(vec![vec![]]);

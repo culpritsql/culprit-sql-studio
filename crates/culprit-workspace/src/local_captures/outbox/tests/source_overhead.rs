@@ -1,6 +1,6 @@
 use super::*;
+use crate::capture_fixtures::source_overhead::assert_native_source_overhead_summary;
 use crate::collector::analytical::test_support::SourceAcquisitionCase;
-use culprit_core::evidence::test_support::assert_native_source_overhead_summary;
 use culprit_core::{HistoricalSourceOverhead, SourceAcquisitionSeal};
 async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Result<Box<LocalSourceOverhead>> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();

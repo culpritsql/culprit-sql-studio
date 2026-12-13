@@ -42,7 +42,7 @@ async fn try_read(
 
 #[tokio::test]
 async fn runtime_and_companion_cases_preserve_separate_original_rows_scopes_and_clocks_without_recovery() {
-    for case in test_support::query_store_statement_evidence_cases() {
+    for case in crate::common::page_server_definitions::query_store_statement_evidence_cases() {
         let unicode = case.name == "short_unicode_sql";
         for (is_definition, (source, records)) in
             std::iter::once((false, case.runtime)).chain(case.definitions.map(|pair| (true, pair)))
@@ -57,7 +57,9 @@ async fn runtime_and_companion_cases_preserve_separate_original_rows_scopes_and_
                 assert!(!capture.is_read_complete());
                 assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::DetailInRecovery));
             } else {
-                test_support::assert_query_cohort_capture(&capture, &source, &records);
+                culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture(
+                    &capture, &source, &records,
+                );
             }
             assert_eq!(capture.source(), &source, "{}", case.name);
             assert_eq!(capture.metrics().selected_rows, 1);
@@ -79,11 +81,11 @@ async fn runtime_and_companion_cases_preserve_separate_original_rows_scopes_and_
 
 #[tokio::test]
 async fn explicit_same_capture_family_selection_keeps_both_original_streams_without_hydration() {
-    let (source, records) = test_support::boxed_query_history_evidence();
+    let (source, records) = crate::common::boxed_query_history::boxed_query_history_evidence();
     let fixture = fixture(source.clone(), records.clone(), &[RUNTIME, DEFINITIONS]).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let capture = read(&fixture, &[RUNTIME, DEFINITIONS], None).await;
-    test_support::assert_query_cohort_capture(&capture, &source, &records);
+    culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture(&capture, &source, &records);
     assert_eq!(capture.metrics().selected_rows, 2);
     assert_eq!(capture.captured_rows(TelemetryStream::QueryRuntime), Some(1));
     assert_eq!(capture.captured_rows(TelemetryStream::QueryDefinitions), Some(1));
@@ -106,8 +108,10 @@ async fn explicit_same_capture_family_selection_keeps_both_original_streams_with
 
 #[tokio::test]
 async fn changed_native_query_incarnation_cannot_borrow_the_original_runtime_receipt() {
-    let case =
-        test_support::query_store_statement_evidence_cases().into_iter().find(|case| case.name == "matched").unwrap();
+    let case = crate::common::page_server_definitions::query_store_statement_evidence_cases()
+        .into_iter()
+        .find(|case| case.name == "matched")
+        .unwrap();
     let fixture = fixture(case.runtime.0, case.runtime.1, &[RUNTIME]).await;
     let opens = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();
@@ -139,7 +143,7 @@ async fn changed_native_query_incarnation_cannot_borrow_the_original_runtime_rec
 
 #[tokio::test]
 async fn short_unicode_sql_keeps_an_explicit_gap_until_the_exact_original_object_budget_is_admitted() {
-    let case = test_support::query_store_statement_evidence_cases()
+    let case = crate::common::page_server_definitions::query_store_statement_evidence_cases()
         .into_iter()
         .find(|case| case.name == "short_unicode_sql")
         .unwrap();
@@ -171,7 +175,7 @@ async fn short_unicode_sql_keeps_an_explicit_gap_until_the_exact_original_object
     );
     let hydrated =
         read(&fixture, &[DEFINITIONS], Some(RecoveryPayloadBudget { max_objects: 1, max_bytes: bytes })).await;
-    test_support::assert_query_cohort_capture(&hydrated, &source, &records);
+    culprit_workspace::capture_fixtures::query_cohorts::assert_query_cohort_capture(&hydrated, &source, &records);
     let TelemetryRecord::QueryDefinition(native) = &hydrated.records()[0].row().record else { panic!() };
     let DefinitionPayload::Available { text, .. } = &native.sql else { panic!() };
     assert!(text.chars().count() < 512 && text.len() > 1024);

@@ -1,10 +1,10 @@
 //! Controlled presentation cases through the canonical native-history interpreters, never native qualification.
-use culprit_core::evidence::test_support::CdcCase;
-use culprit_core::evidence::test_support::ChangeFeedCase;
-use culprit_core::evidence::test_support::cdc_evidence;
-use culprit_core::evidence::test_support::change_capture_multiple_errors;
-use culprit_core::evidence::test_support::change_feed_evidence;
 use culprit_core::{Result, telemetry::*};
+use culprit_workspace::capture_fixtures::cdc::CdcCase;
+use culprit_workspace::capture_fixtures::cdc::cdc_evidence;
+use culprit_workspace::capture_fixtures::change_capture::multiple_errors as change_capture_multiple_errors;
+use culprit_workspace::capture_fixtures::change_feed::ChangeFeedCase;
+use culprit_workspace::capture_fixtures::change_feed::change_feed_evidence;
 use std::{collections::BTreeMap, path::PathBuf};
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     culprit_core::i18n::scope("en", generate)

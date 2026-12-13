@@ -1,9 +1,9 @@
 use super::*;
+use crate::capture_fixtures::backup_history::BackupHistoryCase;
+use crate::capture_fixtures::backup_history::backup_history_evidence;
+use crate::capture_fixtures::columnstore_rowgroups::ColumnstoreRowgroupCase;
+use crate::capture_fixtures::columnstore_rowgroups::columnstore_rowgroup_evidence;
 use culprit_core::SourceState;
-use culprit_core::evidence::test_support::BackupHistoryCase;
-use culprit_core::evidence::test_support::ColumnstoreRowgroupCase;
-use culprit_core::evidence::test_support::backup_history_evidence;
-use culprit_core::evidence::test_support::columnstore_rowgroup_evidence;
 async fn snapshot(
     reader: &OutboxCaptureReader,
     id: &str,

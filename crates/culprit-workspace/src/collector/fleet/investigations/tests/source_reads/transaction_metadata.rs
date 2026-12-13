@@ -1,11 +1,11 @@
 //! The actual controller, scheduler, canonical Outbox and verifier operate over controlled originals.
 //! This proves lifecycle ownership, not a native metadata wait or production cost qualification.
 use super::*;
-use culprit_core::evidence::test_support::TransactionMetadataContinuationCase as Case;
-use culprit_core::evidence::test_support::TransactionMetadataObservation as Observation;
-use culprit_core::evidence::test_support::transaction_metadata_continuation_result;
-use culprit_core::evidence::test_support::transaction_metadata_original;
-use culprit_core::evidence::test_support::transaction_metadata_original_at;
+use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataContinuationCase as Case;
+use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataObservation as Observation;
+use crate::capture_fixtures::transaction_metadata::continuation::transaction_metadata_continuation_result;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_original_at;
 use culprit_core::telemetry::PostgresQuestion;
 use std::sync::atomic::Ordering;
 

@@ -1,9 +1,9 @@
 use super::*;
+use crate::capture_fixtures::transaction_metadata::TransactionMetadataCase as Case;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_answer;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_original;
+use crate::capture_fixtures::transaction_metadata::transaction_metadata_result;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support::TransactionMetadataCase as Case;
-use culprit_core::evidence::test_support::transaction_metadata_answer;
-use culprit_core::evidence::test_support::transaction_metadata_original;
-use culprit_core::evidence::test_support::transaction_metadata_result;
 use culprit_core::telemetry::PostgresQuestion;
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let (basis, result, episode, _) = scenario_with_slru(case, sequence, None).await;
@@ -11,14 +11,14 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
 }
 enum InitialPoint {
     Ordinary,
-    Retained(test_support::TransactionMetadataSlruCase),
-    Continuation(test_support::TransactionMetadataContinuationCase),
-    Xmin(test_support::TransactionMetadataXminCase),
+    Retained(crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase),
+    Continuation(crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataContinuationCase),
+    Xmin(crate::capture_fixtures::transaction_metadata_xmin::TransactionMetadataXminCase),
 }
 async fn scenario_with_slru(
     case: Case,
     sequence: u64,
-    slru: Option<test_support::TransactionMetadataSlruCase>,
+    slru: Option<crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase>,
 ) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, Option<EvidenceCapture>) {
     scenario_point(case, sequence, slru.map_or(InitialPoint::Ordinary, InitialPoint::Retained)).await
 }
@@ -61,20 +61,23 @@ async fn scenario_point(
     }
     let (source, rows, context) = match selection {
         InitialPoint::Retained(case) => {
-            let [before, (source, rows)] = test_support::transaction_metadata_slru_pair(&focus, &execution, case);
+            let [before, (source, rows)] =
+                crate::capture_fixtures::transaction_metadata::transaction_metadata_slru_pair(&focus, &execution, case);
             (source, rows, Some(before))
         }
         InitialPoint::Continuation(case) => {
-            let (source, rows) = test_support::transaction_metadata_continuation_result(
+            let (source, rows) = crate::capture_fixtures::transaction_metadata::continuation::transaction_metadata_continuation_result(
                 &focus,
                 &execution,
                 case,
-                test_support::TransactionMetadataObservation::Initial,
+                crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataObservation::Initial,
             );
             (source, rows, None)
         }
         InitialPoint::Xmin(case) => {
-            let (source, rows) = test_support::transaction_metadata_xmin_result(&focus, &execution, case);
+            let (source, rows) = crate::capture_fixtures::transaction_metadata_xmin::transaction_metadata_xmin_result(
+                &focus, &execution, case,
+            );
             (source, rows, None)
         }
         InitialPoint::Ordinary => {
@@ -246,7 +249,7 @@ fn required_nullable_cache_and_slru_fields_roundtrip_null_without_a_compatibilit
 
 #[tokio::test]
 async fn retained_slru_endpoints_reach_gold_with_exact_refs_without_importing_other_actors_xmin_or_culprits() {
-    use test_support::TransactionMetadataSlruCase as Slru;
+    use crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase as Slru;
     for (index, case) in [Slru::Continued, Slru::LatePoint, Slru::Partial, Slru::Zero].into_iter().enumerate() {
         let sequence = 913_000 + index as u64 * 10;
         let (basis, result, episode, context) = scenario_with_slru(Case::Overflow, sequence, Some(case)).await;
@@ -275,7 +278,7 @@ async fn retained_slru_endpoints_reach_gold_with_exact_refs_without_importing_ot
 }
 #[tokio::test]
 async fn missing_fields_foreign_reset_or_unordered_context_never_becomes_request_causality() {
-    use test_support::TransactionMetadataSlruCase as Slru;
+    use crate::capture_fixtures::transaction_metadata::TransactionMetadataSlruCase as Slru;
     for (index, case) in [
         Slru::UnknownReset,
         Slru::ChangedReset,
@@ -309,7 +312,7 @@ mod continuation;
 
 #[tokio::test]
 async fn exact_native_xmin_sessions_reach_gold_as_session_only_candidates_with_conditional_lifetime_advice() {
-    use test_support::TransactionMetadataXminCase as Xmin;
+    use crate::capture_fixtures::transaction_metadata_xmin::TransactionMetadataXminCase as Xmin;
     for (index, case) in [Xmin::Session, Xmin::PreviousStatement, Xmin::Partial].into_iter().enumerate() {
         let (basis, result, episode, _) =
             scenario_point(Case::Clear, 945_000 + index as u64 * 10, InitialPoint::Xmin(case)).await;
@@ -346,7 +349,7 @@ async fn exact_native_xmin_sessions_reach_gold_as_session_only_candidates_with_c
 #[tokio::test]
 async fn unresolved_future_foreign_prepared_and_unqualified_retention_sources_remain_facts_without_a_query_or_primary_fix()
  {
-    use test_support::TransactionMetadataXminCase as Xmin;
+    use crate::capture_fixtures::transaction_metadata_xmin::TransactionMetadataXminCase as Xmin;
     for (index, case) in [
         Xmin::UnresolvedSession,
         Xmin::FutureGeneration,
@@ -376,9 +379,12 @@ async fn unresolved_future_foreign_prepared_and_unqualified_retention_sources_re
 
 #[tokio::test]
 async fn a_reused_retainer_pid_keeps_its_own_backend_generation_and_never_borrows_the_old_cache_sql_or_caller() {
-    let (basis, result, episode, _) =
-        scenario_point(Case::Clear, 945_200, InitialPoint::Xmin(test_support::TransactionMetadataXminCase::ReusedPid))
-            .await;
+    let (basis, result, episode, _) = scenario_point(
+        Case::Clear,
+        945_200,
+        InitialPoint::Xmin(crate::capture_fixtures::transaction_metadata_xmin::TransactionMetadataXminCase::ReusedPid),
+    )
+    .await;
     let revisions = history(episode, 945_202).await;
     let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
     output.validate().unwrap();
@@ -585,11 +591,12 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         let execution =
             SourceReadExecutionScope::from_context(focus.question, &focus.original_context(basis.source()).unwrap())
                 .unwrap();
-        let (res_src, mut res_rows) = test_support::transaction_metadata_xmin_result(
-            &focus,
-            &execution,
-            test_support::TransactionMetadataXminCase::Session,
-        );
+        let (res_src, mut res_rows) =
+            crate::capture_fixtures::transaction_metadata_xmin::transaction_metadata_xmin_result(
+                &focus,
+                &execution,
+                crate::capture_fixtures::transaction_metadata_xmin::TransactionMetadataXminCase::Session,
+            );
         let TelemetryRecord::Operational(op_row) = &mut res_rows[0] else { panic!() };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
             culprit_core::facts::PostgresFact::PostgresTransactionMetadata(point),

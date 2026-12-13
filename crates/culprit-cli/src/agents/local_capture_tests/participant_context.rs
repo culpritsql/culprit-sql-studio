@@ -1,10 +1,10 @@
 use super::*;
-use culprit_core::evidence::test_support::current_request_work_evidence_cases;
-use culprit_core::evidence::test_support::focused_request_memory_evidence;
-use culprit_core::evidence::test_support::request_memory_evidence_cases;
-use culprit_core::evidence::test_support::reservation_demand_evidence_cases;
-use culprit_core::evidence::test_support::task_space_evidence_cases;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::capture_fixtures::current_request_work::current_request_work_evidence_cases;
+use culprit_workspace::capture_fixtures::investigations::memory::focused_request_memory_evidence;
+use culprit_workspace::capture_fixtures::request_memory::request_memory_evidence_cases;
+use culprit_workspace::capture_fixtures::request_memory::reservation_demand_evidence_cases;
+use culprit_workspace::capture_fixtures::task_space::task_space_evidence_cases;
 
 #[tokio::test]
 async fn grant_participants_keep_native_amounts_and_checked_request_context_without_transferring_a_statement() {
@@ -371,7 +371,9 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
 
 #[tokio::test]
 async fn mssql_current_request_work_mcp_uses_canonical_words_and_no_database_reader_or_native_plan_authority() {
-    for (source, rows) in culprit_core::evidence::test_support::mssql_current_work_evidence_cases() {
+    for (source, rows) in
+        culprit_workspace::capture_fixtures::current_request_work::mssql::mssql_current_work_evidence_cases()
+    {
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));

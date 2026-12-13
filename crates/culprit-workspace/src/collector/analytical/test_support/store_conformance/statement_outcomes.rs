@@ -15,7 +15,7 @@ fn column(fixture: &Fixture, name: &str) -> usize {
 }
 
 pub async fn exact_statement_outcomes_and_node_bindings_replay_without_payload_recovery<H: StoreEvidenceHarness>() {
-    for (source, records) in test_support::statement_work_evidence_cases() {
+    for (source, records) in crate::capture_fixtures::statement_work::statement_work_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -24,7 +24,7 @@ pub async fn exact_statement_outcomes_and_node_bindings_replay_without_payload_r
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)
             .await
             .unwrap();
-        test_support::assert_statement_work_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_statement_work_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(capture.metrics().recovery_objects, 0);
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
@@ -38,7 +38,7 @@ pub async fn exact_statement_outcomes_and_node_bindings_replay_without_payload_r
 pub async fn a_missing_outcome_point_preserves_original_count_and_unknown_values_even_with_recovery_enabled<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::statement_outcome_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::statement_work::statement_outcome_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source.clone(), records).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
@@ -66,7 +66,7 @@ pub async fn a_missing_outcome_point_preserves_original_count_and_unknown_values
 pub async fn schema_count_unit_clock_and_scope_tampering_cannot_change_the_original_outcome_receipt<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::statement_outcome_evidence_cases().remove(0);
+    let (source, records) = crate::capture_fixtures::statement_work::statement_outcome_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     let opened = fixture.recovery.object_reads.load(Ordering::SeqCst);
     *fixture.recovery.fault.lock().unwrap() = Fault::None;

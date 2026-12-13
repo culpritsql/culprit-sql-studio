@@ -2,18 +2,18 @@
 use super::*;
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::blocking::{MetadataQueueIssue, MetadataQueueStatus};
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::MetadataQueueCase;
+
+use crate::capture_fixtures::metadata_queue::MetadataQueueCase;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 
 #[tokio::test]
 async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_callers_and_original_refs() {
     for case in [MetadataQueueCase::Observed, MetadataQueueCase::MissingSql, MetadataQueueCase::IdleHolder] {
-        let (source, records) = test_support::metadata_queue_evidence(case);
+        let (source, records) = crate::capture_fixtures::metadata_queue::metadata_queue_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        test_support::assert_blocking_capture(&capture, &source, &records);
+        crate::capture_fixtures::blocking::assert_blocking_capture(&capture, &source, &records);
         let original = capture.verified_original().unwrap();
         let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
             .unwrap()
@@ -84,7 +84,7 @@ async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_m
         PreparedOwner,
         NoNativeDetails,
     ] {
-        let (source, records) = test_support::metadata_queue_evidence(case);
+        let (source, records) = crate::capture_fixtures::metadata_queue::metadata_queue_evidence(case);
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
@@ -108,7 +108,8 @@ async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_m
 }
 #[tokio::test]
 async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_cannot_borrow_a_holder_or_victim_identity() {
-    let (source, records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let (source, records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
@@ -118,7 +119,8 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
     assert!(report.metadata_queue.evidence.cascades.is_empty());
     assert!(report.metadata_queue.evidence.issues.contains(&MetadataQueueIssue::IncompleteRead));
 
-    let (source, records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let (source, records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let original = capture.verified_original().unwrap();
@@ -163,7 +165,8 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
 
 #[test]
 fn native_lock_points_cannot_be_published_as_baseline_or_beyond_their_original_source_clock() {
-    let (source, records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let (source, records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
     let capture = CaptureIdentity { observation_id: "native-lock-source-fit".into(), revision: None };
     assert!(ExportedRecord::new(&source, &capture, records[0].clone()).is_ok());
     let mut baseline = source.clone();
@@ -184,7 +187,8 @@ fn native_lock_points_cannot_be_published_as_baseline_or_beyond_their_original_s
 #[tokio::test]
 async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalation_or_healthy_absence() {
     // 1. Hot-standby / managed cloud read-replica scope preserves exact relation-lock queue actors when observed.
-    let (mut standby_source, standby_records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let (mut standby_source, standby_records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
     if let SourceObservation::Activity {
         snapshot,
         header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
@@ -208,7 +212,8 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
 
     // 2. Direct two-actor relation lock without a pending AccessExclusive gatekeeper keeps MetadataQueueStatus::Unavailable
     // and attributes only NativeBlockingOwner.
-    let (direct_source, direct_records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let (direct_source, direct_records) =
+        crate::capture_fixtures::blocking::blocking_evidence(crate::capture_fixtures::blocking::BlockingCase::Matched);
     let direct_fixture = Fixture::new(direct_source, direct_records).await;
     let direct_capture = direct_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     let direct_report =

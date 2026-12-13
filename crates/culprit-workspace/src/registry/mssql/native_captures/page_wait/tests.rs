@@ -1,6 +1,6 @@
 use super::*;
 fn focus() -> ActivityWaitFocus {
-    culprit_core::evidence::test_support::shared_page_wait_evidence_cases()
+    crate::capture_fixtures::page_waits::shared_page_wait_evidence_cases()
         .into_iter()
         .find_map(|(source, _)| match source.observation {
             SourceObservation::Snapshot {

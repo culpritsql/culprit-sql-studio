@@ -1,4 +1,5 @@
 use super::*;
+use crate::capture_fixtures::commit_pipeline::{CommitPipelineCase as Case, commit_pipeline_fixture};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::StorageRead;
@@ -6,7 +7,6 @@ use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineFact, CommitPipelineIncrease, CommitPipelineReport, CommitPipelineStage,
     ResetMarker,
 };
-use test_support::{CommitPipelineCase as Case, commit_pipeline_fixture};
 
 async fn captures(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
     let mut captures = Vec::new();
@@ -414,7 +414,7 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
 
         // Attach same-owner FileIo (log stall), ConfiguredLogRateLimits, and HyperscaleLogComponent context captures
         // to prove downstream context enriches reasons without turning correlated points into culprit queries.
-        let (mut io_src, mut io_rows) = test_support::file_io_evidence_cases().remove(0);
+        let (mut io_src, mut io_rows) = crate::capture_fixtures::file_io::file_io_evidence_cases().remove(0);
         io_src.target = primary_target.clone();
         io_src.partition = primary_partition.clone();
         io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FileIo(f))) if f.kind == culprit_core::FileKind::Log)));
@@ -423,7 +423,8 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
             hdr.sources[0] = StateSourceCoverage::collected(hdr.sources[0].source.clone(), io_rows.len() as u32);
         }
 
-        let (mut rate_src, mut rate_rows) = test_support::configured_log_rate_evidence_cases().remove(0);
+        let (mut rate_src, mut rate_rows) =
+            crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases().remove(0);
         rate_src.target = primary_target.clone();
         rate_src.partition = primary_partition.clone();
         rate_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(_))))));
@@ -443,7 +444,8 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
                 vec![StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), rate_rows.len() as u32, false)];
         }
 
-        let (mut hs_src, mut hs_rows) = test_support::hyperscale_log_component_evidence_cases().remove(0);
+        let (mut hs_src, mut hs_rows) =
+            crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases().remove(0);
         hs_src.target = primary_target;
         hs_src.partition = primary_partition;
         for rec in &mut hs_rows {
@@ -457,9 +459,18 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
             }
         }
 
-        fixture.originals.push(test_support::CommitPipelineOriginalFixture { source: io_src, records: io_rows });
-        fixture.originals.push(test_support::CommitPipelineOriginalFixture { source: rate_src, records: rate_rows });
-        fixture.originals.push(test_support::CommitPipelineOriginalFixture { source: hs_src, records: hs_rows });
+        fixture.originals.push(crate::capture_fixtures::commit_pipeline::CommitPipelineOriginalFixture {
+            source: io_src,
+            records: io_rows,
+        });
+        fixture.originals.push(crate::capture_fixtures::commit_pipeline::CommitPipelineOriginalFixture {
+            source: rate_src,
+            records: rate_rows,
+        });
+        fixture.originals.push(crate::capture_fixtures::commit_pipeline::CommitPipelineOriginalFixture {
+            source: hs_src,
+            records: hs_rows,
+        });
 
         let seq_base = 1_190_000 + (idx as u64) * 20;
         let mut caps = Vec::new();

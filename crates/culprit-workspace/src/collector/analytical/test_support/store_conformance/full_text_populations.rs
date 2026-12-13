@@ -2,8 +2,8 @@ use super::*;
 pub async fn selected_full_text_populations_preserve_original_target_scope_native_states_nulls_and_coverage<
     H: StoreEvidenceHarness,
 >() {
-    for case in test_support::FullTextPopulationCase::ALL {
-        let (source, records) = test_support::full_text_population_evidence(case);
+    for case in crate::capture_fixtures::full_text_populations::FullTextPopulationCase::ALL {
+        let (source, records) = crate::capture_fixtures::full_text_populations::full_text_population_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.reply_families(&[EvidenceFamily::OperationalSamples], 1);
         let capture = fixture
@@ -16,7 +16,7 @@ pub async fn selected_full_text_populations_preserve_original_target_scope_nativ
             )
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
     }
 }
@@ -24,8 +24,9 @@ pub async fn selected_full_text_populations_preserve_original_target_scope_nativ
 pub async fn a_changed_native_runtime_status_cannot_borrow_the_original_population_row_receipt<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) =
-        test_support::full_text_population_evidence(test_support::FullTextPopulationCase::Processing);
+    let (source, records) = crate::capture_fixtures::full_text_populations::full_text_population_evidence(
+        crate::capture_fixtures::full_text_populations::FullTextPopulationCase::Processing,
+    );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();

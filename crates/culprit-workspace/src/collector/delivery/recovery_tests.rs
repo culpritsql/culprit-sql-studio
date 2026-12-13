@@ -1,5 +1,4 @@
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::Recovery;
+use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
@@ -7,8 +6,8 @@ use culprit_model::ErrorDetail;
 use std::sync::atomic::Ordering;
 
 fn foreign_population_binding(empty: bool) -> Recovery {
-    let (source, records) = test_support::query_population_evidence();
-    let (fixture, _) = test_support::fixture();
+    let (source, records) = crate::capture_fixtures::query_populations::query_population_evidence();
+    let (fixture, _) = crate::capture_fixtures::fixture();
     let mut recovery =
         Recovery::capture("header-admission-fixture", fixture.contract.schema_digest(), source, records, 42);
     if empty {

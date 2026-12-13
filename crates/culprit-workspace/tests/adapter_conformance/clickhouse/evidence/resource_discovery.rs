@@ -67,7 +67,7 @@ async fn published_resource_search_uses_existing_table_parameterized_namespace_w
 }
 #[tokio::test]
 async fn genuine_publication_projection_roundtrips_through_the_existing_physical_decoder() {
-    let (source, records) = test_support::informational_query_evidence();
+    let (source, records) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
     let fixture = Fixture::new_for_streams(
         source.clone(),
         records,
@@ -144,7 +144,7 @@ async fn published_answer_headers_use_the_existing_clickhouse_query_with_bound_o
 }
 #[tokio::test]
 async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_refused() {
-    let (source, output) = test_support::empty_derived_diagnosis_output(true);
+    let (source, output) = culprit_workspace::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(true);
     let fixture = Fixture::new_for_streams(
         source,
         output.into_records().collect(),
@@ -165,7 +165,7 @@ async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_h
     assert!(
         culprit_evidence::analytical::evidence::matches_resource_hint(&page.candidates[0], &fixture.range).unwrap()
     );
-    let (source, rows) = test_support::informational_query_evidence();
+    let (source, rows) = culprit_workspace::capture_fixtures::informational::informational_query_evidence();
     let raw =
         Fixture::new_for_streams(source, rows, &[TelemetryStream::QueryRuntime, TelemetryStream::QueryWaits]).await;
     request.recovery_store_id = raw.range.store_id().into();

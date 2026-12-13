@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::InvestigationFixture;
-use culprit_core::evidence::test_support::investigation_fixture;
+use crate::capture_fixtures::investigations::InvestigationFixture;
+use crate::capture_fixtures::investigations::investigation_fixture;
 
 fn attach_native_issuer(registration: ProviderRegistration) -> ProviderRegistration {
     #[cfg(feature = "collector")]
@@ -280,7 +280,7 @@ fn unobserved_or_foreign_native_session_work_cannot_replace_native_cost_measurem
     assert_eq!(factories.load(Ordering::SeqCst), 0);
 
     // 2. A valid settled native_session_work measured against a DIFFERENT target must NOT satisfy verify_cost.
-    let foreign_work = *culprit_core::evidence::test_support::native_source_overhead_read_metrics()
+    let foreign_work = *crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics()
         .native_session_work
         .expect("fixture has settled native_session_work");
     let foreign_fixture = build_empty_counter_fixture(foreign_work.clone());
@@ -359,7 +359,7 @@ fn stale_window_or_unsettled_qualification_phases_cannot_satisfy_verify_cost() {
     };
 
     let base_fixture = investigation_fixture();
-    let mut base_work = *culprit_core::evidence::test_support::native_source_overhead_read_metrics()
+    let mut base_work = *crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics()
         .native_session_work
         .expect("fixture has settled native_session_work");
     base_work.as_mssql_mut().unwrap().interval.as_mut().unwrap().context.target = base_fixture.source.target.clone();

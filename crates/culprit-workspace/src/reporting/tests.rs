@@ -614,8 +614,8 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
 }
 
 fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
-    use culprit_core::evidence::test_support::JobExecutionCase;
-    use culprit_core::evidence::test_support::job_execution_evidence;
+    use crate::capture_fixtures::job_executions::JobExecutionCase;
+    use crate::capture_fixtures::job_executions::job_execution_evidence;
     use culprit_core::{facts::EngineFact, telemetry::TelemetryRecord};
 
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
@@ -875,8 +875,8 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
 }
 
 fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
-    use culprit_core::evidence::test_support::ReadableSecondaryCase;
-    use culprit_core::evidence::test_support::readable_secondary_evidence;
+    use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase;
+    use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence;
     use culprit_core::{
         ObservationBody,
         facts::{EngineFact, PostgresFact},

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::CounterRatioCase;
-use culprit_core::evidence::test_support::counter_ratio_evidence;
+use crate::capture_fixtures::counter_ratios::CounterRatioCase;
+use crate::capture_fixtures::counter_ratios::counter_ratio_evidence;
 use culprit_core::{SourceOutcome, telemetry::*};
 
 fn report(case: CounterRatioCase) -> CounterRatioReport {

@@ -3,11 +3,11 @@ use super::{
     runtime::Runtime,
     support::{Frame, Harness, capture_frame},
 };
+use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
+use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use crate::collector::diagnostics::DiagnosticPolicies;
 use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::scheduler::Outcome;
-use culprit_core::evidence::test_support::PageTaskHolderCase;
-use culprit_core::evidence::test_support::page_task_holder_fixture;
 use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 

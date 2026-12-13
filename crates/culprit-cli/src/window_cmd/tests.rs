@@ -102,8 +102,8 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
 
 #[test]
 fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
-    use culprit_core::evidence::test_support::{JobsCase, jobs_evidence};
     use culprit_core::{telemetry::*, *};
+    use culprit_workspace::capture_fixtures::jobs::{JobsCase, jobs_evidence};
 
     let (source, records) = jobs_evidence(JobsCase::Failed);
     let observed = source.observation.snapshot().unwrap();

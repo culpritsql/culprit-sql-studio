@@ -1,11 +1,11 @@
 //! Composed SQL Server live activity, census, replica partitioning and measured-profile tests through `MssqlBinding`.
 use super::*;
-use culprit_core::{
-    Error, ErrorCode, Provider, SessionStatementContext, SourceState, WaitResourceKind,
-    evidence::test_support::baseline_profile_expectation,
-};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use {
+    crate::capture_fixtures::baseline_profile::baseline_profile_expectation,
+    culprit_core::{Error, ErrorCode, Provider, SessionStatementContext, SourceState, WaitResourceKind},
+};
 
 const OTHER_REPLICA: &str = "91487244-730d-4b83-8e49-d482241c7289";
 

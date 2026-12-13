@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::object_definitions::memory_feedback::{MemoryFeedbackCase, memory_feedback_evidence};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeRange;
 use std::sync::atomic::Ordering;
-use test_support::{MemoryFeedbackCase, memory_feedback_evidence};
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 
@@ -19,7 +19,7 @@ pub async fn retained_feedback_corpus_hydrates_exact_native_records_once_without
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         assert_eq!(preview.source(), &source);
         if matches!(case, MemoryFeedbackCase::SourceUnavailable | MemoryFeedbackCase::PayloadUnavailable) {
-            test_support::assert_object_definition_capture(&preview, &source, &records);
+            crate::capture_fixtures::object_definitions::assert_object_definition_capture(&preview, &source, &records);
             assert_eq!(preview.metrics().recovery_objects, 0);
             continue;
         }
@@ -30,7 +30,7 @@ pub async fn retained_feedback_corpus_hydrates_exact_native_records_once_without
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.reply_families(FAMILY, 1);
         let capture = read(&fixture, true).await.unwrap();
-        test_support::assert_object_definition_capture(&capture, &source, &records);
+        crate::capture_fixtures::object_definitions::assert_object_definition_capture(&capture, &source, &records);
         let batch = &fixture.range.manifest().batches[0];
         assert_eq!(capture.metrics().recovery_objects, 1);
         assert_eq!(capture.metrics().recovery_bytes, batch.bytes);

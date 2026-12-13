@@ -1,7 +1,7 @@
 //! Original component captures use the existing verified local reader and one normal scan owner.
 use super::*;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
+use culprit_workspace::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 
 async fn capture(case: usize) -> Captured {
     let (mut source, rows) = hyperscale_log_component_evidence_cases().remove(case);

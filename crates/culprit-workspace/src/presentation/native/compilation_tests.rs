@@ -1,9 +1,9 @@
 use super::*;
+use crate::capture_fixtures::Recovery;
+use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
 use culprit_core::analysis::compilation::{
     CompilationEvidence, QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord,
 };
-use culprit_core::evidence::test_support::Recovery;
-use culprit_core::evidence::test_support::compilation_definition_evidence_cases;
 use culprit_core::telemetry::*;
 
 fn report_for(name: &str, missing_definition: bool) -> CompilationReport {

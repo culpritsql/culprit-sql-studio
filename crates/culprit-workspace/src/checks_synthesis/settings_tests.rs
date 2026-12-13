@@ -3,9 +3,9 @@ use super::*;
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::ObjectRecoveryReader;
-use culprit_core::evidence::test_support;
-use culprit_core::evidence::test_support::ReadOnlyFixture;
-use culprit_core::evidence::test_support::SettingsFindingCase as Case;
+
+use crate::capture_fixtures::ReadOnlyFixture;
+use crate::capture_fixtures::settings_findings::SettingsFindingCase as Case;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
@@ -41,7 +41,7 @@ async fn read(source: CollectionDescription, records: Vec<TelemetryRecord>, fami
     reader.read_capture(&range, &[family], EvidenceReadBudget::default(), None).await.unwrap()
 }
 async fn captured(case: Case) -> EvidenceCapture {
-    let (source, records) = test_support::settings_finding_evidence(case);
+    let (source, records) = crate::capture_fixtures::settings_findings::settings_finding_evidence(case);
     read(source, records, EvidenceFamily::SettingObservations).await
 }
 fn autovacuum(output: &DerivedDiagnosis) -> Option<&DerivedFinding> {
@@ -149,7 +149,7 @@ async fn installed_prepare_checks_and_rules_remain_the_single_settings_analysis_
 
 #[tokio::test]
 async fn raw_target_snapshot_without_captured_acquisition_cannot_borrow_member_or_role_from_context() {
-    let (mut source, records) = test_support::settings_finding_evidence(Case::Disabled);
+    let (mut source, records) = crate::capture_fixtures::settings_findings::settings_finding_evidence(Case::Disabled);
     let header = source.observation.snapshot().unwrap().clone();
     source.observation = SourceObservation::plain_snapshot(header);
     let unqualified = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -162,7 +162,8 @@ async fn raw_target_snapshot_without_captured_acquisition_cannot_borrow_member_o
 
 #[tokio::test]
 async fn settings_output_stays_english_restores_reader_locale_and_does_not_publish_session_values() {
-    let (mut source, mut records) = test_support::settings_finding_evidence(Case::Disabled);
+    let (mut source, mut records) =
+        crate::capture_fixtures::settings_findings::settings_finding_evidence(Case::Disabled);
     let TelemetryRecord::Setting(mut session) = records[0].clone() else { panic!() };
     session.name = "application_name".into();
     session.scope = MeasurementScope::Session;
@@ -191,7 +192,7 @@ async fn settings_output_stays_english_restores_reader_locale_and_does_not_publi
 
 #[tokio::test]
 async fn a_settings_capture_cannot_erase_or_supply_unresolved_original_query_history_findings() {
-    let (source, mut records) = test_support::query_evidence();
+    let (source, mut records) = crate::capture_fixtures::queries::query_evidence();
     records
         .retain(|record| !matches!(record, TelemetryRecord::QueryDefinition(_) | TelemetryRecord::PlanDefinition(_)));
     for record in &mut records {

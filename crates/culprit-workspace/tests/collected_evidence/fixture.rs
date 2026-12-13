@@ -2,7 +2,6 @@
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::test_support::Recovery;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::analytical::catalog::PhysicalCatalog;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -19,6 +18,7 @@ use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 use serde_json::{Map, Value};
 use std::{

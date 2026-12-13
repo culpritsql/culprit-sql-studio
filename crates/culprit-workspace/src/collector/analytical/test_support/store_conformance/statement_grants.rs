@@ -9,7 +9,7 @@ fn grant_budget() -> EvidenceReadBudget {
 pub async fn original_cached_grant_entries_round_trip_with_exact_context_counts_payloads_and_source_coverage<
     H: StoreEvidenceHarness,
 >() {
-    for (_, source, records) in test_support::statement_grant_evidence_cases() {
+    for (_, source, records) in crate::capture_fixtures::statement_grants::statement_grant_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -18,7 +18,7 @@ pub async fn original_cached_grant_entries_round_trip_with_exact_context_counts_
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..grant_budget() }, None)
             .await
             .unwrap();
-        test_support::assert_statement_grant_capture(&capture, &source, &records);
+        crate::capture_fixtures::statement_grants::assert_statement_grant_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
@@ -28,7 +28,9 @@ pub async fn original_cached_grant_entries_round_trip_with_exact_context_counts_
 pub async fn altered_grant_identity_counters_payload_source_and_scope_fail_the_original_proof_without_payload_reads<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::statement_grant_evidence(test_support::StatementGrantCase::Complete);
+    let (source, records) = crate::capture_fixtures::statement_grants::statement_grant_evidence(
+        crate::capture_fixtures::statement_grants::StatementGrantCase::Complete,
+    );
     let fixture = Fixture::new::<H>(source, records).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     let schema = fixture.catalog.get(TelemetryStream::OperationalSamples).unwrap();
@@ -65,7 +67,9 @@ pub async fn altered_grant_identity_counters_payload_source_and_scope_fail_the_o
 pub async fn a_complete_native_statement_beyond_the_utf8_preview_needs_explicit_bounded_recovery<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::statement_grant_evidence(test_support::StatementGrantCase::LargeStatement);
+    let (source, records) = crate::capture_fixtures::statement_grants::statement_grant_evidence(
+        crate::capture_fixtures::statement_grants::StatementGrantCase::LargeStatement,
+    );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     fixture.replies(vec![fixture.rows.clone()]);
@@ -87,7 +91,7 @@ pub async fn a_complete_native_statement_beyond_the_utf8_preview_needs_explicit_
         )
         .await
         .unwrap();
-    test_support::assert_statement_grant_capture(&complete, &source, &records);
+    crate::capture_fixtures::statement_grants::assert_statement_grant_capture(&complete, &source, &records);
     assert_eq!(complete.metrics().recovery_objects, 1);
     assert_eq!(complete.metrics().recovery_bytes, fixture.range.manifest().batches[0].bytes);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before + 1);

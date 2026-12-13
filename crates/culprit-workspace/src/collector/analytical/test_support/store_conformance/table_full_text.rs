@@ -1,8 +1,11 @@
 use super::*;
-use test_support::{
-    IndexConfigurationCase, IndexedViewsCase, TableCdcCase, TableFullTextCase, TableStorageCase, TableTemporalCase,
-    assert_table_metadata_capture, index_configuration_evidence, indexed_views_evidence, table_cdc_evidence,
-    table_full_text_evidence, table_storage_evidence, table_temporal_evidence,
+use crate::capture_fixtures::{
+    index_configuration::{IndexConfigurationCase, index_configuration_evidence},
+    indexed_views::{IndexedViewsCase, indexed_views_evidence},
+    table_cdc::{TableCdcCase, table_cdc_evidence},
+    table_full_text::{TableFullTextCase, assert_table_metadata_capture, table_full_text_evidence},
+    table_storage::{TableStorageCase, table_storage_evidence},
+    table_temporal::{TableTemporalCase, table_temporal_evidence},
 };
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn original_full_text_catalog_states_round_trip_without_recovery_or_current_metadata<

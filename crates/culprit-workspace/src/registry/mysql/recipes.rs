@@ -1,5 +1,8 @@
 use super::*;
-use culprit_core::{EngineId, ErrorCode, engine_ids, evidence::test_support::metadata_lock_original, telemetry::*};
+use {
+    crate::capture_fixtures::mysql_metadata_context::metadata_lock_original,
+    culprit_core::{EngineId, ErrorCode, engine_ids, telemetry::*},
+};
 
 const GUARDED_RECIPES: &[&str] = &[
     "mysql.activity",

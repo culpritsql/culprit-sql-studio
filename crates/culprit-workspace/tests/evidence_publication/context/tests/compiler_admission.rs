@@ -3,17 +3,23 @@ use super::*;
 #[tokio::test]
 async fn compiler_publication_preserves_coverage_and_safe_approval_without_original_scope_or_sql() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
-    let mut fixture = test_support::compiler_admission_investigation_fixture();
+    let mut fixture = culprit_workspace::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture();
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
         DefinitionPayload::sql_with_grammar(
             "SELECT private_compiler_cost_query FROM private_compiler_cost_observer WHERE label='private-cost-label'",
             roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         );
     assert!(fixture.intent.is_valid());
-    let (source, records) = test_support::compiler_admission_evidence();
+    let (source, records) =
+        culprit_workspace::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-    let mut recovery =
-        test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records, 240_001);
+    let mut recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "fixture:test",
+        catalog.digest(),
+        source.clone(),
+        records,
+        240_001,
+    );
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let published = culprit_evidence::analytical::publication::input(&catalog, &range).unwrap();
@@ -71,10 +77,17 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
 
 #[tokio::test]
 async fn another_valid_compiler_question_cannot_reuse_the_sealed_investigation_owner() {
-    let fixture = test_support::compiler_admission_investigation_fixture();
-    let (source, records) = test_support::compiler_admission_evidence();
+    let fixture = culprit_workspace::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture();
+    let (source, records) =
+        culprit_workspace::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence();
     let catalog = PhysicalCatalog::<culprit_evidence::analytical::test_support::JsonProjection>::new().unwrap();
-    let mut recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records, 240_001);
+    let mut recovery = culprit_workspace::capture_fixtures::Recovery::capture(
+        "fixture:test",
+        catalog.digest(),
+        source,
+        records,
+        240_001,
+    );
     recovery.manifest.investigation = Some(DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap());
     let SourceObservation::Snapshot {
         header: None,

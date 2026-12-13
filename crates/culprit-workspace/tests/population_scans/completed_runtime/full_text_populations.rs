@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::FullTextPopulationCase;
-use culprit_core::evidence::test_support::full_text_population_evidence;
 use culprit_workspace::LocalSnapshotAnalysis;
+use culprit_workspace::capture_fixtures::full_text_populations::FullTextPopulationCase;
+use culprit_workspace::capture_fixtures::full_text_populations::full_text_population_evidence;
 async fn analyze_original(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured
         .analyze(LocalCaptureAnalysisKind::Mssql(

@@ -10,7 +10,7 @@ fn cache_budget() -> EvidenceReadBudget {
 pub async fn selected_cache_objects_round_trip_once_with_exact_statements_counts_unknowns_and_coverage<
     H: StoreEvidenceHarness,
 >() {
-    for (_, source, records) in test_support::cache_entry_memory_evidence_cases() {
+    for (_, source, records) in crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
         fixture.replies(fixture.rows.iter().map(|row| vec![row.clone()]).collect());
@@ -19,7 +19,7 @@ pub async fn selected_cache_objects_round_trip_once_with_exact_statements_counts
             .read_capture(&fixture.range, FAMILY, EvidenceReadBudget { page_rows: 1, ..cache_budget() }, None)
             .await
             .unwrap();
-        test_support::assert_cache_entry_memory_capture(&capture, &source, &records);
+        crate::capture_fixtures::cache_entry_memory::assert_cache_entry_memory_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().pages as usize, records.len());
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), before);
         let SourceObservation::Snapshot {
@@ -55,7 +55,9 @@ pub async fn selected_cache_objects_round_trip_once_with_exact_statements_counts
 pub async fn altered_native_entry_membership_counts_scope_or_indexed_sql_fail_proof_before_recovery<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
+    let (source, records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
+        crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::Complete,
+    );
     let fixture = Fixture::new::<H>(source, records).await;
     *fixture.recovery.fault.lock().unwrap() = Fault::None;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
@@ -110,8 +112,9 @@ pub async fn altered_native_entry_membership_counts_scope_or_indexed_sql_fail_pr
 }
 
 pub async fn eight_long_indexed_statements_hydrate_as_one_authenticated_whole_cache_object<H: StoreEvidenceHarness>() {
-    let (source, records) =
-        test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::EightStatements);
+    let (source, records) = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_evidence(
+        crate::capture_fixtures::cache_entry_memory::CacheEntryMemoryCase::EightStatements,
+    );
     let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
     let before = fixture.recovery.object_reads.load(Ordering::SeqCst);
     fixture.replies(vec![fixture.rows.clone()]);
@@ -133,7 +136,7 @@ pub async fn eight_long_indexed_statements_hydrate_as_one_authenticated_whole_ca
         )
         .await
         .unwrap();
-    test_support::assert_cache_entry_memory_capture(&restored, &source, &records);
+    crate::capture_fixtures::cache_entry_memory::assert_cache_entry_memory_capture(&restored, &source, &records);
     assert_eq!(restored.records().len(), 1);
     assert_eq!(restored.records()[0].row().record.definition_payloads().count(), MAX_CACHE_ENTRY_STATEMENTS);
     assert_eq!(restored.metrics().recovery_objects, 1);

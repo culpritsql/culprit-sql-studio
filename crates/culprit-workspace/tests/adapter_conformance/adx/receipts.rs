@@ -2,7 +2,6 @@ use super::test_support::{Queries, Reply};
 use async_trait::async_trait;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::NativeRange;
-use culprit_core::evidence::test_support::Recovery;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::receipts::ReceiptReader;
 use culprit_evidence::analytical::test_support::Blobs;
@@ -12,6 +11,7 @@ use culprit_model::Result;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::projection::ScalarType;
 use culprit_store_adx::sink::AdxStore;
+use culprit_workspace::capture_fixtures::Recovery;
 use culprit_workspace::collector::delivery::sink::*;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -85,7 +85,7 @@ impl Fixture {
 }
 #[tokio::test]
 async fn shared_resources_survive_recovery_dispatch_and_exact_readback_without_database_attribution() {
-    use culprit_core::evidence::test_support::shared_resource;
+    use crate::common::collector::shared_resource;
     use culprit_core::telemetry::SharedResourceKind;
     let catalog = SchemaCatalog::new().unwrap();
     for kind in
@@ -201,8 +201,8 @@ async fn stale_or_out_of_bounds_receipt_cursors_are_refused_before_a_destination
 
 #[tokio::test]
 async fn observed_wait_resources_survive_exact_readback_and_a_changed_native_target_is_rejected() {
+    use crate::common::adapter::activity_with_wait_resource;
     use culprit_core::WaitResourceKind;
-    use culprit_core::evidence::test_support::activity_with_wait_resource;
     let catalog = SchemaCatalog::new().unwrap();
     for kind in [WaitResourceKind::MemoryPage, WaitResourceKind::PageIo, WaitResourceKind::DataLock] {
         let fixture = Fixture::from_recovery(activity_with_wait_resource("adx:test", catalog.digest(), 2, kind)).await;
@@ -226,7 +226,7 @@ async fn observed_wait_resources_survive_exact_readback_and_a_changed_native_tar
 #[tokio::test]
 async fn native_query_compilation_memory_survives_readback_and_changed_memory_cannot_verify() {
     let catalog = SchemaCatalog::new().unwrap();
-    let recovery = culprit_core::evidence::test_support::query_compilation("adx:test", catalog.digest());
+    let recovery = crate::common::collector::query_compilation("adx:test", catalog.digest());
     let fixture = Fixture::from_recovery(recovery).await;
     let schema = fixture.catalog.get(fixture.range.manifest().batches[0].stream).unwrap();
     let column = schema.columns().iter().position(|column| column.name == "Details").unwrap();

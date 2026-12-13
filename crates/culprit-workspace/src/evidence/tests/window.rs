@@ -5,7 +5,7 @@ use culprit_core::{telemetry::*, *};
 use std::sync::atomic::Ordering;
 
 async fn fixture() -> (Fixture, WarehouseWindowQuery) {
-    let (source, rows) = culprit_core::evidence::test_support::window::case(6, Some("window-original-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(6, Some("window-original-epoch"));
     let fixture = Fixture::capture(source, rows).await;
     let resources = fixture
         .service
@@ -31,7 +31,7 @@ async fn fixture() -> (Fixture, WarehouseWindowQuery) {
 #[tokio::test]
 async fn late_native_intervals_are_merged_through_one_session_and_the_real_findings_pipeline() {
     let (fixture, request) = fixture().await;
-    let (source, rows) = culprit_core::evidence::test_support::window::case(7, Some("window-original-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(7, Some("window-original-epoch"));
     let appended = fixture.append_capture(source, rows, 100_001).await;
     let setup_reads = fixture.objects.reads.lock().unwrap().clone();
     assert!(
@@ -73,7 +73,7 @@ async fn late_native_intervals_are_merged_through_one_session_and_the_real_findi
 #[tokio::test]
 async fn independent_native_epochs_remain_separate_even_for_one_discovered_resource_route() {
     let (fixture, request) = fixture().await;
-    let (source, rows) = culprit_core::evidence::test_support::window::case(7, Some("another-window-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(7, Some("another-window-epoch"));
     fixture.append_capture(source, rows, 100_001).await;
     let report = fixture
         .service
@@ -100,7 +100,7 @@ async fn independent_native_epochs_remain_separate_even_for_one_discovered_resou
 #[tokio::test]
 async fn exact_native_window_filters_an_authenticated_later_interval_without_borrowing_acquisition_time() {
     let (fixture, request) = fixture().await;
-    let (source, rows) = culprit_core::evidence::test_support::window::case(12, Some("window-original-epoch"));
+    let (source, rows) = crate::capture_fixtures::window::case(12, Some("window-original-epoch"));
     fixture.append_capture(source, rows, 100_001).await;
     let report = fixture
         .service
@@ -505,7 +505,7 @@ async fn concurrent_caller_languages_reach_the_same_owned_cpu_boundary_without_p
 #[tokio::test]
 async fn window_telemetry_projects_authenticated_resource_samples_within_compatible_workload_action() {
     let (fixture, request) = fixture().await;
-    let (base_source, _) = culprit_core::evidence::test_support::window::case(6, Some("window-original-epoch"));
+    let (base_source, _) = crate::capture_fixtures::window::case(6, Some("window-original-epoch"));
     let resource_source = CollectionDescription {
         partition: base_source.partition,
         target: base_source.target,
@@ -607,7 +607,7 @@ async fn open_clickhouse_window(
 
 #[tokio::test]
 async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family() {
-    let (source, rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+    let (source, rows) = crate::capture_fixtures::clickhouse::clickhouse_failure_with_family();
     let roster = culprit_portable_roster::builtin_roster();
     let report = open_clickhouse_window(source, rows, roster).await.unwrap();
     let captures = report.telemetry.unwrap().clickhouse;
@@ -627,7 +627,7 @@ async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family(
 
 #[tokio::test]
 async fn clickhouse_window_requires_the_declared_observation_from_every_original_row() {
-    let (source, mut rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+    let (source, mut rows) = crate::capture_fixtures::clickhouse::clickhouse_failure_with_family();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
     row.body = ObservationBody::CounterSample(NativeCounterSample::gauge(
         "backlog",
@@ -644,7 +644,7 @@ async fn clickhouse_window_requires_the_declared_observation_from_every_original
 
 #[tokio::test]
 async fn clickhouse_window_refuses_families_that_disagree_on_the_captured_population() {
-    let (mut source, mut rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+    let (mut source, mut rows) = crate::capture_fixtures::clickhouse::clickhouse_failure_with_family();
     let mut second = rows.last().unwrap().clickhouse_observation().unwrap().clone();
     let ClickHouseObservation::QueryFamily(family) = &mut second else { unreachable!() };
     family.family = "941123".into();
@@ -671,7 +671,7 @@ async fn clickhouse_window_refuses_families_that_disagree_on_the_captured_popula
 
 #[tokio::test]
 async fn clickhouse_window_refuses_a_qualified_capture_under_an_excluding_roster() {
-    let (source, rows) = culprit_core::evidence::test_support::clickhouse_failure_with_family();
+    let (source, rows) = crate::capture_fixtures::clickhouse::clickhouse_failure_with_family();
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let expected = roster.require(&source.target.engine()).unwrap_err();
     let refused = open_clickhouse_window(source, rows, roster).await.unwrap_err();

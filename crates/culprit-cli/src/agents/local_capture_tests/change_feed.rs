@@ -1,7 +1,7 @@
 use super::*;
-use culprit_core::evidence::test_support::ChangeFeedCase;
-use culprit_core::evidence::test_support::change_feed_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
+use culprit_workspace::capture_fixtures::change_feed::ChangeFeedCase;
+use culprit_workspace::capture_fixtures::change_feed::change_feed_evidence;
 #[tokio::test]
 async fn local_mcp_change_feed_uses_original_source_rows_limits_unknowns_and_references_without_live_calls() {
     for case in ChangeFeedCase::ALL {

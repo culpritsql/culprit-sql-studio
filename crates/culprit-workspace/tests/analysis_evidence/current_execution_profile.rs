@@ -1,9 +1,9 @@
 use culprit_core::analysis::current_execution_profile::*;
-use culprit_core::evidence::test_support::ExecutionProfileCase;
-use culprit_core::evidence::test_support::current_execution_profile_fixture;
 use culprit_core::{t, telemetry::*};
+use culprit_workspace::capture_fixtures::current_execution_profile::ExecutionProfileCase;
+use culprit_workspace::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
 fn point(
-    fixture: &culprit_core::evidence::test_support::ExecutionProfileFixture,
+    fixture: &culprit_workspace::capture_fixtures::current_execution_profile::ExecutionProfileFixture,
 ) -> &MssqlCurrentExecutionProfilePoint {
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:

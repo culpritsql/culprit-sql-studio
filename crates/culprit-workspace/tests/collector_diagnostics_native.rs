@@ -14,10 +14,10 @@ mod recovery;
 mod task_holders;
 mod transition;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::activity_evidence_cases;
-use culprit_core::evidence::test_support::activity_observation;
 use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
 use culprit_core::{ObservedWaitResource, WaitResourceKind};
+use culprit_workspace::capture_fixtures::activity::activity_evidence_cases;
+use culprit_workspace::capture_fixtures::activity::activity_observation;
 use culprit_workspace::collector::capture::SourceFactory;
 use culprit_workspace::collector::capture::collect;
 use std::{

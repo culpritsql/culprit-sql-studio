@@ -1,6 +1,6 @@
 use super::*;
+use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
 use culprit_core::SourceState;
-use culprit_core::evidence::test_support::hyperscale_log_component_evidence_cases;
 
 async fn analyze(fixture: &LocalCaptureFixture) -> Result<LocalHyperscaleLogComponents> {
     let reader = OutboxCaptureReader::delivery(

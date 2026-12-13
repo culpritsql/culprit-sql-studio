@@ -1,9 +1,12 @@
 use super::fixture::Fixture;
-use culprit_core::evidence::test_support::{query_store_statement_evidence_cases, short_unicode_select};
 use culprit_core::{query_store_statement_report::QueryStoreStatementBinding, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_workspace::collected_resources;
+use {
+    crate::common::page_server_definitions::query_store_statement_evidence_cases,
+    culprit_workspace::capture_fixtures::compilation_definitions::short_unicode_select,
+};
 const RUNTIME: &[EvidenceFamily] = &[EvidenceFamily::QueryRuntime];
 const DEFINITIONS: &[EvidenceFamily] = &[EvidenceFamily::QueryDefinitions];
 

@@ -3,11 +3,11 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 
 fn galera_sample(
-    case: test_support::GaleraCase,
+    case: crate::capture_fixtures::galera::GaleraCase,
     minute: u8,
     queue: u64,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let (mut source, mut rows) = test_support::galera_evidence(case);
+    let (mut source, mut rows) = crate::capture_fixtures::galera::galera_evidence(case);
     let from = format!("2020-01-01T00:{minute:02}:00Z");
     let until = format!("2020-01-01T00:{minute:02}:01Z");
     let SourceObservation::Snapshot {
@@ -35,7 +35,7 @@ fn galera_sample(
     (source, rows)
 }
 
-async fn galera_capture(case: test_support::GaleraCase, minute: u8, queue: u64) -> EvidenceCapture {
+async fn galera_capture(case: crate::capture_fixtures::galera::GaleraCase, minute: u8, queue: u64) -> EvidenceCapture {
     let (source, rows) = galera_sample(case, minute, queue);
     let header = source.observation.snapshot().unwrap();
     let (from, until) = (header.observed_from.clone(), header.observed_until.clone());
@@ -46,7 +46,7 @@ async fn galera_capture(case: test_support::GaleraCase, minute: u8, queue: u64) 
 
 #[tokio::test]
 async fn shared_replication_growth_requires_comparable_originals_and_replays_both_rows() {
-    use test_support::GaleraCase::{Partial, Queued};
+    use crate::capture_fixtures::galera::GaleraCase::{Partial, Queued};
     let previous = galera_capture(Queued, 1, 7).await;
     let partial = galera_capture(Partial, 2, 8).await;
     let minor = galera_capture(Queued, 3, 15).await;
@@ -87,10 +87,10 @@ async fn scheduled_replication_growth_uses_the_indexed_earlier_capture_without_s
     };
     use culprit_core::limits::OperationGuard;
     let automatic = AutomaticSynthesis::new(Arc::new(policy(false)), CompletedCaptureBudget::default()).unwrap();
-    let (earlier, before) = galera_sample(test_support::GaleraCase::Queued, 1, 2);
+    let (earlier, before) = galera_sample(crate::capture_fixtures::galera::GaleraCase::Queued, 1, 2);
     let mut fixture = Box::pin(LocalCaptureFixture::with_automatic_synthesis(earlier, before, &automatic)).await;
     let previous = fixture.original_reference();
-    let (current, after) = galera_sample(test_support::GaleraCase::Queued, 5, 107);
+    let (current, after) = galera_sample(crate::capture_fixtures::galera::GaleraCase::Queued, 5, 107);
     let latest = Box::pin(fixture.append_original(current, after)).await;
     let outbox = fixture.outbox.as_mut().unwrap();
     let mut found = false;
@@ -113,7 +113,7 @@ async fn scheduled_replication_growth_uses_the_indexed_earlier_capture_without_s
 
 #[test]
 fn replication_history_requires_consecutive_unambiguous_captures() {
-    use test_support::GaleraCase::Queued;
+    use crate::capture_fixtures::galera::GaleraCase::Queued;
     let (anchor, _) = galera_sample(Queued, 4, 240);
     let (earliest, _) = galera_sample(Queued, 1, 0);
     let (baseline, _) = galera_sample(Queued, 2, 7);
@@ -126,7 +126,7 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     assert_eq!(ordered.preceding, [2, 3]);
     assert_eq!(ordered.boundary, None);
 
-    let (partial, _) = galera_sample(test_support::GaleraCase::Partial, 3, 200);
+    let (partial, _) = galera_sample(crate::capture_fixtures::galera::GaleraCase::Partial, 3, 200);
     let interrupted = history(&[&baseline, &partial]);
     assert!(interrupted.preceding.is_empty());
     assert_eq!(interrupted.boundary, Some(ReplicationHistoryBoundary::UnqualifiedCapture));
@@ -166,7 +166,7 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
 
 #[test]
 fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
-    use test_support::GaleraCase::Queued;
+    use crate::capture_fixtures::galera::GaleraCase::Queued;
     let readings = |minute, count| {
         let (source, rows) = galera_sample(Queued, minute, count);
         assert!(replication_scope_complete(&source));
@@ -189,7 +189,9 @@ fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
 #[tokio::test]
 async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_options_without_another_read() {
     use culprit_evidence::original_projection::OriginalProjection;
-    let (source, records) = test_support::replication_evidence(test_support::ReplicationCase::MySqlPurgedGtids);
+    let (source, records) = crate::capture_fixtures::replication::replication_evidence(
+        crate::capture_fixtures::replication::ReplicationCase::MySqlPurgedGtids,
+    );
     let snapshot = source.observation.snapshot().unwrap();
     let (from, until) = (snapshot.observed_from.clone(), snapshot.observed_until.clone());
     let warehouse = Warehouse::open(ReadOnlyFixture::capture_at(source, records, 40, &from, &until).await, false).await;

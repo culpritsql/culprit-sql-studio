@@ -1,10 +1,11 @@
 use culprit_core::telemetry::DefinitionPayload;
 
-use culprit_core::evidence::test_support;
-
 #[test]
 fn the_incident_row_masks_dollar_quotes_with_the_supplied_grammar() {
-    let mut incident = test_support::derived_diagnosis_output(false, false).1.incidents.remove(0);
+    let mut incident = culprit_workspace::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false)
+        .1
+        .incidents
+        .remove(0);
     let query = incident.affected_queries.first_mut().unwrap();
     let canary = "orders-grammar-canary";
     let owner = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL])

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::IncidentHistoryCase;
-use culprit_core::evidence::test_support::incident_history_evidence;
+use crate::capture_fixtures::incident_history::IncidentHistoryCase;
+use crate::capture_fixtures::incident_history::incident_history_evidence;
 use culprit_core::{limits::OperationGuard, telemetry::*};
 fn report() -> IncidentHistoryReport {
     let (source, rows) = incident_history_evidence(IncidentHistoryCase::Many);
@@ -58,8 +58,8 @@ fn canonical_tempdb_answer_text_keeps_observed_context_unresolved_causes_and_ind
 
 #[test]
 fn actual_artifact_intake_and_terminal_history_keep_original_compilation_context_and_competing_gaps() {
-    use culprit_core::evidence::test_support::QueryCompilationFollowupCase;
-    use culprit_core::evidence::test_support::query_compilation_followup_evidence;
+    use crate::capture_fixtures::query_compilation_followup::QueryCompilationFollowupCase;
+    use crate::capture_fixtures::query_compilation_followup::query_compilation_followup_evidence;
     let (source, rows) = query_compilation_followup_evidence(QueryCompilationFollowupCase::Exact);
     let capture = CaptureIdentity {
         observation_id: "compilation-history".into(),

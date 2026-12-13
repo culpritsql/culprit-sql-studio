@@ -2,8 +2,8 @@ use super::*;
 pub async fn original_output_grants_keep_the_same_native_namespace_caller_sql_null_and_partial_facts_through_canonical_proof_replay<
     H: StoreEvidenceHarness,
 >() {
-    for &case in test_support::OutputGrantCase::ALL {
-        let (source, records) = test_support::output_grant_evidence(case);
+    for &case in crate::capture_fixtures::output_grant::OutputGrantCase::ALL {
+        let (source, records) = crate::capture_fixtures::output_grant::output_grant_evidence(case);
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         *fixture.recovery.fault.lock().unwrap() = Fault::None;
         fixture.reply_families(&[EvidenceFamily::OperationalSamples], 1);
@@ -21,7 +21,7 @@ pub async fn original_output_grants_keep_the_same_native_namespace_caller_sql_nu
             )
             .await
             .unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert!(capture.is_read_complete(), "retained EOF does not upgrade native coverage: {case:?}");
         assert_eq!(capture.source(), &source);
         assert_eq!(capture.source().partition, SourcePartition::Target);

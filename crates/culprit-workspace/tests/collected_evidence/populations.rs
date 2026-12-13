@@ -2,8 +2,8 @@ use super::*;
 use culprit_core::collected_analysis::{
     CollectedQueryAnalysis, CollectedQueryAnalysisResult, CollectedQueryPopulation,
 };
-use culprit_core::evidence::test_support::query_population_evidence;
-use culprit_core::evidence::test_support::query_population_evidence_cases;
+use culprit_workspace::capture_fixtures::query_populations::query_population_evidence;
+use culprit_workspace::capture_fixtures::query_populations::query_population_evidence_cases;
 
 fn identities(source: &CollectionDescription) -> Vec<NativeIdentity> {
     source

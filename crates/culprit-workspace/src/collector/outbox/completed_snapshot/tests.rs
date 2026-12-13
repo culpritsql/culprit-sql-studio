@@ -1,8 +1,8 @@
 use super::*;
+use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use culprit_admission::SourceGate;
-use culprit_core::evidence::test_support::cached_runtime_evidence_cases;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_model::ErrorDetail;
 use culprit_read::cancellation::CollectionCancellation;

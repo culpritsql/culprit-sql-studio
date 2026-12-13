@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::TvpLoopCase;
-use culprit_core::evidence::test_support::tvp_loop_evidence;
+use culprit_workspace::capture_fixtures::object_definitions::tvp_loops::TvpLoopCase;
+use culprit_workspace::capture_fixtures::object_definitions::tvp_loops::tvp_loop_evidence;
 
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::ObjectDefinitions];
 

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::MssqlAgentJobsCase;
-use culprit_core::evidence::test_support::mssql_agent_jobs_evidence;
+use crate::capture_fixtures::mssql_agent_jobs::MssqlAgentJobsCase;
+use crate::capture_fixtures::mssql_agent_jobs::mssql_agent_jobs_evidence;
 use culprit_core::telemetry::*;
 #[test]
 fn agent_brief_preserves_exact_native_tokens_scope_limits_and_safe_verification_from_one_pure_report() {
@@ -36,8 +36,8 @@ fn agent_brief_preserves_exact_native_tokens_scope_limits_and_safe_verification_
 
 #[test]
 fn scheduled_event_brief_uses_canonical_status_and_escapes_native_controls_without_sql_or_proof_payloads() {
-    use culprit_core::evidence::test_support::MysqlEventsCase;
-    use culprit_core::evidence::test_support::mysql_events_evidence;
+    use crate::capture_fixtures::mysql_events::MysqlEventsCase;
+    use crate::capture_fixtures::mysql_events::mysql_events_evidence;
     let (source, records) = mysql_events_evidence(MysqlEventsCase::Disabled);
     let mut rows = records
         .into_iter()
@@ -76,8 +76,8 @@ fn scheduled_event_brief_uses_canonical_status_and_escapes_native_controls_witho
 
 #[test]
 fn job_execution_briefs_keep_scope_and_placement_when_retained_local_rows_cannot_enter_a_timeline() {
-    use culprit_core::evidence::test_support::JobExecutionCase;
-    use culprit_core::evidence::test_support::job_execution_evidence;
+    use crate::capture_fixtures::job_executions::JobExecutionCase;
+    use crate::capture_fixtures::job_executions::job_execution_evidence;
     for case in
         [JobExecutionCase::AgentSummaryAndRetries, JobExecutionCase::TimescaleFailed, JobExecutionCase::TimescaleDenied]
     {

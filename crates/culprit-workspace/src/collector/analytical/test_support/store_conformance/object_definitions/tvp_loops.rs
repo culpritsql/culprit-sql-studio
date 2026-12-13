@@ -1,5 +1,5 @@
 use super::*;
-use test_support::{TvpLoopCase, tvp_loop_evidence};
+use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
 
 pub async fn changed_tvp_proof_or_module_metadata_cannot_be_repaired_by_a_native_payload<H: StoreEvidenceHarness>() {
     let (source, records) = tvp_loop_evidence(TvpLoopCase::CountedJoin);

@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::TableTemporalCase;
-use culprit_core::evidence::test_support::table_temporal_evidence;
+use crate::capture_fixtures::table_temporal::TableTemporalCase;
+use crate::capture_fixtures::table_temporal::table_temporal_evidence;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 #[test]
 fn compact_configuration_keeps_canonical_fields_and_limits_but_withholds_original_receipt_keys() {

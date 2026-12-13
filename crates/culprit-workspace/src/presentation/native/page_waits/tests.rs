@@ -1,6 +1,6 @@
 use super::*;
-use culprit_core::evidence::test_support::PageWriterCase;
-use culprit_core::evidence::test_support::page_writer_evidence;
+use crate::capture_fixtures::page_writers::PageWriterCase;
+use crate::capture_fixtures::page_writers::page_writer_evidence;
 use culprit_core::{
     PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitTaskReference, SourceState,
     telemetry::*,

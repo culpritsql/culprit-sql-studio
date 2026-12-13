@@ -1400,6 +1400,10 @@ pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &s
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub mod capture_fixtures;
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub mod fixture_admission;
 
 #[cfg(all(test, feature = "evidence"))]

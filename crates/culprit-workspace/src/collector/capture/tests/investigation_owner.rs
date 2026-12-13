@@ -1,6 +1,6 @@
 use super::*;
+use crate::capture_fixtures::investigations::investigation_fixture;
 use culprit_core::engine_ids;
-use culprit_core::evidence::test_support::investigation_fixture;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{

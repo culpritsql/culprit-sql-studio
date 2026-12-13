@@ -3,19 +3,22 @@ const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn native_components_nulls_exact_values_and_original_coverage_round_trip_without_recovery<
     H: StoreEvidenceHarness,
 >() {
-    for (source, records) in test_support::hyperscale_log_component_evidence_cases() {
+    for (source, records) in
+        crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases()
+    {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         fixture.replies(vec![fixture.rows.clone()]);
         let capture =
             fixture.reader().read_capture(&fixture.range, FAMILIES, EvidenceReadBudget::default(), None).await.unwrap();
-        test_support::assert_operational_capture(&capture, &source, &records);
+        crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
         assert_eq!(capture.metrics().recovery_objects, 0);
     }
 }
 pub async fn missing_native_component_retains_original_source_count_and_independent_warehouse_gap<
     H: StoreEvidenceHarness,
 >() {
-    let (source, records) = test_support::hyperscale_log_component_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source.clone(), records).await;
     fixture.replies(vec![fixture.rows.iter().skip(1).cloned().collect()]);
     let capture =
@@ -26,7 +29,8 @@ pub async fn missing_native_component_retains_original_source_count_and_independ
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
 }
 pub async fn changed_role_guid_counter_or_native_report_clock_cannot_pass_original_receipts<H: StoreEvidenceHarness>() {
-    let (source, records) = test_support::hyperscale_log_component_evidence_cases().remove(0);
+    let (source, records) =
+        crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases().remove(0);
     let fixture = Fixture::new::<H>(source, records).await;
     let details = fixture
         .catalog

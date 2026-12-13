@@ -6,7 +6,8 @@ pub async fn readable_member_same_clock_captures_keep_observation_ids_through_th
     for (sequence, member) in
         [(770010, "91487244-730d-4b83-8e49-d482241c7288"), (770011, "55555555-5555-5555-5555-555555555555")]
     {
-        let (source, records) = test_support::readable_resource_history_case(Some(member));
+        let (source, records) =
+            crate::capture_fixtures::readable_resource_history::readable_resource_history_case(Some(member));
         let catalog = CatalogView::new_for::<H>();
         let recovery = Recovery::capture(H::DESTINATION, catalog.digest(), source.clone(), records.clone(), sequence);
         let fixture = Fixture::from_recovery::<H>(catalog, Arc::new(recovery)).await;

@@ -1,7 +1,7 @@
 use super::*;
+use crate::capture_fixtures::index_configuration::IndexConfigurationCase;
+use crate::capture_fixtures::index_configuration::index_configuration_evidence;
 use crate::presentation::waits::wire::index_configuration::value as public_json;
-use culprit_core::evidence::test_support::IndexConfigurationCase;
-use culprit_core::evidence::test_support::index_configuration_evidence;
 use culprit_core::telemetry::*;
 fn report(case: IndexConfigurationCase) -> IndexConfigurationReport {
     let (description, records) = index_configuration_evidence(case);
