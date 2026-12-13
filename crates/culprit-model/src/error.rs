@@ -237,7 +237,7 @@ impl Error {
     }
 
     fn static_message(source: &Message) -> Option<Message> {
-        let Message::Catalog { arguments, .. } = source else { return None };
+        let (_, arguments) = source.as_catalog()?;
         (arguments.is_empty() && source.is_catalog_message()).then(|| source.clone())
     }
 
