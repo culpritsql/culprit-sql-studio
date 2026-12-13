@@ -1,6 +1,6 @@
 use super::harness::{binding, compose, denied, route_probe, scan_options};
 use culprit_core::{
-    Provider,
+    ProviderReads,
     facts::{EngineFact, MssqlFact},
     telemetry::ReplicationFact,
 };

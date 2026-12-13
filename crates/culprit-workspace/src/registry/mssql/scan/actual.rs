@@ -1,6 +1,6 @@
 //! Installed SQL Server actual-plan and query-progress binding tests through `MssqlBinding`.
 use super::super::MssqlBinding;
-use culprit_core::{Provider, SnapshotDraft, engines::PlanView};
+use culprit_core::{ProviderReads, SnapshotDraft, engines::PlanView};
 use culprit_model::{actual::NodeRuntime, error_detail::CollectionStop, plan::PlanKind};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{

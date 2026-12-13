@@ -22,6 +22,7 @@ const UNBOUND_FIX_SQL: &str = "SELECT $label$fixture_literal$label$";
 enum ReadPause {
     Replay,
     Provider,
+    ProviderReads,
     Shutdown,
 }
 
@@ -931,6 +932,7 @@ async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live
                 "moved-during-read",
                 Options::default(),
                 ReadPause::Provider,
+                ProviderReads,
                 |_| {},
                 move |ws| {
                     ws.connections().rename(CONNECTION, "original-source").unwrap();

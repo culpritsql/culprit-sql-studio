@@ -1,7 +1,7 @@
 use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, route_probe, scan_options};
 use culprit_core::{
-    ObservationBody, Provider, SnapshotDraft as Snapshot, TelemetryProvider,
+    ObservationBody, ProviderReads, SnapshotDraft as Snapshot, TelemetryProvider,
     check::CheckEngines,
     facts::{EngineFact, MssqlFact},
     telemetry::{
