@@ -1,4 +1,7 @@
 //! Native operational facts, without localized space names or inferred counter epochs.
+pub mod open_transactions;
+pub mod queues;
+pub mod version_store;
 pub use crate::operations::storage::OperationalRows as Facts;
 use crate::operations::storage::SequenceReading;
 use crate::resources::files::MssqlDatabaseFile;
