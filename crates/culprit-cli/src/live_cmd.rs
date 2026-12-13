@@ -32,7 +32,7 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
         let mut first = true;
         loop {
             let progress = source.query_progress(session, first || !args.watch).await?;
-            out.query_progress(&progress, !first, &source.identity_masker()?)?;
+            out.query_progress(&progress, !first, || source.identity_masker())?;
             if !args.watch || progress.running == Some(false) {
                 return Ok(0);
             }

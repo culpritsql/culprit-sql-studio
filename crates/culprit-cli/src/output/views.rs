@@ -296,10 +296,10 @@ impl Out {
         &self,
         progress: &culprit_core::QueryProgress,
         again: bool,
-        masker: &IdentityMasker<'_>,
+        publication_masker: impl FnOnce() -> culprit_model::Result<IdentityMasker<'static>>,
     ) -> culprit_model::Result<()> {
         if self.format == Format::Json {
-            self.json(&query_progress_json(progress, again, masker)?);
+            self.json(&query_progress_json(progress, again, &publication_masker()?)?);
         } else {
             self.progress_text(progress);
         }
