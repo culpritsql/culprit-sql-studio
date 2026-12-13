@@ -2,9 +2,9 @@ use super::*;
 #[cfg(test)]
 pub(crate) use crate::collector::outbox::repository::is_pinned;
 pub(crate) use crate::collector::outbox::repository::pin;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_model::{error_detail::DeliveryProblem, time::ObservationBounds};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES};
 #[cfg(test)]
 pub(super) use stored::input_bytes;
 
@@ -174,23 +174,12 @@ pub(super) fn validate_transition(
             return Err(locate_error!(integrity()));
         }
         let prior = previous.get(&revision.episode.id);
-        if prior.map(|episode| &episode.revision) != revision.previous_revision.as_ref() {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
-        validate_investigation_transition(prior, revision)?;
-        if let Some(prior) = prior
-            && (revision.episode.first != prior.first
-                || revision.episode.scope != prior.scope
-                || revision.episode.signal != prior.signal
-                || !prior.accepts_source_read_transition(&revision.episode)
-                || revision.episode.first_seen_at != prior.first_seen_at
-                || ObservationBounds::new(&prior.last_seen_at, &revision.episode.last_seen_at).is_none()
-                || (prior.lifecycle == DiagnosticLifecycle::Resolved
-                    && (revision.episode.lifecycle != DiagnosticLifecycle::Resolved
-                        || revision.episode.recovery != prior.recovery)))
-        {
-            return Err(locate_error!(integrity()));
-        }
+        revision.check_predecessor(prior).map_err(|error| match error {
+            culprit_protocol::diagnostic_revision::TransitionViolation::PreviousRevision => {
+                locate_error!(DeliveryProblem::Conflict.error())
+            }
+            _ => locate_error!(integrity()),
+        })?;
         if revision.episode.retained_in_checkpoint() {
             previous.insert(revision.episode.id.clone(), revision.episode.clone());
         } else {
@@ -200,20 +189,6 @@ pub(super) fn validate_transition(
     let next: BTreeMap<_, _> =
         update.checkpoint.episodes.iter().map(|episode| (episode.id.clone(), episode.clone())).collect();
     if previous != next {
-        return Err(locate_error!(integrity()));
-    }
-    Ok(())
-}
-
-fn validate_investigation_transition(prior: Option<&DiagnosticEpisode>, revision: &DiagnosticRevision) -> Result<()> {
-    let previous_key = prior.and_then(|episode| episode.investigation_event.as_ref());
-    let changed = previous_key != revision.episode.investigation_event.as_ref();
-    if changed != revision.investigation.is_some()
-        || revision
-            .investigation
-            .as_ref()
-            .is_some_and(|event| prior.is_none_or(|episode| !event.matches_episode(episode)))
-    {
         return Err(locate_error!(integrity()));
     }
     Ok(())

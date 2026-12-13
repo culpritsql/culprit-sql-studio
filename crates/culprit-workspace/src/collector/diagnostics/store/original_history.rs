@@ -188,14 +188,8 @@ fn select_original(
         return Err(locate_error!(integrity()));
     }
     if let Some((_, before)) = selected.get(key) {
-        if episode.id != before.id
-            || episode.first != before.first
-            || episode.signal != before.signal
-            || episode.scope != before.scope
-            || episode.first_seen_at != before.first_seen_at
-        {
-            return Err(locate_error!(integrity()));
-        }
+        use culprit_protocol::diagnostic_revision::RevisionEpisode;
+        before.history().check_origin(&episode.history()).map_err(|_| locate_error!(integrity()))?;
         let now = revision_number(&episode.revision)?;
         let previous = revision_number(&before.revision)?;
         if now == previous && episode != before {
