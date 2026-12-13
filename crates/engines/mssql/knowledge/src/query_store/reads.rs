@@ -12,6 +12,7 @@ pub mod plan_transport;
 pub mod replicas;
 pub mod runtime;
 pub mod series_sql;
+pub mod tuning;
 pub mod variants_sql;
 pub mod waits;
 pub mod window_sql;

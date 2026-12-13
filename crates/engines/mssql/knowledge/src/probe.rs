@@ -302,3 +302,7 @@ mod tests {
         );
     }
 }
+
+pub fn permission_hint() -> String {
+    culprit_model::t!("provider.mssql.error.permission.hint")
+}
