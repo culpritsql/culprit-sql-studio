@@ -4,14 +4,14 @@ use crate::dialect::{Postgres, RESERVED_IDENTIFIERS};
 use crate::timescale::Timescale;
 use culprit_model::{
     Ability, CapabilityProfile, CatalogProfile, CheckSupport, CleanupEvidence, ConnectValues, ConnectionChurnDetail,
-    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConnectionSignalInput, ConstraintValidation,
-    CounterResetBasis, DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile,
-    IndexWriteAccounting, LockCapture, LockHistory, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail,
-    PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor,
-    Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind,
-    ReportingProfile, ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues,
-    StatisticsFreshness, StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage,
-    WaitSampling, WriteLog, WriteRows, catalog_key,
+    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConstraintValidation, CounterResetBasis,
+    DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile, IndexWriteAccounting, LockCapture,
+    LockHistory, ParallelWorkerRows, ParallelWorkerUnit, PartitionTail, PlanCatalogNumbers, PlanCostInput,
+    PlanCoverageWording, PlanPolicy, PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping,
+    ReadSafetyProfile, ReadUnit, ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile,
+    ServerPolicyInput, SessionAction, SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness,
+    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
+    WriteRows, catalog_key,
     dialect::{
         Backslash::{Escapes, Literal},
         DashCommentRule,
@@ -21,7 +21,7 @@ use culprit_model::{
     key, profile, t,
 };
 #[cfg(feature = "native-profile")]
-use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
+use culprit_model::{ConnectionSignalInput, CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -537,6 +537,9 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label,
         wait_report_scope_and_source,
+        missing_storage_latency_reason,
+        missing_connection_signal_reason,
+        missing_unfinished_runs_reason,
         retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
         retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
         retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
@@ -550,9 +553,6 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.postgres.limitation.logs"),
     ],
     wait_not_per_statement,
-    missing_storage_latency_reason,
-    missing_connection_signal_reason,
-    missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: true,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
@@ -757,10 +757,12 @@ fn storage_file_label(kind: culprit_model::FileKind, _: Option<&str>, _: &str) -
     }
 }
 
+#[cfg(feature = "native-profile")]
 fn missing_storage_latency_reason(track_io_timing_off: bool, _: bool, _: &str) -> String {
     if track_io_timing_off { t!("view.dashboard.storage.postgres_untimed") } else { t!("view.dashboard.storage.none") }
 }
 
+#[cfg(feature = "native-profile")]
 fn missing_connection_signal_reason(input: ConnectionSignalInput<'_>) -> String {
     if !culprit_model::version_at_least(input.version, [14, 0, 0]) {
         t!("view.dashboard.connections.postgres_old")
@@ -769,6 +771,7 @@ fn missing_connection_signal_reason(input: ConnectionSignalInput<'_>) -> String 
     }
 }
 
+#[cfg(feature = "native-profile")]
 fn missing_unfinished_runs_reason(_: bool, _: Option<&str>, _: &str) -> String {
     t!("view.dashboard.failures.postgres")
 }

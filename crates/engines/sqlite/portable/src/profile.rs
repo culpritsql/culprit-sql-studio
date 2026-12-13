@@ -10,11 +10,13 @@ use culprit_model::dialect::Dialect;
 use culprit_model::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
     PlanCoverageWording, PlanProfile, RefusalKeys, ReportingProfile, ServerPolicyInput, StatementMetricValues,
-    default_missing_connection_signal_reason, default_missing_unfinished_runs_reason, no_storage_latency_samples,
     validate_numeric_session_id,
 };
 #[cfg(feature = "native-profile")]
-use culprit_model::profile::{WaitPolicyPeriod, storage_file_name};
+use culprit_model::profile::{
+    WaitPolicyPeriod, default_missing_connection_signal_reason, default_missing_unfinished_runs_reason,
+    no_storage_latency_samples, storage_file_name,
+};
 use culprit_model::{
     Ability, CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, EngineAbilities, Fix, IndexState, IndexWriteAccounting, LockCapture,
@@ -382,6 +384,9 @@ static REPORTING: ReportingProfile = ReportingProfile {
         scoped_signal_label: |_, _| None,
         storage_file_label: storage_file_name,
         wait_report_scope_and_source,
+        missing_storage_latency_reason: no_storage_latency_samples,
+        missing_connection_signal_reason: default_missing_connection_signal_reason,
+        missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
         retained_interval_coverage: culprit_model::profile::no_retained_interval_coverage,
         retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
         retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
@@ -396,9 +401,6 @@ static REPORTING: ReportingProfile = ReportingProfile {
         catalog_key!("core.engines.sqlite.limitation.wal"),
     ],
     wait_not_per_statement,
-    missing_storage_latency_reason: no_storage_latency_samples,
-    missing_connection_signal_reason: default_missing_connection_signal_reason,
-    missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
     workload_window_start_is_exact_reset: false,
     strips_bracketed_database_prefix: false,
     rounds_windowed_workload_to_intervals: false,
