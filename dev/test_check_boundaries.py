@@ -5011,6 +5011,20 @@ class SemanticBoundaryTests(unittest.TestCase):
             )
             BOUNDARIES.verify_dataset_owners(root)
 
+    def test_runtime_dataset_proof_covers_every_shared_variant_exactly_once(self):
+        registry = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/registry.rs").read_text()
+        model = (BOUNDARIES.ROOT / "crates/culprit-core/src/telemetry/state.rs").read_text()
+        variants = BOUNDARIES._extract_pub_enum_variants(model, "SnapshotDataset")
+        shared = {name for name in variants if name.lower() not in BOUNDARIES.ENGINE_DIRS}
+        BOUNDARIES.verify_runtime_dataset_inventory(registry, shared)
+        for mutation in ("", "SnapshotDataset::Other,", "SnapshotDataset::Tables, SnapshotDataset::Tables,"):
+            with self.subTest(replacement=mutation), self.assertRaisesRegex(RuntimeError, "dataset inventory"):
+                BOUNDARIES.verify_runtime_dataset_inventory(
+                    registry.replace("SnapshotDataset::Tables,", mutation), shared
+                )
+        with self.assertRaisesRegex(RuntimeError, "NewDataset"):
+            BOUNDARIES.verify_runtime_dataset_inventory(registry, shared | {"NewDataset"})
+
     def test_native_paged_dataset_needs_the_registered_original_and_its_host_binding(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -5152,6 +5166,66 @@ class SemanticBoundaryTests(unittest.TestCase):
             self.assertEqual(acquired(), {"MaintenanceProgress", "CurrentRequestWork"})
             write(registry + "/postgres/telemetry.rs", "#[cfg(test)] mod progress;")
             self.assertFalse(acquired())
+
+    def assert_installed_dataset(self, engine, dataset, mutations):
+        root = BOUNDARIES.ROOT
+        rust = BOUNDARIES.RustSources(root)
+        files = list(BOUNDARIES.legacy_rust_files(root / "crates/engines" / engine / "provider/src"))
+
+        def datasets():
+            return BOUNDARIES.registered_capture_datasets(root, engine, files, rust)
+
+        self.assertIn(dataset, datasets())
+        for relative, old, new in mutations:
+            with self.subTest(path=relative, old=old):
+                path = root / relative
+                unmodified = rust.read
+                original = unmodified(path)
+                self.assertIn(old, original.code)
+
+                def modified(candidate):
+                    if candidate == path:
+                        return original._replace(code=original.code.replace(old, new))
+                    return unmodified(candidate)
+
+                with patch.object(rust, "read", side_effect=modified):
+                    self.assertNotIn(dataset, datasets())
+
+    def test_postgres_catalog_registration_reaches_the_protocol_dataset_through_the_host_binder(self):
+        recipes = "crates/culprit-workspace/src/registry/postgres/recipes.rs"
+        self.assert_installed_dataset("postgres", "CheckConstraints", (
+            (recipes, "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
+            (recipes, "driver.read_pages(", "driver.unused("),
+            ("crates/culprit-core/src/read_adapter/postgres.rs",
+             "PageRead::Catalog(kind) => kind.into()", "PageRead::Catalog(kind) => unavailable()"),
+            ("crates/culprit-core/src/telemetry/state.rs",
+             "CatalogDefinitionKind::Checks", "CatalogDefinitionKind::Other"),
+        ))
+
+    def test_yugabyte_uses_its_installed_knowledge_recipe_and_own_driver(self):
+        driver = "crates/engines/yugabyte/provider/src/lib.rs"
+        recipes = "crates/culprit-workspace/src/registry/yugabyte/recipes.rs"
+        self.assert_installed_dataset("yugabyte", "RetainedPlans", (
+            ("crates/engines/yugabyte/knowledge/src/reads/recipes.rs", "Recipe::Plans", "Recipe::Other"),
+            (driver, "pub use culprit_yugabyte_knowledge::reads::recipes;", "pub use other::recipes;"),
+            (driver, "pub fn read_page_stream(", "pub fn unused("),
+            (recipes, "REGISTRATIONS.iter().map(bind_descriptor)", "UNUSED.iter().map(bind_descriptor)"),
+            (recipes, "open_route(registration.route", "open_route(unused.route"),
+            (recipes, "driver.read_page_stream(recipe", "driver.read_page_stream(other"),
+        ))
+
+    def test_mysql_host_selected_capture_requires_the_actual_knowledge_read_and_dispatch(self):
+        driver = "crates/engines/mysql/provider/src/telemetry/mod.rs"
+        recipes = "crates/engines/mysql/knowledge/src/reads/capture/recipes.rs"
+        self.assert_installed_dataset("mysql", "NativeFailures", (
+            (recipes, "Acquisition::NativeFailures", "Acquisition::Unused"),
+            (recipes, "REGISTRATIONS.iter().map(Registration::declaration)", "UNUSED.iter().map(Registration::declaration)"),
+            (driver, "recipes::read_declarations()", "recipes::other()"),
+            ("crates/engines/mysql/provider/src/telemetry/instance.rs",
+             "InstanceRead::NativeFailures", "InstanceRead::Other"),
+            ("crates/culprit-workspace/src/registry/mysql.rs",
+             "prepare_mysql_capture(request, &declared_reads()", "prepare_mysql_capture(request, &unused()"),
+        ))
 
     def test_streamed_catalog_ownership_requires_the_registered_concrete_reader_and_installed_binding(self):
         root = BOUNDARIES.ROOT
