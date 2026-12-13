@@ -160,7 +160,7 @@ pub struct StatementEvidence {
 }
 
 impl StatementEvidence {
-    pub fn record(
+    pub(super) fn record(
         &mut self,
         id: String,
         query: DerivedQuery,

@@ -18,6 +18,22 @@ pub use read::{StatementCounterRead, StatementPoint};
 
 pub use culprit_model::runtime_measurement::StatementCounter;
 
+/// A position in an authenticated original, retained while an engine projects a statement population.
+pub struct StatementCounterRow<'a> {
+    pub position: usize,
+    pub record_id: Option<&'a str>,
+    pub sample: &'a StatementCounterSample,
+}
+
+/// The native projection names positions, not independently supplied SQL or identity payloads.
+pub struct StatementContribution {
+    pub id: String,
+    pub counter: usize,
+    pub definition: usize,
+    pub earlier: Option<crate::DiagnosticEvidenceRef>,
+    pub baseline: Option<crate::DiagnosticEvidenceRef>,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct StatementDistribution {

@@ -15,29 +15,21 @@ use culprit_model::{
     waits::WaitStat,
     workload::{QueryStat, StatementOrigin, Workload},
 };
-use culprit_protocol::{DiagnosticEvidenceRef, StatementCounterSample, StatementQueryMetrics};
+use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics};
 
-pub struct QueryEvidence<'a> {
-    pub id: String,
-    pub counter: usize,
-    pub definition: Definition<'a>,
-    pub earlier: Option<DiagnosticEvidenceRef>,
-    pub baseline: Option<DiagnosticEvidenceRef>,
-}
-
-pub struct Population<'a> {
+pub struct Population {
     pub workload: Option<Workload>,
     pub limitations: Vec<CollectedAnalysisLimitation>,
     pub partial: bool,
-    pub evidence: Vec<QueryEvidence<'a>>,
+    pub evidence: Vec<StatementContribution>,
 }
 
-pub fn project_population<'a>(
+pub fn project_population(
     primary: CounterPoint<'_>,
-    definitions: &Definitions<'a>,
+    definitions: &Definitions<'_>,
     windows: StatementWindows,
     scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
-) -> Result<Population<'a>> {
+) -> Result<Population> {
     if windows.current.as_ref().is_some_and(|window| window.end_point != *primary.context) {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
@@ -63,17 +55,17 @@ pub fn project_population<'a>(
         };
         let Some(metrics) = StatementQueryMetrics::from_sample(effective_sample)? else {
             limitations.push(CollectedAnalysisLimitation::new(
-                row.record_id.clone(),
+                row.record_id.map(str::to_owned),
                 StatementQueryMetrics::unavailable_reason(effective_sample),
             ));
             denominator = None;
             partial = true;
-            record_definition_gap(&mut limitations, row.record_id.clone(), joined.copied());
+            record_definition_gap(&mut limitations, row.record_id.map(str::to_owned), joined.copied());
             continue;
         };
         let Some(calls) = exact_calls(effective_sample) else {
             limitations.push(CollectedAnalysisLimitation::new(
-                row.record_id.clone(),
+                row.record_id.map(str::to_owned),
                 CollectedAnalysisLimit::CounterPrecision,
             ));
             denominator = None;
@@ -83,7 +75,7 @@ pub fn project_population<'a>(
         // An unknown definition can hide the query, but never its measured work.
         denominator = denominator.and_then(|totals| totals.add(calls, metrics.total_time_ms));
         let Some((def, text)) = joined.copied().and_then(application_text) else {
-            record_definition_gap(&mut limitations, row.record_id.clone(), joined.copied());
+            record_definition_gap(&mut limitations, row.record_id.map(str::to_owned), joined.copied());
             partial = true;
             continue;
         };
@@ -97,10 +89,10 @@ pub fn project_population<'a>(
         } else {
             None
         };
-        evidence.push(QueryEvidence {
+        evidence.push(StatementContribution {
             id,
             counter: row.position,
-            definition: def,
+            definition: def.position,
             earlier: earlier_ref,
             baseline: baseline_ref,
         });
