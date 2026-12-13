@@ -185,10 +185,7 @@ impl MssqlPrerequisite {
                     && proof.observation.capture != basis.capture
             }
             Self::ObservedClientOutputWait { request } => {
-                target.engine() == crate::engines::admission_ids::MSSQL
-                    && basis_is_activity(basis)
-                    && request.parent == *basis
-                    && request.target == *target
+                basis_is_activity(basis) && request.parent == *basis && request.target == *target
             }
             Self::ObservedQueryHistoryFailure { .. } => {
                 basis.stream == TelemetryStream::QueryRuntime

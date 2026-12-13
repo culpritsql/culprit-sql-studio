@@ -149,6 +149,7 @@ impl SourceReadFocus {
     pub fn is_valid(&self) -> bool {
         self.basis.is_valid()
             && self.target.is_valid()
+            && self.question.admission_owner().is_none_or(|owner| owner == self.target.engine())
             && self.prerequisite.is_valid_for(self.question)
             && (self.target.database().is_some()
                 || self.question.authority() == question::ReadAuthority::LocalOrShared
@@ -232,7 +233,7 @@ impl SourceReadFocus {
     /// Bind the exact original row without classifying its native wait.
     pub fn matches_original_structure(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
         self.is_valid()
-            && source.target.telemetry_id().ok() == self.target.telemetry_id().ok()
+            && self.target.same_resource(&source.target)
             && self.original_condition_matches(source, &row.record)
             && receipts::verify_export(source, &self.basis, row).is_ok()
     }

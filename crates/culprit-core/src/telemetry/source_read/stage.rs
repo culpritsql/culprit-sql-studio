@@ -68,23 +68,23 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
     }
 
     fn accepts(&self, state: &SourceReadStageState) -> bool {
-        self.is_valid()
-            && match state {
-                SourceReadStageState::Answered { answer } => answer.matches_focus(self),
-                SourceReadStageState::Captured { capture } => {
-                    !self.retains_result_rows()
-                        && capture.is_valid()
-                        && capture.capture != self.basis.capture
-                        && capture.source_scope_id != self.basis.source_scope_id
-                }
-                SourceReadStageState::Recovered => self.question.requires_live_episode(),
-                _ => true,
+        match state {
+            SourceReadStageState::Answered { answer } => answer.matches_focus(self),
+            _ if !self.is_valid() => false,
+            SourceReadStageState::Captured { capture } => {
+                !self.retains_result_rows()
+                    && capture.is_valid()
+                    && capture.capture != self.basis.capture
+                    && capture.source_scope_id != self.basis.source_scope_id
             }
+            SourceReadStageState::Recovered => self.question.requires_live_episode(),
+            _ => true,
+        }
     }
 
     fn matches_episode(&self, state: &SourceReadStageState, episode: &DiagnosticEpisode) -> bool {
         self.basis_matches_episode(episode)
-            && self.target.telemetry_id().ok() == episode.scope.target.telemetry_id().ok()
+            && self.target.same_resource(&episode.scope.target)
             && (!matches!(state, SourceReadStageState::Recovered) || episode.lifecycle == DiagnosticLifecycle::Resolved)
             && match &self.prerequisite {
                 SourceReadPrerequisite::Mssql(proof) => proof.matches_episode(episode),

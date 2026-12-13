@@ -118,6 +118,14 @@ impl CollectionTarget {
         }
     }
 
+    /// Compare qualified owners, allowing a server rename when the engine retains
+    /// the same native database incarnation. Missing identities never establish equality.
+    pub fn same_resource(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+            && self.engine() == other.engine()
+            && matches!((self.telemetry_id(), other.telemetry_id()), (Ok(left), Ok(right)) if left == right)
+    }
+
     /// The canonical target key used in immutable records and checkpoint indexes.
     pub fn scoped_id(&self, domain: &str, source: &str, identity: &impl Serialize) -> Result<String> {
         let bytes = serde_json::to_vec(&(domain, self.telemetry_id()?, source, identity))
