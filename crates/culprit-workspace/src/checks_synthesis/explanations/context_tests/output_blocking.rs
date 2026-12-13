@@ -132,6 +132,43 @@ async fn canonical_output_blocking_keeps_native_session_culprits_and_contextual_
     }
 }
 #[test]
+fn an_idle_session_cannot_confirm_the_output_request_named_by_the_waiter() {
+    use crate::capture_fixtures::blocking::{BlockingCase, blocking_evidence};
+    use culprit_model::blocking::OutputBlockingIssue;
+
+    let fixture = output_blocking_fixture(Case::PgRelation);
+    let (_, idle) = blocking_evidence(BlockingCase::IdleOwner);
+    let (TelemetryRecord::Activity(waiter), TelemetryRecord::Activity(active), TelemetryRecord::Activity(owner)) =
+        (&fixture.records[0], &fixture.records[1], &idle[1])
+    else {
+        panic!()
+    };
+    assert_eq!(owner.key.session, active.key.session);
+    assert!(active.key.request.is_some() && owner.key.request.is_none() && owner.idle);
+    let rows = [
+        ActivityFrameRow { observation: waiter, reference: None },
+        ActivityFrameRow { observation: owner, reference: None },
+    ];
+    let report = culprit_core::analysis::focused_blocking::explain_in_roster(
+        &fixture.source,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
+    assert!(
+        report
+            .relationships
+            .iter()
+            .any(|edge| edge.owner_observed && edge.owner.session().as_ref() == Some(&owner.key.session))
+    );
+    let proof = &report.output_retention.evidence;
+    assert_eq!(proof.status, OutputBlockingStatus::Unavailable);
+    assert!(proof.issues.contains(&OutputBlockingIssue::PointChanged));
+    assert!(proof.cases.is_empty());
+}
+
+#[test]
 fn mars_unknown_rosters_unrelated_output_ended_partial_parallel_and_missing_proofs_never_become_output_retention() {
     for case in [
         Case::OtherWait,
