@@ -154,6 +154,30 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
 }
 
 #[test]
+fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observations() {
+    use super::sqlite::{file_health, set_file_health};
+    use culprit_model::MeasurementScope;
+
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    set_file_health(&mut snapshot, None);
+    let unrelated = snapshot.observations.clone();
+    let health = |bytes| SqliteFileHealth { wal_bytes: Some(bytes), before: None };
+
+    set_file_health(&mut snapshot, Some(health(256.0)));
+    let first = snapshot.observations.last().unwrap().clone();
+    assert_eq!(first.source.as_str(), "wal_file");
+    assert_eq!(first.scope, MeasurementScope::Database);
+    snapshot.observations.push(first);
+
+    set_file_health(&mut snapshot, Some(health(512.0)));
+    assert_eq!(file_health(&snapshot), Some(&health(512.0)));
+    assert_eq!(snapshot.observations.len(), unrelated.len() + 1);
+    set_file_health(&mut snapshot, None);
+    assert_eq!(snapshot.observations, unrelated);
+}
+
+#[test]
 fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_header() {
     use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 

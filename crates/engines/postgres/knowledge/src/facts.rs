@@ -56,6 +56,16 @@ pub enum PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay> {
 impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
     PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
 {
+    pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
+        match self {
+            Self::SettingsRead(_) => Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database)),
+            Self::TimescaleJobs { .. } => Some((TIMESCALE_JOBS_SOURCE, MeasurementScope::Database)),
+            Self::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Server)),
+            Self::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
+            _ => None,
+        }
+    }
+
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)
     where
         Actor: culprit_protocol::StatementPayload,

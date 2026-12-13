@@ -1,15 +1,9 @@
 //! SQL Server native facts (`MssqlFact`).
 
 use culprit_mssql::{
-    agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
-    catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-    operations::{cdc::MSSQL_CDC_STATUS_SOURCE, transactions::MssqlCleanupHorizon},
-    plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    operations::transactions::MssqlCleanupHorizon,
     request_work::{page_waits::capture::ActivityRequestSelector, task_space::TaskRequestContext},
-    resources::{
-        files::MssqlDatabaseFile, hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-        pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
-    },
+    resources::files::MssqlDatabaseFile,
 };
 
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
@@ -225,7 +219,6 @@ pub(crate) trait MssqlHostFact {
         Self: Sized;
     fn is_valid_jobs_read(&self) -> bool;
     fn jobs_context(&self) -> Option<&NativeReadContext>;
-    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -305,38 +298,6 @@ impl MssqlHostFact for MssqlFact {
     fn jobs_context(&self) -> Option<&NativeReadContext> {
         match self {
             Self::AgentJobs { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
-    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
-        use crate::source_id;
-        use culprit_model::MeasurementScope;
-        match self {
-            Self::IndexedViews(_) => Some((culprit_model::coverage::sources::INDEXES, MeasurementScope::Database)),
-            Self::ManagedInstanceResources(_) => {
-                Some((MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MeasurementScope::Server))
-            }
-            Self::PoolSettings(_) => Some((MSSQL_POOL_SETTINGS_SOURCE, MeasurementScope::Server)),
-            Self::CachedRuntime(_) => Some((CACHED_RUNTIME_READ_SOURCE, MeasurementScope::Database)),
-            Self::MemoryClerks(_) => Some((source_id::MEMORY_CLERKS, MeasurementScope::Server)),
-            Self::ChangeCapture(_) => Some((MSSQL_CDC_STATUS_SOURCE, MeasurementScope::Database)),
-            Self::TempdbMetadataMemory(_) => Some((source_id::TEMPDB_METADATA_MEMORY, MeasurementScope::Server)),
-            Self::HyperscaleLogComponents(_) => Some((HYPERSCALE_LOG_COMPONENTS_SOURCE, MeasurementScope::Database)),
-            Self::QueryCompilation(_) => Some((source_id::QUERY_COMPILATION, MeasurementScope::Database)),
-            Self::AgentJobs { .. } => Some((MSSQL_AGENT_JOBS_SOURCE, MeasurementScope::Server)),
-            Self::ExtendedEvents(v) => Some((v.source.as_str(), MeasurementScope::Server)),
-            Self::MemoryFailures(v) => Some((v.source.as_str(), v.scope)),
-            Self::Storage(_) => Some((source_id::FILE_CAPACITY, MeasurementScope::Database)),
-            Self::DatabasePropertiesRead(_) => Some((DATABASE_PROPERTIES_SOURCE, MeasurementScope::Database)),
-            Self::PageWaits(_) => Some((source_id::PAGE_WAIT_TARGETS, MeasurementScope::Database)),
-            Self::TaskSpaceRead(_) => Some((source_id::TASK_SPACE, MeasurementScope::Server)),
-            Self::CompilerAdmission(_) => Some((source_id::COMPILATION_GATEWAYS, MeasurementScope::Server)),
-            Self::DatabasePerformanceCounters(_) => Some((source_id::PERFORMANCE_COUNTERS, MeasurementScope::Database)),
-            Self::RuntimeFragments(_) => Some((source_id::QUERY_STORE, MeasurementScope::Database)),
-            Self::QueryWaitFragments(_) => {
-                Some((culprit_model::coverage::sources::QUERY_WAITS, MeasurementScope::Database))
-            }
             _ => None,
         }
     }

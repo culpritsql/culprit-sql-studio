@@ -2,7 +2,6 @@
 
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
-    timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
 };
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
@@ -22,7 +21,6 @@ use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 use crate::facts::EngineFact;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
-use culprit_model::MeasurementScope;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 
@@ -138,7 +136,6 @@ pub(super) trait PostgresRecords {
         answer: &ReadableSecondaryRecoveryAnswer,
         report: &mut ReadableSecondaryRecoveryReport,
     ) -> culprit_model::Result<BlockingRequestState>;
-    fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
 }
@@ -501,18 +498,6 @@ impl PostgresRecords for PostgresFact {
         Ok(point.request_end)
     }
 
-    fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
-        match self {
-            PostgresFact::SettingsRead(_) => {
-                Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database))
-            }
-            PostgresFact::TimescaleJobs { .. } => Some((TIMESCALE_JOBS_SOURCE, MeasurementScope::Database)),
-            PostgresFact::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Server)),
-            PostgresFact::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
-            _ => None,
-        }
-    }
-
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         match self {
             PostgresFact::TimescaleJobsScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
@@ -525,26 +510,6 @@ impl PostgresRecords for PostgresFact {
             PostgresFact::TimescaleJobsScope { metadata } => timescale_metadata_matches_snapshot(metadata, snapshot),
             _ => false,
         }
-    }
-}
-
-#[cfg(test)]
-fn set_singleton(
-    snapshot: &mut Snapshot,
-    source: &str,
-    scope: MeasurementScope,
-    matches_variant: impl Fn(&PostgresFact) -> bool,
-    fact: Option<PostgresFact>,
-) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(f)) if matches_variant(f)));
-    if let Some(fact) = fact {
-        snapshot.observations.push(Observation::new(
-            source,
-            scope,
-            ObservationBody::Engine(EngineFact::Postgres(fact)),
-        ));
     }
 }
 
@@ -574,11 +539,8 @@ pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSetting
 
 #[cfg(test)]
 pub fn set_settings_read(snapshot: &mut Snapshot, value: Option<Box<PostgresSettingsRead>>) {
-    set_singleton(
-        snapshot,
-        culprit_model::coverage::sources::SETTINGS,
-        MeasurementScope::Database,
-        |f| matches!(f, PostgresFact::SettingsRead(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::SettingsRead(_))),
         value.map(PostgresFact::SettingsRead),
     );
 }
@@ -619,11 +581,8 @@ pub fn timescale_jobs(snapshot: &Snapshot) -> Option<(&TimescaleJobsSnapshot, bo
 
 #[cfg(test)]
 pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJobsSnapshot>, bool)>) {
-    set_singleton(
-        snapshot,
-        TIMESCALE_JOBS_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, PostgresFact::TimescaleJobs { .. }),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::TimescaleJobs { .. })),
         value.map(|(snapshot, read_complete)| PostgresFact::TimescaleJobs { snapshot, read_complete }),
     );
 }
@@ -644,12 +603,8 @@ pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProg
 
 #[cfg(test)]
 pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<MaintenanceProgressSnapshot>) {
-    let source = value.as_ref().map_or("maintenance_progress", |v| v.source.as_str()).to_owned();
-    set_singleton(
-        snapshot,
-        &source,
-        MeasurementScope::Database,
-        |f| matches!(f, PostgresFact::MaintenanceProgressRead(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(_))),
         value.map(|v| PostgresFact::MaintenanceProgressRead(Box::new(v))),
     );
 }

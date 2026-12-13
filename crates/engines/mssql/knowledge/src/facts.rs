@@ -331,6 +331,51 @@ impl<
         ActivityRequestSelector,
     >
 {
+    pub fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
+        use crate::read_sources::{activity, query_store, resources};
+        use crate::{
+            agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
+            catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
+            operations::cdc::MSSQL_CDC_STATUS_SOURCE,
+            plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+            resources::{
+                hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE, pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+            },
+        };
+        use culprit_model::MeasurementScope;
+        match self {
+            Self::IndexedViews(_) => Some((culprit_model::coverage::sources::INDEXES, MeasurementScope::Database)),
+            Self::ManagedInstanceResources(_) => {
+                Some((resources::MANAGED_INSTANCE_RESOURCES.id, MeasurementScope::Server))
+            }
+            Self::PoolSettings(_) => Some((MSSQL_POOL_SETTINGS_SOURCE, MeasurementScope::Server)),
+            Self::CachedRuntime(_) => Some((CACHED_RUNTIME_READ_SOURCE, MeasurementScope::Database)),
+            Self::MemoryClerks(_) => Some((resources::MEMORY_CLERKS.id, MeasurementScope::Server)),
+            Self::ChangeCapture(_) => Some((MSSQL_CDC_STATUS_SOURCE, MeasurementScope::Database)),
+            Self::TempdbMetadataMemory(_) => Some((resources::TEMPDB_METADATA_MEMORY.id, MeasurementScope::Server)),
+            Self::HyperscaleLogComponents(_) => Some((HYPERSCALE_LOG_COMPONENTS_SOURCE, MeasurementScope::Database)),
+            Self::QueryCompilation(_) => Some((query_store::QUERY_COMPILATION.id, MeasurementScope::Database)),
+            Self::AgentJobs { .. } => Some((MSSQL_AGENT_JOBS_SOURCE, MeasurementScope::Server)),
+            Self::ExtendedEvents(v) => Some((v.source.as_str(), MeasurementScope::Server)),
+            Self::MemoryFailures(v) => Some((v.source.as_str(), v.scope)),
+            Self::Storage(_) => {
+                Some((crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE, MeasurementScope::Database))
+            }
+            Self::DatabasePropertiesRead(_) => Some((DATABASE_PROPERTIES_SOURCE, MeasurementScope::Database)),
+            Self::PageWaits(_) => Some((activity::PAGE_WAIT_TARGETS.id, MeasurementScope::Database)),
+            Self::TaskSpaceRead(_) => Some((activity::TASK_SPACE.id, MeasurementScope::Server)),
+            Self::CompilerAdmission(_) => Some((query_store::COMPILATION_GATEWAYS.id, MeasurementScope::Server)),
+            Self::DatabasePerformanceCounters(_) => {
+                Some((resources::PERFORMANCE_COUNTERS.id, MeasurementScope::Database))
+            }
+            Self::RuntimeFragments(_) => Some((query_store::QUERY_STORE.id, MeasurementScope::Database)),
+            Self::QueryWaitFragments(_) => {
+                Some((culprit_model::coverage::sources::QUERY_WAITS, MeasurementScope::Database))
+            }
+            _ => None,
+        }
+    }
+
     pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>)
     where
         Request: StatementPayload,
