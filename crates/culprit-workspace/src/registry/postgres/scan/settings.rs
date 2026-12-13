@@ -2,6 +2,7 @@
 use super::inspection;
 use culprit_pgwire_host::{ApplicationReadScope, COLLECTOR, NativeRead, QueryRead, ReadSession};
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsAcquisition;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
 #[tokio::test]

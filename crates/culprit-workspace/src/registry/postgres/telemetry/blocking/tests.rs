@@ -543,11 +543,14 @@ impl culprit_pgwire_host::read::QueryRead for ProfiledBlockingRead {
         result
     }
 }
-#[async_trait::async_trait]
-impl culprit_pgwire_host::read::NativeRead for ProfiledBlockingRead {
+impl culprit_protocol::text_query::MeteredQuery for ProfiledBlockingRead {
     fn queries(&self) -> u32 {
         self.native.queries()
     }
+}
+
+#[async_trait::async_trait]
+impl culprit_pgwire_host::read::NativeRead for ProfiledBlockingRead {
     fn metrics(&self) -> Option<culprit_read::ClientReadMetrics> {
         self.native.metrics()
     }

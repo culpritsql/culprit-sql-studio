@@ -5,6 +5,7 @@ use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_pgwire_host::{ApplicationReadScope, COLLECTOR, NativeRead, QueryRead, ReadSession};
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::case;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;

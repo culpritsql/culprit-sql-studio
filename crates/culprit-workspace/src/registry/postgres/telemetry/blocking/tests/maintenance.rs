@@ -12,6 +12,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
 };
 use culprit_protocol::collector_fleet::ActivityPolicy;
+use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticEvidenceRef, OutboxLimits,
     SourcePartition, SourceShutdown, activity::BlockingClosureStatus,

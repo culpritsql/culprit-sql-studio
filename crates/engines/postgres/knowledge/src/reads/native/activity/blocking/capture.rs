@@ -32,7 +32,7 @@ pub struct BlockingSelection<'a> {
     pub budget: &'a CollectionBudget,
     pub grammar: &'a GrammarProfile,
 }
-pub async fn capture<R: QueryRead>(
+pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     reader: &mut R,
     host: &str,
     port: u16,
