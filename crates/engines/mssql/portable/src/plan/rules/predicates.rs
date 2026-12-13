@@ -211,56 +211,15 @@ pub fn current_conversions(plan: &PortablePlan, text: &str) -> Vec<(String, Stri
         .filter(|(_, operand)| is_column_operand(operand))
         .filter_map(|(target, operand)| {
             let reference = column_reference(plan, operand)?;
-            let changed = facts.changed_columns.iter().any(|c| {
-                reference.table.as_deref().is_some_and(|table| c.table.as_str().eq_ignore_ascii_case(table))
-                    && c.column.as_str().eq_ignore_ascii_case(&reference.column)
-                    && same_type(&c.data_type, target)
-                    && c.schema.as_ref().is_none_or(|s| {
-                        reference.schema.as_deref().is_some_and(|other| s.as_str().eq_ignore_ascii_case(other))
-                    })
-            });
+            let changed = facts.changed_columns.iter().any(|column| column.resolves(&reference, target));
             (!changed).then(|| (reference.label, target.to_string()))
         })
         .collect()
 }
 
-pub(super) struct ColumnReference {
-    pub(super) label: String,
-    pub(super) schema: Option<String>,
-    pub(super) table: Option<String>,
-    pub(super) column: String,
-}
-
-pub(super) fn column_reference(plan: &PortablePlan, operand: &str) -> Option<ColumnReference> {
+pub(super) fn column_reference(plan: &PortablePlan, operand: &str) -> Option<culprit_model::PlanColumnReference> {
     let parts = column_reference_parts(operand)?;
-    let column = parts.last()?.clone();
-    let label = match parts.as_slice() {
-        [.., table, column] => format!("{table}.{column}"),
-        [column] => column.clone(),
-        _ => return None,
-    };
-    let (mut schema, mut table) = match parts.as_slice() {
-        [.., schema, table, _] => (Some(schema.clone()), Some(table.clone())),
-        [table, _] => (None, Some(table.clone())),
-        _ => (None, None),
-    };
-    if let [alias, _] = parts.as_slice() {
-        let aliases: Vec<_> = plan
-            .nodes()
-            .into_iter()
-            .filter(|n| n.names.alias.as_ref().is_some_and(|a| a.as_str().eq_ignore_ascii_case(alias)))
-            .collect();
-        if let Some(first) = aliases.first() {
-            let name = first
-                .names
-                .relation
-                .as_ref()
-                .filter(|name| aliases.iter().all(|node| node.names.relation.as_ref() == Some(*name)));
-            schema = name.and_then(|name| name.schema.as_ref()).map(|part| part.as_str().to_owned());
-            table = name.map(|name| name.relation.as_str().to_owned());
-        }
-    }
-    Some(ColumnReference { label, schema, table, column })
+    culprit_model::PlanColumnReference::resolve(plan, operand, &parts)
 }
 
 fn column_reference_parts(operand: &str) -> Option<Vec<String>> {
@@ -568,14 +527,6 @@ fn unique_conversion_relation<'a>(nodes: &[&'a PlanNode], parts: &[String]) -> O
     });
     let matched = matches.next()?;
     matches.next().is_none().then_some(matched)
-}
-
-/// Whether a column of type `now` needs no conversion to `converted_to`: the same type, or text of the same kind.
-pub(super) fn same_type(now: &str, converted_to: &str) -> bool {
-    let norm = |t: &str| t.to_ascii_lowercase().replace(' ', "");
-    let (now, to) = (norm(now), norm(converted_to));
-    let base = |t: &str| t.split('(').next().unwrap_or("").to_string();
-    now == to || (matches!(base(&now).as_str(), "varchar" | "nvarchar" | "char" | "nchar") && base(&now) == base(&to))
 }
 
 /// How to fix a column SQL Server converts to `target` to compare it with a value of that type: make the types match,

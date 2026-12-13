@@ -391,11 +391,6 @@ pub(super) fn possible_keys_for_filter(cx: &Cx, n: &PlanNode) -> Vec<String> {
         .collect()
 }
 
-/// Each CONVERT_IMPLICIT operand in a predicate as written: `[db].[s].[t].[c]`, `[@1]`, `N'x'`, `[Expr1004]`.
-pub(super) fn convert_operands(text: &str) -> Vec<&str> {
-    convert_calls(text).into_iter().map(|(_, operand)| operand).collect()
-}
-
 /// Each CONVERT_IMPLICIT as (the type it converts to, its operand): `nvarchar(64)`, `[db].[s].[t].[c]`.
 pub fn convert_calls(text: &str) -> Vec<(&str, &str)> {
     const CALL: &str = "CONVERT_IMPLICIT(";
@@ -460,11 +455,6 @@ pub fn current_conversions_in(
     current_conversions_with(plan, ColumnReferenceSyntax::from_owner(dialect, grammar), text)
 }
 
-/// Legacy unscoped entry retained for callers that do not yet pass the plan owner's `Dialect` and `GrammarProfile`.
-pub fn current_conversions(plan: &Plan, text: &str) -> Vec<(String, String)> {
-    current_conversions_with(plan, ColumnReferenceSyntax::Unscoped, text)
-}
-
 fn current_conversions_with(plan: &Plan, syntax: ColumnReferenceSyntax, text: &str) -> Vec<(String, String)> {
     let facts = plan.facts();
     convert_calls(text)
@@ -472,24 +462,10 @@ fn current_conversions_with(plan: &Plan, syntax: ColumnReferenceSyntax, text: &s
         .filter(|(_, operand)| is_column_operand_with(operand, syntax))
         .filter_map(|(target, operand)| {
             let reference = column_reference_with(plan, syntax, operand)?;
-            let changed = facts.changed_columns.iter().any(|c| {
-                reference.table.as_deref().is_some_and(|table| c.table.as_str().eq_ignore_ascii_case(table))
-                    && c.column.as_str().eq_ignore_ascii_case(&reference.column)
-                    && same_type(&c.data_type, target)
-                    && c.schema.as_ref().is_none_or(|s| {
-                        reference.schema.as_deref().is_some_and(|other| s.as_str().eq_ignore_ascii_case(other))
-                    })
-            });
+            let changed = facts.changed_columns.iter().any(|column| column.resolves(&reference, target));
             (!changed).then(|| (reference.label, target.to_string()))
         })
         .collect()
-}
-
-pub struct ColumnReference {
-    pub label: String,
-    pub schema: Option<String>,
-    pub table: Option<String>,
-    pub column: String,
 }
 
 pub fn column_reference_in(
@@ -497,55 +473,23 @@ pub fn column_reference_in(
     dialect: &dyn culprit_model::dialect::Dialect,
     grammar: &'static culprit_model::dialect::GrammarProfile,
     operand: &str,
-) -> Option<ColumnReference> {
+) -> Option<culprit_model::PlanColumnReference> {
     column_reference_with(plan, ColumnReferenceSyntax::from_owner(dialect, grammar), operand)
 }
 
-pub fn column_reference(plan: &Plan, operand: &str) -> Option<ColumnReference> {
-    column_reference_with(plan, ColumnReferenceSyntax::Unscoped, operand)
-}
-
-fn column_reference_with(plan: &Plan, syntax: ColumnReferenceSyntax, operand: &str) -> Option<ColumnReference> {
+fn column_reference_with(
+    plan: &Plan,
+    syntax: ColumnReferenceSyntax,
+    operand: &str,
+) -> Option<culprit_model::PlanColumnReference> {
     let parts = column_reference_parts_for(operand, syntax)?;
-    let column = parts.last()?.clone();
-    let label = match parts.as_slice() {
-        [.., table, column] => format!("{table}.{column}"),
-        [column] => column.clone(),
-        _ => return None,
-    };
-    let (mut schema, mut table) = match parts.as_slice() {
-        [.., schema, table, _] => (Some(schema.clone()), Some(table.clone())),
-        [table, _] => (None, Some(table.clone())),
-        _ => (None, None),
-    };
-    if let [alias, _] = parts.as_slice() {
-        let aliases: Vec<_> = plan
-            .nodes()
-            .into_iter()
-            .filter(|n| n.names.alias.as_ref().is_some_and(|a| a.as_str().eq_ignore_ascii_case(alias)))
-            .collect();
-        if let Some(first) = aliases.first() {
-            let name = first
-                .names
-                .relation
-                .as_ref()
-                .filter(|name| aliases.iter().all(|node| node.names.relation.as_ref() == Some(*name)));
-            schema = name.and_then(|name| name.schema.as_ref()).map(|part| part.as_str().to_owned());
-            table = name.map(|name| name.relation.as_str().to_owned());
-        }
-    }
-    Some(ColumnReference { label, schema, table, column })
+    culprit_model::PlanColumnReference::resolve(plan, operand, &parts)
 }
 
 #[derive(Clone, Copy)]
-enum ColumnReferenceSyntax {
-    Owner {
-        grammar: &'static culprit_model::dialect::GrammarProfile,
-        allow_alias_suffix: bool,
-    },
-    /// Compatibility fallback for legacy unscoped entry points (`column_reference`, `is_column_operand`,
-    /// `current_conversions`, `converts_column`) until all callers pass the plan owner's `Dialect` and `GrammarProfile`.
-    Unscoped,
+struct ColumnReferenceSyntax {
+    grammar: &'static culprit_model::dialect::GrammarProfile,
+    allow_alias_suffix: bool,
 }
 
 impl ColumnReferenceSyntax {
@@ -553,35 +497,15 @@ impl ColumnReferenceSyntax {
         dialect: &dyn culprit_model::dialect::Dialect,
         grammar: &'static culprit_model::dialect::GrammarProfile,
     ) -> Self {
-        Self::Owner { grammar, allow_alias_suffix: dialect.plan_column_reference_alias_suffix() }
+        Self { grammar, allow_alias_suffix: dialect.plan_column_reference_alias_suffix() }
     }
 
     fn closing_delimiter(self, open: u8) -> Option<u8> {
-        match self {
-            Self::Owner { grammar, .. } => grammar.plan_identifier_delimiter_close(open),
-            Self::Unscoped => match open {
-                b'[' => Some(b']'),
-                b'"' => Some(b'"'),
-                b'`' => Some(b'`'),
-                _ => None,
-            },
-        }
+        self.grammar.plan_identifier_delimiter_close(open)
     }
 
     fn is_unquoted_char(self, ch: char) -> bool {
-        ch.is_alphanumeric()
-            || ch == '_'
-            || match self {
-                Self::Owner { grammar, .. } => ch.is_ascii() && grammar.unquoted_identifier_extra_byte(ch as u8),
-                Self::Unscoped => matches!(ch, '$' | '#' | '@'),
-            }
-    }
-
-    fn allow_alias_suffix(self) -> bool {
-        match self {
-            Self::Owner { allow_alias_suffix, .. } => allow_alias_suffix,
-            Self::Unscoped => true,
-        }
+        ch.is_alphanumeric() || ch == '_' || (ch.is_ascii() && self.grammar.unquoted_identifier_extra_byte(ch as u8))
     }
 }
 
@@ -603,7 +527,7 @@ fn split_column_reference_alias_steps<'a>(
     syntax: ColumnReferenceSyntax,
     steps: &mut usize,
 ) -> (&'a str, Option<&'a str>) {
-    if !syntax.allow_alias_suffix() {
+    if !syntax.allow_alias_suffix {
         return (operand, None);
     }
     let bytes = operand.as_bytes();
@@ -1000,14 +924,6 @@ fn unique_conversion_relation<'a>(nodes: &[&'a PlanNode], parts: &[String]) -> O
     matches.next().is_none().then_some(matched)
 }
 
-/// Whether a column of type `now` needs no conversion to `converted_to`: the same type, or text of the same kind.
-pub fn same_type(now: &str, converted_to: &str) -> bool {
-    let norm = |t: &str| t.to_ascii_lowercase().replace(' ', "");
-    let (now, to) = (norm(now), norm(converted_to));
-    let base = |t: &str| t.split('(').next().unwrap_or("").to_string();
-    now == to || (matches!(base(&now).as_str(), "varchar" | "nvarchar" | "char" | "nchar") && base(&now) == base(&to))
-}
-
 /// How to fix a column SQL Server converts to `target` to compare it with a value of that type: make the types match,
 /// from either side. Which side is right depends on the schema (a team that keeps text as Unicode changes the column),
 /// so both are offered. The one wording for every type mismatch, in plan insights and in findings.
@@ -1036,11 +952,6 @@ pub fn is_column_operand_in(
     is_column_operand_with(op, ColumnReferenceSyntax::from_owner(dialect, grammar))
 }
 
-/// Legacy unscoped entry retained for callers that do not yet pass the plan owner's `Dialect` and `GrammarProfile`.
-pub fn is_column_operand(op: &str) -> bool {
-    is_column_operand_with(op, ColumnReferenceSyntax::Unscoped)
-}
-
 fn is_column_operand_with(op: &str, syntax: ColumnReferenceSyntax) -> bool {
     let trimmed = op.trim();
     let Some(parts) = column_reference_parts_for(trimmed, syntax) else { return false };
@@ -1054,15 +965,6 @@ fn is_column_operand_with(op: &str, syntax: ColumnReferenceSyntax) -> bool {
         && !last.starts_with('@')
         && !last.starts_with(|c: char| c.is_ascii_digit() || c == '-')
         && !computed
-}
-
-/// Whether SQL Server text (a predicate, or a conversion warning's expression) implicitly converts a table's column to
-/// compare it with a value of another type: the mismatch that costs an index seek or a good estimate. A conversion the
-/// query writes itself (`CONVERT(varchar(36), id)` in a select list) is asked for, and converting a parameter, literal
-/// or the optimizer's own value costs nothing: neither is a mismatch. The one rule the plan parser, insights and checks
-/// share.
-pub fn converts_column(text: &str) -> bool {
-    convert_operands(text).into_iter().any(is_column_operand)
 }
 
 /// Functions that hide a column from its index when wrapped around it.
@@ -1180,7 +1082,104 @@ pub(super) fn wildcard_at(filter: &str) -> Option<usize> {
 #[cfg(test)]
 mod relocated_predicate_tests {
     use super::*;
+    use culprit_model::dialect::{
+        Backslash, DashCommentRule, Dialect, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment,
+        IdentifierQuote, LineCommentEnd, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
+    };
     use culprit_model::plan::condition_count;
+    use culprit_model::plan::{NodeKind, PlanKind, PlanNode};
+    use culprit_model::{EngineId, Properties};
+
+    struct ScopedTestDialect;
+    impl Dialect for ScopedTestDialect {
+        fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
+            Ok(format!("[{}]", ident.replace(']', "]]")))
+        }
+        fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
+            unreachable!()
+        }
+        fn refresh_statistics(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn end_session(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn plan_column_reference_alias_suffix(&self) -> bool {
+            true
+        }
+    }
+
+    static SCOPED_GRAMMAR: GrammarProfile = GrammarProfile {
+        regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
+        editor_batch_word: None,
+        editor_configuration_section: None,
+        strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
+        modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
+        default_double_quote: DoubleQuote::Identifier,
+        default_string_backslash_escapes: false,
+        ansi_quotes_sql_mode: false,
+        accept_bracket_identifiers: true,
+        accept_backtick_identifiers: true,
+        unambiguous_double_quoted_identifiers: true,
+        backtick_identifier_backslash_escapes: false,
+        double_quoted_identifier_backslash_escapes: false,
+        reject_identifier_backslashes_for_catalog_lookup: false,
+        lowercase_bare_catalog_identifiers: false,
+        catalog_identifier_case_may_be_ambiguous: false,
+        statement_word_extra_continue: b"",
+        predicate_case: PredicateCase::FoldAll,
+        bare_predicate_keywords: &[],
+        reserved_identifiers: &[],
+        dollar_quote: DollarQuote::Disabled,
+        as_dollar_routine_bodies: false,
+        unicode_quotes: None,
+        parenthesized_parameter_prefixes: b"",
+        e_prefixed_string_escapes: false,
+        escape_string_continuation_space: b"",
+        hash_line_comment: HashLineComment::Disabled,
+        slash_line_comments: false,
+        line_comment_end: LineCommentEnd::Lf,
+        read_dash_comment: DashCommentRule::Always,
+        span_dash_comment: DashCommentRule::Always,
+        nested_block_comments: false,
+        executable_comments: false,
+        unclosed_quote_after_separator_is_error: false,
+        fingerprint_named_parameters: b"",
+        fingerprint_dollar_number_parameters: false,
+        fingerprint_fold_unary_sign: true,
+        fingerprint_interval_unit_prefix: None,
+        insert_format_has_raw_payload: false,
+        setting_text_literal: SettingTextLiteral::DoubledQuote,
+        preview_limit: PreviewLimit::TrailingLimit,
+        limit_offset_comma: false,
+        counter_update_last_insert_id: false,
+        implicit_statement_boundary: None,
+        maintenance: None,
+        redact_template_leads: &["SELECT"],
+        redact_ddl_modifiers: &[],
+        redact_parameter_header: false,
+        redact_explain_forms: &[&[]],
+        redact_explain_paren_options: &[],
+        redact_known_non_template_leads: &[],
+        redact_batch_terminator: None,
+        redact_implicit_boundary_words: &[],
+        redact_implicit_boundary_exceptions: &[],
+        redact_cut_clauses: &[],
+        redact_external_relation_functions: &[],
+        redact_parameter_markers: &["?"],
+        redact_pattern_operators: &["LIKE"],
+        two_part_relation_leads_with_database: false,
+        redact_two_part_builtin_qualifiers: &[],
+        compilation_recheck_directive: None,
+    };
+
+    fn test_syntax() -> ColumnReferenceSyntax {
+        ColumnReferenceSyntax::from_owner(&ScopedTestDialect, &SCOPED_GRAMMAR)
+    }
+
+    fn is_column_operand(operand: &str) -> bool {
+        is_column_operand_in(&ScopedTestDialect, &SCOPED_GRAMMAR, operand)
+    }
 
     fn wrapped_column(sql: &str, cast: DateCastIndexUse) -> Option<(String, String)> {
         column_wrapping(sql, cast).unwrap()
@@ -1288,32 +1287,32 @@ mod relocated_predicate_tests {
 
     #[test]
     fn column_operand_uses_parsed_identifier_parts_without_splitting_delimited_dots() {
-        let unscoped_parts = |op: &str| column_reference_parts_for(op, ColumnReferenceSyntax::Unscoped);
+        let decoded_parts = |op: &str| column_reference_parts_for(op, test_syntax());
         assert!(is_column_operand("[db].[dbo].[orders].[status]"));
         assert!(is_column_operand("[dbo].[orders].[a.b]"));
         assert!(is_column_operand("[dbo].[orders].[qty(usd)]"));
         assert!(is_column_operand("[dbo].[orders].[Expr1002]"));
         assert!(is_column_operand("[a.b]"));
         assert!(is_column_operand("[a]]b].[c.d]"));
-        assert_eq!(unscoped_parts("[a]]b].[c.d]"), Some(vec!["a]b".into(), "c.d".into()]));
+        assert_eq!(decoded_parts("[a]]b].[c.d]"), Some(vec!["a]b".into(), "c.d".into()]));
         assert!(is_column_operand("\"a.b\".\"c.d\""));
-        assert_eq!(unscoped_parts("\"a.b\".\"c.d\""), Some(vec!["a.b".into(), "c.d".into()]));
-        assert_eq!(unscoped_parts("\"a\"\"b\".\"c.d\""), Some(vec!["a\"b".into(), "c.d".into()]));
+        assert_eq!(decoded_parts("\"a.b\".\"c.d\""), Some(vec!["a.b".into(), "c.d".into()]));
+        assert_eq!(decoded_parts("\"a\"\"b\".\"c.d\""), Some(vec!["a\"b".into(), "c.d".into()]));
         assert!(is_column_operand("`a``b`.`c.d`"));
-        assert_eq!(unscoped_parts("`a``b`.`c.d`"), Some(vec!["a`b".into(), "c.d".into()]));
-        assert_eq!(unscoped_parts("`a```"), Some(vec!["a`".into()]));
+        assert_eq!(decoded_parts("`a``b`.`c.d`"), Some(vec!["a`b".into(), "c.d".into()]));
+        assert_eq!(decoded_parts("`a```"), Some(vec!["a`".into()]));
         assert!(is_column_operand("[dbo].[orders].[status] as [o].[status]"));
         assert!(is_column_operand("[dbo].[orders].[qty(usd)]\tAS\n  [o].[qty(usd)]"));
         assert_eq!(
-            unscoped_parts("[dbo].[orders].[qty(usd)]\tAS\n  [o].[qty(usd)]"),
+            decoded_parts("[dbo].[orders].[qty(usd)]\tAS\n  [o].[qty(usd)]"),
             Some(vec!["dbo".into(), "orders".into(), "qty(usd)".into()])
         );
         assert_eq!(
-            unscoped_parts("[dbo].[orders].[a as b]"),
+            decoded_parts("[dbo].[orders].[a as b]"),
             Some(vec!["dbo".into(), "orders".into(), "a as b".into()])
         );
         assert!(is_column_operand("[a]]]"));
-        assert_eq!(unscoped_parts("[a]]]"), Some(vec!["a]".into()]));
+        assert_eq!(decoded_parts("[a]]]"), Some(vec!["a]".into()]));
         for rejected in [
             "",
             "   ",
@@ -1359,7 +1358,7 @@ mod relocated_predicate_tests {
 
     #[test]
     fn split_column_reference_alias_is_single_pass_on_long_whitespace_runs() {
-        let syntax = ColumnReferenceSyntax::Unscoped;
+        let syntax = test_syntax();
         let long_spaces = format!("[dbo].[orders].[status]{}tail", " ".repeat(100_000));
         let mut steps = 0;
         let (expr, alias) = split_column_reference_alias_steps(&long_spaces, syntax, &mut steps);
@@ -1384,96 +1383,6 @@ mod relocated_predicate_tests {
 
     #[test]
     fn column_operand_accepts_single_leading_redacted_qualifier_ellipsis() {
-        use culprit_model::dialect::{
-            Backslash, DashCommentRule, Dialect, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment,
-            IdentifierQuote, LineCommentEnd, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
-        };
-        use culprit_model::plan::{NodeKind, PlanKind, PlanNode};
-        use culprit_model::{EngineId, Properties};
-
-        struct ScopedTestDialect;
-        impl Dialect for ScopedTestDialect {
-            fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
-                Ok(format!("[{}]", ident.replace(']', "]]")))
-            }
-            fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
-                unreachable!()
-            }
-            fn refresh_statistics(&self, _: &str) -> Option<String> {
-                None
-            }
-            fn end_session(&self, _: &str) -> Option<String> {
-                None
-            }
-            fn plan_column_reference_alias_suffix(&self) -> bool {
-                true
-            }
-        }
-
-        static SCOPED_GRAMMAR: GrammarProfile = GrammarProfile {
-            regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
-            editor_batch_word: None,
-            editor_configuration_section: None,
-            strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
-            modes: &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
-            default_double_quote: DoubleQuote::Identifier,
-            default_string_backslash_escapes: false,
-            ansi_quotes_sql_mode: false,
-            accept_bracket_identifiers: true,
-            accept_backtick_identifiers: true,
-            unambiguous_double_quoted_identifiers: true,
-            backtick_identifier_backslash_escapes: false,
-            double_quoted_identifier_backslash_escapes: false,
-            reject_identifier_backslashes_for_catalog_lookup: false,
-            lowercase_bare_catalog_identifiers: false,
-            catalog_identifier_case_may_be_ambiguous: false,
-            statement_word_extra_continue: b"",
-            predicate_case: PredicateCase::FoldAll,
-            bare_predicate_keywords: &[],
-            reserved_identifiers: &[],
-            dollar_quote: DollarQuote::Disabled,
-            as_dollar_routine_bodies: false,
-            unicode_quotes: None,
-            parenthesized_parameter_prefixes: b"",
-            e_prefixed_string_escapes: false,
-            escape_string_continuation_space: b"",
-            hash_line_comment: HashLineComment::Disabled,
-            slash_line_comments: false,
-            line_comment_end: LineCommentEnd::Lf,
-            read_dash_comment: DashCommentRule::Always,
-            span_dash_comment: DashCommentRule::Always,
-            nested_block_comments: false,
-            executable_comments: false,
-            unclosed_quote_after_separator_is_error: false,
-            fingerprint_named_parameters: b"",
-            fingerprint_dollar_number_parameters: false,
-            fingerprint_fold_unary_sign: true,
-            fingerprint_interval_unit_prefix: None,
-            insert_format_has_raw_payload: false,
-            setting_text_literal: SettingTextLiteral::DoubledQuote,
-            preview_limit: PreviewLimit::TrailingLimit,
-            limit_offset_comma: false,
-            counter_update_last_insert_id: false,
-            implicit_statement_boundary: None,
-            maintenance: None,
-            redact_template_leads: &["SELECT"],
-            redact_ddl_modifiers: &[],
-            redact_parameter_header: false,
-            redact_explain_forms: &[&[]],
-            redact_explain_paren_options: &[],
-            redact_known_non_template_leads: &[],
-            redact_batch_terminator: None,
-            redact_implicit_boundary_words: &[],
-            redact_implicit_boundary_exceptions: &[],
-            redact_cut_clauses: &[],
-            redact_external_relation_functions: &[],
-            redact_parameter_markers: &["?"],
-            redact_pattern_operators: &["LIKE"],
-            two_part_relation_leads_with_database: false,
-            redact_two_part_builtin_qualifiers: &[],
-            compilation_recheck_directive: None,
-        };
-
         let empty_plan = Plan {
             engine: EngineId::from_static("test-engine"),
             statement: None,
@@ -1521,23 +1430,32 @@ mod relocated_predicate_tests {
             ("….[dbo].[orders].[status]", Some("dbo"), Some("orders"), "status", "orders.status"),
             ("….[orders].[status] AS [o].[status]", None, Some("orders"), "status", "orders.status"),
         ] {
-            assert!(is_column_operand(accepted), "expected unscoped acceptance for {accepted:?}");
+            assert!(
+                column_reference_parts_for(accepted, test_syntax()).is_some(),
+                "expected decoded parts for {accepted:?}"
+            );
             assert!(
                 is_column_operand_in(&ScopedTestDialect, &SCOPED_GRAMMAR, accepted),
                 "expected scoped acceptance for {accepted:?}"
             );
             let col_ref = column_reference_in(&empty_plan, &ScopedTestDialect, &SCOPED_GRAMMAR, accepted)
                 .expect("scoped column reference");
-            assert_eq!(col_ref.schema.as_deref(), expected_schema, "{accepted:?} schema");
-            assert_eq!(col_ref.table.as_deref(), expected_table, "{accepted:?} table");
-            assert_eq!(col_ref.column, expected_column, "{accepted:?} column");
+            let schema = col_ref.relation.as_ref().and_then(|name| name.schema.as_ref()).map(|value| value.as_str());
+            let table = col_ref.relation.as_ref().map(|name| name.relation.as_str());
+            assert!(col_ref.catalog_relation().is_none(), "masked prefix cannot identify a catalog");
+            assert_eq!(schema, expected_schema, "{accepted:?} schema");
+            assert_eq!(table, expected_table, "{accepted:?} table");
+            assert_eq!(col_ref.column.as_str(), expected_column, "{accepted:?} column");
             assert_eq!(col_ref.label, expected_label, "{accepted:?} label");
-            assert_ne!(col_ref.schema.as_deref(), Some("…"), "`…` must never be returned as schema");
-            assert_ne!(col_ref.table.as_deref(), Some("…"), "`…` must never be returned as table/alias");
+            assert_ne!(schema, Some("…"), "`…` must never be returned as schema");
+            assert_ne!(table, Some("…"), "`…` must never be returned as table/alias");
             assert!(!col_ref.label.contains('…'), "`…` must never appear in column label");
         }
         for rejected in ["…", "….", "….….[status]", "….a..b", "….getdate()", "[orders].…"] {
-            assert!(!is_column_operand(rejected), "expected unscoped rejection for {rejected:?}");
+            assert!(
+                column_reference_parts_for(rejected, test_syntax()).is_none(),
+                "expected no decoded parts for {rejected:?}"
+            );
             assert!(
                 !is_column_operand_in(&ScopedTestDialect, &SCOPED_GRAMMAR, rejected),
                 "expected scoped rejection for {rejected:?}"

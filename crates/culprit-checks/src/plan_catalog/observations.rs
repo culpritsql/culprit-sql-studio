@@ -5,7 +5,7 @@ use super::{
 };
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
 use crate::table_catalog::{TableCatalogIndex, TableMatch, folded_key};
-use culprit_check_kit::engine_policy::{AnalysisPolicies, PlanAnalysisPolicy};
+use culprit_check_kit::engine_policy::AnalysisPolicies;
 use culprit_model::catalog::{ColumnInfo, Setting, TableStat};
 use culprit_model::plan::{
     NativePlanFacts, NodeKind, PlanIndexColumns, PlanNode, PlanRelationName, PlanWire, SqlIdent,
@@ -33,13 +33,14 @@ pub struct CatalogContext<'a> {
     index_lookup: TableCatalogIndex,
     logical_rows: bool,
     parallel: Option<Vec<(&'static str, String)>>,
-    analysis: &'static PlanAnalysisPolicy,
+    policies: &'a AnalysisPolicies,
+    preserved_kinds: &'static [&'static str],
 }
 
 impl<'a> CatalogContext<'a> {
     pub fn new<S: 'a, Chunks: IntoIterator<Item = (&'a str, &'a str)>>(
         owner: ResolvedEngine,
-        policies: &AnalysisPolicies,
+        policies: &'a AnalysisPolicies,
         database: &'a str,
         columns: &'a [ColumnInfo],
         settings: &[Setting],
@@ -91,7 +92,8 @@ impl<'a> CatalogContext<'a> {
             relations,
             logical_rows: numbers.logical_table_row_estimates,
             parallel: numbers.parallel_settings.map(|names| parallel_settings(settings, names)),
-            analysis,
+            policies,
+            preserved_kinds: analysis.preserved_table_kinds,
         }
     }
 
@@ -102,8 +104,8 @@ impl<'a> CatalogContext<'a> {
             return;
         }
         let local = &self.owner == policy.id;
-        if local && self.analysis.checks_changed_columns {
-            apply_changed_columns(plan, &self.columns);
+        if local {
+            apply_changed_columns(plan, &self.columns, self.database, policy, self.policies);
         }
         plan.edit_portable(|plan| {
             self.mark_node(&mut plan.root, stopped && local, policy);
@@ -138,8 +140,7 @@ impl<'a> CatalogContext<'a> {
         if let Some(parent) = &node.names.partition_parent {
             node.props.insert("Partition Of".into(), relation_label_for_grammar(parent, policy.grammar()));
         }
-        let preserved =
-            node.facts().table_kind.as_deref().filter(|kind| self.analysis.preserved_table_kinds.contains(kind));
+        let preserved = node.facts().table_kind.as_deref().filter(|kind| self.preserved_kinds.contains(kind));
         let kind = relation.and_then(|table| table.kind).or(preserved).map(str::to_owned);
         node.facts_mut().table_kind = kind;
         if self.logical_rows {

@@ -8,6 +8,16 @@ use culprit_model::plan::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 
+fn current_conversions(plan: &Plan, text: &str) -> Vec<(String, String)> {
+    let policy = crate::fixture_admission::admit_plan(plan).policy();
+    culprit_plans::insights::predicates::current_conversions_in(
+        plan.portable(),
+        policy.dialect(),
+        policy.grammar(),
+        text,
+    )
+}
+
 fn plan() -> Plan {
     let mut p = base_plan();
     super::edit(&mut p, |p| p.kind = culprit_model::plan::PlanKind::Actual);
@@ -149,16 +159,16 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
     };
     let column =
         |schema, ty| culprit_checks::plan_catalog::CatalogColumn { schema, table: "jobs", name: "name", data_type: ty };
-    culprit_core::analysis::plan_catalog::apply_changed_columns(
+    super::fixture::apply_changed_columns(
         &mut p,
         &[column("current", "nvarchar(64)"), column("archive", "varchar(64)")],
     );
-    assert!(culprit_plans::insights::current_conversions(&p, &a).is_empty());
-    assert_eq!(culprit_plans::insights::current_conversions(&p, &b).len(), 1);
+    assert!(current_conversions(&p, &a).is_empty());
+    assert_eq!(current_conversions(&p, &b).len(), 1);
     let another_target = "CONVERT_IMPLICIT(varbinary(64),[db].[current].[jobs].[name],0)=[@p1]";
-    assert_eq!(culprit_plans::insights::current_conversions(&p, another_target).len(), 1);
-    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[]);
-    assert_eq!(culprit_plans::insights::current_conversions(&p, &a).len(), 1);
+    assert_eq!(current_conversions(&p, another_target).len(), 1);
+    super::fixture::apply_changed_columns(&mut p, &[]);
+    assert_eq!(current_conversions(&p, &a).len(), 1);
     assert!(!p.props.contains_key(culprit_plans::insights::CHANGED_SINCE_CAPTURE));
 }
 
@@ -185,31 +195,31 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
         name: "name",
         data_type: "nvarchar(64)",
     };
-    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, std::slice::from_ref(&column));
-    assert!(culprit_plans::insights::current_conversions(&p, aliased).is_empty());
-    assert!(culprit_plans::insights::current_conversions(&p, physical).is_empty());
+    super::fixture::apply_changed_columns(&mut p, std::slice::from_ref(&column));
+    assert!(current_conversions(&p, aliased).is_empty());
+    assert!(current_conversions(&p, physical).is_empty());
     let mut other = p.root.clone();
     other.id = p.root.id + 1;
     other.object = Some("archive.jobs".into());
     super::fixture::set_names(&mut other);
     other.children.clear();
     super::edit(&mut p, |p| p.root.children = vec![other]);
-    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[column]);
-    assert_eq!(culprit_plans::insights::current_conversions(&p, aliased).len(), 1);
-    assert!(culprit_plans::insights::current_conversions(&p, physical).is_empty());
+    super::fixture::apply_changed_columns(&mut p, &[column]);
+    assert_eq!(current_conversions(&p, aliased).len(), 1);
+    assert!(current_conversions(&p, physical).is_empty());
     super::fixture::edit(&mut p, |p| p.root.children[0].object = None);
-    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[]);
-    assert_eq!(culprit_plans::insights::current_conversions(&p, physical)[0].0, "jobs.name");
+    super::fixture::apply_changed_columns(&mut p, &[]);
+    assert_eq!(current_conversions(&p, physical)[0].0, "jobs.name");
     let quoted_as = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs as old].[name],0)=[@p1]";
-    assert_eq!(culprit_plans::insights::current_conversions(&p, quoted_as)[0].0, "jobs as old.name");
+    assert_eq!(current_conversions(&p, quoted_as)[0].0, "jobs as old.name");
     let column = culprit_checks::plan_catalog::CatalogColumn {
         schema: "current",
         table: "jobs",
         name: "name",
         data_type: "nvarchar(64)",
     };
-    culprit_core::analysis::plan_catalog::apply_changed_columns(&mut p, &[column]);
-    assert_eq!(culprit_plans::insights::current_conversions(&p, aliased).len(), 1);
+    super::fixture::apply_changed_columns(&mut p, &[column]);
+    assert_eq!(current_conversions(&p, aliased).len(), 1);
 }
 
 #[test]
