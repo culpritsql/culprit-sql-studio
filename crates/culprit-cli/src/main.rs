@@ -22,6 +22,8 @@ mod output;
 mod plan_cmd;
 mod query_assets_cmd;
 mod resources_cmd;
+#[cfg(test)]
+mod saved_publication;
 mod scan_capture;
 mod service_cmd;
 mod share_cmd;
@@ -616,7 +618,7 @@ fn dispatch<'a>(command: Command, ws: Workspace, out: &'a Out) -> CommandTask<'a
         Command::Waits(args) => Box::pin(async move { waits_cmd::run(&ws, args, out).await }),
         Command::Verify(args) => Box::pin(async move { share_cmd::verify(&ws, args, out).await }),
         Command::Digest(args) => Box::pin(async move { share_cmd::digest(&ws, args, out) }),
-        Command::Export(args) => Box::pin(async move { share_cmd::export(&ws, args) }),
+        Command::Export(args) => Box::pin(async move { share_cmd::export(&ws, args, out) }),
         Command::Live(args) => Box::pin(async move { live_cmd::run(&ws, args, out).await }),
         Command::Blocking { connection } => Box::pin(async move { locks::blocking(&ws, &connection, out).await }),
         Command::Deadlocks(args) => Box::pin(async move { locks::deadlocks(&ws, args, out).await }),

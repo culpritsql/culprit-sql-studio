@@ -235,7 +235,8 @@ mod tests {
     fn workspace_latest_report_enforces_the_same_one_minute_to_ninety_day_bounds() {
         let dir = tempfile::tempdir().unwrap();
         let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
-        let ws = crate::Workspace::open_in(dir.path(), roster);
+        let store = std::sync::Arc::new(crate::secrets::Memory::default());
+        let ws = crate::Workspace::create_in(dir.path().join("workspace"), roster, store).unwrap();
         ws.connections()
             .add(crate::NewConnection {
                 name: "shop".into(),
