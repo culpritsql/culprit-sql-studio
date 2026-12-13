@@ -89,8 +89,8 @@ impl InnodbPurgeBacklog {
             before = MessageValue::Digits(self.before.history_length.clone()),
             after = MessageValue::Digits(self.after.history_length.clone()),
             limit = MessageValue::Digits(self.after.limit.clone()),
-            from = &self.before.observed_at,
-            until = &self.after.observed_at
+            from = MessageValue::Timestamp(self.before.observed_at.clone()),
+            until = MessageValue::Timestamp(self.after.observed_at.clone())
         )
     }
 }

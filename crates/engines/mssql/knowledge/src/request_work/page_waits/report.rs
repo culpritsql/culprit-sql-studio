@@ -448,12 +448,14 @@ fn render<Request: PageWaitRequest>(
 }
 
 fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<Message>) {
-    if !blocking.contexts.is_empty() {
+    if !blocking.contexts.is_empty()
+        && let Some(basis) = &blocking.basis
+    {
         details.push(message!(
             "view.page_waits.blocking.observed",
             n = blocking.contexts.len(),
             count = MessageValue::Digits(blocking.contexts.len().to_string()),
-            at = blocking.basis.as_ref().map(|basis| basis.observed_at.as_str()).unwrap_or_default()
+            at = MessageValue::Timestamp(basis.observed_at.clone())
         ));
         details.push(message!("view.page_waits.blocking.historical"));
     }
@@ -712,7 +714,9 @@ mod tests {
             .unwrap();
             assert_eq!(report.entries[0].observation_key, row.key().unwrap());
             assert_eq!(report.entries[0].request_key, row.request.key);
-            assert!(report.entries[0].explanation.contains(&culprit_model::i18n::t(unresolved_message(resolution), &[])));
+            assert!(
+                report.entries[0].explanation.contains(&culprit_model::i18n::t(unresolved_message(resolution), &[]))
+            );
             assert!(!report.entries[0].explanation.contains("app.orders"));
             assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unresolved"));
         }

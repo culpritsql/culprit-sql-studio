@@ -86,8 +86,8 @@ pub fn details(work: RequestWorkReader<'_>) -> RequestWorkDetails {
             ]);
             message!(
                 "view.current_request_work.mssql.plan",
-                from = from,
-                until = until,
+                from = MessageValue::Timestamp(from.to_owned()),
+                until = MessageValue::Timestamp(until.to_owned()),
                 payload = MessageValue::keyword(if available { "available" } else { "other" })
             )
         }
