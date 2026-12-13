@@ -398,7 +398,7 @@ def binding_owners():
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticSignal
+            CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticSignal MssqlOriginalCondition
             ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
             MssqlDiagnosticFocus
