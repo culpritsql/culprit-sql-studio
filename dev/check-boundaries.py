@@ -371,11 +371,19 @@ def final_knowledge_rules(root):
         yield owner, package, allowed, consumers
 
 
+# Concrete adapters link at composition roots. Archive Web shares Workspace's
+# store registry, which alone also composes readers and their authentication.
+STORE_REGISTRY = "culprit-store-registry"
+READER_ADAPTER_PREFIXES = ("culprit-store-", "culprit-blob-", "culprit-auth-")
+
+
 def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
     for owner in workspace.packages:
         if owner in SOURCES or owner.startswith("culprit-notify-"):
             allowed_consumers[owner] = {"culprit-workspace"}
+        elif owner != STORE_REGISTRY and owner.startswith(READER_ADAPTER_PREFIXES):
+            allowed_consumers[owner] = {"culprit-workspace", STORE_REGISTRY}
     for consumer in workspace.packages:
         for alias, declarations in workspace.dependencies(consumer).items():
             for dependency in declarations:
@@ -3336,7 +3344,7 @@ ALLOWED_PROCESS_DISALLOW_PATHS = frozenset({
     "app/src-tauri/src/sign_in_page.rs",
 })
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
-CORE_CUT_BRIDGE_CEILING = 65
+CORE_CUT_BRIDGE_CEILING = 0
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
 HTTP_AGENT_CONSTRUCTION = re.compile(

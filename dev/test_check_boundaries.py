@@ -14,6 +14,7 @@ from unittest.mock import call, patch
 
 
 from test_boundary_pgwire import PgwireBoundaryTests
+from test_seventh_engine_touchpoints import SeventhEngineTouchpoints
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
@@ -1027,7 +1028,11 @@ class FinalArchitectureTests(unittest.TestCase):
                         BOUNDARIES.verify_final_manifest_graphs(workspace, generic_root, knowledge_root)
 
     def test_direct_owner_edges_include_external_workspace_members_and_inherited_target_aliases(self):
-        for owner in ("culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook"):
+        for owner in (
+            "culprit-postgres-provider", "culprit-postgres-knowledge", "culprit-notify-webhook",
+            "culprit-auth-aws", "culprit-blob-azure", "culprit-store-adx",
+            "culprit-auth-example", "culprit-blob-example", "culprit-store-example", "culprit-notify-example",
+        ):
             with self.subTest(owner=owner), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / "Cargo.toml").write_text(
@@ -1046,6 +1051,23 @@ class FinalArchitectureTests(unittest.TestCase):
                     manifest.write('[target."cfg(windows)".build-dependencies]\n' + declaration)
                 with self.assertRaisesRegex(RuntimeError, f"desktop directly depends on {owner}"):
                     BOUNDARIES.verify_direct_owner_dependencies(self.guard["Workspace"](root), rules)
+
+    def test_store_registry_composes_adapters_without_acquiring_driver_or_notification_ownership(self):
+        workspace = self.fixture()
+        registry = "culprit-store-registry"
+        adapters = {"culprit-store-example", "culprit-blob-example", "culprit-auth-example"}
+        workspace.packages.update({name: {} for name in adapters})
+        workspace.packages[registry] = {"dependencies": {name: {} for name in adapters}}
+        workspace.packages["culprit-workspace"] = {"dependencies": {name: {} for name in adapters | {registry}}}
+        workspace.packages["culprit-archive-web"] = {"dependencies": {registry: {}}}
+        BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
+        for forbidden in ("culprit-postgres-provider", "culprit-notify-example"):
+            with self.subTest(forbidden=forbidden):
+                workspace.packages[forbidden] = {}
+                dependencies = workspace.packages[registry]["dependencies"]
+                dependencies["foreign"] = {"package": forbidden}
+                with self.assertRaisesRegex(RuntimeError, f"{registry} directly depends on {forbidden}"):
+                    BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
 
     def test_all_features_includes_implicit_optional_edges(self):
         workspace = self.fixture()
@@ -2095,24 +2117,16 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     BOUNDARIES.verify_ui_component_layer(self.root)
         bad_component.unlink()
 
-    def test_core_cut_bridge_ceiling_ratchets_at_measured_count(self):
-        markers = "".join(f"// bridge(core-cut): item {i}\n" for i in range(BOUNDARIES.CORE_CUT_BRIDGE_CEILING))
-        bridge_file = self.write("crates/culprit-core/src/bridges.rs", markers)
+    def test_even_one_core_cut_bridge_is_forbidden(self):
         BOUNDARIES.verify_no_core_cut_bridges(self.root)
         BOUNDARIES.verify_ceilings(self.root)
-
-        bridge_file.write_text(markers + "// bridge(core-cut): one too many\n")
-        with self.assertRaisesRegex(
-            RuntimeError,
-            rf"workspace: {BOUNDARIES.CORE_CUT_BRIDGE_CEILING + 1} core-cut bridge \(ratchet ceiling {BOUNDARIES.CORE_CUT_BRIDGE_CEILING}\)",
-        ):
-            BOUNDARIES.verify_no_core_cut_bridges(self.root)
-        with self.assertRaisesRegex(
-            RuntimeError,
-            rf"workspace: {BOUNDARIES.CORE_CUT_BRIDGE_CEILING + 1} core-cut bridge \(ratchet ceiling {BOUNDARIES.CORE_CUT_BRIDGE_CEILING}\)",
-        ):
-            BOUNDARIES.verify_ceilings(self.root)
-        bridge_file.unlink()
+        bridge = self.write("crates/culprit-core/src/bridges.rs", "// bridge(core-cut): compatibility facade\n")
+        for verify in (BOUNDARIES.verify_no_core_cut_bridges, BOUNDARIES.verify_ceilings):
+            with self.subTest(verify=verify.__name__), self.assertRaisesRegex(
+                RuntimeError, r"workspace: 1 core-cut bridge \(ratchet ceiling 0\)",
+            ):
+                verify(self.root)
+        bridge.unlink()
 
     def write_window_owners(self):
         for relative in (
