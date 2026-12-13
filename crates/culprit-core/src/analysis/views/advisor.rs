@@ -586,6 +586,27 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_table_observations_cannot_authorize_advisor_changes_in_either_order() {
+        let mut r = report("mssql-demo.report.json");
+        let before = advice_for(&r);
+        let target = before.candidates.first().expect("a candidate");
+        let matches = |schema: &str, table: &str| schema == target.schema && table == target.table;
+        let mut duplicate = r.snapshot.tables.iter().find(|row| matches(&row.schema, &row.name)).unwrap().clone();
+        duplicate.rows = Some(1.0);
+        r.snapshot.tables.push(duplicate);
+        for _ in 0..2 {
+            let after = advice_for(&r);
+            assert!(after.candidates.iter().all(|c| !matches(&c.schema, &c.table)));
+            assert!(after.tables.iter().all(|row| !matches(&row.schema, &row.table)));
+            assert!(after.cleanups.iter().all(|row| !matches(&row.schema, &row.table)));
+            for other in before.candidates.iter().filter(|c| !matches(&c.schema, &c.table)) {
+                assert!(after.candidates.iter().any(|c| c.schema == other.schema && c.table == other.table));
+            }
+            r.snapshot.tables.reverse();
+        }
+    }
+
+    #[test]
     fn scan_advice_needs_a_matching_finding_and_observations_before_publishing_a_rate() {
         use culprit_model::reports::advice::TableAdviceKind;
         let mut r = report("mysql-demo.report.json");
