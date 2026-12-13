@@ -129,6 +129,15 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
         investigation: None,
     };
     assert!(validate_original_transition(&before, &current).is_ok());
+    for field in ["first_seen_at", "last_seen_at"] {
+        let mut malformed = serde_json::to_value(&current).unwrap();
+        malformed["episode"][field] = serde_json::json!("");
+        assert!(serde_json::from_value::<DiagnosticRevision>(malformed).is_err());
+    }
+    fn earlier(instant: &culprit_model::UtcInstant) -> culprit_model::UtcInstant {
+        let previous = instant.datetime().checked_sub_signed(chrono::Duration::nanoseconds(1)).unwrap();
+        culprit_model::UtcInstant::from_datetime(previous).unwrap()
+    }
     type ChangeRevision = fn(&mut DiagnosticRevision);
     let mutations: [(ChangeRevision, &str); 7] = [
         (
@@ -148,8 +157,14 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
             },
             "delivery.staged_diagnostics.original_signal_matches",
         ),
-        (|revision| revision.episode.first_seen_at.clear(), "delivery.staged_diagnostics.original_first_seen_matches"),
-        (|revision| revision.episode.last_seen_at.clear(), "delivery.staged_diagnostics.original_last_seen_advances"),
+        (
+            |revision| revision.episode.first_seen_at = earlier(&revision.episode.first_seen_at),
+            "delivery.staged_diagnostics.original_first_seen_matches",
+        ),
+        (
+            |revision| revision.episode.last_seen_at = earlier(&revision.episode.last_seen_at),
+            "delivery.staged_diagnostics.original_last_seen_advances",
+        ),
     ];
     for (mutate, rule) in mutations {
         let mut changed = current.clone();
