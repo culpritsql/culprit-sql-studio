@@ -1,7 +1,7 @@
 //! Bind the histogram owner's typed plan evidence to this admitted acquisition.
 
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{app_queries_in, check_query_plan, query_handle_of};
+use crate::analysis::support::{check_query_plan, indexed_app_queries, query_handle_of};
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
@@ -50,11 +50,9 @@ fn histogram_queries(
     access: EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> Vec<HistogramQuery> {
-    let queries = snapshot.queries();
-    app_queries_in(snapshot, access)
-        .filter_map(|query| {
+    indexed_app_queries(snapshot, access.profile())
+        .filter_map(|(position, query)| {
             let plan = check_query_plan(query, Some(plans))?.wire();
-            let position = queries.iter().position(|row| std::ptr::eq(row, query))?;
             Some(HistogramQuery {
                 id: query.id.clone(),
                 position,
