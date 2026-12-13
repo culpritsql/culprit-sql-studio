@@ -134,7 +134,12 @@ async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_
         facts::{EngineFact, MssqlFact},
     };
     use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
-    for relationship in [GrantStatementRelationship::ObservedCurrentStatement, GrantStatementRelationship::Unresolved] {
+    for (relationship, granted) in [
+        (GrantStatementRelationship::ObservedCurrentStatement, Some("1024")),
+        (GrantStatementRelationship::Unresolved, Some("1024")),
+        (GrantStatementRelationship::ObservedCurrentStatement, Some("0")),
+        (GrantStatementRelationship::ObservedCurrentStatement, None),
+    ] {
         let (source, mut records) =
             crate::capture_fixtures::grant_output::grant_output_evidence(GrantOutputCase::Qualified);
         let TelemetryRecord::Operational(Observation {
@@ -148,6 +153,10 @@ async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_
         let sql = holder.request.as_ref().unwrap().statement.clone();
         assert!(sql.is_available());
         holder.statement_relationship = relationship;
+        holder.granted_kibibytes = granted.map(str::to_owned);
+        if granted.is_none() {
+            holder.native_null_columns.push("granted_memory_kb".into());
+        }
         assert!(holder.is_valid());
         let fixture = Fixture::new(source, records).await;
         let captured = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -161,6 +170,11 @@ async fn an_unresolved_grant_statement_keeps_the_same_reservation_actor_without_
         )
         .unwrap();
         let receipt = original.reference(0).unwrap();
+        if matches!(granted, Some("0") | None) {
+            assert!(explanation.culprits.is_empty());
+            assert!(explanation.candidates.is_empty(), "{granted:?}");
+            continue;
+        }
         assert_eq!(explanation.culprits.len(), 1);
         let contributor = &explanation.culprits[0];
         assert_eq!(contributor.evidence.as_slice(), std::slice::from_ref(&receipt));
