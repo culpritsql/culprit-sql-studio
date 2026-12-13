@@ -13,6 +13,7 @@ use culprit_protocol::{EvidenceGap, MAX_SYNTHESIS_CAPTURES, ReplaySource};
 pub mod catalog;
 pub mod context;
 pub mod coverage;
+pub mod deadlocks;
 mod domain;
 pub mod finding;
 mod proof;

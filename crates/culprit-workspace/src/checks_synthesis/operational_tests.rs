@@ -661,6 +661,23 @@ fn retained_deadlocks_keep_the_positive_native_window_to_the_nanosecond() {
 }
 
 #[test]
+fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_window() {
+    let buffer = complete_deadlock_history("2020-01-01T11:56:00Z");
+    let source = &buffer.source;
+    let history = source.observation.events().unwrap();
+    let owner = crate::fixture_admission::fixture_engine(source.target.engine());
+    let bind = |engine| {
+        culprit_evidence::original_projection::deadlocks::History::bind(&source.source, &source.target, history, engine)
+    };
+    assert!(bind(crate::fixture_admission::fixture_engine(engine_ids::SQLITE)).is_err());
+    let replay = bind(owner).unwrap();
+    let TelemetryRecord::Deadlock(mut event) = sample_deadlock_record() else { unreachable!() };
+    assert!(replay.report([Ok(&event), Ok(&event)].into_iter(), true).is_err());
+    event.at.clone_from(&history.until);
+    assert!(replay.graph(&event).is_err());
+}
+
+#[test]
 fn retained_deadlocks_keep_observed_graphs_without_claiming_a_complete_count_over_a_gap() {
     let buffer = complete_deadlock_history("2020-01-01T11:56:00Z");
     let mut proof = buffer.projection();
