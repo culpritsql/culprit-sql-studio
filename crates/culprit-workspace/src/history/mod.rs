@@ -3,7 +3,6 @@
 //! `<snapshot id>.events.json`, together with the changes the database dated itself. Reading a timeline is then a
 //! matter of reading small files; a report whose file couldn't be written is compared the first time it is read.
 
-mod provenance;
 #[cfg(test)]
 mod tests;
 
@@ -12,23 +11,15 @@ use std::path::{Path, PathBuf};
 
 use culprit_core::changes::epoch;
 use culprit_core::events::in_range;
-use culprit_core::{ChangeEvent, EventKind, SnapshotDraft as Snapshot};
+use culprit_core::{ChangeEvent, SnapshotDraft as Snapshot};
 
 use crate::{private_fs, reports};
 
-pub(crate) use self::provenance::{date_new_indexes_admitted, set_aside_replica_usage_in};
-pub use self::provenance::{growth_baseline, set_aside_replica_usage};
 #[cfg(test)]
-pub(super) use culprit_core::analysis::history_diff::setting_text;
-pub use culprit_core::analysis::history_diff::{SAME_TIME, USAGE, same_database};
+use culprit_checks::views::history_diff::setting_text;
+use culprit_core::analysis::history::MAX_BACKFILL;
 
 pub const EVENTS_SUFFIX: &str = ".events.json";
-/// Full reports read per call for backfill and native job receipt verification.
-pub(super) const MAX_BACKFILL: usize = 30;
-
-pub(super) fn is_usage_reset(e: &ChangeEvent) -> bool {
-    e.kind == EventKind::StatsReset && e.object.as_deref() == Some(USAGE)
-}
 
 fn path(dir: &Path, id: &str) -> Option<PathBuf> {
     Some(reports::report_path(dir, id).ok()?.with_extension(EVENTS_SUFFIX.trim_start_matches('.')))
@@ -78,7 +69,7 @@ fn append_cached(
 fn event_inputs(current: &Snapshot, previous: Option<&Snapshot>) -> Vec<culprit_core::ScanReference> {
     let mut inputs = vec![culprit_core::ScanReference::from(current)];
     if let Some(previous) = previous.filter(|p| {
-        same_database(p, current) && epoch(&p.taken_at).zip(epoch(&current.taken_at)).is_some_and(|(a, b)| a < b)
+        p.same_database(current) && epoch(&p.taken_at).zip(epoch(&current.taken_at)).is_some_and(|(a, b)| a < b)
     }) {
         inputs.push(culprit_core::ScanReference::from(previous));
     }

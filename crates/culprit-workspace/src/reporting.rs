@@ -1,7 +1,7 @@
 //! Saved analysis and derived report views. Replay binds the selected report to saved metadata
 //! and optional redaction keys. It never opens a provider.
 
-use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths, trends};
+use crate::{ReportSummary, analysis, export, redaction_ingress::RedactionIngress, reports, store::Paths};
 use culprit_core::{
     Check, CheckEngines, CheckPlans, Drift, EngineAccess, EngineRefusal, Error, Report, ResolvedReport,
     ResolvedSnapshot, Result, Roster, SnapshotDraft as Snapshot, t,
@@ -646,7 +646,7 @@ impl Reports<'_> {
             }
             if redacted.evictions_before.is_none() {
                 redacted.evictions_before =
-                    culprit_core::CountBaseline::from_setting(&previous.snapshot, &redacted, trends::EVICTIONS_SETTING);
+                    culprit_core::analysis::history::eviction_comparison(&previous.snapshot, &redacted);
             }
             let current = analysis::admitted_shared(current, redacted, self.checks, self.roster, current_engine)?;
             let digest = culprit_core::analysis::digest_in(&current, Some(previous), top, top_queries, engine, plans)?;
@@ -801,7 +801,7 @@ fn rebase_input(
     roster: &Roster,
 ) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
     let engine = resolve_snapshot(&input.snapshot, roster)?.engine();
-    Ok((rebase_admitted_input(path, input, roster, engine), engine))
+    Ok((rebase_admitted_input(path, input, roster, engine)?, engine))
 }
 
 fn rebase_digest_input(
@@ -811,7 +811,7 @@ fn rebase_digest_input(
 ) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
     let engine = roster.require(&input.snapshot.server.engine)?;
     ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
-    Ok((rebase_admitted_input(path, input, roster, engine), engine))
+    Ok((rebase_admitted_input(path, input, roster, engine)?, engine))
 }
 
 fn rebase_admitted_input(
@@ -819,11 +819,11 @@ fn rebase_admitted_input(
     mut input: analysis::Input,
     roster: &Roster,
     engine: culprit_core::ResolvedEngine,
-) -> analysis::Input {
+) -> Result<analysis::Input> {
     if let Some(dir) = path.parent() {
-        reports::rebase_on_scans_in(dir, &mut input.snapshot, roster, engine);
+        reports::rebase_on_scans_in(dir, &mut input.snapshot, roster, engine)?;
     }
-    input
+    Ok(input)
 }
 
 fn admission_error(refusal: EngineRefusal) -> Error {

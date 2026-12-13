@@ -3,12 +3,12 @@
 //! started over, statistics), and why a replica's usage counters are set aside. Their words come from the language
 //! catalog (locales/en.json); the pins in `tests/words/` hold the English to what they said when it was in code.
 
+use culprit_core::analysis::history;
 use culprit_core::analysis::history_diff::diff_in;
 use culprit_core::{
     Capability, ChangeEvent, ConstraintIssue, ConstraintKind, EngineAccess, ForeignKey, Report, Setting,
     SnapshotDraft as Snapshot,
 };
-use culprit_workspace::history;
 
 use crate::export_words::pin;
 
@@ -209,7 +209,9 @@ fn a_replicas_usage_counters_say_why_they_are_set_aside() {
     for role in ["standby", "readable-secondary"] {
         let mut s = demo();
         s.settings.push(setting(culprit_core::REPLICA_SETTING, role));
-        history::set_aside_replica_usage(&mut s);
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&s.server.engine).unwrap();
+        history::set_aside_replica_usage(&mut s, engine);
         let missing = s.server.missing.iter().find(|m| m.capability == Capability::IndexUsage).unwrap();
         out.push(format!(
             "reason: {}\nfix: {}",

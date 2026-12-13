@@ -16,7 +16,9 @@ use culprit_core::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{analysis, history, query_log, reports, trends};
+use crate::{analysis, history, query_log, reports};
+use culprit_checks::views::history_diff::HISTORY_DAYS;
+use culprit_core::analysis::history::{Preparation, PreparedHistory};
 
 #[cfg(feature = "collector")]
 mod completed_capture;
@@ -111,7 +113,7 @@ impl<'a> Scan<'a> {
             .map(|previous| previous.as_ref().map(|summary| summary.taken_at.clone()))
             .collect::<Option<Vec<_>>>()
             .and_then(|times| times.into_iter().min())
-            .unwrap_or_else(|| (self.taken_at - chrono::Duration::days(trends::HISTORY_DAYS as i64)).to_rfc3339());
+            .unwrap_or_else(|| (self.taken_at - chrono::Duration::days(HISTORY_DAYS as i64)).to_rfc3339());
         // Deadlocks over the scan's window, a day at least: graphs where the engine keeps them, Postgres's counter.
         // Neither fails the scan.
         let deadlock_hours = (f64::from(options.window_in_minutes()) / 60.0).clamp(24.0, 24.0 * 30.0);
@@ -392,34 +394,12 @@ impl CollectedScan {
         let previous = previous
             .filter(|p| p.id != snapshot.id)
             .and_then(|p| reports::load_snapshot_for_history(&reports::report_path(&dir, &p.id).ok()?, &roster).ok());
-        // A replica's usage counters are its own reads: set them aside before anything compares or judges them.
-        history::set_aside_replica_usage_in(&mut snapshot, engine);
-        let same_database = previous.as_ref().filter(|p| history::same_database(p, &snapshot));
-        trends::WorkloadPreparation::Scan { previous: same_database }
-            .apply(&mut snapshot, |at| reports::counters_history(&dir, at, &roster));
-        // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
-        // one whose usage counters started over.
-        let changes = culprit_core::analysis::history_diff::diff_in(
-            previous.as_ref(),
-            &snapshot,
-            recorded,
-            culprit_core::EngineAccess::admitted(engine),
-        );
-        let mut age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine, &roster)?;
-        // Lock escalations, index contention and operational counters are counted since startup with no time for each:
-        // compare against the earliest compatible scan covering the selected window.
-        reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine, &roster);
-        reports::apply_compilation_baseline(&dir, &mut snapshot, previous.as_ref(), &roster);
-        // pg_stat_statements' evictions are counted since its last reset: the oldest of Culprit's scans a day or more
-        // back tells the rate they go at now, else the previous scan's count tells new ones.
-        snapshot.evictions_before = reports::evictions_baseline(&dir, &snapshot, &roster).or_else(|| {
-            previous
-                .as_ref()
-                .filter(|p| history::same_database(p, &snapshot))
-                .and_then(|p| culprit_core::CountBaseline::from_setting(p, &snapshot, trends::EVICTIONS_SETTING))
-        });
-        // How big each table was a day or more ago tells how fast it grows.
-        snapshot.sizes_before = history::growth_baseline(&dir, &snapshot, &roster);
+        let PreparedHistory { changes, mut age_inputs } = Preparation::Scan { previous: previous.as_ref(), recorded }
+            .apply(
+            &mut snapshot,
+            engine,
+            &reports::SavedHistory::new(&dir, &roster),
+        )?;
         // History contributions are complete. One scoped issuance covers the entire analysis input.
         crate::redaction_ingress::stamp_input(&mut snapshot, &mut age_inputs, ingress);
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);

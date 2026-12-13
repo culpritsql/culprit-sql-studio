@@ -1,4 +1,15 @@
-use super::provenance::latest_creation;
+use culprit_checks::history::ages;
+use culprit_core::analysis::history::{date_new_indexes, index_event, set_aside_replica_usage};
+
+fn is_usage_reset(event: &ChangeEvent) -> bool {
+    index_event(event).is_usage_reset()
+}
+
+fn latest_creation(index: &culprit_core::IndexStat, events: &[ChangeEvent], first: Option<f64>) -> Option<String> {
+    let events = events.iter().map(index_event).collect::<Vec<_>>();
+    ages::latest_creation(&index.qualified_table(), &index.name, &events, first)
+}
+
 use super::setting_text;
 use super::*;
 use culprit_core::analysis::history_diff::diff_in;
@@ -64,7 +75,7 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     let (actual, inputs) = events_traced(dir.path(), start, end, Some(&snapshot), &roster).unwrap();
     assert_eq!(actual, in_range(expected, start, end));
     assert_eq!(inputs, references);
-    let ages = date_new_indexes_admitted(dir.path(), &mut snapshot, &[], engine, &roster).unwrap();
+    let ages = date_new_indexes(&reports::SavedHistory::new(dir.path(), &roster), &mut snapshot, &[], engine).unwrap();
     assert_eq!(snapshot.indexes.last().unwrap().created_at_latest.as_deref(), Some(added_at.as_str()));
     assert!(ages.iter().any(|baseline| baseline.scan.taken_at == added_at));
     assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), 0);
@@ -145,7 +156,7 @@ fn a_scan_dates_the_index_it_saw_appear() {
 
     let access = culprit_core::EngineAccess::admitted(owner);
     let changes = diff_in(Some(&before), &after, Vec::new(), access);
-    date_new_indexes_admitted(&dir, &mut after, &changes, owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut after, &changes, owner).unwrap();
     for i in &after.indexes {
         let expected = (i.name == added).then_some("2026-10-11T08:00:00Z");
         assert_eq!(i.created_at_latest.as_deref(), expected, "{}", i.name);
@@ -186,7 +197,7 @@ fn userstat_counters_count_from_the_scans_that_saw_them() {
     );
     let mut s = mariadb_userstat_demo();
     s.taken_at = "2026-10-11T08:00:00Z".into();
-    date_new_indexes_admitted(&dir, &mut s, &[], owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut s, &[], owner).unwrap();
     assert!(s.indexes.iter().all(|i| i.created_at_latest.as_deref() == Some("2026-10-11T08:00:00Z")));
     // A week of scans that all counted with userstat: since the first of them.
     let mut first = s.clone();
@@ -195,7 +206,7 @@ fn userstat_counters_count_from_the_scans_that_saw_them() {
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(first, &[], &roster, owner).unwrap()).unwrap();
     // The next scan's own collect, dated afresh.
     s.indexes.iter_mut().for_each(|i| (i.counters_since, i.created_at_latest) = (None, None));
-    date_new_indexes_admitted(&dir, &mut s, &[], owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut s, &[], owner).unwrap();
     assert!(s.indexes.iter().all(|i| i.created_at_latest.as_deref() == Some("2026-10-03T08:00:00Z")));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -246,7 +257,7 @@ fn index_age_uses_its_database_and_past_scans() {
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(future.clone(), &[], &roster, owner).unwrap())
         .unwrap();
     keep_scan(&dir, &future, Some(&own), &[created(&future.taken_at).between(&own.taken_at)]);
-    let references = date_new_indexes_admitted(&dir, &mut current, &[], owner, &roster).unwrap();
+    let references = date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut current, &[], owner).unwrap();
     assert_eq!(current.indexes[0].created_at_latest.as_deref(), Some("2026-10-09T08:00:00Z"));
     assert!(!references.is_empty());
     assert!(references.iter().all(|r| r.scan.id.as_deref() == Some(own.id.as_str())));
@@ -260,7 +271,7 @@ fn index_age_uses_its_database_and_past_scans() {
         ChangeEvent::new(EventKind::Table, EventSource::Database, "table", "2026-10-09T12:00:00Z", "altered")
             .table(current.indexes[0].qualified_table())
             .action(EventAction::Changed);
-    date_new_indexes_admitted(&dir, &mut current, &[alteration], owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut current, &[alteration], owner).unwrap();
     assert_eq!(current.indexes[0].created_at_latest.as_deref(), Some("2026-10-09T12:00:00Z"));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -350,7 +361,7 @@ fn userstat_history_stops_at_a_different_database() {
         None,
     ));
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(old, &[], &roster, owner).unwrap()).unwrap();
-    date_new_indexes_admitted(&dir, &mut current, &[], owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut current, &[], owner).unwrap();
     assert!(current.indexes.iter().all(|i| i.counters_since.as_deref() == Some(current.taken_at.as_str())));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -394,7 +405,7 @@ fn usage_counters_that_started_over_date_their_indexes() {
     let dir = std::env::temp_dir().join(format!("culprit-history-usage-reset-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    date_new_indexes_admitted(&dir, &mut after, &events, owner, &roster).unwrap();
+    date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut after, &events, owner).unwrap();
     for i in &after.indexes {
         // Counted only since the latest they can have started over: not unread for a month.
         assert_eq!(i.counters_since.as_deref(), Some("2026-10-11T12:00:00Z"), "{}", i.name);
@@ -435,7 +446,7 @@ fn a_replicas_usage_counters_are_set_aside() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let mut s = mssql_demo();
-    set_aside_replica_usage_in(&mut s, owner);
+    set_aside_replica_usage(&mut s, owner);
     assert!(s.server.has(Capability::IndexUsage), "not a replica: untouched");
     assert!(s.indexes.iter().any(|i| i.reads.is_some()));
 
@@ -445,7 +456,7 @@ fn a_replicas_usage_counters_are_set_aside() {
         default_value: None,
         scope: "database".into(),
     });
-    set_aside_replica_usage_in(&mut s, owner);
+    set_aside_replica_usage(&mut s, owner);
     assert!(!s.server.has(Capability::IndexUsage));
     let missing = s.server.missing.iter().find(|m| m.capability == Capability::IndexUsage).unwrap();
     assert!(missing.reason.text().contains("readable secondary"), "{}", missing.reason);

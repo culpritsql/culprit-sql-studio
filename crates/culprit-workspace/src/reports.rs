@@ -6,18 +6,22 @@ use culprit_core::engine_ids;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{
-    EngineId, EngineOwners, EngineRefusal, Error, MINUTES_PER_DAY, Report, Result, Roster, window_label,
-};
+use culprit_core::{EngineId, EngineOwners, EngineRefusal, Error, Report, Result, Roster, window_label};
 
 use crate::private_fs;
-use crate::trends::{self, Counters};
+use culprit_checks::{history::trends::Counters, views::history_diff::HISTORY_DAYS};
+#[cfg(test)]
+use culprit_core::MINUTES_PER_DAY;
+use culprit_core::analysis::history::{Preparation, recorded_counters};
+use culprit_model::period::epoch;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(test)]
 mod compilation;
+mod history;
 mod storage;
-pub(crate) use compilation::apply as apply_compilation_baseline;
+pub use history::SavedHistory;
 
 mod display;
 pub use display::{DisplayReport, display};
@@ -183,7 +187,7 @@ fn save_report(dir: &Path, report: &Report, route: Option<String>) -> Result<()>
     crate::RequestOperation::begin_commit()?;
     // The report and its private route provenance commit in the same rename.
     crate::RequestOperation::record_result(write_atomic(&path, &json), crate::EffectReceipt::PartialReport)?;
-    if let Some(counters) = Counters::of(report) {
+    if let Some(counters) = recorded_counters(&report.snapshot) {
         let json = serde_json::to_vec(&counters).map_err(|e| Error::internal(e.to_string()))?;
         write_atomic(&path.with_extension("counters.json"), &json)?;
     }
@@ -310,12 +314,12 @@ pub(crate) fn try_report_ids(dir: &Path) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-/// Running totals of every saved scan in the last [`trends::HISTORY_DAYS`] days, oldest first, from their counters files.
+/// Running totals of every saved scan in the last [`HISTORY_DAYS`] days, oldest first, from their counters files.
 pub fn counters_history(dir: &Path, now: &str, roster: &Roster) -> Vec<Counters> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
-    let oldest = trends::epoch(now).map(|t| t - trends::HISTORY_DAYS * 86_400.0).unwrap_or(f64::MIN);
+    let oldest = epoch(now).map(|t| t - HISTORY_DAYS * 86_400.0).unwrap_or(f64::MIN);
     let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
     paths.sort();
     let mut out = Vec::new();
@@ -329,7 +333,7 @@ pub fn counters_history(dir: &Path, now: &str, roster: &Roster) -> Vec<Counters>
             out.push(c);
         }
     }
-    out.retain(|c| trends::epoch(&c.taken_at).is_some_and(|t| t >= oldest));
+    out.retain(|c| epoch(&c.taken_at).is_some_and(|t| t >= oldest));
     out.sort_by(|a, b| a.taken_at.cmp(&b.taken_at));
     out
 }
@@ -341,19 +345,7 @@ pub fn rebase_on_scans_for_roster(
     roster: &Roster,
 ) -> Result<()> {
     let owner = culprit_core::ResolvedSnapshot::resolve(snapshot, roster)?.engine();
-    rebase_on_scans_in(dir, snapshot, roster, owner);
-    Ok(())
-}
-
-pub(crate) fn rebase_on_scans_in(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    roster: &Roster,
-    engine: culprit_core::ResolvedEngine,
-) {
-    rebase_on_scans_with(dir, snapshot, roster, |before, current| {
-        culprit_core::operations::compare_in(before, current, engine);
-    });
+    rebase_on_scans_in(dir, snapshot, roster, owner)
 }
 
 #[cfg(test)]
@@ -361,218 +353,16 @@ thread_local! {
     pub(crate) static REPLAY_REBASES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn rebase_on_scans_with(
+pub(crate) fn rebase_on_scans_in(
     dir: &Path,
     snapshot: &mut culprit_core::SnapshotDraft,
     roster: &Roster,
-    compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
-) {
+    engine: culprit_core::ResolvedEngine,
+) -> Result<()> {
     #[cfg(test)]
     REPLAY_REBASES.with(|count| count.set(count.get() + 1));
-    compilation::apply(dir, snapshot, None, roster);
-    if let Some(baseline) = evictions_baseline(dir, snapshot, roster) {
-        snapshot.evictions_before = Some(baseline);
-    }
-    apply_counter_baselines_with(dir, snapshot, None, roster, compare);
-    rebuild_timeline(dir, snapshot, roster);
-}
-
-/// Compare lock escalations, index lock contention and operational counters against saved scans in `dir`.
-/// For any selected workload window (1h, 6h, 24h, 7d, 30d or custom), walks backward through compatible scans of the
-/// same native counter generations inside that window so a scan taken a minute or a few hours ago does not hide
-/// escalations or waits that happened earlier in the window. Writes nothing.
-#[cfg(test)]
-fn apply_counter_baselines(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    immediate: Option<&culprit_core::SnapshotDraft>,
-) {
-    apply_counter_baselines_with(
-        dir,
-        snapshot,
-        immediate,
-        crate::fixture_admission::fixture_roster(),
-        culprit_core::operations::compare,
-    );
-}
-
-pub(crate) fn apply_counter_baselines_in(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    immediate: Option<&culprit_core::SnapshotDraft>,
-    engine: culprit_core::ResolvedEngine,
-    roster: &Roster,
-) {
-    apply_counter_baselines_with(dir, snapshot, immediate, roster, |before, current| {
-        culprit_core::operations::compare_in(before, current, engine);
-    });
-}
-
-fn apply_counter_baselines_with(
-    dir: &Path,
-    snapshot: &mut culprit_core::SnapshotDraft,
-    immediate: Option<&culprit_core::SnapshotDraft>,
-    roster: &Roster,
-    compare: impl FnOnce(&culprit_core::SnapshotDraft, &mut culprit_core::SnapshotDraft),
-) {
-    if !culprit_core::operations::has_baseline_inputs(snapshot) {
-        return;
-    }
-    let now = trends::epoch(&snapshot.taken_at);
-    let window_secs = f64::from(snapshot.options.as_ref().map_or(MINUTES_PER_DAY, |o| o.window_in_minutes())) * 60.0;
-    let min_cover_secs = window_secs * 0.8;
-    let max_age_secs = window_secs * 1.25;
-    let lookback_secs = (trends::HISTORY_DAYS * 86_400.0).max(max_age_secs);
-
-    let immediate_candidate = immediate
-        .filter(|p| {
-            p.id != snapshot.id
-                && crate::history::same_database(p, snapshot)
-                && trends::epoch(&p.taken_at).zip(now).is_some_and(|(at, now)| at <= now)
-        })
-        .cloned();
-    let immediate_id = immediate_candidate.as_ref().map(|c| c.id.clone());
-
-    let disk_ids = report_ids(dir)
-        .into_iter()
-        .rev()
-        .filter(|id| {
-            *id != snapshot.id && id_epoch(id).zip(now).is_some_and(|(at, now)| at < now && at >= now - lookback_secs)
-        })
-        .take(200)
-        .collect::<Vec<_>>();
-
-    let current_ref = &*snapshot;
-    let disk_candidates = disk_ids.into_iter().filter_map(move |id| {
-        if immediate_id.as_deref() == Some(id.as_str()) {
-            return None;
-        }
-        let previous = load_counter_baseline_snapshot(&report_path(dir, &id).ok()?).ok()?;
-        admit_history(&previous, roster).ok()?;
-        if !crate::history::same_database(&previous, current_ref)
-            || trends::epoch(&previous.taken_at).zip(now).is_none_or(|(at, now)| at >= now)
-        {
-            return None;
-        }
-        Some(previous)
-    });
-
-    let mut first_candidate: Option<culprit_core::SnapshotDraft> = None;
-    let mut chosen: Option<culprit_core::SnapshotDraft> = None;
-    let mut zero_escalation_cover: Option<culprit_core::SnapshotDraft> = None;
-    let mut zero_contention_cover: Option<culprit_core::SnapshotDraft> = None;
-
-    for candidate in immediate_candidate.into_iter().chain(disk_candidates) {
-        if first_candidate.is_none() {
-            first_candidate = Some(candidate.clone());
-        }
-        let has_baseline = culprit_core::EscalationBaseline::from_scan(&candidate, current_ref).is_some()
-            || culprit_core::ContentionBaseline::from_scan(&candidate, current_ref).is_some();
-        if chosen.is_none() {
-            // Missing native owner/reset proof in the closest matching scan cannot be bypassed by an older one.
-            if !has_baseline {
-                if let Some(first) = &first_candidate {
-                    compare(first, snapshot);
-                }
-                snapshot.escalations_before = None;
-                snapshot.contention_before = None;
-                return;
-            }
-            chosen = Some(candidate);
-            continue;
-        }
-        if !has_baseline {
-            break;
-        }
-        let age_secs = trends::epoch(&candidate.taken_at).zip(now).map(|(at, now)| now - at);
-        if age_secs.is_some_and(|age| age <= max_age_secs) {
-            chosen = Some(candidate);
-            continue;
-        }
-        // When the oldest scan inside the window covers only a fraction of it (for example, a scan 1 minute ago before
-        // selecting 1h or 6h), an older scan with the same native owner/generations and unchanged per-index counters
-        // can extend that proof. Table sums alone cannot establish it.
-        let chosen_age =
-            chosen.as_ref().and_then(|c| trends::epoch(&c.taken_at).zip(now)).map(|(at, now)| now - at).unwrap_or(0.0);
-        if chosen_age < min_cover_secs {
-            if culprit_core::EscalationBaseline::from_scan(&candidate, current_ref).is_some_and(|baseline| {
-                current_ref
-                    .indexes
-                    .iter()
-                    .filter(|index| index.contention.is_some())
-                    .all(|index| baseline.since(current_ref, &index.schema, &index.table) == Some(0.0))
-            }) {
-                zero_escalation_cover = Some(candidate.clone());
-            }
-            if culprit_core::ContentionBaseline::from_scan(&candidate, current_ref).is_some_and(|b| {
-                current_ref
-                    .indexes
-                    .iter()
-                    .filter(|i| i.contention.is_some())
-                    .all(|i| b.since(i).is_some_and(|d| d.waits == 0.0 && d.wait_ms == 0.0))
-            }) {
-                zero_contention_cover = Some(candidate);
-            }
-        }
-        break;
-    }
-
-    // Operational counters keep their own source/reset contract. Missing index-counter authority must not erase
-    // their independent comparison with the closest saved scan.
-    if let Some(first) = &first_candidate {
-        compare(first, snapshot);
-    }
-
-    if let Some(previous) = chosen.as_ref() {
-        snapshot.escalations_before =
-            culprit_core::EscalationBaseline::from_scan(zero_escalation_cover.as_ref().unwrap_or(previous), snapshot);
-        snapshot.contention_before =
-            culprit_core::ContentionBaseline::from_scan(zero_contention_cover.as_ref().unwrap_or(previous), snapshot);
-    }
-}
-
-/// A saved scan's timeline from Culprit's scans built again from the counters the scans before it saved beside it in
-/// `dir`, with this version's reading of each step (`trends::from_scans`): a step a saved scan misread (a statement
-/// that outran the whole database, everything since a reset in one bucket) reads as the counters say, and a step they
-/// can't account for in full stays marked so. The saved timeline stays where no earlier counters are kept, and only
-/// counters files already saved are read: nothing is written.
-pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::SnapshotDraft, roster: &Roster) {
-    trends::WorkloadPreparation::Replay.apply(snapshot, |taken_at| {
-        let Some(now) = trends::epoch(taken_at) else { return vec![] };
-        let oldest = now - trends::HISTORY_DAYS * 86_400.0;
-        report_ids(dir)
-            .into_iter()
-            .filter(|id| id_epoch(id).is_some_and(|at| at >= oldest - 1.0 && at < now))
-            .filter_map(|id| read_counters(dir, &id, roster))
-            .collect()
-    });
-}
-
-/// [`trends::evictions_baseline`] over the scans saved in `dir` (the last [`trends::HISTORY_DAYS`] days, a day or more
-/// before `snapshot`), oldest first, stopping at the first the count continues: the oldest. Writes nothing.
-pub fn evictions_baseline(
-    dir: &Path,
-    snapshot: &culprit_core::SnapshotDraft,
-    roster: &Roster,
-) -> Option<culprit_core::CountBaseline> {
-    trends::evictions(snapshot)?;
-    let at = trends::epoch(&snapshot.taken_at)?;
-    let newest = at - culprit_core::PER_DAY_MIN_HOURS * 3600.0;
-    let oldest = at - trends::HISTORY_DAYS * 86_400.0;
-    let mut history = Vec::new();
-    for id in report_ids(dir) {
-        // Ids are UTC timestamps to the millisecond, so a scan within a second of the cut is read and judged by its own.
-        if id_epoch(&id).is_none_or(|t| t < oldest - 1.0 || t > newest + 1.0) {
-            continue;
-        }
-        // A report without a counters file has none to give.
-        let Some(counters) = read_counters(dir, &id, roster) else { continue };
-        history.push(counters);
-        if let Some(baseline) = trends::evictions_baseline(&history, snapshot) {
-            return Some(baseline);
-        }
-    }
-    None
+    Preparation::Replay.apply(snapshot, engine, &SavedHistory::new(dir, roster))?;
+    Ok(())
 }
 
 fn read_counters(dir: &Path, id: &str, roster: &Roster) -> Option<Counters> {
@@ -722,7 +512,7 @@ struct WrappedCounterBaselineSnapshot {
     snapshot: CounterBaselineSnapshot,
 }
 
-/// Lightweight reader for `apply_counter_baselines`: deserializes only database identity, index contention/escalation
+/// Lightweight reader for `apply_operations`: deserializes only database identity, index contention/escalation
 /// counters, and operational counters, skipping workloads, execution plans, catalog tables, findings, and `_culprit_store`.
 fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::SnapshotDraft> {
     let bytes = read_report_bytes(path)?;
@@ -1740,7 +1530,7 @@ mod tests {
         let mut current = make("20261018T120000", "2026-10-18T12:00:00Z").snapshot;
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = roster.require(&engine_ids::MSSQL).unwrap();
-        rebase_on_scans_in(&dir, &mut current, &roster, owner);
+        rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
         assert_eq!(current.contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
         assert_eq!(current.contention_before.as_ref().unwrap().since(&current.indexes[0]).unwrap().waits, 0.0);
         assert_eq!(contents(), original);
@@ -1748,7 +1538,7 @@ mod tests {
         let mut unknown = make("20261018T113000", "2026-10-18T11:30:00Z");
         unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_core::ResetMarker::Unknown;
         save(&dir, &unknown).unwrap();
-        rebase_on_scans_in(&dir, &mut current, &roster, owner);
+        rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
         assert!(current.contention_before.is_none());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1872,7 +1662,7 @@ mod tests {
         }]);
         save(&dir, &prev).unwrap();
 
-        // Corrupt workload and tables in the saved candidate: `load_snapshot` fails, while `apply_counter_baselines`
+        // Corrupt workload and tables in the saved candidate: `load_snapshot` fails, while `apply_operations`
         // skips them via `CounterBaselineSnapshot`.
         let prev_path = dir.join("20261018T090000.000Z.json");
         let mut prev_json: serde_json::Value = serde_json::from_slice(&fs::read(&prev_path).unwrap()).unwrap();
@@ -1890,7 +1680,13 @@ mod tests {
         current.id = "20261018T100000.000Z".into();
         current.taken_at = "2026-10-18T10:00:00Z".into();
         current.counters_mut().next().unwrap().count = 25.0;
-        apply_counter_baselines(&dir, &mut current, None);
+        let owner = crate::fixture_admission::fixture_engine(&current.server.engine);
+        culprit_core::analysis::history::apply_operations(
+            &SavedHistory::new(&dir, crate::fixture_admission::fixture_roster()),
+            &mut current,
+            None,
+            owner,
+        );
         assert_eq!(current.counters_mut().next().unwrap().before.as_ref().map(|b| b.count), Some(10.0));
 
         fs::remove_dir_all(dir).unwrap();

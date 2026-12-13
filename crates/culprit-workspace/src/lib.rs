@@ -118,7 +118,8 @@ pub use culprit_protocol::{
 };
 mod ssh;
 pub mod store;
-pub mod trends;
+#[cfg(test)]
+mod trends;
 mod types;
 pub mod window;
 

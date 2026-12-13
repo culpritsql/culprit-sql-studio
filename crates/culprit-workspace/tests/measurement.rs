@@ -1,13 +1,12 @@
 //! Context is enforced at the history/analysis seams, including readers of saved data.
+use culprit_checks::history::trends::{self, Counters};
+use culprit_core::analysis::history::{self, Preparation, counters as snapshot_counters};
 use culprit_core::engine_ids;
 use culprit_core::{
     CountBaseline, DatabaseIdentity, EscalationBaseline, IndexContention, MeasurementPeriod, MeasurementScope, Period,
     SnapshotDraft as Snapshot, VerifyStatus,
 };
-use culprit_workspace::{
-    history,
-    trends::{self, Counters},
-};
+use culprit_workspace::reports::SavedHistory;
 
 fn snapshot(host: &str, at: &str, time: f64, runs: f64) -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
@@ -38,7 +37,7 @@ fn snapshot(host: &str, at: &str, time: f64, runs: f64) -> Snapshot {
     s
 }
 fn build(s: &mut Snapshot, history: &[Counters]) {
-    trends::from_scans(s, None, history);
+    Preparation::Scan { previous: None, recorded: vec![] }.prepare_workload(s, &history);
 }
 
 fn native_contention() -> IndexContention {
@@ -58,7 +57,7 @@ fn native_contention() -> IndexContention {
 #[test]
 fn cumulative_history_never_blends_same_named_databases_on_different_endpoints() {
     let old = snapshot("first.example", "2026-10-10T00:00:00Z", 100.0, 10.0);
-    let history = vec![Counters::from_snapshot(&old).unwrap()];
+    let history = vec![snapshot_counters(&old).unwrap()];
     let mut current = snapshot("second.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     build(&mut current, &history);
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
@@ -71,7 +70,7 @@ fn cumulative_history_never_blends_same_named_databases_on_different_endpoints()
 #[test]
 fn saved_counter_context_round_trips_and_counters_without_one_join_no_series() {
     let old = snapshot("first.example", "2026-10-10T00:00:00Z", 100.0, 10.0);
-    let counters = Counters::from_snapshot(&old).unwrap();
+    let counters = snapshot_counters(&old).unwrap();
     let saved = serde_json::to_string(&counters).unwrap();
     let loaded: Counters = serde_json::from_str(&saved).unwrap();
     assert_eq!(loaded.measurement, counters.measurement);
@@ -93,12 +92,12 @@ fn saved_counter_context_round_trips_and_counters_without_one_join_no_series() {
 #[test]
 fn another_endpoints_counters_cannot_make_a_query_look_stopped() {
     let old = snapshot("first.example", "2026-10-07T00:00:00Z", 100.0, 10.0);
-    let history = vec![Counters::from_snapshot(&old).unwrap()];
+    let history = vec![snapshot_counters(&old).unwrap()];
     let mut current = snapshot("second.example", "2026-10-11T00:00:00Z", 100.0, 10.0);
-    trends::last_seen_from_scans(&mut current, &history);
+    build(&mut current, &history);
     assert!(current.workload.as_ref().unwrap().queries[0].last_seen.is_none());
     let mut same = snapshot("first.example", "2026-10-11T00:00:00Z", 100.0, 10.0);
-    trends::last_seen_from_scans(&mut same, &history);
+    build(&mut same, &history);
     assert_eq!(same.workload.as_ref().unwrap().queries[0].last_seen.as_deref(), Some("2026-10-07T00:00:00Z"));
 }
 
@@ -115,7 +114,7 @@ fn invalid_scope_cannot_enter_database_findings_or_cumulative_trends() {
         complete: true,
     });
     assert_eq!(current.workload_measurement().unwrap().scope, MeasurementScope::Unknown);
-    build(&mut current, &[Counters::from_snapshot(&old).unwrap()]);
+    build(&mut current, &[snapshot_counters(&old).unwrap()]);
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
     let report = culprit_core::analysis::analyze_admitted(current, &[], &roster, engine).unwrap();
     assert!(report.snapshot.workload.is_none());
@@ -149,7 +148,7 @@ fn every_counter_baseline_checks_database_identity_itself() {
     assert!(CountBaseline::from_setting(&old, &same, "counter").is_none());
     assert!(EscalationBaseline::from_scan(&old, &same).is_none());
     assert!(culprit_core::ContentionBaseline::from_scan(&old, &same).is_none());
-    assert!(!history::same_database(&old, &same));
+    assert!(!old.same_database(&same));
 }
 
 #[test]
@@ -216,19 +215,18 @@ fn different_selected_windows_do_not_verify_query_findings_as_fixed() {
 fn source_and_period_changes_never_enter_counter_deltas_or_stopped_query_inference() {
     use culprit_core::WorkloadKind;
     let old = snapshot("db.example", "2026-10-10T00:00:00Z", 100.0, 10.0);
-    let previous = Counters::from_snapshot(&old).unwrap();
+    let previous = snapshot_counters(&old).unwrap();
     for source in [WorkloadKind::PlanCache, WorkloadKind::PerformanceSchema] {
         let mut current = snapshot("db.example", "2026-10-11T00:00:00Z", 100.0, 10.0);
         current.workload.as_mut().unwrap().kind = Some(source);
         build(&mut current, std::slice::from_ref(&previous));
-        trends::last_seen_from_scans(&mut current, std::slice::from_ref(&previous));
         let w = current.workload.as_ref().unwrap();
         assert!(w.timeline.is_none());
         assert!(w.queries[0].last_seen.is_none());
     }
     let mut current = old.clone();
     current.workload.as_mut().unwrap().windowed = true;
-    assert!(Counters::from_snapshot(&current).is_none());
+    assert!(snapshot_counters(&current).is_none());
 }
 
 #[test]
@@ -243,10 +241,10 @@ fn cache_entry_ages_never_establish_source_resets() {
     }
     // The oldest entry changed between scans, but the tracked entry's count did not change.
     current.workload.as_mut().unwrap().window_start = Some("2026-10-10T12:00:00Z".into());
-    let before = Counters::from_snapshot(&old).unwrap();
-    let after = Counters::from_snapshot(&current).unwrap();
+    let before = snapshot_counters(&old).unwrap();
+    let after = snapshot_counters(&current).unwrap();
     assert_eq!(trends::step_kind(&before, &after), trends::StepKind::Growth);
-    trends::last_seen_from_scans(&mut current, &[before]);
+    build(&mut current, &[before]);
     assert_eq!(current.workload.as_ref().unwrap().queries[0].last_seen.as_deref(), Some(old.taken_at.as_str()));
 }
 
@@ -287,12 +285,12 @@ fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
     .unwrap();
     let mut current = snapshot("second.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     current.indexes = indexes;
-    assert!(history::growth_baseline(&dir, &current, &roster).is_none());
+    assert!(history::growth_baseline(&SavedHistory::new(&dir, &roster), &current).is_none());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
     assert!(current.contention_before.is_none());
     assert!(current.escalations_before.is_none());
     current.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "first.example", 5432, None));
-    assert!(history::growth_baseline(&dir, &current, &roster).is_some());
+    assert!(history::growth_baseline(&SavedHistory::new(&dir, &roster), &current).is_some());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
     assert!(current.contention_before.is_some());
     assert!(current.escalations_before.is_some());
@@ -307,7 +305,7 @@ fn public_comparisons_reject_a_scan_whose_identity_names_another_database() {
     let mut after = snapshot("db.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     after.server.database = "orders".into();
     assert!(!before.report_comparison(&after).allows_comparison());
-    assert!(Counters::from_snapshot(&after).is_none());
+    assert!(snapshot_counters(&after).is_none());
     assert_eq!(
         culprit_core::ResolvedSnapshot::resolve(&after, &roster).err(),
         Some(culprit_core::EngineRefusal::InvalidSource)

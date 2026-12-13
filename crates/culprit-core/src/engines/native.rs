@@ -22,6 +22,11 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Running-total sources that record evictions name their counter alongside the native read.
+    fn statement_evictions_setting(&self) -> Option<&'static str> {
+        None
+    }
+
     fn replica_statuses(&self, _role: crate::ReplicaRole) -> ReplicaStatuses {
         ReplicaStatuses::default()
     }

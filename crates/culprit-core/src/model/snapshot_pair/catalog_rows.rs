@@ -302,13 +302,15 @@ pub(super) fn portable_count(row: crate::CountBaseline) -> portable_resources::C
     }
 }
 
-pub(super) fn composed_count(row: portable_resources::CountBaseline) -> crate::CountBaseline {
-    crate::CountBaseline {
-        taken_at: row.taken_at,
-        count: row.count,
-        restarted: row.restarted,
-        reference: row.reference,
-        measurement: row.measurement,
+impl From<portable_resources::CountBaseline> for crate::CountBaseline {
+    fn from(row: portable_resources::CountBaseline) -> Self {
+        Self {
+            taken_at: row.taken_at,
+            count: row.count,
+            restarted: row.restarted,
+            reference: row.reference,
+            measurement: row.measurement,
+        }
     }
 }
 

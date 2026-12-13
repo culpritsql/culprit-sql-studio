@@ -131,7 +131,7 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
         out.push(Case::StatementsNotTracked);
     }
 
-    if let Some(rounds) = number(base, "pg_stat_statements.dealloc").filter(|d| *d > 0.0) {
+    if let Some(rounds) = number(base, crate::statements::EVICTIONS_SETTING).filter(|d| *d > 0.0) {
         // The rounds since the scan the count is read against (the oldest of Culprit's scans a day or more back, else
         // the previous one), an hour or more ago, when it's the same count (no reset since): what goes on now, where
         // the lifetime count can't clear after the fix.

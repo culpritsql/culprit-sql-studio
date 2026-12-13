@@ -2,16 +2,14 @@ use culprit_core::engine_ids;
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
+use culprit_core::analysis::history::{Preparation, counters};
 use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
 use culprit_core::{
     AnalysisOrigin, AuthKind, BaselinePurpose, CollectionProvenance, ComponentVersion, ContentionBaseline,
     CountBaseline, DatabaseIdentity, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention, LiveState,
     Plan, Provider, Result, ResultSet, Setting, SizeBaseline, SnapshotDraft as Snapshot, SnapshotOptions,
 };
-use culprit_workspace::{
-    NewConnection, Workspace, reading, reports,
-    trends::{self, Counters},
-};
+use culprit_workspace::{NewConnection, Workspace, reading, reports};
 
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap()
@@ -328,11 +326,11 @@ fn replay_builds_an_initial_scan_timeline_and_replaces_only_the_history_it_used(
     reports::save(&home, &culprit_core::analysis::analyze_admitted(old.clone(), &[], &roster, engine).unwrap())
         .unwrap();
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
-    reports::rebuild_timeline(&home, &mut current, &roster);
+    reports::rebase_on_scans_for_roster(&home, &mut current, &roster).unwrap();
     let w = current.workload.as_ref().unwrap();
     assert_eq!(w.timeline.as_ref().unwrap().time_ms.iter().flatten().sum::<f64>(), 100.0);
     let refs = w.history_inputs.clone();
-    reports::rebuild_timeline(&home, &mut current, &roster);
+    reports::rebase_on_scans_for_roster(&home, &mut current, &roster).unwrap();
     assert_eq!(current.workload.as_ref().unwrap().history_inputs, refs);
     assert_eq!(refs.iter().filter(|r| r.purpose == BaselinePurpose::WorkloadTrend).count(), 1);
     // Pruning the old artifact does not erase measurements already retained with a historical scan.
@@ -351,11 +349,9 @@ fn workload_history_keeps_distinct_ids_with_the_same_rounded_time_and_excludes_o
     let first = point("first.invalid", at, "20261010T000000.001Z", 1.0);
     let second = point("first.invalid", at, "20261010T000000.999Z", 2.0);
     let foreign = point("other.invalid", at, "20261010T000000.500Z", 100.0);
-    let history: Vec<_> =
-        [&first, &second, &foreign].into_iter().map(|s| Counters::from_snapshot(s).unwrap()).collect();
+    let history: Vec<_> = [&first, &second, &foreign].into_iter().map(|s| counters(s).unwrap()).collect();
     let mut current = point("first.invalid", "2026-10-11T00:00:00Z", "20261011T000000.000Z", 3.0);
-    trends::from_scans(&mut current, None, &history);
-    trends::last_seen_from_scans(&mut current, &history);
+    Preparation::Scan { previous: None, recorded: vec![] }.prepare_workload(&mut current, &history.as_slice());
     let refs = current.baseline_references();
     let ids: Vec<_> = refs
         .iter()
@@ -413,9 +409,9 @@ fn simultaneous_readings_do_not_make_a_quiet_query_look_recently_active() {
     let first = point("first.invalid", at, "20261010T000000.001Z", 1.0);
     let second = point("first.invalid", at, "20261010T000000.999Z", 2.0);
     for sources in [[&first, &second], [&second, &first]] {
-        let history: Vec<_> = sources.into_iter().map(|s| Counters::from_snapshot(s).unwrap()).collect();
+        let history: Vec<_> = sources.into_iter().map(|s| counters(s).unwrap()).collect();
         let mut current = point("first.invalid", "2026-10-11T00:00:00Z", "20261011T000000.000Z", 2.0);
-        trends::last_seen_from_scans(&mut current, &history);
+        Preparation::Scan { previous: None, recorded: vec![] }.prepare_workload(&mut current, &history.as_slice());
         assert_eq!(current.workload.as_ref().unwrap().queries[0].last_seen.as_deref(), Some(at));
         let refs = current.baseline_references();
         assert_eq!(refs.iter().filter(|r| r.purpose == BaselinePurpose::QueryActivity).count(), 2);

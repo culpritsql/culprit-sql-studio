@@ -12,6 +12,7 @@ autotests = false
 doctest = false
 
 [dependencies]
+serde.workspace = true
 culprit-check-kit.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-plans = { path = "../culprit-plans", default-features = false }

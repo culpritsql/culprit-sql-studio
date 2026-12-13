@@ -80,6 +80,7 @@ name = "mysql_snapshot"
 required-features = ["mysql"]
 
 [dependencies]
+culprit-checks.workspace = true
 culprit-store-registry = { workspace = true, optional = true }
 culprit-check-kit.workspace = true
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false, features = ["plan-codecs"] }
@@ -164,7 +165,6 @@ culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-synthesis = { workspace = true, features = ["test-support"] }
 # Integration tests use the same local fixtures as the collector's unit tests.
 culprit-workspace = { path = ".", default-features = false, features = ["test-support"] }
-culprit-checks.workspace = true
 proptest.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true

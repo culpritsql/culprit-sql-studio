@@ -13,7 +13,7 @@ fn fixture_scope(snapshot: &Snapshot) -> (culprit_core::ResolvedEngine, &'static
 fn detached_digest_input(path: &Path) -> analysis::Input {
     let mut input = reports::load_analysis_input(path).unwrap();
     let (owner, roster) = fixture_scope(&input.snapshot);
-    reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner);
+    reports::rebase_on_scans_in(path.parent().unwrap(), &mut input.snapshot, roster, owner).unwrap();
     // A file has no authority to supply stamps to a keyless test service.
     input.detach_redaction_tokens();
     input
@@ -450,8 +450,7 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
         .then(|| culprit_core::EscalationBaseline::from_scan(&prior.snapshot, &redacted))
         .flatten();
     if redacted.evictions_before.is_none() {
-        redacted.evictions_before =
-            culprit_core::CountBaseline::from_setting(&prior.snapshot, &redacted, trends::EVICTIONS_SETTING);
+        redacted.evictions_before = culprit_core::analysis::history::eviction_comparison(&prior.snapshot, &redacted);
     }
     let (owner, roster) = fixture_scope(&input.snapshot);
     let report = analysis::admitted_shared(input, redacted, &[], roster, owner).unwrap();
@@ -797,8 +796,13 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
     let previous_file = home.path().join(format!("{}.json", previous.id));
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&engine_ids::SQLITE).unwrap();
-    let baselines =
-        crate::history::date_new_indexes_admitted(home.path(), &mut snapshot, &[], engine, &roster).unwrap();
+    let baselines = culprit_core::analysis::history::date_new_indexes(
+        &reports::SavedHistory::new(home.path(), &roster),
+        &mut snapshot,
+        &[],
+        engine,
+    )
+    .unwrap();
     let baseline = baselines
         .iter()
         .find(|reference| {
