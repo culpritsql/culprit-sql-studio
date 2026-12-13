@@ -75,6 +75,7 @@ test("an archive-only user saves typed roles and investigates published original
   await expect(history.getByRole("region", { name: english["view.incident_history.title"], exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.locator(".archives").evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  expect(await page.locator(".archives").evaluate((node) => node.clientWidth >= window.innerWidth * 0.9)).toBe(true);
   await page.screenshot({ path: info.outputPath("archive-originals-narrow.png") });
   await assertNoNativeArchiveWork(page);
 });
