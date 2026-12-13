@@ -5,9 +5,7 @@ use super::{
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
-use culprit_model::ObservationBounds;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, NativeRecordIdentity};
 
 impl SourceReadFocus {
@@ -114,15 +112,12 @@ impl ReadableSecondaryRecoveryAnswer {
         Ok(answer)
     }
     pub fn is_valid(&self) -> bool {
-        let Ok(scope) = LocalResourceReadScope::from_context(&self.result_context) else { return false };
-        self.basis.is_valid() && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.basis_context.database_writable == Some(false) && self.result_context.database_writable == Some(false)
-            && scope.matches_original_context(&self.basis_context)
-            && self.result.is_valid() && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
+        self.result.follows_local_read(self.basis_context.target.engine(), &self.basis, &self.basis_context, &self.result_context)
+            && self.basis.stream == TelemetryStream::ActivityObservations
+            && self.basis_context.database_writable == Some(false)
+            && self.result_context.database_writable == Some(false)
             && crate::telemetry::supports_readable_secondary_recovery(self.result_context.target.engine())
-            && self.observation.as_ref().is_none_or(|r| r.is_valid() && r.capture_ref() == self.result
+            && self.observation.as_ref().is_none_or(|r| r.is_valid() && r.belongs_to(&self.result)
                 && r.stream == TelemetryStream::OperationalSamples && matches!(&r.native_key,
                     NativeRecordIdentity::Operational {source, ..} if source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE))
             && match self.source_state {

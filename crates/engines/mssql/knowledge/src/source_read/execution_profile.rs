@@ -12,8 +12,8 @@ use culprit_model::{
     locate_error,
 };
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
-    NativeRecordIdentity, TelemetryStream,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -55,19 +55,14 @@ pub struct CurrentExecutionProfileAnswer {
 }
 impl CurrentExecutionProfileAnswer {
     pub fn is_valid(&self) -> bool {
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && valid_work_receipt(&self.current_work)
             && self.current_work.capture != self.basis.capture
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.capture != self.current_work.capture
+            && self.result.is_source_result_for(&self.current_work)
             && self.observation.is_valid()
-            && self.observation.capture_ref() == self.result
+            && self.observation.belongs_to(&self.result)
             && matches!(&self.observation.native_key,NativeRecordIdentity::Operational{source,..} if source==CURRENT_EXECUTION_PROFILE_SOURCE)
-            && LocalResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::ID
             && ObservationBounds::new(&self.basis_context.observed_until, &self.prerequisite_observed_until).is_some()
             && ObservationBounds::new(&self.prerequisite_observed_until, &self.result_context.observed_from).is_some()
             && ObservationBounds::new(&self.observed_at, &self.checked_until).is_some()

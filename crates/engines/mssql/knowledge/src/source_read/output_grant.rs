@@ -6,8 +6,8 @@ use crate::request_work::{
 };
 use culprit_model::{ObservationBounds, Result, SourceState, waits::WaitMechanism};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
-    TelemetryStream, activity::ActivityWait, request_work::RequestOrigin,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
+    activity::ActivityWait, request_work::RequestOrigin,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -103,16 +103,9 @@ impl OutputGrantRetentionAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        let Ok(scope) = LocalResourceReadScope::from_context(&self.result_context) else { return false };
         let records = self.peers.len() + usize::from(self.subject.is_some());
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && self.result_context.target.engine() == crate::ID
-            && scope.matches_original_context(&self.basis_context)
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.peers.len() < MAX_REQUEST_MEMORY_OBSERVATIONS
             && (self.subject.is_some() || self.peers.is_empty() && self.observed_output_wait_ms.is_none())
             && distinct_rows(

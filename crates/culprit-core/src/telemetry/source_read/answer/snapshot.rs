@@ -42,8 +42,7 @@ impl SourceReadFocus {
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
             || header.focus_key != self.key()?
-            || !capture.is_valid()
-            || capture.capture == self.basis.capture
+            || !capture.is_source_result_for(&self.basis)
             || source.captured_range()?.scope_id != capture.source_scope_id
         {
             return Err(culprit_model::locate_error!(invalid()));
@@ -55,7 +54,7 @@ impl SourceReadFocus {
 impl SourceReadSnapshot<'_> {
     /// Canonical validation reconstructs an export. Also verify the actual supplied envelope.
     pub fn record<'r>(&self, receipt: &DiagnosticEvidenceRef, row: &'r ExportedRecord) -> Result<&'r TelemetryRecord> {
-        if receipt.capture_ref() != *self.capture {
+        if !receipt.belongs_to(self.capture) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         verify_export(self.source, receipt, row)?;

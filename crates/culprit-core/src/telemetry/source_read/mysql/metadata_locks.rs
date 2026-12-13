@@ -103,8 +103,7 @@ pub fn reopen_mysql_metadata_lock_answer(
         || !source.observation.covers_request()
         || *focus_key != focus.key()?
         || &result.request.focus != request
-        || !capture.is_valid()
-        || capture.capture == focus.basis.capture
+        || !capture.is_source_result_for(&focus.basis)
         || source.captured_range()?.scope_id != capture.source_scope_id
         || rows.len() != snapshot.observations as usize
         || rows.len() > MAX_BLOCKING_PARTICIPANTS as usize
@@ -113,7 +112,7 @@ pub fn reopen_mysql_metadata_lock_answer(
     }
     let mut borrowed = Vec::new();
     for (ordinal, (reference, row)) in rows.iter().enumerate() {
-        if reference.row_ordinal != ordinal as u32 || reference.capture_ref() != *capture {
+        if reference.row_ordinal != ordinal as u32 || !reference.belongs_to(capture) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         verify_export(source, reference, row)?;

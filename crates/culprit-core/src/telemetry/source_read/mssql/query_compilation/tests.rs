@@ -243,6 +243,18 @@ fn exact_query_incarnation_keeps_original_plan_population_and_independent_lifeti
     assert_eq!(serde_json::from_value::<QueryCompilationAnswer>(wire).unwrap(), answer);
 }
 #[test]
+fn a_compilation_lookup_cannot_claim_the_scope_of_its_runtime_basis() {
+    let mut answer = originals().answer().unwrap();
+    assert!(answer.is_valid());
+    let QueryCompilationSelection::Observed { observation, .. } = &mut answer.selection else { panic!() };
+    answer.result.source_scope_id = answer.basis.source_scope_id.clone();
+    observation.source_scope_id = answer.result.source_scope_id.clone();
+    assert!(observation.is_valid() && observation.belongs_to(&answer.result));
+    assert_ne!(answer.result.capture, answer.basis.capture);
+    assert!(!answer.is_valid());
+}
+
+#[test]
 fn detached_compilation_answers_stay_with_their_failed_runtime_population_and_original_query() {
     use crate::telemetry::{MssqlAnswer, SourceReadAnswer};
     let values = originals();
