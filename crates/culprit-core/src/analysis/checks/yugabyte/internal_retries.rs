@@ -22,7 +22,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
     if source.engine().id() != culprit_portable_roster::engine_ids::YUGABYTE {
         return Ok(Vec::new());
     }
-    let diagnosis = crate::engines::yugabyte::retry_diagnosis(source, scan.base());
+    let diagnosis = crate::engines::yugabyte::retry_diagnosis(source, scan);
     crate::analysis::checks::findings_from_diagnosis(source, scan, &diagnosis)
 }
 

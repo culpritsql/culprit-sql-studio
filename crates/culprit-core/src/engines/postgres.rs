@@ -131,6 +131,7 @@ impl NativeEngineSpec for Postgres {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
+        _scan: &culprit_check_kit::Scan<'a>,
         catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::postgres::{

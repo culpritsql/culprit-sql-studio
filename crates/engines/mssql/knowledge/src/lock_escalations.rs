@@ -4,7 +4,7 @@ use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
     evidence::{Requirement, counter_rate_per_day_since},
     query_health::{per_execution, since_start_severity},
-    statement_handle::{Handle, TableTarget},
+    statement_handle::TableTarget,
 };
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
@@ -16,7 +16,9 @@ use culprit_model::{
     workload::QueryStat,
 };
 use culprit_mssql_portable::advice_fragments as sql;
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::sync::LazyLock;
+
+mod candidates;
 
 use super::pressure_checks as kit;
 
@@ -33,51 +35,39 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct EscalationRead {
-    pub earlier: Option<String>,
-    pub saved_baseline: bool,
-    pub minutes: Option<u32>,
-    pub indexes: Vec<EscalationIndex>,
-    pub tables: Vec<TableReading>,
+    earlier: Option<String>,
+    saved_baseline: bool,
+    minutes: Option<u32>,
+    tables: Vec<TableReading>,
 }
 
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub struct EscalationIndex {
-    pub schema: String,
-    pub table: String,
-    pub reset: ResetMarker,
-    pub escalations: f64,
-    pub waits: f64,
-    pub wait_ms: f64,
+struct TableReading {
+    schema: String,
+    table: String,
+    counts: TableEscalations,
+    delta: Option<f64>,
+    writes: Vec<(usize, BulkWrite)>,
+    reads: Vec<(usize, Option<ReadLockEvidence>)>,
+    foreign_keys: Vec<ParentForeignKey>,
 }
 
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub struct TableReading {
-    pub schema: String,
-    pub table: String,
-    pub delta: Option<f64>,
-    pub writes: Vec<(usize, BulkWrite)>,
-    pub reads: Vec<(usize, Option<ReadLockEvidence>)>,
-    pub foreign_keys: Vec<ParentForeignKey>,
-}
-
-#[derive(EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct ParentForeignKey {
-    pub columns: Vec<String>,
-    pub parent: String,
-    pub parent_writes: Vec<usize>,
+struct ParentForeignKey {
+    columns: Vec<String>,
+    parent: String,
+    parent_writes: Vec<usize>,
 }
 
 pub struct LockEscalationsDiagnosis {
     evidence: Contributed<EscalationRead>,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl LockEscalationsDiagnosis {
-    pub fn bind(evidence: Contributed<EscalationRead>, handle: fn(&QueryStat) -> Handle) -> Self {
-        Self { evidence, handle }
+    pub fn bind(evidence: Contributed<EscalationRead>) -> Self {
+        Self { evidence }
     }
 }
 
@@ -93,7 +83,7 @@ impl Diagnosis for LockEscalationsDiagnosis {
         verdict(case)
     }
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(case, self.handle)
+        words(case)
     }
 }
 
@@ -140,7 +130,8 @@ const ESCALATION_THRESHOLD: f64 = 5_000.0;
 const ESCALATIONS_HIGH_PER_DAY: f64 = 1.0;
 const ESCALATIONS_MEDIUM_PER_DAY: f64 = 1.0 / 7.0;
 
-#[derive(Default)]
+#[derive(Clone, Default, EngineOwners)]
+#[engine_owners(api = culprit_model)]
 struct TableEscalations {
     escalations: f64,
     lock_waits: f64,
@@ -252,7 +243,7 @@ struct UnindexedParentFk<'s> {
 /// The verb of a write that changes thousands of rows a run, for the batching loop its fix shows.
 #[derive(Clone, Copy, PartialEq, EngineOwners)]
 #[engine_owners(api = culprit_model)]
-pub enum BulkWrite {
+enum BulkWrite {
     Delete,
     Update,
     Other,
@@ -263,27 +254,14 @@ fn rows_per_run(q: &QueryStat) -> Option<f64> {
 }
 
 fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Vec<EscalatedTable<'s>>> {
-    let mut by_table = BTreeMap::<(&str, &str), TableEscalations>::new();
-    for index in &evidence.indexes {
-        if index.escalations <= 0.0 {
-            continue;
-        }
-        let table = by_table.entry((&index.schema, &index.table)).or_default();
-        table.reset = Some(match table.reset.take() {
-            None => index.reset.clone(),
-            Some(reset) if reset == index.reset => reset,
-            _ => ResetMarker::Unknown,
-        });
-        table.escalations += index.escalations;
-        table.lock_waits += index.waits;
-        table.lock_wait_ms += index.wait_ms;
-    }
     let taken_at = scan.taken_at().as_str();
     let workload = scan.base().fields().workload.as_ref();
     let rcsi = crate::catalog::settings::read_committed_snapshot(&scan.base().fields().settings);
-    let mut cases: Vec<EscalatedTable<'_>> = by_table
-        .into_iter()
-        .map(|((schema, table), counts)| {
+    let mut cases: Vec<EscalatedTable<'_>> = evidence
+        .tables
+        .iter()
+        .map(|table_evidence| {
+            let counts = &table_evidence.counts;
             // Counting for less than a day: every escalation counted is that recent ("3 minutes", "5 hours").
             let counted_for = counts
                 .reset
@@ -301,11 +279,6 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
             // How many since the earlier scan, when there is one to compare with and the counts compare.
             // A zero delta over only a fraction of the selected window (for example, a scan taken a minute or a few
             // hours ago before selecting 1h, 6h, 24h, 7d or 30d) does not establish that nothing escalated in the window.
-            let table_evidence = evidence
-                .tables
-                .iter()
-                .find(|row| row.schema == schema && row.table == table)
-                .ok_or(EngineRefusal::InvalidSource)?;
             let new = table_evidence.delta.and_then(|count| {
                 let at = evidence.earlier.as_deref()?;
                 if count == 0.0
@@ -396,9 +369,9 @@ fn escalated_tables<'s>(scan: &Scan<'s>, evidence: &EscalationRead) -> Result<Ve
             Ok(EscalatedTable {
                 server: scan.server(),
                 taken_at,
-                schema: schema.to_owned(),
-                table: table.to_owned(),
-                counts,
+                schema: table_evidence.schema.clone(),
+                table: table_evidence.table.clone(),
+                counts: counts.clone(),
                 new: new.map(|(at, count)| (at.to_owned(), count)),
                 historical,
                 first_scan_rate,
@@ -597,7 +570,7 @@ fn counter_history(e: &EscalatedTable<'_>) -> (Message, Vec<Message>) {
     (title, summary)
 }
 
-fn suspect_message(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Message {
+fn suspect_message(e: &EscalatedTable<'_>) -> Message {
     let table = &e.table;
     let writes = &e.writes;
     let reads = &e.reads;
@@ -612,7 +585,7 @@ fn suspect_message(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> 
             Some(q) => match rows_per_run(q) {
                 Some(rows) if rows >= ESCALATION_THRESHOLD / 5.0 => message!(
                     "check.lock_escalations.suspects.likeliest_write",
-                    handle = handle(q).words(),
+                    handle = crate::workload_advice::handle(q).words(),
                     rows = rows_message(rows)
                 ),
                 _ => message!("check.lock_escalations.suspects.writes"),
@@ -634,12 +607,12 @@ fn suspect_message(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> 
                         match keeps {
                             ReadLockEvidence::Hint => message!(
                                 "check.lock_escalations.suspects.likeliest_read_hint",
-                                handle = handle(q).words(),
+                                handle = crate::workload_advice::handle(q).words(),
                                 rows = rows
                             ),
                             ReadLockEvidence::Prefetch => message!(
                                 "check.lock_escalations.suspects.likeliest_read_prefetch",
-                                handle = handle(q).words(),
+                                handle = crate::workload_advice::handle(q).words(),
                                 rows = rows
                             ),
                         }
@@ -662,11 +635,11 @@ fn suspect_message(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> 
     }
 }
 
-fn words(e: &EscalatedTable<'_>, handle: fn(&QueryStat) -> Handle) -> Words {
+fn words(e: &EscalatedTable<'_>) -> Words {
     let (schema, table, t, new, historical) = (&e.schema, &e.table, &e.counts, e.new.as_ref(), e.historical);
     let mut f = Words { metric_labels: kit::metric_labels(&metrics(e)), ..Default::default() };
     let (title, mut summary) = counter_history(e);
-    summary.push(suspect_message(e, handle));
+    summary.push(suspect_message(e));
     let summary = Message::paragraph(summary);
     f.title = title.render();
     f.messages.title = Some(title);

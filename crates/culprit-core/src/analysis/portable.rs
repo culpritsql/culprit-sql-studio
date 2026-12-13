@@ -75,12 +75,6 @@ pub(crate) fn scan_origin(source: ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     }
 }
 
-pub(crate) fn application_query_positions(source: ResolvedSnapshot<'_>) -> Vec<usize> {
-    crate::analysis::support::indexed_app_queries(source.wire(), source.engine().spec())
-        .map(|(position, _)| position)
-        .collect()
-}
-
 /// Open an admitted Core snapshot and attach its owner-qualified contributions.
 pub fn analyze_portable_snapshot(
     source: ResolvedSnapshot<'_>,
@@ -164,7 +158,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
-    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, catalog)?);
+    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan, catalog)?);
     Ok(result)
 }
 

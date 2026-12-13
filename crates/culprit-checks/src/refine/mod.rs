@@ -20,19 +20,20 @@ use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::evidence::query_is_history;
 use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
-use culprit_check_kit::statement_handle::{Handle, first_verb, statement_handle_of, write_targets_for_portable};
+use culprit_check_kit::statement_handle::{
+    Handle, first_verb, statement_handle_of, write_destination, write_targets_for_portable,
+};
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
     Finding, FindingCause, FindingFacts, FindingRole, FixActionKind, SubjectKind, WorkloadDependency,
 };
-use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire, PortablePlan};
+use culprit_model::plan::{NativePlanFacts, PlanWire, PortablePlan};
 use culprit_model::refinement::RefinementDecision;
 use culprit_model::resources::SizeBaseline;
 use culprit_model::sql::{
     main_statement,
     scanner::{RawSpan, ScanOptions, scan_spans},
-    write_relation_for_grammar,
 };
 use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
@@ -879,16 +880,9 @@ impl TableCatalogIndex {
             return Err(RefineLimitation::SqlTooLarge { bytes: query.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
         }
         let Some((_, verb)) = first_verb(main_statement(&query.text)) else { return Ok(None) };
-        let mut modified = plan.into_iter().flat_map(|plan| plan.nodes()).filter(|node| node.kind == NodeKind::Modify);
-        if let Some(first) = modified.next() {
-            let resolve = |node: &culprit_model::plan::PlanNode| {
-                self.plan_relation(database, node.names.relation.as_ref()?, grammar)
-            };
-            let Some(table) = resolve(first) else { return Ok(None) };
-            return Ok(modified.all(|node| resolve(node) == Some(table)).then_some(WriteTarget { verb, table }));
-        }
-        let Some(name) = write_relation_for_grammar(&query.text, grammar) else { return Ok(None) };
-        Ok(self.plan_relation(database, &name, grammar).map(|table| WriteTarget { verb, table }))
+        let destination =
+            write_destination(&query.text, plan, grammar, |name| self.plan_relation(database, name, grammar));
+        Ok(destination.map(|table| WriteTarget { verb, table }))
     }
 }
 

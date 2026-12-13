@@ -895,7 +895,10 @@ mod tests {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
-        assert_eq!(crate::analysis::portable::application_query_positions(*source.snapshot()), [1, 3]);
+        let inputs = crate::analysis::portable::ScanInputs::new(*source.snapshot()).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&contributions).unwrap();
+        assert_eq!(scan.application_queries().map(|(position, _)| position).collect::<Vec<_>>(), [1, 3]);
         let view = super::DigestView::for_publication(&source, |_| {}).unwrap();
         let top = super::heaviest_queries(&view, &[], 4, source.snapshot().engine().spec()).unwrap();
         assert_eq!(top.len(), 2);

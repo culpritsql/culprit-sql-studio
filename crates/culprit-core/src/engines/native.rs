@@ -260,6 +260,7 @@ pub trait NativeEngineSpec: Send + Sync {
     fn prepared_owner_checks<'a>(
         &self,
         _source: crate::ResolvedSnapshot<'a>,
+        _scan: &culprit_check_kit::Scan<'a>,
         _catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         Ok(Vec::new())

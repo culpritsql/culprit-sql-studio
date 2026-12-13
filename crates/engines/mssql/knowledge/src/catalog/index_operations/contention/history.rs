@@ -41,7 +41,8 @@ pub struct EscalationBaseline {
 type EscalationPoints = BTreeMap<String, IndexEscalationCounts>;
 
 /// Current native counters indexed once, including how many observations need proof for full-window zeroes.
-pub struct IndexPopulation {
+pub struct IndexPopulation<'a> {
+    rows: Vec<(&'a IndexStat, &'a IndexContention)>,
     reference: ScanReference,
     measured_indexes: usize,
     measured_tables: usize,
@@ -99,24 +100,36 @@ impl IndexContention {
     }
 }
 
-impl IndexPopulation {
-    pub fn from_scan<'a>(
+impl<'a> IndexPopulation<'a> {
+    pub(crate) fn observed(&self) -> impl Iterator<Item = (&'a IndexStat, &'a IndexContention)> + '_ {
+        self.rows.iter().copied()
+    }
+
+    pub(crate) fn taken_at(&self) -> &str {
+        &self.reference.taken_at
+    }
+
+    pub fn from_scan(
         reference: ScanReference,
         rows: impl Iterator<Item = (&'a IndexStat, Option<&'a IndexContention>)>,
     ) -> Self {
         let mut population = Self {
+            rows: Vec::new(),
             reference,
             measured_indexes: 0,
             measured_tables: 0,
             locks: BTreeMap::new(),
             tables: BTreeMap::new(),
         };
-        if !population.reference.database.as_ref().is_some_and(|db| db.engine == crate::ID) {
+        if population.reference.database.as_ref().is_some_and(|db| db.engine != crate::ID) {
             return population;
         }
 
         let mut groups = BTreeMap::<_, TableCounters>::new();
         for (index, counters) in rows {
+            if let Some(point) = counters {
+                population.rows.push((index, point));
+            }
             groups.entry((&index.schema, &index.table)).or_default().record(index, counters);
         }
         let unique = groups.values().all(|points| !points.duplicate);
@@ -165,7 +178,7 @@ impl IndexPopulation {
 
     /// Keep observations with comparable lifetimes, never a partial table total. An older scan can prove
     /// absence over the requested window only if every measured index or table is covered.
-    pub fn baselines_from(&self, mut previous: Self) -> IndexBaselines {
+    pub fn baselines_from(&self, mut previous: IndexPopulation<_>) -> IndexBaselines {
         let reference = previous.reference;
         let taken_at = &reference.taken_at;
         if self.accepts(Some(&reference), taken_at).is_none() {
@@ -248,7 +261,7 @@ impl IndexPopulation {
 
 impl ContentionBaseline {
     /// A stored baseline must prove its origin even when the current index name and member match.
-    pub fn since(&self, current: &IndexPopulation, index: &IndexStat) -> Option<IndexLockCounts> {
+    pub fn since(&self, current: &IndexPopulation<_>, index: &IndexStat) -> Option<IndexLockCounts> {
         current.accepts(self.reference.as_ref(), &self.taken_at)?;
         let key = index_key(&index.schema, &index.table, &index.name);
         current.lock_delta(&key, self.indexes.get(&key)?, &self.taken_at)
@@ -256,7 +269,7 @@ impl ContentionBaseline {
 }
 
 impl EscalationBaseline {
-    pub fn since(&self, current: &IndexPopulation, schema: &str, table: &str) -> Option<f64> {
+    pub fn since(&self, current: &IndexPopulation<_>, schema: &str, table: &str) -> Option<f64> {
         current.accepts(self.reference.as_ref(), &self.taken_at)?;
         let key = table_key(schema, table);
         current.escalation_delta(&key, self.tables.get(&key)?, &self.taken_at)
