@@ -250,8 +250,14 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     stale.rows[0].entry.explanation = "STALE-PRIVATE-EXPLANATION".into();
     report.set_jobs(Some(Box::new(stale)));
     let mut stale = report.sections.job_history().unwrap().clone();
-    stale.title = culprit_model::i18n::ReportText::display_only("STALE-PRIVATE-TITLE");
-    stale.summary = culprit_model::i18n::ReportText::display_only("STALE-PRIVATE-SUMMARY");
+    let mut forged = stale.clone();
+    forged.title = culprit_model::i18n::ReportText::display_only("STALE-PRIVATE-TITLE");
+    assert!(
+        culprit_core::SharedDetail::JobHistory(Box::new(forged))
+            .bind(report.snapshot.section_origin().unwrap())
+            .is_err()
+    );
+    stale.summary = culprit_model::i18n::ReportText::display_only("STALE-PRIVATE-SUMMARY STALE-PRIVATE-TITLE");
     stale.native_rows = 999;
     stale.entries[0].row.metrics.push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
     report.put_shared_fixture(culprit_core::SharedDetail::JobHistory(Box::new(stale)));
