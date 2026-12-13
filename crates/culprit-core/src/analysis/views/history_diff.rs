@@ -1,11 +1,7 @@
 use crate::{ChangeEvent, SnapshotDraft as Snapshot};
 use culprit_check_kit::index_definition::IndexDefinitionMatch;
-use culprit_checks::views::history_diff::{
-    HistoryDiffInput, HistoryEvent, HistoryIndex, HistoryQuery, HistorySnapshot, HistoryTable, HistoryWorkload,
-    RecordedEventView,
-};
+use culprit_checks::views::history_diff::{HistoryDiffInput, HistoryIndex, HistorySnapshot, HistoryTable};
 use culprit_model::Capability;
-use culprit_model::LocalizedText;
 
 pub fn same_database(p: &Snapshot, c: &Snapshot) -> bool {
     p.same_database(c)
@@ -44,19 +40,6 @@ pub fn diff_with_policies(
     let curr_indexes = build_indexes(current);
     let curr_snap = build_snapshot(current, &curr_tables, &curr_indexes);
 
-    let recorded_views: Vec<RecordedEventView<'_>> = recorded
-        .iter()
-        .map(|event| RecordedEventView {
-            kind: event.kind,
-            action: event.action,
-            at: &event.at,
-            start: event.start(),
-            end: event.end(),
-            table: event.table.as_deref(),
-            object: event.object.as_deref(),
-        })
-        .collect();
-
     let non_config_settings = policies.non_config_settings_for(engine.resolved());
     let foreign_key_sources =
         &[culprit_model::coverage::sources::FOREIGN_KEYS, culprit_model::coverage::sources::CATALOG];
@@ -68,33 +51,22 @@ pub fn diff_with_policies(
             (Some(_), Some(_)) => IndexDefinitionMatch::Different,
             _ => IndexDefinitionMatch::Unknown,
         };
-    let grammar = || engine.grammar();
 
-    let plan = culprit_checks::views::history_diff::diff(
+    culprit_checks::views::history_diff::diff(
         HistoryDiffInput {
             previous: prev_snap.as_ref(),
             current: &curr_snap,
             same_database: previous.is_some_and(|p| same_database(p, current)),
             profile: engine.profile(),
-            grammar: &grammar,
+            grammar: engine.grammar(),
             non_config_settings,
             foreign_key_sources,
             constraint_sources,
             compare_sharding: &compare_sharding,
         },
-        &recorded_views,
-    );
-
-    let mut out: Vec<ChangeEvent> = plan.scan_events.into_iter().map(map_event).collect();
-    let mut recorded_slots: Vec<Option<ChangeEvent>> = recorded.into_iter().map(Some).collect();
-    for idx in plan.kept_recorded {
-        if let Some(event) = recorded_slots.get_mut(idx).and_then(Option::take) {
-            out.push(event);
-        }
-    }
-    let mut out = culprit_model::events::reconcile_records(out);
-    out.sort_by(|a, b| a.start().total_cmp(&b.start()));
-    out
+        recorded,
+        current.workload.as_ref(),
+    )
 }
 
 fn build_tables(s: &Snapshot) -> Vec<HistoryTable<'_>> {
@@ -160,32 +132,6 @@ fn build_snapshot<'a>(
         constraints: &s.constraints,
         settings: &s.settings,
         statistics: &s.statistics,
-        workload: s.workload.as_ref().map(|w| HistoryWorkload {
-            windowed: w.is_windowed(),
-            window_start: w.window_start.as_deref(),
-            source: &w.source,
-            source_message: w.source_message(),
-            queries: w.queries.iter().map(|q| HistoryQuery { text: &q.text, total_time_ms: q.total_time_ms }).collect(),
-        }),
-    }
-}
-
-fn map_event(event: HistoryEvent) -> ChangeEvent {
-    ChangeEvent {
-        id: event.id,
-        kind: event.kind,
-        source: event.source,
-        action: event.action,
-        at: event.at,
-        after: event.after,
-        until: None,
-        title: LocalizedText::new(event.title),
-        detail: event.detail.map(LocalizedText::new),
-        table: event.table,
-        object: event.object,
-        minor: event.minor,
-        by: None,
-        mark_id: None,
-        job_execution: None,
+        workload_start: s.workload.as_ref().and_then(|w| w.window_start.as_deref()),
     }
 }
