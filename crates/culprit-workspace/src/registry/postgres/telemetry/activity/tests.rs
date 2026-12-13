@@ -37,7 +37,7 @@ async fn capture_with_profile<R: QueryRead>(
             host,
             port,
             &request.budget,
-            guard.as_ref(),
+            guard.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
             required_major,
         )
         .await?,
