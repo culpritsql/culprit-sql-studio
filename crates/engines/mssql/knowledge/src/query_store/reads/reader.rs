@@ -9,6 +9,8 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::workload::RuntimePopulationCatalog;
 use culprit_model::{NativeIdentity, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+mod authority;
+use authority::{Membership, Profile, Window};
 mod batch;
 mod summaries;
 const MAX_RESULT_ROWS: usize = 10_000;
@@ -19,17 +21,11 @@ pub const COMPILATION_NATIVE_EDITIONS: &[i64] = &[2, 3, 4, 5, 8];
 pub struct Reader<R> {
     io: R,
     layout: Option<RuntimeLayout>,
-    window: Option<super::window_sql::FrozenWindow>,
-    governance_detail: crate::database_identity::GovernanceProjection,
-    window_verified: bool,
-    governance_available: bool,
-    governance_error: Option<culprit_model::Error>,
+    window: Window,
+    profile: Profile,
+    membership: Membership,
     stopped: Option<culprit_model::Error>,
     requested_population: Option<NativeIdentity>,
-    population_catalog: Option<RuntimePopulationCatalog>,
-    native_layout: Option<NativeLayout>,
-    replica_catalog: Option<super::replicas::Catalog>,
-    empty_replica_catalog: bool,
     summaries: Option<Result<Vec<PlanSummary>>>,
     connection_generation: Option<u64>,
     batch: Option<batch::Batch>,
@@ -43,7 +39,7 @@ struct RuntimeLayout {
 impl<R: SqlServerSession> Reader<R> {
     #[cfg(feature = "native-test-support")]
     pub fn observed_native_layout(&self) -> Result<NativeLayout> {
-        self.native_layout.ok_or_else(invalid_data)
+        self.profile.observed().ok_or_else(invalid_data)
     }
 
     /// Read-only access for transport instrumentation. All dispatch still goes through this reader.
@@ -55,17 +51,11 @@ impl<R: SqlServerSession> Reader<R> {
         Self {
             io,
             layout: None,
-            window: None,
-            governance_detail: Default::default(),
-            window_verified: false,
-            governance_available: false,
-            governance_error: None,
+            window: Window::Unread,
+            profile: Profile::Requested(Default::default()),
+            membership: Membership::Undiscovered,
             stopped: None,
             requested_population: None,
-            population_catalog: None,
-            native_layout: None,
-            replica_catalog: None,
-            empty_replica_catalog: false,
             summaries: None,
             connection_generation: None,
             batch: None,
@@ -74,17 +64,17 @@ impl<R: SqlServerSession> Reader<R> {
     #[cfg(feature = "native-test-support")]
     pub fn with_test_layout(io: R, row: &NativeRow) -> Result<Self> {
         let mut reader = Self::new(io);
-        reader.native_layout = Some(NativeLayout::decode(row)?);
+        reader.profile.observe(row)?;
         Ok(reader)
     }
     /// The scan may retain current configuration from its existing governance metadata read. Ordinary history,
     /// compiler admission and resource-pressure templates keep their identity-only projection.
     pub fn request_configured_log_rates(&mut self) -> Result<()> {
         self.admit()?;
-        if self.window.is_some() || self.batch.is_some() || self.native_layout.is_some() {
+        if self.window.current().is_some() || self.batch.is_some() || self.profile.observed().is_some() {
             return Err(invalid_data());
         }
-        self.governance_detail = crate::database_identity::GovernanceProjection::ConfiguredLogRates;
+        self.profile = Profile::Requested(crate::database_identity::GovernanceProjection::ConfiguredLogRates);
         Ok(())
     }
 
@@ -97,16 +87,10 @@ impl<R: SqlServerSession> Reader<R> {
         if shutdown != SourceShutdown::Quiescent {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
-        if self.governance_detail != crate::database_identity::GovernanceProjection::ConfiguredLogRates
-            || !self.window_verified
-            || self.stopped.is_some()
-        {
+        let Some(window) = self.window.verified() else { return Ok(None) };
+        if self.stopped.is_some() || !self.profile.admits_log_rates()? {
             return Ok(None);
         }
-        if let Some(error) = &self.governance_error {
-            return Err(error.clone());
-        }
-        let Some(window) = &self.window else { return Ok(None) };
         let Some(context) = window.compilation_context(host, port) else { return Ok(None) };
         let Some(point) = window.configured_log_rates.clone()? else { return Ok(None) };
         use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
@@ -122,7 +106,7 @@ impl<R: SqlServerSession> Reader<R> {
     /// Inspect only this reader's already acquired source profile; never perform replacement discovery.
     pub fn require_compilation_profile(&self) -> Result<()> {
         self.admit()?;
-        if self.native_layout.is_some_and(|layout| COMPILATION_NATIVE_EDITIONS.contains(&layout.edition)) {
+        if self.profile.observed().is_some_and(|layout| COMPILATION_NATIVE_EDITIONS.contains(&layout.edition)) {
             return Ok(());
         }
         Err(culprit_model::Error::new(
@@ -132,7 +116,7 @@ impl<R: SqlServerSession> Reader<R> {
     }
     pub fn select_population(&mut self, requested: Option<&NativeIdentity>) -> Result<()> {
         self.admit()?;
-        if (self.layout.is_some() || self.population_catalog.is_some())
+        if (self.layout.is_some() || self.membership.catalog().is_some())
             && self.requested_population.as_ref() != requested
         {
             return Err(invalid_data());
@@ -144,7 +128,7 @@ impl<R: SqlServerSession> Reader<R> {
         Ok(())
     }
     pub fn population_catalog(&self) -> Option<&RuntimePopulationCatalog> {
-        self.population_catalog.as_ref()
+        self.membership.catalog()
     }
     pub fn selected_population(&self) -> Result<Option<NativeIdentity>> {
         self.layout.map(|layout| layout.population.identity()).transpose().map(Option::flatten)
@@ -157,7 +141,7 @@ impl<R: SqlServerSession> Reader<R> {
     }
     /// Original native window metadata remains query-global; a selected runtime group supplies no compiler owner.
     pub fn compilation_context(&self, host: &str, port: u16) -> Option<culprit_protocol::NativeReadContext> {
-        self.window.as_ref()?.compilation_context(host, port)
+        self.window.current()?.compilation_context(host, port)
     }
     /// An owned whole-read stop is distinct from a source-local result cap such as one oversized dataset.
     pub fn retirement_reason(&self) -> Option<&culprit_model::Error> {
@@ -170,20 +154,22 @@ impl<R: SqlServerSession> Reader<R> {
         if let Some(error) = &self.stopped {
             return Err(error.clone());
         }
-        if self.window.as_ref().is_some_and(|window| !window.retained) {
+        if self.window.current().is_some_and(|window| !window.retained) {
             return Err(CollectionStop::SourceChanged.error());
         }
         Ok(())
     }
+    fn retire(&mut self, error: &culprit_model::Error) {
+        self.stopped.get_or_insert_with(|| error.clone());
+        // Claims and cached rows have one original owner. Neither survives its failed proof.
+        self.batch = None;
+        self.summaries = None;
+        self.window.invalidate();
+    }
+
     fn observe_failure(&mut self, error: &culprit_model::Error) {
         if crate::session::stops_remaining_reads(error) {
-            self.stopped = Some(error.clone());
-            // Cached rows are provisional until the one owning native window/catalog check succeeds.
-            self.batch = None;
-            self.summaries = None;
-            if let Some(window) = &mut self.window {
-                window.invalidate_endpoint();
-            }
+            self.retire(error);
         }
     }
     pub fn source_changed(&mut self) -> culprit_model::Error {
@@ -215,15 +201,11 @@ impl<R: SqlServerSession> Reader<R> {
     /// Freeze native database/interval authority independently of runtime population discovery.
     async fn native_window(&mut self, window_minutes: u32) -> Result<super::window_sql::FrozenWindow> {
         self.admit()?;
-        if let Some(window) = &self.window {
+        if let Some(window) = self.window.current() {
             return if window.matches_request(window_minutes) { Ok(window.clone()) } else { Err(invalid_data()) };
         }
         let layout = self.native_layout().await?;
-        let detail = if self.governance_available {
-            self.governance_detail
-        } else {
-            crate::database_identity::GovernanceProjection::Identity
-        };
+        let detail = self.profile.projection();
         let rows = self
             .read(
                 &super::window_sql::metadata_sql_detail(layout.waits, false, layout.edition, detail),
@@ -245,7 +227,7 @@ impl<R: SqlServerSession> Reader<R> {
         {
             return Err(self.source_changed());
         }
-        self.window = Some(window.clone());
+        self.window = Window::Provisional(window.clone());
         Ok(window)
     }
     async fn runtime_layout(&mut self) -> Result<RuntimeLayout> {
@@ -255,31 +237,31 @@ impl<R: SqlServerSession> Reader<R> {
         }
         let native = self.native_layout().await?;
         self.prepare_population_catalog(native).await?;
-        if self.empty_replica_catalog && self.population_catalog.is_none() {
+        if matches!(self.membership, Membership::AwaitingSummaries) {
             // A population-only call has no authenticated runtime window or rows to establish bounded membership.
             return Err(self.source_changed());
         }
-        let population = match &self.replica_catalog {
+        let population = match self.membership.original() {
             Some(catalog) => match catalog.select(self.requested_population.as_ref()) {
                 Ok(population) => population,
                 Err(error) => {
-                    self.stopped = Some(error.clone());
+                    self.retire(&error);
                     return Err(error);
                 }
             },
             None if self.requested_population.is_some() => {
-                if self.empty_replica_catalog {
+                if self.membership.relies_on_summaries() {
                     self.select_observed_population()?
                 } else {
                     let error = culprit_model::Error::new(
                         culprit_model::ErrorCode::Unsupported,
                         culprit_model::t!("provider.mssql.query_store.population_missing"),
                     );
-                    self.stopped = Some(error.clone());
+                    self.retire(&error);
                     return Err(error);
                 }
             }
-            None if self.empty_replica_catalog => self.select_observed_population()?,
+            None if self.membership.relies_on_summaries() => self.select_observed_population()?,
             None => super::replicas::Population::Unpartitioned,
         };
         let layout = RuntimeLayout { variants: native.variants, mode: native.mode, population };
@@ -289,26 +271,18 @@ impl<R: SqlServerSession> Reader<R> {
 
     pub async fn native_layout(&mut self) -> Result<NativeLayout> {
         self.admit()?;
-        if let Some(layout) = self.native_layout {
+        if let Some(layout) = self.profile.observed() {
             return Ok(layout);
         }
-        let rows = self.read(&runtime::layout_query(self.governance_detail), vec![], 1).await?;
+        let rows = self.read(&runtime::layout_query(self.profile.projection()), vec![], 1).await?;
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
-        let layout = NativeLayout::decode(row)?;
-        if self.governance_detail == crate::database_identity::GovernanceProjection::ConfiguredLogRates {
-            match crate::resources::log_rates::capability(row) {
-                Ok(available) => self.governance_available = available,
-                Err(error) => self.governance_error = Some(error),
-            }
-        }
-        self.native_layout = Some(layout);
-        Ok(layout)
+        self.profile.observe(row)
     }
 
     /// Runtime membership has its own authority. Query-global compiler facts need only the native layout.
     async fn prepare_population_catalog(&mut self, layout: NativeLayout) -> Result<()> {
         self.admit()?;
-        if self.population_catalog.is_some() || self.empty_replica_catalog {
+        if !matches!(self.membership, Membership::Undiscovered) {
             return Ok(());
         }
         match layout.partitioned {
@@ -318,21 +292,20 @@ impl<R: SqlServerSession> Reader<R> {
                         culprit_model::ErrorCode::Unsupported,
                         culprit_model::t!("provider.mssql.query_store.population_unavailable"),
                     );
-                    self.stopped = Some(error.clone());
+                    self.retire(&error);
                     return Err(error);
                 }
-                self.population_catalog = Some(super::replicas::unpartitioned_catalog());
+                self.membership = Membership::Unpartitioned(super::replicas::unpartitioned_catalog());
             }
             true => {
                 let rows =
                     self.read(super::catalog_sql::REPLICAS, vec![], super::replicas::MAX_REPLICA_GROUP_ROWS).await?;
                 if rows.is_empty() {
-                    self.empty_replica_catalog = true;
+                    self.membership = Membership::AwaitingSummaries;
                     return Ok(());
                 }
                 let catalog = super::replicas::decode_catalog(&rows).map_err(|_| self.source_changed())?;
-                self.population_catalog = Some(catalog.population_catalog()?);
-                self.replica_catalog = Some(catalog);
+                self.membership = Membership::from_replicas(catalog)?;
             }
         }
         Ok(())
@@ -359,16 +332,13 @@ impl<R: SqlServerSession> Reader<R> {
         self.connection_generation = generation;
         let charged = self.batch.as_mut().map(|batch| batch.charge(&rows)).transpose();
         if let Err(error) = charged {
-            self.stopped = Some(error.clone());
-            self.batch = None;
-            self.summaries = None;
+            self.retire(&error);
             return Err(ReadError::Source(error));
         }
         Ok(rows)
     }
     pub async fn verify_window(&mut self) -> Result<super::window_sql::WindowVerification> {
-        self.window_verified = false;
-        let mut window = self.window.as_ref().ok_or_else(invalid_data)?.clone();
+        let mut window = self.window.withdraw().ok_or_else(invalid_data)?.clone();
         let (sql, parameters) = super::window_sql::verify_query(&window);
         let result = self.read(&sql, parameters, 1).await.and_then(|rows| {
             let [row] = rows.as_slice() else { return Err(invalid_data()) };
@@ -377,19 +347,20 @@ impl<R: SqlServerSession> Reader<R> {
         if result.is_err() {
             window.invalidate_endpoint();
         }
-        self.window = Some(window);
+        self.window = Window::Provisional(window);
         result.as_ref().map_err(Clone::clone)?;
-        if self.window.as_ref().is_some_and(|window| !window.retained) {
+        if self.window.current().is_some_and(|window| !window.retained) {
             return result;
         }
         self.verify_population().await?;
         self.refresh_observed_window()?;
-        self.window_verified = result.is_ok();
+        let Window::Provisional(window) = std::mem::take(&mut self.window) else { return Err(invalid_data()) };
+        self.window = Window::Verified(window);
         result
     }
     pub async fn verify_population(&mut self) -> Result<()> {
         self.admit()?;
-        if self.is_population_batch() || self.empty_replica_catalog {
+        if self.is_population_batch() || self.membership.relies_on_summaries() {
             return self.verify_batch_catalog().await;
         }
         let layout = self.layout.ok_or_else(invalid_data)?;
@@ -405,15 +376,15 @@ impl<R: SqlServerSession> Reader<R> {
     async fn verify_batch_catalog(&mut self) -> Result<()> {
         let rows = self.read(runtime::LAYOUT, vec![], 1).await?;
         let [row] = rows.as_slice() else { return Err(self.source_changed()) };
-        if NativeLayout::decode(row).ok() != self.native_layout {
+        if NativeLayout::decode(row).ok() != self.profile.observed() {
             return Err(self.source_changed());
         }
-        if self.empty_replica_catalog {
+        if self.membership.relies_on_summaries() {
             let rows = self.read(super::catalog_sql::REPLICAS, vec![], super::replicas::MAX_REPLICA_GROUP_ROWS).await?;
             if !rows.is_empty() {
                 return Err(self.source_changed());
             }
-        } else if let Some(original) = self.replica_catalog.clone() {
+        } else if let Some(original) = self.membership.original().cloned() {
             let rows = self.read(super::catalog_sql::REPLICAS, vec![], super::replicas::MAX_REPLICA_GROUP_ROWS).await?;
             let current = super::replicas::decode_catalog(&rows).map_err(|_| self.source_changed())?;
             if current != original {
@@ -422,7 +393,7 @@ impl<R: SqlServerSession> Reader<R> {
         }
         Ok(())
     }
-    pub async fn finish_population_batch(
+    async fn verify_batch(
         &mut self,
     ) -> Result<(super::window_sql::FrozenWindow, super::window_sql::WindowVerification)> {
         self.admit()?;
@@ -433,15 +404,15 @@ impl<R: SqlServerSession> Reader<R> {
         if verification == super::window_sql::WindowVerification::RuntimePopulationChanged {
             return Err(self.source_changed());
         }
-        Ok((self.window.as_ref().ok_or_else(invalid_data)?.clone(), verification))
+        Ok((self.window.current().ok_or_else(invalid_data)?.clone(), verification))
     }
     pub async fn summary(&mut self, window_minutes: u32) -> Result<Vec<PlanSummary>> {
         let native = self.native_layout().await?;
         self.prepare_population_catalog(native).await?;
-        if !self.empty_replica_catalog {
+        if !self.membership.relies_on_summaries() {
             self.runtime_layout().await?;
         }
-        if self.batch.is_none() && !self.empty_replica_catalog {
+        if self.batch.is_none() && !self.membership.relies_on_summaries() {
             self.summaries = None;
         }
         self.load_summaries(window_minutes).await?;
@@ -515,7 +486,7 @@ impl<R: SqlServerSession> Reader<R> {
         Ok(compilations)
     }
     pub(super) fn definition_layout(&self) -> Option<NativeLayout> {
-        self.layout.and(self.native_layout)
+        self.layout.and(self.profile.observed())
     }
     pub fn variant_families_supported(&self) -> bool {
         self.variant_family_availability() == super::variants_sql::Availability::Readable
@@ -567,15 +538,15 @@ impl<R: SqlServerSession> Reader<R> {
     }
 
     pub fn fixture_window(&self) -> Option<&super::window_sql::FrozenWindow> {
-        self.window.as_ref()
+        self.window.current()
     }
 
     pub fn has_replica_catalog(&self) -> bool {
-        self.replica_catalog.is_some()
+        self.membership.original().is_some()
     }
 
     pub fn has_empty_replica_catalog(&self) -> bool {
-        self.empty_replica_catalog
+        self.membership.relies_on_summaries()
     }
 
     pub fn has_cached_summaries(&self) -> bool {

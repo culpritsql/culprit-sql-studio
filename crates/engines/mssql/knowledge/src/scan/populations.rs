@@ -203,15 +203,15 @@ pub(super) async fn collect(
 }
 
 pub async fn acquire<R: SqlServerSession>(reader: &mut Reader<R>, options: &SnapshotOptions) -> Workloads {
-    let catalog = match reader.prepare_population_batch(options.top_queries as usize, options.window_in_minutes()).await
-    {
-        Ok(catalog) => catalog,
+    let mut batch = match reader.begin_batch(options.top_queries as usize, options.window_in_minutes()).await {
+        Ok(batch) => batch,
         Err(error) => {
             let mut workloads = Workloads::single(failed_part(&error, reader.population_catalog().cloned()));
             workloads.stop_followup = reader.retirement_reason().is_some() || stops_remaining_reads(&error);
             return workloads;
         }
     };
+    let catalog = batch.catalog().clone();
     let mut workloads = Workloads {
         requested: WorkloadPart { catalog: Some(catalog.clone()), ..Default::default() },
         populations: Vec::new(),
@@ -236,8 +236,8 @@ pub async fn acquire<R: SqlServerSession>(reader: &mut Reader<R>, options: &Snap
         } else if retained.exhausted() {
             Err(CollectionStop::ByteLimit.error())
         } else {
-            match reader.select_batch_population(selector.as_ref()).await {
-                Ok(()) => history::read_query_store(reader, &selected).await,
+            match batch.select(selector.as_ref()).await {
+                Ok(reader) => history::read_query_store(reader, &selected).await,
                 Err(error) => Err(error),
             }
         };
@@ -252,7 +252,7 @@ pub async fn acquire<R: SqlServerSession>(reader: &mut Reader<R>, options: &Snap
         {
             terminal_error = Some(error.clone());
         }
-        if let Some(error) = reader.retirement_reason() {
+        if let Some(error) = batch.retirement_reason() {
             terminal_error = Some(error.clone());
         }
         if let Some(result) = part.outcome.read(&sources::QUERY_STORE, result) {
@@ -266,12 +266,12 @@ pub async fn acquire<R: SqlServerSession>(reader: &mut Reader<R>, options: &Snap
     if terminal_error.is_none()
         && workloads.participants().iter().any(|participant| participant.kind == Some(WorkloadKind::IntervalHistory))
     {
-        let pending = signals::read_compilations(reader, &workloads.participants()).await;
+        let pending = signals::read_compilations(batch.compilation_source(), &workloads.participants()).await;
         workloads.pending_compilation = Some(pending);
     }
     let verification = match terminal_error {
         Some(error) => Err(error),
-        None => reader.finish_population_batch().await,
+        None => batch.finish().await,
     };
     match verification {
         Ok((window, verification)) => {

@@ -38,6 +38,27 @@ async fn failed_batch_discovery_cannot_retry_under_a_new_native_layout() {
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+#[tokio::test]
+async fn cancelled_discovery_retires_the_layout_and_its_budget_before_reuse() {
+    for pause in [1, 2] {
+        let session = FakeRead::new(vec![Ok(vec![layout()]), Ok(vec![replica(1, 1, None)])]).pause_on_query(pause);
+        let mut reader = Reader::new(session);
+        {
+            let discovery = std::pin::pin!(reader.prepare_population_batch(1, 60));
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(std::future::Future::poll(discovery, &mut context).is_pending());
+        }
+        let stopped = reader.retirement_reason().expect("dropped in-flight discovery");
+        assert_eq!(CollectionStop::from_error(stopped), CollectionStop::Cancelled);
+        assert!(!reader.is_population_batch());
+        assert!(reader.select_batch_population(None).await.is_err());
+        assert!(reader.native_layout().await.is_err());
+        assert_eq!(reader.queries() as usize, pause);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        assert_eq!(reader.session().closed, 1);
+    }
+}
+
 fn identities(definition: &Rec) -> HashMap<String, NativeQueryIdentity> {
     [("3".into(), crate::query_store::decode::query_identity(definition).unwrap())].into()
 }

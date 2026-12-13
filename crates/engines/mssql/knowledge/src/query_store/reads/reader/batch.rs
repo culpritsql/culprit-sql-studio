@@ -67,28 +67,87 @@ impl ExpectedDefinition {
     }
 }
 
+/// Only a complete, bounded discovery can issue this borrow of the original session.
+/// Finishing consumes it, so a verified batch cannot select another group.
+pub(crate) struct PopulationBatch<'a, R: SqlServerSession> {
+    owner: &'a mut Reader<R>,
+    catalog: RuntimePopulationCatalog,
+}
+
+impl<R: SqlServerSession> PopulationBatch<'_, R> {
+    pub(crate) fn catalog(&self) -> &RuntimePopulationCatalog {
+        &self.catalog
+    }
+
+    pub(crate) fn retirement_reason(&self) -> Option<&culprit_model::Error> {
+        self.owner.retirement_reason()
+    }
+
+    pub(crate) async fn select(&mut self, population: Option<&NativeIdentity>) -> Result<&mut Reader<R>> {
+        self.owner.select_group(population).await?;
+        Ok(self.owner)
+    }
+
+    pub(crate) fn compilation_source(&mut self) -> &mut Reader<R> {
+        self.owner
+    }
+
+    pub(crate) async fn finish(
+        self,
+    ) -> Result<(super::super::window_sql::FrozenWindow, super::super::window_sql::WindowVerification)> {
+        self.owner.verify_batch().await
+    }
+}
+
+/// A dropped discovery must not leave the reader able to query a replacement layout.
+struct Discovery<'a, R: SqlServerSession> {
+    owner: Option<&'a mut Reader<R>>,
+}
+
+impl<'a, R: SqlServerSession> Discovery<'a, R> {
+    async fn prepare(mut self, minutes: u32) -> Result<PopulationBatch<'a, R>> {
+        let reader = self.owner.as_deref_mut().ok_or_else(invalid_data)?;
+        let result = reader.discover_membership(minutes).await;
+        let owner = self.owner.take().ok_or_else(invalid_data)?;
+        match result {
+            Ok(catalog) => Ok(PopulationBatch { owner, catalog }),
+            Err(error) => {
+                owner.retire(&error);
+                Err(error)
+            }
+        }
+    }
+}
+
+impl<R: SqlServerSession> Drop for Discovery<'_, R> {
+    fn drop(&mut self) {
+        if let Some(reader) = self.owner.take() {
+            reader.retire(&CollectionStop::Cancelled.error());
+        }
+    }
+}
+
 impl<R: SqlServerSession> Reader<R> {
-    /// Discovery uses the same initial layout/catalog read as a selected workload. It does not choose a group.
-    pub async fn prepare_population_batch(
-        &mut self,
-        top_queries: usize,
-        window_minutes: u32,
-    ) -> Result<RuntimePopulationCatalog> {
+    pub(crate) async fn begin_batch(&mut self, top_queries: usize, minutes: u32) -> Result<PopulationBatch<'_, R>> {
         self.admit()?;
-        if self.batch.is_some() || self.native_layout.is_some() || self.layout.is_some() || self.window.is_some() {
+        if self.batch.is_some() || self.profile.observed().is_some() {
             return Err(invalid_data());
         }
         self.batch = Some(Batch::new(top_queries));
+        Discovery { owner: Some(self) }.prepare(minutes).await
+    }
+
+    async fn discover_membership(&mut self, minutes: u32) -> Result<RuntimePopulationCatalog> {
         let native = self.native_layout().await?;
         self.prepare_population_catalog(native).await?;
-        if self.empty_replica_catalog {
-            self.load_summaries(window_minutes).await?;
+        if self.membership.relies_on_summaries() {
+            self.load_summaries(minutes).await?;
         }
-        self.population_catalog.clone().ok_or_else(invalid_data)
+        self.membership.catalog().cloned().ok_or_else(invalid_data)
     }
 
     /// A new logical population does not reset the native session, deadline, row/byte limits or definition cache.
-    pub async fn select_batch_population(&mut self, population: Option<&NativeIdentity>) -> Result<()> {
+    async fn select_group(&mut self, population: Option<&NativeIdentity>) -> Result<()> {
         self.admit()?;
         if self.batch.is_none() {
             return Err(invalid_data());
@@ -96,13 +155,13 @@ impl<R: SqlServerSession> Reader<R> {
         if let Some(population) = population {
             super::super::replicas::requested_group(population)?;
         }
-        match &self.replica_catalog {
+        match self.membership.original() {
             Some(catalog) => {
                 catalog.select(population)?;
             }
             None if population.is_some() => {
-                if self.empty_replica_catalog {
-                    let catalog = self.population_catalog.as_ref().ok_or_else(invalid_data)?;
+                if self.membership.relies_on_summaries() {
+                    let catalog = self.membership.catalog().ok_or_else(invalid_data)?;
                     if !population.is_some_and(|population| catalog.contains(population)) {
                         return Err(culprit_model::Error::new(
                             culprit_model::ErrorCode::Unsupported,
@@ -206,6 +265,22 @@ impl<R: SqlServerSession> Reader<R> {
 
 #[cfg(feature = "native-test-support")]
 impl<R: SqlServerSession> Reader<R> {
+    // Driver qualification deliberately exercises individual phases, including rejected transitions.
+    pub async fn prepare_population_batch(
+        &mut self,
+        top_queries: usize,
+        minutes: u32,
+    ) -> Result<RuntimePopulationCatalog> {
+        self.begin_batch(top_queries, minutes).await.map(|batch| batch.catalog)
+    }
+    pub async fn select_batch_population(&mut self, population: Option<&NativeIdentity>) -> Result<()> {
+        self.select_group(population).await
+    }
+    pub async fn finish_population_batch(
+        &mut self,
+    ) -> Result<(super::super::window_sql::FrozenWindow, super::super::window_sql::WindowVerification)> {
+        self.verify_batch().await
+    }
     pub fn limit_fixture_batch_bytes(&mut self, max_bytes: usize) {
         self.batch.as_mut().expect("active fixture batch").budget =
             culprit_protocol::ReadBudget::new(MAX_BATCH_ROWS, max_bytes);

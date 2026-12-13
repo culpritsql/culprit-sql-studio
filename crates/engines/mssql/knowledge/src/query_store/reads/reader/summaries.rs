@@ -9,7 +9,7 @@ impl<R: SqlServerSession> Reader<R> {
     pub(super) async fn load_summaries(&mut self, minutes: u32) -> Result<()> {
         self.admit()?;
         if let Some(result) = &self.summaries {
-            if self.window.as_ref().is_none_or(|window| !window.matches_request(minutes)) {
+            if self.window.current().is_none_or(|window| !window.matches_request(minutes)) {
                 return Err(invalid_data());
             }
             return result.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -21,7 +21,7 @@ impl<R: SqlServerSession> Reader<R> {
                 return Err(error);
             }
         };
-        if self.empty_replica_catalog {
+        if self.membership.relies_on_summaries() {
             let membership = window.start.as_deref().zip(window.end.as_deref()).and_then(|(from, until)| {
                 Some(RuntimePopulationMembership::ObservedWindow {
                     from: culprit_model::UtcInstant::parse(from).ok()?,
@@ -34,8 +34,8 @@ impl<R: SqlServerSession> Reader<R> {
                 return Err(error);
             }
         }
-        let layout = self.native_layout.ok_or_else(invalid_data)?;
-        let population = if self.batch.is_some() || self.empty_replica_catalog {
+        let layout = self.profile.observed().ok_or_else(invalid_data)?;
+        let population = if self.batch.is_some() || self.membership.relies_on_summaries() {
             if layout.partitioned { Population::AllGroups } else { Population::Unpartitioned }
         } else {
             self.layout.ok_or_else(invalid_data)?.population
@@ -50,11 +50,11 @@ impl<R: SqlServerSession> Reader<R> {
             .and_then(|rows| {
                 let summaries = rows.iter().map(PlanSummary::decode).collect::<Result<Vec<_>>>()?;
                 self.validate_summaries(&summaries, population)?;
-                if self.empty_replica_catalog {
+                if self.membership.relies_on_summaries() {
                     let (Some(from), Some(until)) = (&window.start, &window.end) else {
                         return Err(unobserved());
                     };
-                    self.population_catalog = Some(super::super::replicas::observed_catalog(
+                    self.membership = Membership::Observed(super::super::replicas::observed_catalog(
                         summaries.iter().map(|row| row.population),
                         from,
                         until,
@@ -65,19 +65,17 @@ impl<R: SqlServerSession> Reader<R> {
         if let Err(error) = &result {
             self.summary_failed(error);
         }
-        self.summaries = Some(result.clone());
+        if self.retirement_reason().is_none() {
+            self.summaries = Some(result.clone());
+        }
         result.map(|_| ())
     }
 
     fn summary_failed(&mut self, error: &Error) {
         self.observe_failure(error);
-        if self.empty_replica_catalog {
+        if self.membership.relies_on_summaries() {
             // Failed observed membership cannot authorize a later dataset or an independent fallback read.
-            self.stopped = Some(error.clone());
-            self.batch = None;
-            if let Some(window) = &mut self.window {
-                window.invalidate_endpoint();
-            }
+            self.retire(error);
         }
     }
 
@@ -90,20 +88,20 @@ impl<R: SqlServerSession> Reader<R> {
         let mut plans = HashMap::new();
         let mut observed = BTreeSet::new();
         for summary in summaries {
-            let membership = if self.empty_replica_catalog && self.population_catalog.is_none() {
+            let membership = if matches!(self.membership, Membership::AwaitingSummaries) {
                 matches!(summary.population, Population::ReplicaGroup(_))
             } else {
                 match summary.population {
-                    Population::ReplicaGroup(_) => self.population_catalog.as_ref().is_some_and(|catalog| {
+                    Population::ReplicaGroup(_) => self.membership.catalog().is_some_and(|catalog| {
                         summary.population.identity().ok().flatten().is_some_and(|identity| catalog.contains(&identity))
                     }),
-                    Population::Unpartitioned => self.native_layout.is_some_and(|layout| !layout.partitioned),
+                    Population::Unpartitioned => self.profile.observed().is_some_and(|layout| !layout.partitioned),
                     Population::AllGroups => false,
                 }
             };
             if !membership
                 || expected != Population::AllGroups && summary.population != expected
-                || self.native_layout.is_none_or(|layout| {
+                || self.profile.observed().is_none_or(|layout| {
                     summary.page_server_reads.statistics().availability != layout.page_server_reads
                 })
                 || !summary.identity.is_valid()
@@ -124,8 +122,7 @@ impl<R: SqlServerSession> Reader<R> {
 
     pub(super) fn select_observed_population(&self) -> Result<Population> {
         let catalog = self
-            .population_catalog
-            .as_ref()
+            .population_catalog()
             .filter(|catalog| {
                 catalog.is_valid() && matches!(catalog.membership, RuntimePopulationMembership::ObservedWindow { .. })
             })
@@ -150,14 +147,14 @@ impl<R: SqlServerSession> Reader<R> {
     }
 
     pub(super) fn refresh_observed_window(&mut self) -> Result<()> {
-        if !self.empty_replica_catalog {
+        if !self.membership.relies_on_summaries() {
             return Ok(());
         }
-        let window = self.window.as_ref().ok_or_else(invalid_data)?;
+        let window = self.window.current().ok_or_else(invalid_data)?;
         let (Some(from), Some(until)) = (&window.start, &window.end) else {
             return Err(self.source_changed());
         };
-        let catalog = self.population_catalog.as_mut().ok_or_else(unobserved)?;
+        let Membership::Observed(catalog) = &mut self.membership else { return Err(unobserved()) };
         catalog.membership = RuntimePopulationMembership::ObservedWindow {
             from: culprit_model::UtcInstant::parse(from)?,
             until: culprit_model::UtcInstant::parse(until)?,
