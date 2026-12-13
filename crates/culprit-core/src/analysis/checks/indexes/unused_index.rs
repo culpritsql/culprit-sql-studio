@@ -1,9 +1,9 @@
 //! Compose the portable usage diagnosis and the owner's invalid-index contribution in one slot.
-use super::diagnosis::{admitted_catalog, catalog_origin, index_subject_key};
-use super::{Capability, Category, CheckInfo, Finding, IndexStat, disabled_leading_index, scan_groups_in, t};
+use super::diagnosis::{admitted_scans, catalog_origin, index_subject_key};
+use super::{Capability, Category, CheckInfo, Finding, IndexStat, t};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
-use culprit_checks::indexes::{AdmittedCatalog, CatalogCheck, CatalogRule, unused::unread_subject_key};
+use culprit_checks::indexes::{CatalogCheck, CatalogRule, filter_groups::PreparedScans, unused::unread_subject_key};
 use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts, invalid_subject_key};
 
 const ID: &str = "unused-index";
@@ -32,7 +32,7 @@ check!(
 );
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let check = bind_unused(source, admitted_catalog(source, scan)?)?;
+    let check = bind_unused(source, &admitted_scans(source, scan)?)?;
     Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
 
@@ -56,11 +56,11 @@ impl PortableCheck for UnusedCheck<'_> {
 
 pub(crate) fn bind_unused<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    catalog: AdmittedCatalog<'a>,
+    scans: &PreparedScans<'a>,
 ) -> culprit_model::error::Result<UnusedCheck<'a>> {
     let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let profile = access.profile();
+    let profile = source.engine().spec();
+    let catalog = scans.catalog();
     let invalid = if profile.check_support().index_usage_or_filtered
         && profile
             .server_policy(&snapshot.server)
@@ -68,15 +68,7 @@ pub(crate) fn bind_unused<'a>(
     {
         let ready = catalog.available();
         let watched_a_week = catalog.usage().covers_week();
-        let covered_or_rebuilt = if ready && watched_a_week {
-            let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-            let scans = scan_groups_in(snapshot, access, Some(plans));
-            let rebuilt =
-                scans.iter().filter_map(|group| disabled_leading_index(snapshot, group).map(|(position, _)| position));
-            catalog.covered_or_rebuilt(rebuilt)?
-        } else {
-            Vec::new()
-        };
+        let covered_or_rebuilt = if ready && watched_a_week { scans.covered_or_rebuilt()? } else { Vec::new() };
         let base = catalog.base();
         let origin = catalog_origin(source)?;
         let invalid = InvalidIndexFacts {
@@ -89,7 +81,7 @@ pub(crate) fn bind_unused<'a>(
     } else {
         None
     };
-    Ok(UnusedCheck { portable: CatalogCheck::bind(catalog, CatalogRule::Unused, declaration().id), invalid })
+    Ok(UnusedCheck { portable: CatalogCheck::bind(catalog.clone(), CatalogRule::Unused, declaration().id), invalid })
 }
 
 /// The unused-index findings of `snapshot`: its cases, each worded.

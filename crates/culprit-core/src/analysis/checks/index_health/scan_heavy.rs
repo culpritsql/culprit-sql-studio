@@ -1,5 +1,5 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
-use super::{Capability, Category, CheckInfo, Finding, scan_groups_in};
+use super::{Capability, Category, CheckInfo, Finding};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::diagnosis;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -34,25 +34,21 @@ fn run(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_model::error::Result<Vec<Finding>> {
-    let diagnosis = bind(source, diagnosis::admitted_catalog(source, scan)?);
+    let scans = diagnosis::admitted_scans(source, scan)?;
+    let diagnosis = bind(source, &scans);
     Ok(culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
+    scans: &'a culprit_checks::indexes::filter_groups::PreparedScans<'a>,
 ) -> portable::ScanHeavyCheck<'a, impl portable::Measurements> {
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let planned = if source.engine().spec().check_support().scan_heavy {
-        scan_groups_in(snapshot, access, Some(plans)).into_iter().map(|group| (group.schema, group.table)).collect()
-    } else {
-        Vec::new()
-    };
     portable::ScanHeavyCheck::bind(
-        catalog,
-        Measurements { snapshot, access, plans, planned },
+        scans,
+        Measurements { snapshot, access, plans },
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
     )
 }
@@ -61,7 +57,6 @@ struct Measurements<'a> {
     snapshot: &'a Snapshot,
     access: culprit_model::engine_access::EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'a>,
-    planned: Vec<(String, String)>,
 }
 
 impl portable::Measurements for Measurements<'_> {
@@ -71,12 +66,6 @@ impl portable::Measurements for Measurements<'_> {
             .filter(|row| !check_monitoring_query(row.query, row.plan, self.access.profile()))
             .map(|row| portable::TableRead { position: row.position, access: row.access })
             .collect()
-    }
-
-    fn filtered_scan_covers(&self, table: &PortableTable) -> bool {
-        self.planned
-            .iter()
-            .any(|(schema, name)| table.schema.eq_ignore_ascii_case(schema) && table.name.eq_ignore_ascii_case(name))
     }
 
     fn handle(&self, query: &PortableQuery) -> culprit_check_kit::statement_handle::Handle {
@@ -116,31 +105,25 @@ mod tests {
                 self.0.map(|position| portable::TableRead { position, access: TableAccess::PlanScan }).into()
             }
 
-            fn filtered_scan_covers(&self, _: &PortableTable) -> bool {
-                false
-            }
-
             fn handle(&self, query: &PortableQuery) -> Handle {
                 super::query_handle_of(query)
             }
         }
 
-        let snapshot = frequent_table_scans();
+        let mut snapshot = frequent_table_scans();
+        for query in &mut snapshot.workload.as_mut().unwrap().queries {
+            query.plan = None;
+        }
         let roster = culprit_portable_roster::builtin_roster();
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let contributions = Contributions::default();
         let scan = Scan::open(inputs.base(), source.engine(), &contributions).unwrap();
-        let catalog = super::diagnosis::admitted_catalog(source, &scan).unwrap();
+        let scans = super::diagnosis::admitted_scans(source, &scan).unwrap();
         let statement_count = scan.base().queries().len();
         assert!(statement_count >= 2);
-        let check = |last| {
-            portable::ScanHeavyCheck::bind(
-                catalog.clone(),
-                Reads([0, last]),
-                culprit_model::CheckId::parse(ID).unwrap(),
-            )
-        };
+        let check =
+            |last| portable::ScanHeavyCheck::bind(&scans, Reads([0, last]), culprit_model::CheckId::parse(ID).unwrap());
         assert!(check(1).run(&scan).is_ok());
         assert!(check(statement_count).run(&scan).is_err());
     }

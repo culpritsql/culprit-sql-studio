@@ -2,7 +2,7 @@
 
 use super::{
     Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, QueryStat, Snapshot, check_query_plan,
-    diagnosis, large_includes_in, query_impact, widen_fix_in,
+    diagnosis, large_includes_in, widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::indexed_app_queries;
@@ -74,14 +74,15 @@ pub(super) fn select_scans<'s>(
     admitted: impl Iterator<Item = (usize, &'s QueryStat, crate::analysis::plan_presentation::PlanInput<'s>)>,
 ) -> Vec<ScanGroup<'s>> {
     use culprit_checks::indexes::filter_groups::{self, PlanReading};
-    let reading = admitted.filter_map(|(position, query, input)| {
-        let share = query_impact(snapshot, &[query])?.share;
-        Some(PlanReading { position, query, input: input.portable(), share })
-    });
+    let reading = admitted.map(|(position, query, input)| PlanReading { position, query, input: input.portable() });
     let owner = crate::native_spec(access.resolved());
-    filter_groups::select(reading, access.profile(), &IndexCatalogRows::from_snapshot(snapshot), |schema, table| {
-        owner.permits_table_index_advice(snapshot, schema, table)
-    })
+    filter_groups::select(
+        reading,
+        snapshot.workload.as_ref(),
+        access.profile(),
+        &IndexCatalogRows::from_snapshot(snapshot),
+        |schema, table| owner.permits_table_index_advice(snapshot, schema, table),
+    )
 }
 
 /// Borrow the catalog separately from the workload whose plans are updated.
@@ -119,26 +120,23 @@ fn run(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_model::error::Result<Vec<Finding>> {
-    let check = bind_filtered(source, diagnosis::admitted_catalog(source, scan)?);
+    let scans = diagnosis::admitted_scans(source, scan)?;
+    let check = bind_filtered(source, &scans);
     Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind_filtered<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
-) -> portable::FilteredCheck<'a, impl portable::Measurements<'a>> {
-    portable::FilteredCheck::bind(catalog, source.policies(), PreparedFilter { source }, declared_id())
+    scans: &'a culprit_checks::indexes::filter_groups::PreparedScans<'a>,
+) -> portable::FilteredCheck<'a, impl portable::Measurements> {
+    portable::FilteredCheck::bind(scans, source.policies(), PreparedFilter { source }, declared_id())
 }
 
 struct PreparedFilter<'a> {
     source: crate::ResolvedSnapshot<'a>,
 }
 
-impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
-    fn groups(&self) -> Vec<ScanGroup<'a>> {
-        scan_groups_in(self.source.wire(), self.source.access(), Some(self.source.plans()))
-    }
-
+impl portable::Measurements for PreparedFilter<'_> {
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<culprit_model::i18n::Message> {
         large_includes_in(self.source.wire(), self.source.access().id(), schema, table, include)
             .map(|note| note.message(schema, table))
