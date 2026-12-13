@@ -3,15 +3,10 @@
 use super::{BTreeSet, Deserialize, NativeLockEvidence, Serialize, TS};
 use crate::telemetry::*;
 use culprit_model::error::Result;
-use culprit_model::{
-    ActivityKey,
-    error_detail::CollectionStop,
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    plan::digest,
-};
+use culprit_model::{ActivityKey, error_detail::CollectionStop, plan::digest};
 use culprit_postgres_knowledge::secondary_recovery::PostgresRelationLockTag;
+use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::activity::{NativeBlockingOwnerContext, NativeRelationLockEdge};
-use culprit_protocol::{ActivityWaitOwner, activity::BlockingClosureStatus};
 
 use culprit_model::blocking::{OutputBlockingIssue, OutputBlockingStatus};
 
@@ -74,14 +69,7 @@ fn output_blocking_for_owner(
     let Some(result) = frame.source().activity_blocking_result() else {
         return Err(invalid_output());
     };
-    if result.binding != FocusedRequestBinding::Matched
-        || result.membership != FocusedRequestMembership::Observed
-        || result.request_end != BlockingRequestState::SameStatement
-        || result.closure.status != BlockingClosureStatus::Observed
-        || !frame.context().has_qualified_local_owner()
-        || !frame.is_qualified()
-        || frame.native().coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied)
-    {
+    if !frame.qualified_blocking_point() {
         issues.insert(OutputBlockingIssue::UnqualifiedOriginal);
     }
     if !frame.read_complete() {

@@ -567,7 +567,10 @@ fn hot_updates_are_not_index_upkeep() {
         let t = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
         t.inserts = Some(100_000.0);
         t.updates = Some(9_900_000.0);
-        t.storage = Some(TableStorage { hot_updates: hot, ..Default::default() });
+        t.storage = Some(TableStorage {
+            base: culprit_model::catalog::TableStorage { hot_updates: hot, ..Default::default() },
+            ..Default::default()
+        });
         {
             let snapshot = s;
             let roster =

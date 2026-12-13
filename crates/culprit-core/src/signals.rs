@@ -19,7 +19,6 @@ pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
 
 mod telemetry_signals {
     use super::{BTreeMap, Deserialize, Serialize, Snapshot, TS};
-    use culprit_model::catalog::TableOptions;
     use culprit_model::resources::{CountBaseline, SizeBaseline};
     use culprit_yugabyte_knowledge::catalog_scan::DocdbTable;
 
@@ -212,16 +211,11 @@ mod telemetry_signals {
         pub reference: Option<culprit_model::identity::ScanReference>,
     }
 
-    /// The same row footprint that growth compares in portable snapshots.
-    pub fn rows_bytes(t: &crate::TableStat) -> Option<f64> {
-        culprit_model::catalog::table_row_bytes(t.data_bytes, t.in_row_bytes, t.lob_bytes, t.overflow_bytes)
-    }
-
     /// The table sizes read by an earlier scan of the same database.
     pub fn size_baseline(previous: &Snapshot) -> Option<SizeBaseline> {
         SizeBaseline::from_sizes(
             &previous.taken_at,
-            previous.tables.iter().filter_map(|t| Some((t.qualified(), rows_bytes(t)?))),
+            previous.tables.iter().filter_map(|t| Some((t.qualified(), t.rows_bytes()?))),
             previous.into(),
         )
     }
@@ -393,27 +387,9 @@ mod telemetry_signals {
     #[ts(export)]
     #[derive(culprit_model::EngineOwners)]
     pub struct TableStorage {
-        /// Updates that stayed on the same page and wrote no index entries (n_tup_hot_upd).
-        pub hot_updates: Option<f64>,
-        /// Updates whose new row version had to move to another page (n_tup_newpage_upd, PostgreSQL 16+).
-        pub new_page_updates: Option<f64>,
-        /// Percent of each page filled by inserts; 100 unless set.
-        pub fillfactor: Option<f64>,
-        /// Bytes beyond what the live rows need, estimated from column statistics (no pgstattuple needed).
-        pub bloat_bytes: Option<f64>,
-        /// Hours the update counters have been counting: since the database's statistics were last reset. `None` when
-        /// that is unknown: PostgreSQL 15+ leaves `stats_reset` empty until the first reset, and the counters outlive a
-        /// clean restart, so they may be far older than the server's start.
-        pub counter_hours: Option<f64>,
-        /// The planner's row count (pg_class.reltuples), which a statistics reset, crash or failover doesn't zero the way
-        /// it does the live-row counter.
-        pub planner_rows: Option<f64>,
-        /// The table's own storage parameters as set (`autovacuum_vacuum_scale_factor=0.01`, `fillfactor=70`): what
-        /// overrides the server's autovacuum settings for it. Empty when it has none, or the scan predates them.
-        pub options: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub partition_expiry: Option<culprit_model::catalog::PartitionExpiryFacts>,
+        #[serde(flatten)]
+        #[ts(flatten)]
+        pub base: culprit_model::catalog::TableStorage,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pub hypertable: Option<HypertableStorage>,
@@ -422,9 +398,17 @@ mod telemetry_signals {
         pub docdb: Option<DocdbTable>,
     }
 
-    impl TableStorage {
-        pub fn parsed_options(&self) -> TableOptions<'_> {
-            TableOptions::new(&self.options)
+    impl std::ops::Deref for TableStorage {
+        type Target = culprit_model::catalog::TableStorage;
+
+        fn deref(&self) -> &Self::Target {
+            &self.base
+        }
+    }
+
+    impl std::ops::DerefMut for TableStorage {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.base
         }
     }
 
@@ -434,7 +418,14 @@ mod telemetry_signals {
         #[test]
         fn trigger_names_may_contain_the_event_separator_and_malformed_entries_are_not_facts() {
             let storage = TableStorage {
-                options: vec!["trigger=tenant:audit:IDU".into(), "trigger=unknown:".into(), "trigger=malformed".into()],
+                base: culprit_model::catalog::TableStorage {
+                    options: vec![
+                        "trigger=tenant:audit:IDU".into(),
+                        "trigger=unknown:".into(),
+                        "trigger=malformed".into(),
+                    ],
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             assert_eq!(
@@ -487,7 +478,7 @@ mod telemetry_signals {
 
 pub use telemetry_signals::{
     ContentionBaseline, EscalationBaseline, QueryCosts, StatementWorkBaseline, TableStorage, escalations_by_table,
-    rows_bytes, setting_baseline, size_baseline,
+    setting_baseline, size_baseline,
 };
 
 #[cfg(test)]

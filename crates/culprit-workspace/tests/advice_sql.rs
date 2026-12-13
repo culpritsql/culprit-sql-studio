@@ -37,34 +37,36 @@ fn mssql_with_rcsi_off(database: &str) -> Snapshot {
 
 fn ddl_index(schema: &str, table: &str, name: &str, column: &str) -> culprit_core::IndexStat {
     culprit_core::IndexStat {
-        schema: schema.into(),
-        table: table.into(),
-        name: name.into(),
-        kind: "btree".into(),
-        columns: vec![column.into()],
-        include: vec![],
-        filter: None,
-        is_primary_key: false,
-        is_unique: false,
-        is_clustered: false,
-        is_disabled: false,
-        state: None,
-        maintained: None,
-        has_statistics: None,
-        size_bytes: None,
-        reads: None,
-        writes: None,
-        seeks: None,
-        scans: None,
-        lookups: None,
-        last_read: None,
-        definition: None,
+        base: culprit_model::catalog::IndexStat {
+            schema: schema.into(),
+            table: table.into(),
+            name: name.into(),
+            kind: "btree".into(),
+            columns: vec![column.into()],
+            include: vec![],
+            filter: None,
+            is_primary_key: false,
+            is_unique: false,
+            is_clustered: false,
+            is_disabled: false,
+            state: None,
+            maintained: None,
+            has_statistics: None,
+            size_bytes: None,
+            reads: None,
+            writes: None,
+            seeks: None,
+            scans: None,
+            lookups: None,
+            last_read: None,
+            definition: None,
+            created_at_latest: None,
+            partition_of: None,
+            opclasses: None,
+            counters_since: None,
+            filter_facts: None,
+        },
         contention: None,
-        created_at_latest: None,
-        partition_of: None,
-        opclasses: None,
-        counters_since: None,
-        filter_facts: None,
         docdb: None,
         mssql: None,
     }
@@ -922,15 +924,17 @@ fn every_engine_advice_builder_fragment_round_trips_through_wire_json() {
                 generated: false,
             },
         ]);
-        let pk_index = culprit_core::IndexStat {
-            is_primary_key: true,
-            is_unique: true,
-            ..ddl_index("app", "r42a_roundtrip", "pk_r42a", "id")
+        let pk_index = {
+            let mut derived_index = ddl_index("app", "r42a_roundtrip", "pk_r42a", "id");
+            derived_index.base.is_primary_key = true;
+            derived_index.base.is_unique = true;
+            derived_index
         };
-        let ix_status = culprit_core::IndexStat {
-            include: vec!["total".into()],
-            filter: Some("status = 'open'".into()),
-            ..ddl_index("app", "r42a_roundtrip", "ix_r42a_status", "status DESC")
+        let ix_status = {
+            let mut derived_index = ddl_index("app", "r42a_roundtrip", "ix_r42a_status", "status DESC");
+            derived_index.base.include = vec!["total".into()];
+            derived_index.base.filter = Some("status = 'open'".into());
+            derived_index
         };
         ddl_snap.indexes.extend([pk_index, ix_status]);
         ddl_snap.foreign_keys.push(culprit_model::catalog::ForeignKey {

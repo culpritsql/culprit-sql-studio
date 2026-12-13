@@ -1,0 +1,132 @@
+//! An observed blocking point and its final request guard answer different questions.
+//! An incomplete replay never makes a missing owner or a changed statement current.
+
+use super::{
+    ActivityFocusSource, ActivityIndex, ActivityLock, ActivityRequestFocus, BlockingClosureDescription,
+    BlockingClosureStatus, RequestPoint, RequestSession, all_observed,
+};
+use crate::{ActivitySnapshotDescription, NativeReadContext, request_work::FocusedRequestOutcome};
+use culprit_model::{
+    ActivityScopeBasis, ObservationBounds,
+    error::ErrorCode,
+    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct ActivityBlockingFocusResult<Row> {
+    pub focus: ActivityRequestFocus<Row>,
+    pub binding: FocusedRequestBinding,
+    pub membership: FocusedRequestMembership,
+    /// Final request guard, separate from the earlier native point and from incident recovery.
+    pub request_end: BlockingRequestState,
+    pub closure: BlockingClosureDescription,
+}
+
+impl<Row> ActivityBlockingFocusResult<Row> {
+    pub fn observed_locally(&self, context: &NativeReadContext) -> bool {
+        self.binding == FocusedRequestBinding::Matched
+            && self.membership == FocusedRequestMembership::Observed
+            && context.has_qualified_local_owner()
+    }
+
+    pub fn has_visible_point(&self, context: &NativeReadContext, snapshot: &ActivitySnapshotDescription) -> bool {
+        self.observed_locally(context) && snapshot.coverage.error_code != Some(ErrorCode::PermissionDenied)
+    }
+
+    /// The bounded traversal finished and the request still named the original statement when rechecked.
+    pub fn settled(&self) -> bool {
+        self.request_end == BlockingRequestState::SameStatement
+            && self.closure.status == BlockingClosureStatus::Observed
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock> ActivityBlockingFocusResult<RequestPoint<N, L>> {
+    pub fn is_valid_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
+        self.focus.is_blocking_focus()
+            && snapshot.is_valid()
+            && !snapshot.coverage.complete_scope
+            && self.closure.is_valid()
+            && snapshot.observations <= self.closure.max_participants
+            && self.binding != FocusedRequestBinding::Independent
+            && ObservationBounds::new(&self.focus.original_observed_at, &snapshot.observed_from).is_some()
+            && match self.membership {
+                FocusedRequestMembership::Observed => {
+                    snapshot.observations > 0
+                        && self.request_end != BlockingRequestState::NotRead
+                        && matches!(
+                            self.binding,
+                            FocusedRequestBinding::Matched | FocusedRequestBinding::UnverifiedOriginalScope
+                        )
+                }
+                FocusedRequestMembership::NotObserved | FocusedRequestMembership::Unavailable => {
+                    snapshot.observations == 0
+                        && self.closure.status == BlockingClosureStatus::NotRead
+                        && self.request_end == BlockingRequestState::NotRead
+                }
+            }
+            && (!matches!(
+                self.binding,
+                FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged
+            ) || self.membership == FocusedRequestMembership::NotObserved)
+    }
+
+    pub fn context(
+        &self,
+        source: &impl ActivityFocusSource,
+        snapshot: &ActivitySnapshotDescription,
+    ) -> NativeReadContext {
+        let (target, partition) = source.target_partition();
+        NativeReadContext {
+            target: target.clone(),
+            partition: partition.clone(),
+            observed_from: snapshot.observed_from.clone(),
+            observed_until: snapshot.observed_until.clone(),
+            database_writable: snapshot.database_writable,
+        }
+    }
+
+    /// Partition validation must not recurse through the enclosing source's validation methods.
+    pub fn is_valid_source(&self, source: &impl ActivityFocusSource, snapshot: &ActivitySnapshotDescription) -> bool {
+        let outcome = FocusedRequestOutcome { binding: self.binding, membership: self.membership };
+        self.is_valid_header(snapshot)
+            && outcome.fits_context(Some(self.focus.request_origin()), &self.context(source, snapshot))
+    }
+
+    pub fn accepts_row(&self, row: &RequestPoint<N, L>) -> bool {
+        row.is_valid()
+            && self.membership == FocusedRequestMembership::Observed
+            && if row.key == self.focus.original.key {
+                row.statement_identity.as_ref() == Some(&self.focus.statement_identity)
+                    && self.focus.target.database().is_some_and(|database| {
+                        matches!(row.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+                            && row.database.as_deref() == Some(database.database.as_str())
+                    })
+            } else {
+                true
+            }
+    }
+
+    /// The index has already checked unique request identities and session-generation authority.
+    /// A complete read cannot introduce unrelated actors or lose the original waiter.
+    pub fn accepts_observations(&self, index: &ActivityIndex<'_, RequestPoint<N, L>>, read_complete: bool) -> bool {
+        let rows = index.by_key();
+        if rows.values().any(|row| !self.accepts_row(row)) {
+            return false;
+        }
+        if !read_complete {
+            return true;
+        }
+        match self.membership {
+            FocusedRequestMembership::Observed => {
+                let key = &self.focus.original.key;
+                rows.contains_key(key) && all_observed(std::slice::from_ref(key), index).len() == rows.len()
+            }
+            _ => rows.is_empty(),
+        }
+    }
+}

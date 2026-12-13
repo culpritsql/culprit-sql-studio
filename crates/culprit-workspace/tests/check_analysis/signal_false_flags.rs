@@ -313,8 +313,15 @@ fn a_lagging_logical_consumer_is_worded_as_one() {
 fn updated(s: &mut Snapshot, table: &str, updates: f64, counter_hours: Option<f64>) {
     let t = s.tables.iter_mut().find(|t| t.qualified() == table).expect("table");
     t.updates = Some(updates);
-    t.storage =
-        Some(TableStorage { hot_updates: Some(0.0), fillfactor: Some(100.0), counter_hours, ..Default::default() });
+    t.storage = Some(TableStorage {
+        base: culprit_model::catalog::TableStorage {
+            hot_updates: Some(0.0),
+            fillfactor: Some(100.0),
+            counter_hours,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
 }
 
 // PostgreSQL 15+ leaves stats_reset empty until the first reset and the counters outlive restarts: no rate then, and
@@ -429,7 +436,10 @@ fn bloat_made_of_dead_rows_is_vacuumed_not_rewritten() {
         let mut s = fixture("postgres-demo");
         let t = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
         (t.data_bytes, t.rows, t.dead_rows) = (Some(4.0 * GB), Some(rows), Some(dead));
-        t.storage = Some(TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
+        t.storage = Some(TableStorage {
+            base: culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() },
+            ..Default::default()
+        });
         {
             let snapshot = s;
             let roster =
@@ -755,7 +765,10 @@ fn large_rows_need_live_large_rows() {
     // A statistics reset zeroed the live-row count; the planner still counts a million rows: 3 KB a row.
     let mut s = tickets("postgres-demo");
     let t = s.tables.iter_mut().find(|t| t.name == "events").unwrap();
-    t.storage = Some(TableStorage { planner_rows: Some(1_000_000.0), ..Default::default() });
+    t.storage = Some(TableStorage {
+        base: culprit_model::catalog::TableStorage { planner_rows: Some(1_000_000.0), ..Default::default() },
+        ..Default::default()
+    });
     assert!(
         of(
             &{

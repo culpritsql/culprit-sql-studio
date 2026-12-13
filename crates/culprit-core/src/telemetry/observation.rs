@@ -284,8 +284,11 @@ pub struct CollectionDescription {
 }
 impl CollectionDescription {
     pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
+        if self != frame.source() {
+            return false;
+        }
         if let Some((_, focus)) = self.observation.focused_blocking_result() {
-            return focus.accepts_frame(frame);
+            return frame.accepts_focused_blocking(focus);
         }
         self.metadata_lock_context().is_some_and(|(_, _, context)| context.accepts_frame(frame))
     }

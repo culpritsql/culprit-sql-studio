@@ -2,6 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::memory::ExecutionGrantState;
+use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
 
 use culprit_mssql_portable::capture::MssqlDataset;
 

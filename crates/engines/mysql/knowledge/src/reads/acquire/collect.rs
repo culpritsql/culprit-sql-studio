@@ -421,7 +421,9 @@ mod tests {
             assert_eq!(shutdown, SourceShutdown::Quiescent);
             assert_eq!(base.fields().scan_request.as_ref().unwrap().top_queries, 7);
             let wait = &base.fields().waits[0];
-            assert_eq!(wait.category, None);
+            assert_eq!(wait.category, Some(culprit_model::WaitClass::Rows));
+            assert_eq!(crate::activity::native_wait_class(wait.wait_type.as_deref().unwrap()), wait.category);
+            assert!(culprit_model::waits::WaitStat::labels_match(&base.fields().waits, &originals.wait_categories));
             assert_eq!(originals.wait_categories.get(&0).map(String::as_str), Some("Table IO"));
             assert_eq!(wait.wait_ms, Some(10.0));
             assert_eq!(wait.tasks, Some(2.0));

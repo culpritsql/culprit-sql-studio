@@ -1090,10 +1090,13 @@ fn hot_updates_say_why() {
     let t = &mut s.tables[0];
     t.updates = Some(100_000.0);
     t.storage = Some(TableStorage {
-        hot_updates: Some(10_000.0),
-        new_page_updates: Some(80_000.0),
-        fillfactor: Some(100.0),
-        bloat_bytes: None,
+        base: culprit_model::catalog::TableStorage {
+            hot_updates: Some(10_000.0),
+            new_page_updates: Some(80_000.0),
+            fillfactor: Some(100.0),
+            bloat_bytes: None,
+            ..Default::default()
+        },
         ..Default::default()
     });
     let name = t.name.clone();
@@ -1111,7 +1114,10 @@ fn bloat_needs_size_and_share() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let t = &mut s.tables[0];
     t.data_bytes = Some(4.0 * GB);
-    t.storage = Some(TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
+    t.storage = Some(TableStorage {
+        base: culprit_model::catalog::TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() },
+        ..Default::default()
+    });
     let name = t.name.clone();
     assert_eq!(
         crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].title,
@@ -1310,7 +1316,7 @@ fn large_rows_say_how_fast_they_grow_since_the_previous_scan() {
     t.data_bytes = t.in_row_bytes;
     let baseline = crate::signals::size_baseline(&earlier).unwrap();
     let now = s.tables.iter().find(|t| t.name == "support_tickets").unwrap();
-    assert_eq!(baseline.bytes("shop.support_tickets"), crate::signals::rows_bytes(now));
+    assert_eq!(baseline.bytes("shop.support_tickets"), now.rows_bytes());
 }
 
 // What a large-rows finding says once refine lists its statements (a writer joined), word for word: one read, several,
@@ -1410,7 +1416,13 @@ fn bloated_default_partition_is_flagged() {
     part.partition_of = Some("public.events".into());
     part.rows = Some(250_000.0);
     part.data_bytes = Some(120.0 * MB);
-    part.storage = Some(TableStorage { options: vec!["partition_bound=DEFAULT".into()], ..Default::default() });
+    part.storage = Some(TableStorage {
+        base: culprit_model::catalog::TableStorage {
+            options: vec!["partition_bound=DEFAULT".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     s.tables.push(part);
     let out = crate::analysis::checks::test_kit_run(&TableBloatCheck, &s);
     let f = out.iter().find(|f| f.id.starts_with("table-bloat:default-partition:")).expect("default partition finding");
@@ -1426,7 +1438,10 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     oct.name = "events_2026_10".into();
     oct.partition_of = Some("public.events".into());
     oct.storage = Some(TableStorage {
-        options: vec!["partition_bound=FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')".into()],
+        base: culprit_model::catalog::TableStorage {
+            options: vec!["partition_bound=FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')".into()],
+            ..Default::default()
+        },
         ..Default::default()
     });
     s.tables.push(oct);
@@ -1442,7 +1457,13 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     let mut def = s.tables[0].clone();
     def.name = "events_default".into();
     def.partition_of = Some("public.events".into());
-    def.storage = Some(TableStorage { options: vec!["partition_bound=DEFAULT".into()], ..Default::default() });
+    def.storage = Some(TableStorage {
+        base: culprit_model::catalog::TableStorage {
+            options: vec!["partition_bound=DEFAULT".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     s.tables.push(def);
     assert!(
         !crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)
@@ -1454,7 +1475,10 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     let mut mysql = snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     mysql.taken_at = "2026-10-30T12:00:00Z".into();
     mysql.tables[0].storage = Some(TableStorage {
-        options: vec!["partition_bound=VALUES LESS THAN ('2026-11-01'):p202610".into()],
+        base: culprit_model::catalog::TableStorage {
+            options: vec!["partition_bound=VALUES LESS THAN ('2026-11-01'):p202610".into()],
+            ..Default::default()
+        },
         ..Default::default()
     });
     let qual = mysql.tables[0].qualified();
@@ -1519,8 +1543,13 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
     s.tables[0].rows = Some(6_000_000.0);
     s.tables[0].updates = Some(400_000.0);
     s.tables[0].dead_rows = Some(150_000.0);
-    s.tables[0].storage =
-        Some(TableStorage { options: vec!["trigger=trg_audit_row:IUD".into()], ..Default::default() });
+    s.tables[0].storage = Some(TableStorage {
+        base: culprit_model::catalog::TableStorage {
+            options: vec!["trigger=trg_audit_row:IUD".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     let qual = s.tables[0].qualified();
     let table_name = s.tables[0].name.clone();
     let maint = crate::analysis::checks::maintenance::dead_rows(&s);

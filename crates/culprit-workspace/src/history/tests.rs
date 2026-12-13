@@ -458,7 +458,7 @@ fn a_replicas_usage_counters_are_set_aside() {
     assert!(s.indexes.iter().any(|i| i.reads.is_some()));
 
     s.settings.push(culprit_model::catalog::Setting {
-        name: culprit_core::REPLICA_SETTING.into(),
+        name: culprit_model::catalog::REPLICA_SETTING.into(),
         value: "readable-secondary".into(),
         default_value: None,
         scope: "database".into(),

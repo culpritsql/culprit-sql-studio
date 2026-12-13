@@ -1519,7 +1519,10 @@ fn actual_native_wait_names_remain_unchanged_when_findings_are_localized() {
 fn with_triggers(mut s: Snapshot, triggers: &[&str]) -> Snapshot {
     let products = s.tables.iter_mut().find(|t| t.name == "products").expect("products");
     products.storage = Some(crate::TableStorage {
-        options: triggers.iter().map(|t| format!("trigger={t}")).collect(),
+        base: culprit_model::catalog::TableStorage {
+            options: triggers.iter().map(|t| format!("trigger={t}")).collect(),
+            ..Default::default()
+        },
         ..Default::default()
     });
     s

@@ -210,7 +210,7 @@ fn a_replicas_usage_counters_say_why_they_are_set_aside() {
     let mut out = Vec::new();
     for role in ["standby", "readable-secondary"] {
         let mut s = demo();
-        s.settings.push(setting(culprit_core::REPLICA_SETTING, role));
+        s.settings.push(setting(culprit_model::catalog::REPLICA_SETTING, role));
         let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&s.server.engine).unwrap();
         history::set_aside_replica_usage(&mut s, engine);

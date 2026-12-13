@@ -3,6 +3,7 @@
 use crate::telemetry::NativeDataset;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
 use super::{MssqlFact, bind_activity_point, bind_compiler_gateway};
 use crate::{

@@ -42,18 +42,18 @@ where
     /// index only when no complete index has that prefix.
     fn index_leading_with(&self, schema: &str, table: &str, column: &str) -> Option<SearchIndex<'a>> {
         let mut partial = None;
-        for index in self.indexes.clone() {
-            if index.disabled
-                || !index.schema.eq_ignore_ascii_case(schema)
-                || !index.table.eq_ignore_ascii_case(table)
-                || !index.keys().next().is_some_and(|first| first.eq_ignore_ascii_case(column))
+        for candidate in self.indexes.clone() {
+            if candidate.index.is_disabled
+                || !candidate.index.schema.eq_ignore_ascii_case(schema)
+                || !candidate.index.table.eq_ignore_ascii_case(table)
+                || !candidate.keys().next().is_some_and(|first| first.eq_ignore_ascii_case(column))
             {
                 continue;
             }
-            if index.filter.is_none() {
-                return Some(index);
+            if candidate.index.filter.is_none() {
+                return Some(candidate);
             }
-            partial.get_or_insert(index);
+            partial.get_or_insert(candidate);
         }
         partial
     }
@@ -142,17 +142,17 @@ where
             let (schema, table) = plan_target_in(self.database, self.plan, node)?;
             let qualified = format!("{schema}.{table}");
             sides.push(match self.index_leading_with(&schema, &table, column) {
-                Some(index) => match index.filter {
+                Some(candidate) => match candidate.index.filter.as_deref() {
                     Some(filter) => message!(
                         "check.heavy_query.rewrite.side_leads_partial",
-                        index = index.name,
+                        index = candidate.index.name.as_str(),
                         table = &qualified,
                         column = column.as_str(),
                         filter = filter
                     ),
                     None => message!(
                         "check.heavy_query.rewrite.side_leads",
-                        index = index.name,
+                        index = candidate.index.name.as_str(),
                         table = &qualified,
                         column = column.as_str()
                     ),
@@ -289,8 +289,8 @@ fn closes_at_end(text: &str) -> bool {
 fn table_named<'a>(plan: &'a Plan, name: &str) -> Option<&'a PlanNode> {
     let mut matches = plan.nodes().into_iter().filter(|n| {
         let Some(relation) = n.names.relation.as_ref() else { return false };
-        n.names.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
-            || relation.relation.as_str().eq_ignore_ascii_case(name)
+        n.names.alias.as_ref().is_some_and(|alias| alias.eq_ignore_ascii_case(name))
+            || relation.relation.eq_ignore_ascii_case(name)
     });
     let first = matches.next()?;
     matches.all(|node| node.names.relation == first.names.relation).then_some(first)

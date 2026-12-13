@@ -1,5 +1,4 @@
 use crate::telemetry::NativeDataset;
-use crate::telemetry::RequestFocusPolicy;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 #[cfg(test)]
 export_bindings!(MssqlDiagnosticFocus,);

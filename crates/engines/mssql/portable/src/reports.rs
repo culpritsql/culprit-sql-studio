@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod change_capture;
 pub mod columnstore;
 pub mod compilation;
+pub mod focus;
 pub mod fragments;
 pub mod full_text;
 pub mod instance;

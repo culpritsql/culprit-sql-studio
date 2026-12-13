@@ -21,40 +21,10 @@ pub(crate) fn index_subject_key(index: &IndexStat) -> String {
 }
 
 use culprit_checks::indexes::AdmittedCatalog;
-use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
-
-fn layout(index: &IndexStat) -> KeyLayout<'_> {
-    match index.docdb.as_ref() {
-        Some(docdb) => KeyLayout::HashGroup(&docdb.hash_columns),
-        None if index.kind.eq_ignore_ascii_case("lsm") => KeyLayout::Unknown,
-        None => KeyLayout::Ordered,
-    }
-}
+use culprit_checks::indexes::catalog::{SearchIndex, Usage};
 
 pub(crate) fn search_index(index: &IndexStat) -> SearchIndex<'_> {
-    SearchIndex {
-        schema: &index.schema,
-        table: &index.table,
-        name: &index.name,
-        kind: &index.kind,
-        columns: &index.columns,
-        include: &index.include,
-        opclasses: index.opclasses.as_deref(),
-        filter: index.filter.as_deref(),
-        filter_facts: index.filter_facts.as_ref(),
-        layout: layout(index),
-        unique: index.is_unique,
-        primary: index.is_primary_key,
-        clustered: index.is_clustered,
-        disabled: index.is_disabled,
-        partition: index.partition_of.is_some(),
-        reads: index.reads,
-        writes: index.writes,
-        maintained: index.maintained,
-        state: index.state,
-        size: index.size_bytes,
-        created: index.created_at_latest.as_deref(),
-    }
+    SearchIndex::from_catalog(&index.base, index.key_layout())
 }
 
 pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Usage {

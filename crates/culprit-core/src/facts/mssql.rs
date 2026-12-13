@@ -1,8 +1,7 @@
 //! SQL Server native facts (`MssqlFact`).
 
 use culprit_mssql::{
-    operations::transactions::MssqlCleanupHorizon,
-    request_work::{page_waits::capture::ActivityRequestSelector, task_space::TaskRequestContext},
+    operations::transactions::MssqlCleanupHorizon, request_work::task_space::TaskRequestContext,
     resources::files::MssqlDatabaseFile,
 };
 
@@ -172,9 +171,8 @@ use super::EngineFact;
 use crate::telemetry::*;
 /// Host instantiation of the SQL Server catalogue. The owner defines the wire cases.
 pub type MssqlFact = culprit_mssql::facts::MssqlFact<
-    ActivityObservation,
-    ActivityRequestFocus,
-    ActivityRequestMemoryFocusResult,
+    SessionNativeContext,
+    crate::blocking::NativeLockEvidence,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
     RecordedPoolSettingsRead,
@@ -189,11 +187,8 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     MssqlQualificationReadWork,
-    ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
-    ActivityCompilationAdmissionFocusResult,
-    ActivityRequestSelector,
 >;
 
 pub(crate) trait MssqlHostFact {

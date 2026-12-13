@@ -13,14 +13,12 @@ use crate::plan_cache::grants::StatementGrantStatistics;
 use crate::plan_cache::memory::{CacheEntryMemoryFocus, MssqlCacheEntryMemory};
 use crate::plan_cache::runtime::CachedStatementRuntime;
 use crate::query_store::compilation::MssqlQueryCompilation;
-use crate::request_work::compiler::{CompilationWaitRequest, CompilerWaiterObservation};
-use crate::request_work::execution_profile::{
-    ExecutionFocus as OriginalExecutionFocus, MssqlCurrentExecutionProfilePoint,
-};
+use crate::request_work::compiler::CompilerWaiterObservation;
+use crate::request_work::execution_profile::{ExecutionFocusRedaction, MssqlCurrentExecutionProfilePoint};
 use crate::request_work::original::MssqlCurrentRequestWorkObservation;
-use crate::request_work::page_waits::{PageWaitObservation, PageWaitRequest, PageWaitSnapshot};
+use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
 use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
-use crate::request_work::workers::{MssqlWorkerStarvationPoint, WorkerRequestObservation};
+use crate::request_work::workers::MssqlWorkerStarvationPoint;
 use crate::request_work::{
     memory::ExecutionGrantObservation,
     task_space::{TaskSpaceObservation, TaskSpaceSnapshot},
@@ -73,7 +71,12 @@ use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext
 
 mod definitions;
 use crate::replication::recovery::MssqlReadableSecondaryRecoveryPoint;
-use culprit_protocol::secondary_recovery::RecoveryFocus;
+use crate::request_work::{
+    compiler::focus::ActivityCompilationAdmissionFocusResult, memory::focused::ActivityRequestMemoryFocusResult,
+    page_waits::focus::ActivityWaitFocusResult,
+};
+use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
+use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -83,9 +86,8 @@ use ts_rs::TS;
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum MssqlFact<
-    Request,
-    ExecutionFocus,
-    ActivityRequestMemoryFocusResult,
+    NativeSession,
+    Lock,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
     RecordedPoolSettingsRead,
@@ -100,15 +102,12 @@ pub enum MssqlFact<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     SessionQualification,
-    ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
-    ActivityCompilationAdmissionFocusResult,
-    ActivityRequestSelector,
 > {
     SourceQuestion(MssqlQuestion),
     FocusedRequestMemoryScope {
-        result: Box<ActivityRequestMemoryFocusResult>,
+        result: Box<ActivityRequestMemoryFocusResult<RequestPoint<NativeSession, Lock>>>,
     },
     ReadableSecondaryRecoveryScope,
     // Snapshot & read containers
@@ -136,8 +135,8 @@ pub enum MssqlFact<
     Cleanup(Box<CleanupSnapshot>),
     Storage(Box<StorageRead>),
     DatabasePropertiesRead(Box<DatabasePropertiesRead>),
-    PageWaits(Box<PageWaitSnapshot<Request>>),
-    TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),
+    PageWaits(Box<PageWaitSnapshot<RequestPoint<NativeSession, Lock>>>),
+    TaskSpaceRead(Box<TaskSpaceSnapshot<RequestPoint<NativeSession, Lock>>>),
     CompilerAdmission(Box<CompilerAdmissionSnapshot>),
     DatabasePerformanceCounters(Box<RecordedPerformanceCounters>),
     RuntimeFragments(Box<RecordedQueryHistoryRead>),
@@ -147,8 +146,10 @@ pub enum MssqlFact<
     MssqlDatabaseFile(Box<MssqlDatabaseFile>),
     DatabaseProperties(Box<DatabasePropertiesObservation>),
     MssqlInstanceResources(Box<MssqlInstanceResourceObservation>),
-    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<Request>>),
-    MssqlCurrentExecutionProfile(Box<MssqlCurrentExecutionProfilePoint<ExecutionFocus>>),
+    MssqlWorkerStarvation(Box<MssqlWorkerStarvationPoint<RequestPoint<NativeSession, Lock>>>),
+    MssqlCurrentExecutionProfile(
+        Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<RequestPoint<NativeSession, Lock>>>>,
+    ),
     MssqlOutOfMemory(Box<MssqlOutOfMemoryObservation>),
     MssqlExtendedEvent(Box<MssqlExtendedEventObservation>),
     MssqlAgentJob(Box<MssqlAgentJob>),
@@ -174,16 +175,18 @@ pub enum MssqlFact<
     MssqlQueryCompilation(Box<MssqlQueryCompilation>),
     HyperscaleLogComponent(Box<HyperscaleLogComponent>),
     MssqlCachedRuntime(Box<CachedStatementRuntime>),
-    CompilerWaiter(Box<CompilerWaiterObservation<Request>>),
-    PageWait(Box<PageWaitObservation<Request>>),
-    PageWaitWriters(Box<PageWaitWriterObservation<Request>>),
-    PageTaskHolders(Box<PageTaskHolderObservation<Request>>),
-    TaskSpace(Box<TaskSpaceObservation<Request>>),
+    CompilerWaiter(Box<CompilerWaiterObservation<RequestPoint<NativeSession, Lock>>>),
+    PageWait(Box<PageWaitObservation<RequestPoint<NativeSession, Lock>>>),
+    PageWaitWriters(Box<PageWaitWriterObservation<RequestPoint<NativeSession, Lock>>>),
+    PageTaskHolders(Box<PageTaskHolderObservation<RequestPoint<NativeSession, Lock>>>),
+    TaskSpace(Box<TaskSpaceObservation<RequestPoint<NativeSession, Lock>>>),
     ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
-    ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
+    ExecutionGrant(Box<ExecutionGrantObservation<RequestPoint<NativeSession, Lock>>>),
     Queue(QueueSample),
     FileIo(Box<FileIoCounters>),
-    ReadableSecondaryRecovery(Box<MssqlReadableSecondaryRecoveryPoint<ExecutionFocus>>),
+    ReadableSecondaryRecovery(
+        Box<MssqlReadableSecondaryRecoveryPoint<ActivityRequestFocus<RequestPoint<NativeSession, Lock>>>>,
+    ),
     CurrentRequestWork(Box<MssqlCurrentRequestWorkObservation>),
 
     // Object-definition, tuning, replication, and session-accounting facts
@@ -256,7 +259,7 @@ pub enum MssqlFact<
         original_activity: Option<DiagnosticCaptureRef>,
     },
     FocusedPageWaitScope {
-        result: Box<ActivityWaitFocusResult>,
+        result: Box<ActivityWaitFocusResult<RequestPoint<NativeSession, Lock>>>,
     },
     PageTaskHoldersScope {
         focus: Box<PageTaskHolderFocus>,
@@ -267,7 +270,7 @@ pub enum MssqlFact<
         database_writable: Option<bool>,
     },
     FocusedCompilationAdmissionScope {
-        result: Box<ActivityCompilationAdmissionFocusResult>,
+        result: Box<ActivityCompilationAdmissionFocusResult<RequestPoint<NativeSession, Lock>>>,
     },
 
     // Snapshot selection targets
@@ -284,11 +287,6 @@ pub enum MssqlFact<
     PageTaskHoldersSelection(Box<PageTaskHolderFocus>),
 }
 
-/// A focused result has a native row count and a bounded acquisition clock.
-pub trait FocusedResult {
-    fn matches_snapshot<D>(&self, snapshot: &culprit_protocol::StateSnapshotDescription<D>) -> bool;
-}
-
 /// A page follow-up also has to agree with its participant's original writability.
 pub trait PageRole {
     fn matches_snapshot<D>(
@@ -299,9 +297,8 @@ pub trait PageRole {
 }
 
 impl<
-    Request,
-    ExecutionFocus,
-    ActivityRequestMemoryFocusResult,
+    NativeSession: RequestSession,
+    Lock: ActivityLock,
     RecordedOperationalRead,
     RecordedManagedInstanceResourceRead,
     RecordedPoolSettingsRead,
@@ -316,16 +313,12 @@ impl<
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
     SessionQualification,
-    ActivityWaitFocusResult,
     PageTaskHolderFocus,
     PageWaitWriterFocus,
-    ActivityCompilationAdmissionFocusResult,
-    ActivityRequestSelector,
 >
     MssqlFact<
-        Request,
-        ExecutionFocus,
-        ActivityRequestMemoryFocusResult,
+        NativeSession,
+        Lock,
         RecordedOperationalRead,
         RecordedManagedInstanceResourceRead,
         RecordedPoolSettingsRead,
@@ -340,11 +333,8 @@ impl<
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
         SessionQualification,
-        ActivityWaitFocusResult,
         PageTaskHolderFocus,
         PageWaitWriterFocus,
-        ActivityCompilationAdmissionFocusResult,
-        ActivityRequestSelector,
     >
 {
     pub fn retained_catalog_dataset<D>(&self) -> Option<culprit_protocol::DatasetFields<D>> {
@@ -395,9 +385,6 @@ impl<
         snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
     ) -> bool
     where
-        ActivityRequestMemoryFocusResult: FocusedResult,
-        ActivityWaitFocusResult: FocusedResult,
-        ActivityCompilationAdmissionFocusResult: FocusedResult,
         PageTaskHolderFocus: PageRole,
         PageWaitWriterFocus: PageRole,
     {
@@ -527,11 +514,7 @@ impl<
         }
     }
 
-    pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>)
-    where
-        Request: StatementPayload,
-        ExecutionFocus: StatementPayload,
-    {
+    pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
         use culprit_protocol::DefinitionContentKind::{Expression, Hint, Plan, Script, Sql};
         match self {
             Self::MssqlCacheEntryMemory(entry) => {
@@ -597,11 +580,7 @@ impl<
         }
     }
 
-    pub fn is_valid_sample(&self) -> bool
-    where
-        Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
-        ExecutionFocus: OriginalExecutionFocus + RecoveryFocus,
-    {
+    pub fn is_valid_sample(&self) -> bool {
         match self {
             Self::ReadableSecondaryRecovery(point) => point.is_valid(),
             Self::MssqlDatabaseFile(file) => file.is_valid(),
@@ -647,11 +626,7 @@ impl<
         }
     }
 
-    pub fn matches_sample_key(&self, key: &str) -> bool
-    where
-        Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
-        ExecutionFocus: OriginalExecutionFocus + RecoveryFocus,
-    {
+    pub fn matches_sample_key(&self, key: &str) -> bool {
         let expected = match self {
             Self::ReadableSecondaryRecovery(point) => point.key(),
             Self::MssqlCdc(point) => point.key(),
@@ -697,11 +672,7 @@ impl<
         expected.is_ok_and(|expected| expected == key)
     }
 
-    pub fn matches_sample_source(&self, source: &str) -> bool
-    where
-        Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
-        ExecutionFocus: OriginalExecutionFocus + RecoveryFocus,
-    {
+    pub fn matches_sample_source(&self, source: &str) -> bool {
         match self {
             Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
             Self::MssqlCdc(point) => source == point.source(),
@@ -923,7 +894,7 @@ impl<
     pub fn visit_native_sensitive(
         &self,
         visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str),
-        visit_request: impl Fn(&Request, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
+        visit_request: impl Fn(&RequestPoint<NativeSession, Lock>, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
     ) {
         match self {
             Self::MemoryFailures(evidence) => crate::redact::visit_memory_failures(evidence, visit),
@@ -937,7 +908,7 @@ impl<
     pub fn redact_compilation_sample(
         &mut self,
         grammar: &culprit_model::GrammarProfile,
-        redact_request: impl FnOnce(&mut Request),
+        redact_request: impl FnOnce(&mut RequestPoint<NativeSession, Lock>),
     ) {
         match self {
             Self::CompilerWaiter(waiter) => redact_request(&mut waiter.request),
@@ -988,11 +959,7 @@ impl<
         Ok(())
     }
 
-    pub fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile)
-    where
-        Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
-        ExecutionFocus: OriginalExecutionFocus + crate::request_work::execution_profile::ExecutionFocusRedaction,
-    {
+    pub fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile) {
         match self {
             Self::ReadableSecondaryRecovery(point) => point.focus.redact_original(grammar),
             Self::CompilerWaiter(waiter) => waiter.request.redact_for_grammar(grammar),

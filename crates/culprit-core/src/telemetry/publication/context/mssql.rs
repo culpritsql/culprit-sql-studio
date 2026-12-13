@@ -1,12 +1,12 @@
-use super::{
-    CompilationAdmissionMembership, DeliveryProblem, FocusSourceState, RequestMemoryMembership, Result, Serialize,
-    SourceObservation, StateSnapshotDescription, Value, serialize,
-};
+use super::{DeliveryProblem, Result, Serialize, SourceObservation, StateSnapshotDescription, Value, serialize};
 use crate::facts::MssqlFact;
 use culprit_model::identity::NativeIdentity;
 use culprit_model::locate_error;
 use culprit_model::wait_resources::ObservedWaitResource;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
+use culprit_mssql_portable::reports::focus::{
+    CompilationAdmissionMembership, FocusSourceState, RequestMemoryMembership,
+};
 use culprit_protocol::DiagnosticEvidenceRef;
 
 #[derive(Serialize)]
