@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    CollectionBudget, CollectionStop, NativeReadContext, ObservationFrame, TelemetryStream,
-    capture::MAX_SNAPSHOT_SOURCES, subject::same_time, valid_key,
+    CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, ObservationFrame, SourcePartition,
+    TelemetryStream, capture::MAX_SNAPSHOT_SOURCES, subject::same_time, valid_key,
 };
 
 /// Original evidence bound to its source, independent of how the driver streams a page.
@@ -156,6 +156,23 @@ pub struct StateSnapshotDescription<D> {
     pub sources: Vec<StateSourceCoverage>,
 }
 impl<D> StateSnapshotDescription<D> {
+    /// Bind the native snapshot clock to the observed owner and role. This assembles the
+    /// context without recursively validating the enclosing source or inferring missing facts.
+    pub fn read_context(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        database_writable: Option<bool>,
+    ) -> NativeReadContext {
+        NativeReadContext {
+            target: target.clone(),
+            partition: partition.clone(),
+            observed_from: self.observed_from.clone(),
+            observed_until: self.observed_until.clone(),
+            database_writable,
+        }
+    }
+
     /// Native population coverage is independent of successful capture, ingestion and warehouse readback.
     pub fn coverage_state(&self) -> Result<SourceState> {
         if !self.is_valid() {

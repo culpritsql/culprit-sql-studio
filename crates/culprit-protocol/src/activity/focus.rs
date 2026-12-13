@@ -146,8 +146,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             CollectionTarget::ConfiguredConnection(_) => false,
             CollectionTarget::Shared(resource) => {
                 self.is_valid_for(&CollectionSubject::Shared { resource: resource.clone() })
-                    && partition.is_valid_for(target)
-                    && partition.is_qualified()
+                    && partition.is_qualified_for(target)
                     && matches!(
                         partition,
                         SourcePartition::InstanceLocal { member: Some(member), .. } if member == resource
@@ -191,8 +190,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         self.parent.is_valid()
             && self.parent.stream == TelemetryStream::ActivityObservations
             && matches!(&self.parent.native_key, NativeRecordIdentity::Activity(key) if *key == self.original.key)
-            && self.partition.is_valid_for(&self.target)
-            && self.partition.is_qualified()
+            && self.partition.is_qualified_for(&self.target)
             && match &self.partition {
                 SourcePartition::Target => true,
                 SourcePartition::InstanceLocal { epoch, .. } => epoch.as_deref() == Some(self.epoch.as_str()),

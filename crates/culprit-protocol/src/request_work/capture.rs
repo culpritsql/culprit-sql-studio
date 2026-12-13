@@ -76,13 +76,7 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
         snapshot: &StateSnapshotDescription<D>,
     ) -> NativeReadContext {
         let (target, partition) = source.target_partition();
-        NativeReadContext {
-            target: target.clone(),
-            partition: partition.clone(),
-            observed_from: snapshot.observed_from.clone(),
-            observed_until: snapshot.observed_until.clone(),
-            database_writable: self.database_writable,
-        }
+        snapshot.read_context(target.clone(), partition.clone(), self.database_writable)
     }
 
     pub fn is_valid_for(&self, context: &NativeReadContext) -> bool {

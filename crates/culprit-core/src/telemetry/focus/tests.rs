@@ -344,6 +344,69 @@ fn page_and_task_questions_require_an_original_sql_server_request() {
 }
 
 #[test]
+fn page_wait_tasks_require_the_original_activity_owner_and_ordered_native_clock() {
+    let mut participant = focus().participant;
+    qualify_page_request(&mut participant);
+    let at = participant.original_observed_at.clone();
+    let original = participant.parent.capture_ref();
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: crate::facts::mssql::page_wait_tasks_selection(
+            original.clone(),
+            Box::new(culprit_protocol::NativeReadContext {
+                target: participant.target.clone(),
+                partition: participant.partition.clone(),
+                observed_from: at.clone(),
+                observed_until: at.clone(),
+                database_writable: Some(true),
+            }),
+            vec![ActivityRequestSelector {
+                key: participant.original.key.clone(),
+                statement_identity: participant.statement_identity.clone(),
+            }],
+        ),
+        budget: CollectionBudget::default(),
+    };
+    request.validate().unwrap();
+    let receipt = |activity, role, from: &str| CollectionDescription {
+        target: participant.target.clone(),
+        partition: participant.partition.clone(),
+        source: "page-targets".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
+                observed_from: from.into(),
+                observed_until: "2020-01-01T00:00:02Z".into(),
+                records: 0,
+                sources: vec![StateSourceCoverage::observed("page-targets".into(), 0, false)],
+            },
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity: activity,
+                database_writable: role,
+            }),
+        ),
+    };
+    let mut restarted = receipt(Some(original.clone()), Some(true), &at);
+    restarted.matches_request(&request).unwrap();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else { unreachable!() };
+    *epoch = Some("restarted".into());
+    let mut replaced = original.clone();
+    replaced.manifest_sha256 = digest(b"another-original");
+    for mismatched in [
+        restarted,
+        receipt(Some(replaced), Some(true), &at),
+        receipt(None, Some(true), &at),
+        receipt(Some(original.clone()), Some(false), &at),
+        receipt(Some(original.clone()), None, &at),
+        receipt(Some(original), Some(true), "2019-12-31T23:59:59Z"),
+    ] {
+        assert!(mismatched.partition_is_consistent());
+        assert!(mismatched.matches_request(&request).is_err());
+    }
+}
+
+#[test]
 fn a_valid_foreign_request_cannot_claim_sql_server_focus_results_by_copying_wait_class_or_resource() {
     let mut point = postgres_page_wait();
     let original = &mut point.participant;
