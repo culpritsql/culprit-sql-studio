@@ -1,5 +1,8 @@
 //! SQL Server page reads records shared by interpretation and presentation.
-use culprit_model::{Metric, NativeIdentity};
+use super::compilation::{QueryStoreDefinitionRead, QueryStoreStatementExplanation};
+use culprit_model::{
+    Metric, NativeIdentity, NativePlanIdentity, SourceState, runtime_measurement::NativeMeasurementKey,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -133,4 +136,68 @@ impl culprit_model::runtime_measurement::RuntimePageStatistics for PageServerRea
     fn is_valid(&self) -> bool {
         self.is_valid()
     }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+#[ts(export)]
+pub enum PageServerReadEntryIdentity<Ref> {
+    RuntimeFragment {
+        reference: Box<Ref>,
+        native: Box<NativeMeasurementKey>,
+    },
+    RecordedPlan {
+        query_label: String,
+        plan_label: String,
+        native_plan: Option<Box<NativePlanIdentity>>,
+        native_fragment: Option<Box<NativeIdentity>>,
+        native_fragments: String,
+        execution_type: Option<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+#[ts(export)]
+pub struct PageServerReadEntry<Ref, Evidence> {
+    pub identity: PageServerReadEntryIdentity<Ref>,
+    pub executions: String,
+    pub explanation: PageServerReadExplanation,
+    /// Optional independently authenticated original query definition; native statistics remain unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement: Option<Box<QueryStoreStatementExplanation<Evidence>>>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+#[ts(export)]
+pub struct PageServerReadReport<Ref, Read, Evidence, Coverage> {
+    pub source: String,
+    /// Original source capability, distinct from whether any selected execution rows exist.
+    pub availability: Option<PageServerReadAvailability>,
+    /// Archive completeness is limited to the selected retained rows; scan completeness to its retained plans.
+    pub read_complete: bool,
+    pub selected_rows: Option<u32>,
+    pub observed_rows: u32,
+    pub presentation_limited: bool,
+    pub source_state: Option<SourceState>,
+    pub source_reason: Option<culprit_model::i18n::ReportText>,
+    pub title: culprit_model::i18n::ReportText,
+    pub summary: String,
+    pub limitations: Vec<String>,
+    pub entries: Vec<PageServerReadEntry<Ref, Evidence>>,
+    /// Original runtime capture/source and stream counts, retained once for all captured row positions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub runtime_read: Option<Box<Read>>,
+    /// Original semantic/native reference coverage, independent of this archive body's read completeness.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reference_coverage: Option<Box<Coverage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub definition_read: Option<Box<QueryStoreDefinitionRead>>,
 }
