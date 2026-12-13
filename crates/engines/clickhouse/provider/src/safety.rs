@@ -18,7 +18,7 @@ pub const SAFETY_POLICY_VERSION: u32 = 3;
 pub fn declared_recipes() -> impl ExactSizeIterator<Item = DeclaredRecipe> {
     reads::recipes().map(|recipe| {
         let templates_sha256 =
-            declared_read_fingerprint(drivers::RESOLVED, crate::client::READ_SETTINGS, recipe.templates());
+            declared_read_fingerprint(drivers::DRIVERS, crate::client::READ_SETTINGS, recipe.templates());
         DeclaredRecipe {
             id: recipe.id,
             version: recipe.version,

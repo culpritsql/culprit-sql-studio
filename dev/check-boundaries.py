@@ -25,7 +25,7 @@ from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
 from catalog import BROWSER_CATALOG_RAW, browser_catalog_source_dirs
 import catalog_ownership
-import clickhouse_safety_inputs
+import driver_safety_inputs
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -4598,7 +4598,7 @@ CLICKHOUSE_READ_POLICY = re.compile(
 
 def verify_clickhouse_read_ownership(root, rust):
     """Keep SQL in the declaring owner and source selection out of the selected-capture host."""
-    provider = root / clickhouse_safety_inputs.PROVIDER
+    provider = root / driver_safety_inputs.provider("clickhouse")
     if (provider / "src/lib.rs").is_file():
         for path, code in rust.under(provider):
             if match := CLICKHOUSE_READ_POLICY.search(mask_tokens(code, literals=True)):
@@ -4611,7 +4611,6 @@ def verify_clickhouse_read_ownership(root, rust):
                 if CLICKHOUSE_SQL.search(value) or value.endswith(".sql"):
                     raise RuntimeError(location(path.relative_to(root), code, literal.start(),
                                                 "ClickHouse read SQL belongs to its Knowledge declaration"))
-        clickhouse_safety_inputs.verify(root)
     verify_registered_capture_host(root, rust, "ClickHouse", r"click_?house")
 
 
@@ -5418,6 +5417,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_dataset_owners(root, rust)
     verify_capture_type_ownership(root, rust)
     verify_declared_source_descriptors(root, rust)
+    driver_safety_inputs.synchronize(root)
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)

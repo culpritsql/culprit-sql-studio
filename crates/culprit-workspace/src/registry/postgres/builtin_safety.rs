@@ -170,10 +170,7 @@ fn template_fingerprint() -> String {
     digest(&bytes)
 }
 pub fn verify(policy: &BuiltinRecipeSafety) -> Result<bool> {
-    Ok(super::recipes::declarations().iter().any(|recipe| {
-        policy.matches_recipe(recipe)
-            && matches!(&recipe.admission, RecipeAdmission::BuiltinSafety(selected) if selected.as_ref() == policy)
-    }))
+    Ok(super::recipes::declarations().iter().any(|recipe| policy.matches_registered_recipe(recipe)))
 }
 pub(crate) fn validated_major(policy: &BuiltinRecipeSafety) -> Result<u32> {
     const TESTED_MAJOR: u32 = 18;
