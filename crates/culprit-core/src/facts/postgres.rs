@@ -71,12 +71,7 @@ pub(super) trait PostgresRecords {
     fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool;
-    fn fits_restricted_source_read(
-        &self,
-        source: &CollectionDescription,
-        dataset: SnapshotDataset,
-        _execution: &NativeReadContext,
-    ) -> bool;
+    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
     fn is_valid_focused_blocking_scope(
         &self,
@@ -181,12 +176,7 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn fits_restricted_source_read(
-        &self,
-        source: &CollectionDescription,
-        dataset: SnapshotDataset,
-        _execution: &NativeReadContext,
-    ) -> bool {
+    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool {
         match (dataset, self) {
             (SnapshotDataset::ReadableSecondaryRecovery, PostgresFact::ReadableSecondaryRecovery(point)) => {
                 point.verified_window().is_some_and(|window| source.matches_recovery(&window))

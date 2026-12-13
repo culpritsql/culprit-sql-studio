@@ -147,13 +147,13 @@ impl DiagnosticRecoveryProof {
             Self::ObservedHealthySubject { observation, .. } => {
                 capture.source_scope_id == original.source_scope_id
                     && observation.is_valid()
-                    && observation.capture_ref() == *capture
+                    && observation.belongs_to(capture)
                     && observation.native_key == original.native_key
             }
             Self::ReplicationGaugeReturned { point, .. } => {
                 capture.source_scope_id == original.source_scope_id
                     && point.reference.is_valid()
-                    && point.reference.capture_ref() == *capture
+                    && point.reference.belongs_to(capture)
             }
             Self::FocusedParticipantGone { parent, .. } => {
                 parent.is_valid()

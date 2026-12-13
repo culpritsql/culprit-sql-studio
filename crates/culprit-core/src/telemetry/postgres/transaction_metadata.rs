@@ -1,12 +1,6 @@
 //! Original native transaction metadata keeps cache state, shared counters and retention sources independent.
-use crate::telemetry::NativeDataset;
-use crate::telemetry::{
-    ActivityObservation, CollectionDescription, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourceReadQuestion,
-};
-use culprit_postgres_portable::capture::PostgresDataset;
+use crate::telemetry::{ActivityObservation, CollectionDescription, SourceReadQuestion};
 use culprit_postgres_portable::capture::PostgresQuestion;
-use culprit_protocol::SourcePartition;
 
 pub type PostgresSubtransactionCache =
     culprit_postgres_knowledge::transaction_metadata::PostgresSubtransactionCache<ActivityObservation>;
@@ -14,21 +8,12 @@ pub type PostgresTransactionMetadata =
     culprit_postgres_knowledge::transaction_metadata::PostgresTransactionMetadata<ActivityObservation>;
 
 pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, source: &CollectionDescription) -> bool {
-    let SourceObservation::Snapshot {
-        snapshot,
-        header: Some(SnapshotCaptureHeader::SourceRead(header)),
-        scope: Some(_),
-    } = &source.observation
-    else {
-        return false;
-    };
-    let execution = &header.execution;
-    source.observation.source_read_question()
-        == Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
-        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata))
-        && execution.target == source.target
-        && source.partition == SourcePartition::Target
-        && snapshot.coverage_state().is_ok_and(|state| point.matches_result(execution, state))
+    source.bound_read_snapshot(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)).is_some_and(
+        |(snapshot, header)| {
+            header.execution.target == source.target
+                && snapshot.coverage_state().is_ok_and(|state| point.matches_result(&header.execution, state))
+        },
+    )
 }
 
 #[cfg(test)]

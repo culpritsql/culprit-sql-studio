@@ -219,3 +219,15 @@ fn required_nullable_native_quantities_cannot_be_silently_filled_from_missing_js
     value["size_bytes"] = serde_json::Value::Null;
     assert!(serde_json::from_value::<MssqlColumnstoreRowgroup>(value).unwrap().size_bytes.is_none());
 }
+
+#[test]
+fn a_partial_source_with_no_records_does_not_authorize_a_rowgroup() {
+    let point = point();
+    let mut source = source(&point);
+    assert!(columnstore_point_fits_source(&point, &source));
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = 0;
+    snapshot.sources = vec![StateSourceCoverage::observed(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), 0, false)];
+    assert!(source.partition_is_consistent());
+    assert!(!columnstore_point_fits_source(&point, &source));
+}

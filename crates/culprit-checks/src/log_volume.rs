@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    engine_policy::AnalysisPolicies,
     evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
+    query_health::ImageCompression,
     severity_score as base_score,
     statement_handle::{Handle, capitalize},
     workload_finding::{number, share_words, statement_evidence, workload_at_least, workload_ran_phrase},
@@ -39,15 +41,17 @@ pub struct LogWriteInput {
     pub target: Option<LogTarget>,
 }
 
-pub struct LogVolumeDiagnosis {
+pub struct LogVolumeDiagnosis<'a> {
+    policies: &'a AnalysisPolicies,
     declaration: CheckDecl,
     writes: Contributed<BTreeMap<usize, LogWriteInput>>,
     handle: fn(&QueryStat) -> Handle,
 }
 
-impl LogVolumeDiagnosis {
+impl<'a> LogVolumeDiagnosis<'a> {
     pub fn bind(
         id: CheckId,
+        policies: &'a AnalysisPolicies,
         writes: Contributed<BTreeMap<usize, LogWriteInput>>,
         handle: fn(&QueryStat) -> Handle,
     ) -> Self {
@@ -65,11 +69,11 @@ impl LogVolumeDiagnosis {
                     .is_some_and(|bytes| bytes.is_finite() && bytes >= 0.0)
             })
         })];
-        Self { declaration, writes, handle }
+        Self { declaration, policies, writes, handle }
     }
 }
 
-impl Diagnosis for LogVolumeDiagnosis {
+impl Diagnosis for LogVolumeDiagnosis<'_> {
     type Case<'s> = LogWrites<'s>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -95,11 +99,8 @@ impl Diagnosis for LogVolumeDiagnosis {
             let target = input.target?;
             Some((&fields.tables[target.table_position], target.has_unused_index))
         };
-        let compression = fields
-            .settings
-            .iter()
-            .find(|setting| setting.name.eq_ignore_ascii_case("wal_compression"))
-            .map(|setting| wal_compressed(&setting.value));
+        let policy = self.policies.statements_for(scan.engine());
+        let compression = (policy.image_compression)(&fields.settings);
         let complete = complete_workload(workload, &fields.sources);
         Ok(cases(workload, scan.server(), scan.engine(), observed.into_iter(), compression, target, |q| {
             query_stopped(workload, q, complete).is_some()
@@ -118,7 +119,7 @@ impl Diagnosis for LogVolumeDiagnosis {
     }
 }
 
-culprit_check_kit::diagnose!(LogVolumeDiagnosis);
+culprit_check_kit::diagnose!(LogVolumeDiagnosis<'_>);
 
 /// A write that makes a large share of the log, or many kilobytes of it per row, with a volume a day behind it.
 pub struct LogWrites<'s> {
@@ -130,7 +131,7 @@ pub struct LogWrites<'s> {
     bytes: f64,
     share: f64,
     per_row: Option<f64>,
-    /// What full-page images are said to be: their share of the log (wal_compression known off), or their count.
+    /// An estimated share for uncompressed images or the recorded count.
     images: Images,
     /// The table it changes, when it keeps an index nobody reads.
     unread_on: Option<&'s TableStat>,
@@ -138,12 +139,12 @@ pub struct LogWrites<'s> {
     severity: Severity,
 }
 
-/// The full-page images in a statement's WAL (PostgreSQL counts them, not their bytes), as the summary says them.
+/// The full-page images recorded in a statement's write-ahead log.
 #[derive(Clone, Copy)]
 pub enum Images {
-    /// Up to this share of the log, with wal_compression off: 8 KB each is an upper bound and close to the truth.
+    /// Upper bound on the share of the log from uncompressed pages.
     Share(f64),
-    /// This many records, half or more of the bytes at 8 KB each; compressed or not.
+    /// The uncompressed pages would account for at least half the bytes.
     Count {
         count: f64,
         compressed: bool,
@@ -169,9 +170,9 @@ pub enum LogFix<'s> {
 
 #[derive(Clone, Copy)]
 pub enum ImagesFix {
-    /// They dominate and wal_compression is off: turn it on.
-    Compress,
-    /// wal_compression already shrinks them.
+    /// The uncompressed images dominate and the owner identifies a supported setting.
+    Compress { setting: &'static str },
+    /// Images are already compressed.
     Compressed,
     /// It isn't known: both levers, conditionally.
     Unknown,
@@ -208,22 +209,19 @@ fn split_bytes(t: &TableStat) -> Option<(f64, f64)> {
     (total > 0.0).then_some((total, large))
 }
 
-fn wal_compressed(value: &str) -> bool {
-    !matches!(value.trim().to_ascii_lowercase().as_str(), "off" | "false" | "0" | "no")
-}
-
 fn cases<'s>(
     workload: &'s Workload,
     server: &ServerInfo,
     engine: Engine,
     queries: impl Iterator<Item = (&'s QueryStat, LogWriteInput)>,
-    compression: Option<bool>,
+    compression: Option<ImageCompression>,
     target: impl Fn(&LogWriteInput) -> Option<(&'s TableStat, bool)>,
     stopped: impl Fn(&QueryStat) -> bool,
 ) -> Vec<LogWrites<'s>> {
     let profile = engine.spec();
     let writes_wal = profile.statement_metrics().log == WriteLog::Wal;
     let compression = compression.filter(|_| writes_wal);
+    let page_bytes = profile.page_size_kb().filter(|_| writes_wal).map(|size| f64::from(size) * 1024.0);
     let mut cases: Vec<_> = queries
         .filter_map(|(q, input)| {
             let costs = q.costs.as_ref()?;
@@ -240,18 +238,13 @@ fn cases<'s>(
             (heavy_share || heavy_rows).then_some((q, input, costs, bytes, share, per_row))
         })
         .map(|(q, input, costs, bytes, share, per_row)| {
-            // pg_stat_statements counts full-page images, not their bytes. A whole page is 8 KB at most: PostgreSQL
-            // leaves out the empty middle of each page, and wal_compression shrinks the rest, so 8 KB each is an upper
-            // bound, and close to the truth only with compression off.
-            // wal_compression is off, on, or a method (pglz, lz4, zstd from 15).
-            let image_count = costs.log_full_pages.filter(|n| *n > 0.0);
-            let image_share =
-                image_count.filter(|_| compression == Some(false)).map(|n| (n * 8_192.0 / bytes).min(1.0));
-            let images = match (image_share, image_count) {
-                (Some(s), _) if s >= 0.5 => Images::Share(s),
-                (None, Some(n)) if writes_wal && n * 8_192.0 >= 0.5 * bytes => {
-                    Images::Count { count: n, compressed: compression == Some(true) }
-                }
+            // Empty page space and compression can shrink each image. Give an
+            // estimate only for uncompressed pages with a known size.
+            let images = match (costs.log_full_pages, page_bytes) {
+                (Some(count), Some(size)) if count > 0.0 && count * size >= 0.5 * bytes => match compression {
+                    Some(ImageCompression::Disabled { .. }) => Images::Share((count * size / bytes).min(1.0)),
+                    _ => Images::Count { count, compressed: compression == Some(ImageCompression::Enabled) },
+                },
                 _ => Images::None,
             };
             let busy = share >= 0.5 && workload_at_least(workload, server, profile, q, bytes, GB);
@@ -280,11 +273,10 @@ fn cases<'s>(
                 // Large values are logged in full: batching or dropping indexes can't shrink that (large-rows' fix can).
                 LogFix::LargeValues { table, average, share }
             } else if writes_wal {
-                // wal_compression only where it is known to be off; on or unknown, the checkpoint interval is the lever.
-                LogFix::Wal(match (image_share.filter(|s| *s >= 0.5), compression) {
-                    (Some(_), _) => ImagesFix::Compress,
-                    (None, Some(true)) => ImagesFix::Compressed,
-                    (None, _) => ImagesFix::Unknown,
+                LogFix::Wal(match (images, compression) {
+                    (Images::Share(_), Some(ImageCompression::Disabled { setting })) => ImagesFix::Compress { setting },
+                    (_, Some(ImageCompression::Enabled)) => ImagesFix::Compressed,
+                    _ => ImagesFix::Unknown,
                 })
             } else if input.insert {
                 // An insert logs the rows it adds: nothing in them is "unchanged columns" to leave out.
@@ -423,8 +415,8 @@ fn words(
             fix.push(t!("check.log_volume.fix.batch_pages"));
             fix.extend(drop_unread);
             fix.push(match images {
-                ImagesFix::Compress => {
-                    let change = setting_change("wal_compression", &engine.spec().setting_on());
+                ImagesFix::Compress { setting } => {
+                    let change = setting_change(setting, &engine.spec().setting_on());
                     sql = change.sql.map(culprit_model::SuggestedSql::advice);
                     t!("check.log_volume.fix.compress_images", how = &change.how)
                 }

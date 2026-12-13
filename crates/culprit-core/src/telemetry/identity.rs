@@ -12,14 +12,11 @@ impl CollectionDescription {
         self.partition.logical_source_id(&self.target, &self.source)
     }
     pub fn scoped_id(&self, domain: &str, identity: &impl Serialize) -> Result<String> {
-        if !self.partition.is_valid_for(&self.target) {
-            return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
-        }
         match &self.observation {
             SourceObservation::Activity { snapshot, header: None, scope: None } => source_scoped_id(
                 domain,
                 self,
-                &activity_identity(&snapshot.epoch, snapshot.population, snapshot.scope, identity),
+                &snapshot.population.receipt_identity(&snapshot.epoch, snapshot.scope, identity),
             ),
             _ => match self.observation.range()? {
                 culprit_protocol::TelemetryRange::Focused { key } => source_scoped_id(domain, self, &(key, identity)),
@@ -40,33 +37,10 @@ impl CollectionDescription {
             return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
         }
         Ok(culprit_protocol::CapturedRange {
-            scope_id: self.scoped_id("outbox-source-v1", &())?,
+            scope_id: self.scoped_id(culprit_protocol::CAPTURE_SCOPE_DOMAIN, &())?,
             range: self.observation.range()?.canonical()?,
         })
     }
-}
-
-/// Plain Activity receipts include the epoch, activity population and measurement scope.
-pub(super) fn activity_receipt_scope_id(scope: &super::DiagnosticScope) -> Option<String> {
-    let super::DiagnosticPopulation::Activity { population } = scope.population else { return None };
-    scope
-        .partition
-        .scoped_id(
-            "outbox-source-v1",
-            &scope.target,
-            &scope.source,
-            &activity_identity(&scope.native_epoch, population, scope.measurement_scope, &()),
-        )
-        .ok()
-}
-
-fn activity_identity<'a>(
-    epoch: &'a Option<String>,
-    population: culprit_protocol::ActivityPopulation,
-    scope: culprit_model::MeasurementScope,
-    identity: &'a impl Serialize,
-) -> impl Serialize + 'a {
-    (epoch, population, scope, identity)
 }
 
 fn source_scoped_id(domain: &str, source: &CollectionDescription, identity: &impl Serialize) -> Result<String> {

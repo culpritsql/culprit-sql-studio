@@ -14,7 +14,7 @@ pub use baseline::ObservationBatch;
 mod receipts;
 pub use receipts::RevisionEvidence;
 mod history;
-pub use history::{EpisodeHistory, TransitionViolation};
+pub use history::{EpisodeHistory, RecoveryBasis, TransitionViolation, episode_id};
 
 pub struct DiagnosticCommit<Episode, Event> {
     pub revisions: Vec<DiagnosticRevision<Episode, Event>>,
@@ -55,9 +55,13 @@ pub trait RevisionEpisode<Event>: crate::CheckpointEpisode + PartialEq + Seriali
     fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal>;
     fn signal_key(&self) -> Result<String>;
     fn accepts_read_transition(&self, next: &Self) -> bool;
-    fn revision(&self) -> &str;
+    fn revision(&self) -> &str {
+        self.history().revision
+    }
     fn advance_to(&mut self, revision: u64);
-    fn event_key(&self) -> Option<&str>;
+    fn event_key(&self) -> Option<&str> {
+        self.history().event_key
+    }
     fn install_event(&mut self, key: String);
     fn visit_originals<'a>(&'a self, event: Option<&'a Event>, evidence: &mut RevisionEvidence<'a>) -> Result<()>;
 }

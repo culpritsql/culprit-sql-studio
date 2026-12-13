@@ -513,6 +513,18 @@ impl<Request> PageWaitObservation<Request> {
     }
 }
 
+/// The same page source and task coordinates must be present in a detached signal and a mapped focus.
+pub(crate) fn matches_page_receipt(
+    receipt: &culprit_protocol::DiagnosticEvidenceRef,
+    request: &ActivityKey,
+    resource: &ObservedWaitResource,
+    task: Option<&MssqlPageTaskWait>,
+) -> bool {
+    matches!(&receipt.native_key, culprit_protocol::NativeRecordIdentity::Operational { source, key }
+        if source == crate::read_sources::activity::PAGE_WAIT_TARGETS.id
+            && page_key(request, resource, task).is_ok_and(|expected| expected == *key))
+}
+
 fn page_key(
     request: &ActivityKey,
     resource: &ObservedWaitResource,

@@ -1,26 +1,27 @@
 //! A parallel task address is a point locator, never a generation or a lifecycle/absence proof.
 use super::{DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticSignal, PageTaskHolderFocus};
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger};
 use culprit_model::i18n::Message;
-use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle};
+use culprit_mssql::diagnostic_signal::TaskPoint;
+use culprit_protocol::{DiagnosticEvidenceRef, diagnostic_revision::RevisionEpisode};
 
 impl DiagnosticSignal {
+    pub(in crate::telemetry) fn task_point(&self) -> Option<TaskPoint<'_>> {
+        match self {
+            Self::Mssql(signal) => signal.task_point(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_task_point(&self) -> bool {
-        matches!(self, Self::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }))
+        self.task_point().is_some()
     }
 
     /// Original prerequisites remain immutable revision inputs before any investigation result exists.
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        let (parent, page) = match self {
-            Self::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. }) => {
-                (Some(parent.as_ref()), Some(page.as_ref()))
-            }
-            _ => (None, None),
-        };
-        parent
+        self.task_point()
             .into_iter()
-            .chain(page)
+            .flat_map(|point| [point.parent, point.page])
             .chain(self.counter_interval().into_iter().flat_map(|interval| interval.prerequisite_evidence()))
             .chain(
                 self.replication_pressure()
@@ -53,51 +54,27 @@ impl DiagnosticSignal {
 }
 
 impl DiagnosticEpisode {
-    pub(super) fn task_point_is_consistent(&self) -> bool {
-        let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { page, task, .. }) = &self.signal else {
-            return true;
+    pub(super) fn observations_are_consistent(&self) -> bool {
+        let history = self.history();
+        let activity = matches!(self.scope.population, super::DiagnosticPopulation::Activity { .. });
+        if activity != self.signal.activity_key().is_some() {
+            return false;
+        }
+        let origin = if let Some(point) = self.signal.task_point() {
+            if !point.belongs_to(&self.scope) || !history.is_single_point(point.page, point.observed_at) {
+                return false;
+            }
+            point.parent
+        } else {
+            &self.first
         };
-        self.scope.native_epoch.is_some()
-            && self.scope.source == crate::source_id::SESSIONS
-            && culprit_mssql::page_wait_blocking::owns_task_population(
-                &self.scope.target,
-                &self.scope.partition,
-                self.scope.measurement_scope,
-            )
-            && self.first == **page
-            && self.latest == **page
-            && self.peak.is_none()
-            && self.first_seen_at == task.observed_at
-            && self.last_seen_at == task.observed_at
-            && self.lifecycle == DiagnosticLifecycle::Uncertain
-            && self.recovery.is_none()
+        history.validates_observations(origin, |reference| self.signal.matches_reference(reference))
     }
 
     /// The task keeps its own original receipt and resource even if its coordinator waited on something else.
     pub fn matches_page_task_holder_focus(&self, focus: &PageTaskHolderFocus) -> bool {
-        let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait {
-            key,
-            statement_identity,
-            parent,
-            page,
-            task,
-            database_writable,
-        }) = &self.signal
-        else {
-            return false;
-        };
-        let original = &focus.participant;
         self.is_valid()
-            && focus.is_valid()
-            && key == &original.original.key
-            && statement_identity == &original.statement_identity
-            && parent.as_ref() == &original.parent
-            && page.as_ref() == &focus.page
-            && task.as_ref() == &focus.task
-            && Some(*database_writable) == original.database_writable
-            && self.scope.source == original.source
-            && self.scope.native_epoch.as_deref() == Some(original.epoch.as_str())
-            && self.scope.partition == original.partition
-            && self.scope.target == original.target
+            && matches!(&self.signal, DiagnosticSignal::Mssql(signal)
+            if signal.matches_task(&self.scope, focus))
     }
 }

@@ -347,12 +347,12 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
         (
             SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription { dataset, .. },
-                header: Some(SnapshotCaptureHeader::SourceRead(header)),
+                header: Some(SnapshotCaptureHeader::SourceRead(_)),
                 ..
             }
             | SourceObservation::PagedSnapshot {
                 snapshot: PagedSnapshotDescription { dataset, .. },
-                header: Some(PagedCaptureHeader::SourceRead(header)),
+                header: Some(PagedCaptureHeader::SourceRead(_)),
                 ..
             },
             _,
@@ -363,7 +363,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             require_rule(question.accepts_dataset(*dataset), || {
                 locate_error!(invalid_page(), "telemetry.export.operational_source_read_dataset_matches")
             })?;
-            require_rule(question.accepts_operational(source, row, &header.execution)?, || {
+            require_rule(question.accepts_operational(source, row)?, || {
                 locate_error!(invalid_page(), "telemetry.export.operational_source_read_row_matches")
             })?;
         }

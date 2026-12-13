@@ -1,6 +1,6 @@
 //! A source question is an admitted read, not evidence that the read took place.
 //! Native catalogs own the selector, execution authority and prompt for each question.
-use super::{CollectionDescription, Deserialize, NativeReadContext, Result, Serialize, SourceReadPrerequisite, TS};
+use super::{CollectionDescription, Deserialize, Result, Serialize, SourceReadPrerequisite, TS};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{RecipeSelector, SnapshotDataset, TelemetryCollection};
 use culprit_model::i18n::Message;
@@ -96,14 +96,13 @@ impl SourceReadQuestion {
         self,
         source: &CollectionDescription,
         row: &crate::Observation,
-        execution: &NativeReadContext,
     ) -> Result<bool> {
         let QuestionDefinition::Snapshot(question) = self.definition() else { return Ok(false) };
         match question.rows {
             SnapshotRows::Restricted => Ok(row
                 .body
                 .engine_fact()
-                .is_some_and(|fact| fact.fits_restricted_source_read(source, question.dataset, execution))),
+                .is_some_and(|fact| fact.fits_restricted_source_read(source, question.dataset))),
             SnapshotRows::Unscoped => super::super::unscoped_operational_row_fits(row, source),
         }
     }

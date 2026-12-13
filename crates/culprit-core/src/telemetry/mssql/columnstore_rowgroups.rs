@@ -11,8 +11,8 @@ use culprit_mssql::columnstore_rowgroups::{MssqlColumnstoreRowgroup, SOURCE as M
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
 
 pub fn columnstore_point_fits_source(point: &MssqlColumnstoreRowgroup, source: &CollectionDescription) -> bool {
-    let Ok((context, target, index_type, _)) = qualified_columnstore_original(source) else { return false };
-    point.fits_original(&context, target, index_type)
+    let Ok((context, target, index_type, coverage)) = qualified_columnstore_original(source) else { return false };
+    coverage.admits_row() && point.fits_original(&context, target, index_type)
 }
 
 /// No recursive call into CollectionDescription validation; the common partition owner uses this same guard.

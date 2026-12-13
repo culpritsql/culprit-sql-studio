@@ -2,17 +2,29 @@
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, ObservationBounds,
-    PageWaitWriterFocus, Result, SourceReadStages, SourceState, invalid, valid_digest,
+    PageWaitWriterFocus, Result, SourceReadStages, SourceState, invalid,
 };
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
-use crate::telemetry::{identity::activity_receipt_scope_id, source_read::MAX_SOURCE_READ_STAGES};
+use crate::telemetry::ReplicationGauge;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
-use culprit_protocol::diagnostic_revision::{RevisionEpisode, RevisionEvidence};
+use culprit_protocol::diagnostic_revision::{RecoveryBasis, RevisionEpisode, RevisionEvidence, episode_id};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
 
-fn episode_id(scope: &DiagnosticScope, signal: &DiagnosticSignal, evidence: &DiagnosticEvidenceRef) -> Result<String> {
-    culprit_protocol::capture_digest(&("diagnostic-episode-v1", scope.key()?, signal, evidence.key()?))
+impl DiagnosticSignal {
+    fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
+        if self.is_capture_point() {
+            RecoveryBasis::PointOnly
+        } else if let Some(subject) = self.generation_bound_subject() {
+            RecoveryBasis::Subject(subject)
+        } else if let Some(trigger) = self.replication_pressure() {
+            RecoveryBasis::Replication(trigger)
+        } else if matches!(self, Self::Mssql(signal) if signal.accepts_participant_recovery()) {
+            RecoveryBasis::Participant
+        } else {
+            RecoveryBasis::Population
+        }
+    }
 }
 
 impl DiagnosticEpisode {
@@ -23,27 +35,11 @@ impl DiagnosticEpisode {
     }
 
     fn envelope_is_valid(&self) -> bool {
-        valid_digest(&self.id)
-            && self.investigation_event.as_deref().is_none_or(valid_digest)
-            && self.scope.is_valid()
-            && self.signal.is_valid()
-            && self.client_output_source_matches()
-            && self.task_point_is_consistent()
+        self.signal.is_valid()
+            && self.observations_are_consistent()
             && self.original_point_is_consistent()
-            && culprit_protocol::diagnostic_revision::revision_number(&self.revision).is_some()
-            && ObservationBounds::new(&self.first_seen_at, &self.last_seen_at).is_some()
-            && self.references_match_signal()
-            && self.expected_id().is_ok_and(|expected| expected == self.id)
             && self.analysis_is_consistent()
-            && self.recovery_is_consistent()
-    }
-
-    fn references_match_signal(&self) -> bool {
-        [&self.first, &self.latest].into_iter().chain(self.peak.iter()).all(|reference| {
-            reference.source_scope_id == self.first.source_scope_id
-                && reference.is_valid()
-                && self.signal.matches_reference(reference)
-        })
+            && self.history().recovery_is_consistent(self.signal.recovery_basis())
     }
 
     fn analysis_is_consistent(&self) -> bool {
@@ -69,55 +65,9 @@ impl DiagnosticEpisode {
             })
     }
 
-    fn recovery_is_consistent(&self) -> bool {
-        match (&self.lifecycle, &self.recovery) {
-            (DiagnosticLifecycle::Resolved, Some(proof)) => self.accepts_recovery_receipt(proof),
-            (DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain, None) => true,
-            _ => false,
-        }
-    }
-
     /// The saved episode and a reopened source must agree on what can end this incident.
     pub(super) fn accepts_recovery_receipt(&self, proof: &DiagnosticRecoveryProof) -> bool {
-        if self.signal.is_capture_point()
-            || !self.scope.partition.is_qualified()
-            || !proof.qualifies(&self.first)
-            || proof.capture().capture == self.latest.capture
-            || self.peak.as_ref().is_some_and(|peak| proof.capture().capture == peak.capture)
-        {
-            return false;
-        }
-        let has_native_epoch = self.scope.native_epoch.is_some();
-        match proof {
-            DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. } => {
-                self.signal.generation_bound_subject() == Some(&observation.native_key)
-                    && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
-            }
-            DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. } => {
-                has_native_epoch
-                    && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
-                    && self.signal.replication_pressure().is_some_and(|trigger| trigger.accepts_recovery(point))
-            }
-            DiagnosticRecoveryProof::CompleteScope { .. } => {
-                has_native_epoch
-                    && self.signal.generation_bound_subject().is_none()
-                    && self.signal.replication_pressure().is_none()
-            }
-            DiagnosticRecoveryProof::FocusedParticipantGone { .. } => {
-                has_native_epoch
-                    && matches!(self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }))
-            }
-        }
-    }
-
-    fn client_output_source_matches(&self) -> bool {
-        if !matches!(self.signal, DiagnosticSignal::ClientResultOutput { .. }) {
-            return true;
-        }
-        // The native prerequisite of a later source read is validated when that receipt is reopened.
-        self.report.is_none()
-            && self.source_reads.len() <= MAX_SOURCE_READ_STAGES
-            && activity_receipt_scope_id(&self.scope).as_deref() == Some(self.first.source_scope_id.as_str())
+        self.history().accepts_recovery(self.signal.recovery_basis(), proof)
     }
 
     pub fn start(

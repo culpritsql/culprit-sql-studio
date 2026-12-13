@@ -184,12 +184,12 @@ pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};
 pub use subject::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 pub use subject::MAX_NATIVE_RELATION_LOCK_MODES;
+pub use subject::{CAPTURE_SCOPE_DOMAIN, READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};
 pub use subject::{
     CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition,
     database_resource_id, scoped_id,
 };
 pub use subject::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_REQUEST_OBSERVATIONS};
-pub use subject::{READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};
 pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow};
 pub use synthesis_contract::{
     AssessedChecks, CollectedAnalysisRecord, CollectedEvidenceContext, EvaluationSink, MAX_SYNTHESIS_CAPTURES,

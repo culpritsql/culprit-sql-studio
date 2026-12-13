@@ -22,7 +22,7 @@ pub fn explain<'a>(
         if !point.fits_original(&context, target, index_type)
             || point.key()? != key
             || !keys.insert(key)
-            || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
+            || !coverage.admits_row()
         {
             return invalid();
         }

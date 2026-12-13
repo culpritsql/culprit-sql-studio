@@ -4,7 +4,7 @@ use super::{CurrentExecutionPrerequisite, MssqlPrerequisite};
 use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, execution_profile_fits_source,
+    SourceReadQuestion,
 };
 use culprit_model::error::Result;
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
@@ -36,9 +36,6 @@ impl SourceReadFocus {
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        if !execution_profile_fits_source(point, source) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         CurrentExecutionProfileAnswer::from_point(result.receipts, proof, reference, point)
     }
 

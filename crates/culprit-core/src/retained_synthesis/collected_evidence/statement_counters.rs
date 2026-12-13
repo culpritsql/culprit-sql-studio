@@ -9,12 +9,12 @@ use crate::{WorkloadNative, telemetry::*};
 use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::StatementEvidence;
 use culprit_evidence::original_projection::references::verified_range;
+use culprit_evidence::original_projection::statements::Companion;
 use culprit_evidence::original_projection::{OriginalProjection, state::complete_catalog};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
 use culprit_postgres_knowledge::synthesis::statement_counters::{
-    Companion, CompanionSelection, CounterPoint, CounterRow, Definition, Definitions, Population, QueryEvidence,
-    StatementWindows, project_population,
+    CounterPoint, CounterRow, Definition, Definitions, Population, QueryEvidence, StatementWindows, project_population,
 };
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 use culprit_protocol::derived_diagnosis::DerivedQuery;
@@ -63,7 +63,7 @@ pub fn analyze_statement_counters_in(
     let Some(point) = CounterPoint::guarded(primary_ctx, &primary_rows) else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let Some((defs, definitions)) = select_definitions(primary, primary_ctx, originals)? else {
+    let Some((defs, definitions)) = select_definitions(primary, originals)? else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
     let windows = select_windows(primary, point, &definitions, originals)?;
@@ -120,48 +120,11 @@ fn counter_snapshot(
     Ok((snapshot, rows))
 }
 
-fn companion<'a>(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    context: &NativeReadContext,
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
-    kind: Companion,
-) -> Result<Option<&'a dyn OriginalProjection<NativeProjection>>> {
-    let dataset = match kind {
-        Companion::Definitions => SnapshotDataset::StatementDefinitions,
-        Companion::PrecedingCounters => SnapshotDataset::StatementCounters,
-    };
-    let mut candidates = CompanionSelection::new(context, kind)?;
-    for (position, &candidate) in originals.iter().enumerate().skip(1) {
-        let source = candidate.source();
-        if candidate.capture() == primary.capture()
-            || source.target != primary.source().target
-            || source.partition != primary.source().partition
-            || !source.partition_is_consistent()
-            || kind == Companion::PrecedingCounters && source.source != primary.source().source
-            || !candidate.is_read_complete()
-        {
-            continue;
-        }
-        let Some(header) = source.observation.snapshot() else {
-            continue;
-        };
-        if header.dataset != dataset || header.sources.len() != 1 || !header.sources[0].complete_scope {
-            continue;
-        }
-        let Some(ctx) = source.observation.snapshot_acquisition_context() else {
-            continue;
-        };
-        candidates.offer(position, ctx)?;
-    }
-    Ok(candidates.selected().map(|position| originals[position]))
-}
-
 fn select_definitions<'a>(
     primary: &dyn OriginalProjection<NativeProjection>,
-    primary_ctx: &NativeReadContext,
     originals: &[&'a dyn OriginalProjection<NativeProjection>],
 ) -> Result<Option<(&'a dyn OriginalProjection<NativeProjection>, Definitions<'a>)>> {
-    let Some(selected) = companion(primary, primary_ctx, originals, Companion::Definitions)? else {
+    let Some(selected) = Companion::Definitions.select(primary, originals)? else {
         return Ok(None);
     };
     verified_range::<NativeRange>(selected)?;
@@ -200,10 +163,9 @@ impl CounterRoster<'_> {
 
 fn preceding_roster<'a>(
     primary: &dyn OriginalProjection<NativeProjection>,
-    context: &NativeReadContext,
     originals: &[&'a dyn OriginalProjection<NativeProjection>],
 ) -> Result<Option<CounterRoster<'a>>> {
-    let Some(original) = companion(primary, context, originals, Companion::PrecedingCounters)? else {
+    let Some(original) = Companion::PrecedingCounters.select(primary, originals)? else {
         return Ok(None);
     };
     let Some(context) = original.source().observation.snapshot_acquisition_context() else {
@@ -219,7 +181,7 @@ fn select_windows(
     definitions: &Definitions<'_>,
     originals: &[&dyn OriginalProjection<NativeProjection>],
 ) -> Result<StatementWindows> {
-    let Some(middle) = preceding_roster(primary, point.context(), originals)? else {
+    let Some(middle) = preceding_roster(primary, originals)? else {
         return Ok(StatementWindows::default());
     };
     let Some(middle_point) = middle.point() else {
@@ -231,7 +193,7 @@ fn select_windows(
         return Ok(StatementWindows::default());
     };
     StatementWindows::from_current(current, || {
-        let Some(earlier) = preceding_roster(middle.original, middle.context, originals)? else {
+        let Some(earlier) = preceding_roster(middle.original, originals)? else {
             return Ok(None);
         };
         let Some(earlier_point) = earlier.point() else {

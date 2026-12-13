@@ -10,7 +10,7 @@ use culprit_mssql::{
 
 use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use culprit_model::time::ObservationBounds;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -55,12 +55,7 @@ pub(crate) trait MssqlCaptureFact {
         source: &CollectionDescription,
         result: &ActivityRequestMemoryFocusResult,
     ) -> bool;
-    fn fits_restricted_source_read(
-        &self,
-        source: &CollectionDescription,
-        dataset: SnapshotDataset,
-        execution: &NativeReadContext,
-    ) -> bool;
+    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
 }
 
@@ -229,24 +224,14 @@ impl MssqlCaptureFact for MssqlFact {
         }
     }
 
-    fn fits_restricted_source_read(
-        &self,
-        source: &CollectionDescription,
-        dataset: SnapshotDataset,
-        execution: &NativeReadContext,
-    ) -> bool {
+    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool {
         match (dataset, self) {
             (
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 Self::ExecutionGrant(grant),
-            ) => {
-                crate::telemetry::request_memory_acquisition_context(source).is_ok_and(|context| context == *execution)
-                    && grant.fits_context(execution)
-                    && crate::telemetry::request_grant_fits_source(grant, source)
-                    && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
-                        .is_some_and(|bounds| bounds.contains(&grant.observed_at))
-                    && source.target.database().is_some_and(|database| grant.fits_database_capture(&database.database))
-            }
+            ) => source
+                .bound_read_snapshot(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
+                .is_some_and(|(_, header)| grant.fits_output_read(&header.execution, &source.target)),
             (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
                 point.verified_window().is_some_and(|window| source.matches_recovery(&window))
             }

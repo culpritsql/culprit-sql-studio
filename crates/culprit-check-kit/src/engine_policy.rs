@@ -369,6 +369,8 @@ mod tests {
         assert!(policies.statements_for(admitted).failures.is_none());
         assert!(!(policies.statements_for(admitted).read_versioning_disabled)(&[]));
         assert!(policies.statements_for(base_engine).failures.is_none());
+        assert!((policies.statements_for(admitted).image_compression)(&[]).is_none());
+        assert!((policies.statements_for(base_engine).image_compression)(&[]).is_none());
         let plan = policies.plan_for_engine(admitted);
         assert_eq!(plan.advice_downgrade_rules, &SEVENTH_DOWNGRADE);
         let hint = PlanRuleId::from_static("seventh-missing-index");

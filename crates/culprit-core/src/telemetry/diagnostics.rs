@@ -15,7 +15,6 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
     time::ObservationBounds,
-    valid_digest,
 };
 use culprit_protocol::replication_pressure::replication_scope_complete;
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -257,8 +256,10 @@ impl DiagnosticSignal {
         }
     }
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
+        if let Some(task) = self.task_point() {
+            return task.page == reference;
+        }
         match self {
-            Self::Mssql(MssqlDiagnosticSignal::PageTaskWait { page, .. }) => page.as_ref() == reference,
             Self::OriginalObservation { condition, native_key } => {
                 condition.accepts_identity(&reference.native_key)
                     && (condition.groups_originals() || native_key == &reference.native_key)
@@ -307,9 +308,7 @@ impl DiagnosticEpisode {
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
     ) -> culprit_model::OwnerWalkResult {
-        let needs_validation =
-            matches!(self.signal, DiagnosticSignal::ClientResultOutput { .. }) || !self.source_reads.is_empty();
-        visitor.check_integrity(!needs_validation || self.is_valid())
+        visitor.check_integrity(self.is_valid())
     }
 }
 
