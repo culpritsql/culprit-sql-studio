@@ -455,7 +455,7 @@ mod fixtures {
 
     #[test]
     fn plan_admission_checks_a_fixed_native_payload_independently_of_the_plan() {
-        use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+        use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
         let attachment =
             culprit_portable_roster::AnyNativePlan::Mssql(Box::new(culprit_mssql_portable::plan::MssqlPlanFacts {
@@ -477,7 +477,7 @@ mod fixtures {
 
     #[test]
     fn current_type_schema_cannot_be_attached_to_a_postgres_plan() {
-        use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+        use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
         use culprit_portable_roster::BuiltinPlanExt;
 
         let mut plan = culprit_portable_roster::BuiltinPlan::new(crate::plan::plan_fixture(

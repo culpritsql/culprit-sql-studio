@@ -1,8 +1,7 @@
 //! The same native diagnostics exercise SDK consumers and both physical warehouse adapters.
 use super::{
-    CollectionDescription, MssqlExtendedEventKind, MssqlExtendedEventObservation, MysqlErrorLogObservation,
-    PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource, PostgresLogFailureObservation,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, MysqlErrorLogObservation, PostgresLogDeadlock, PostgresLogDeadlockProcess,
+    PostgresLogDeadlockResource, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::capture_fixtures::fixture;
 use culprit_model::{
@@ -10,6 +9,8 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{ActivityClient, DefinitionPayload},
 };
+use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
+use culprit_postgres_knowledge::native_failures::log::PostgresLogFailureObservation;
 use culprit_protocol::CollectionTarget;
 
 pub fn native_failure_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {

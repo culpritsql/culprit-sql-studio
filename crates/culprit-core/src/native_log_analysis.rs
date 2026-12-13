@@ -4,6 +4,39 @@ use culprit_model::coverage::{SourceOutcome, SourceState};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
+use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
+
+/// Decoded rows from one explicitly selected input. No supplied file claims a shared resource.
+pub enum ImportedLogRows {
+    Mssql(Vec<MssqlExtendedEventObservation>),
+    Postgres(Vec<PostgresLogFailureObservation>),
+}
+
+impl ImportedLogRows {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Mssql(rows) => rows.is_empty(),
+            Self::Postgres(rows) => rows.is_empty(),
+        }
+    }
+
+    pub fn into_evidence(self, source: String, observed_from: String, observed_until: String) -> Option<EngineFact> {
+        let evidence: EngineFact = match self {
+            Self::Mssql(observations) => {
+                MssqlExtendedEventsSnapshot { source, observed_from, observed_until, resource: None, observations }
+                    .into()
+            }
+            Self::Postgres(observations) => {
+                PostgresLogFailuresSnapshot { source, observed_from, observed_until, resource: None, observations }
+                    .into()
+            }
+        };
+        evidence.is_valid_native_failures_read().then_some(evidence)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
@@ -68,3 +101,22 @@ pub struct ImportedNativeEvents {
 }
 
 use culprit_mssql_portable::plan::{ImportedEventDeadlock, ImportedEventLocation};
+
+#[cfg(test)]
+mod tests {
+    use super::ImportedLogRows;
+
+    #[test]
+    fn supplied_rows_require_ordered_utc_capture_bounds_for_each_owner() {
+        let start = "2026-01-10T01:00:00Z";
+        let end = "2026-01-10T01:00:01Z";
+        for (from, until, allowed) in
+            [(start, end, true), (end, start, false), (start, "2026-01-10T02:00:01+01:00", false)]
+        {
+            for rows in [ImportedLogRows::Mssql(vec![]), ImportedLogRows::Postgres(vec![])] {
+                assert!(rows.is_empty());
+                assert_eq!(rows.into_evidence("supplied".into(), from.into(), until.into()).is_some(), allowed);
+            }
+        }
+    }
+}

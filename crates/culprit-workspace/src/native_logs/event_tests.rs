@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::telemetry::MssqlExtendedEventKind;
 use culprit_model::{
     coverage::SourceState,
     error_detail::CollectionStop,
@@ -9,6 +8,7 @@ use culprit_model::{
     events::{EventKind, EventSource},
     limits::OperationGuard,
 };
+use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 use std::io::Write;
 fn xml(at: &str) -> String {
     format!(

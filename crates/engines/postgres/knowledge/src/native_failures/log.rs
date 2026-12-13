@@ -15,17 +15,7 @@ use culprit_postgres_portable::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// CSV log columns are positional. Require the declared layout instead of inferring a layout from row contents.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PostgresLogFormat {
-    /// PostgreSQL 15 and later `jsonlog`: one native JSON object per record.
-    Json,
-    /// PostgreSQL 13's documented 24-column `csvlog`, without leader PID and query ID.
-    Csv13,
-    /// PostgreSQL 14 and later's documented 26-column `csvlog`, including leader PID and query ID.
-    Csv,
-}
+pub use culprit_postgres_portable::capture::PostgresLogFormat;
 
 const MAX_TIMESTAMP_BYTES: usize = 64;
 const MAX_LABEL_BYTES: usize = 1024;

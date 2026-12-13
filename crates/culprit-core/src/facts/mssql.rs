@@ -1,5 +1,8 @@
 //! SQL Server native facts (`MssqlFact`).
 
+use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
+
 use culprit_model::{
     ActivityKey,
     error_detail::CollectionStop,

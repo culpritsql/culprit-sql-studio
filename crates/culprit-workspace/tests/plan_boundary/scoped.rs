@@ -195,7 +195,7 @@ fn scoped_presentation_keeps_demo_plan_and_workload_ownership() {
 
 #[test]
 fn scoped_type_schema_twin_renderers_keep_the_recorded_refusal_wording() {
-    use culprit_core::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+    use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
     let snapshot: Snapshot = serde_json::from_str(MSSQL).unwrap();
     let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     plan.set_current_type_schema(Some(Box::new(MssqlCurrentTypeSchema::unavailable(

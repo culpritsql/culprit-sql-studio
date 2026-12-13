@@ -1,10 +1,10 @@
 use super::{SourceOutcome, SourceState, explain, primary_source, t};
 use crate::facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact};
-use crate::telemetry::{
-    MssqlExtendedEventKind, MssqlExtendedEventObservation, MssqlExtendedEventsSnapshot, MysqlErrorLogObservation,
-    MysqlErrorLogSnapshot, PostgresLogFailureObservation, PostgresLogFailuresSnapshot,
-};
+use crate::telemetry::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
+use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
 fn row(position: u32, code: Option<&str>) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {

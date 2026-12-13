@@ -1,8 +1,8 @@
 //! Match native content bindings against the authenticated host collection.
 use super::cached_definitions::binding::{definition_dataset, definition_scope};
 use super::{
-    CollectionDescription, MssqlCachedDefinition, MssqlCurrentTypeSchema, MssqlRetainedPlanDefinition, Result,
-    SnapshotDataset, parameter_context_matches_source,
+    CollectionDescription, MssqlCachedDefinition, MssqlRetainedPlanDefinition, Result, SnapshotDataset,
+    parameter_context_matches_source,
 };
 use crate::telemetry::{ObjectDefinitionFact, PagedCaptureHeader, SnapshotCaptureHeader, SourceObservation};
 use culprit_model::ObservationBounds;
@@ -12,6 +12,7 @@ pub use culprit_mssql::plan_cache::definitions::{
     MssqlRelationalInputProof,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::plan::MssqlCurrentTypeSchema;
 use culprit_protocol::CollectionStop;
 
 pub fn source_supports_relational_inputs(source: &CollectionDescription) -> bool {
