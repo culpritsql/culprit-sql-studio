@@ -604,6 +604,49 @@ mod tests {
         }
     }
 
+    fn table_lock(waiter: &str, object: &str) -> LockWait<()> {
+        LockWait {
+            session: waiter.into(),
+            mode: Some("CUSTOM_WRITE".into()),
+            resource: Some("TABLE".into()),
+            object: Some(object.into()),
+            index: None,
+            native: None,
+        }
+    }
+
+    #[test]
+    fn ambiguous_waiter_locks_cannot_choose_an_object_by_input_order() {
+        let sessions = [session("1", "busy", None, None), session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK"))];
+        let mut locks = [table_lock("2", "shop.orders"), table_lock("2", "shop.users")];
+        let expected = analyze_graph_in::<(), _>(&SeventhEngineClassifier, &sessions, &[], &[]).unwrap();
+        for _ in 0..2 {
+            let graph = analyze_graph_in(&SeventhEngineClassifier, &sessions, &locks, &[]).unwrap();
+            assert_eq!(graph, expected);
+            locks.reverse();
+        }
+        let one = analyze_graph_in(&SeventhEngineClassifier, &sessions, &locks[..1], &["2".into()]).unwrap();
+        assert_eq!(one.chains[0].lock.as_ref(), Some(&locks[0]));
+        assert!(one.chains[0].tree.children[0].context.is_none());
+    }
+
+    #[test]
+    fn the_blocking_headline_pairs_an_object_only_with_its_own_waiter() {
+        let sessions = [
+            session("1", "busy", None, None),
+            session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK")),
+            session("3", "waiting", Some("1"), Some("CUSTOM_READ_LOCK")),
+            session("4", "waiting", Some("1"), Some("OTHER_WAIT")),
+        ];
+        let graph =
+            analyze_graph_in(&SeventhEngineClassifier, &sessions, &[table_lock("4", "shop.orders")], &[]).unwrap();
+        let chain = &graph.chains[0];
+        assert_eq!(chain.wait_type.as_deref(), Some("CUSTOM_READ_LOCK"));
+        assert_eq!(chain.lock.as_ref().unwrap().session, "4");
+        assert!(chain.headline.contains("an exclusive table lock on shop.orders"), "{}", chain.headline);
+        assert!(chain.advice.contains("Enable snapshot readers on the custom engine."));
+    }
+
     #[test]
     fn custom_classifier_drives_graph_and_wording_without_portable_engine_spellings() {
         let classifier = SeventhEngineClassifier;
