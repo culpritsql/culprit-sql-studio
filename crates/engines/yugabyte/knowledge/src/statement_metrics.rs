@@ -1,6 +1,11 @@
 //! Native statement instrumentation shared by grouped scans and node-local counter captures.
-use culprit_model::Counter;
+use crate::{retries::RetryCounts, row::Columns, statements};
+use culprit_model::{
+    MeasurementScope, NativeQueryIdentity, Result, SharedResourceIdentity,
+    runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit},
+};
 use culprit_protocol::NativeRow;
+use culprit_yugabyte_portable::reports::StatementRetryCounts;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -46,11 +51,8 @@ impl Metric {
         }
     }
 
-    fn exact_count(self, row: &impl NativeRow, instruments: Instruments) -> Option<Counter> {
-        if !self.enabled(instruments) {
-            return None;
-        }
-        Counter::parse(row.value(self.column).flatten()?).ok()
+    pub(crate) fn point_key(self) -> RuntimeMetricKey {
+        RuntimeMetricKey::Native(format!("ysql.{}", self.column))
     }
 
     fn value(self, row: &impl NativeRow, instruments: Instruments) -> Option<f64> {
@@ -101,9 +103,35 @@ pub const METRICS: &[Metric] = &[
     RESTARTS,
 ];
 
+pub(crate) fn retry_counts(row: &Columns<'_>) -> Result<RetryCounts> {
+    RetryCounts::from_native(row.value(RETRIES.column)?, row.value(CONFLICTS.column)?, row.value(RESTARTS.column)?)
+}
+
+/// Interpret only an original node-local point using the same metric declarations as the capture.
+pub fn statement_retries(
+    source: &str,
+    sample: &culprit_protocol::StatementCounterSample,
+) -> Option<StatementRetryCounts> {
+    if !sample.is_valid()
+        || source != statements::SOURCE
+        || sample.scope != MeasurementScope::Node
+        || sample.member.as_ref()? != &statements::counter_member(&sample.identity)?
+    {
+        return None;
+    }
+    let count = |metric: Metric| {
+        let key = metric.point_key();
+        let point =
+            sample.totals.iter().find(|counter| counter.key == key && counter.unit == RuntimeMetricUnit::Count)?;
+        point.total.integer().map(|value| value.to_string())
+    };
+    StatementRetryCounts::recorded(count(RETRIES), count(CONFLICTS), count(RESTARTS))
+}
+
 impl Instruments {
-    pub fn measurements(self, row: &impl NativeRow) -> DocdbStatementMetrics {
-        DocdbStatementMetrics {
+    pub fn measurements(self, row: &impl NativeRow) -> Result<DocdbStatementMetrics> {
+        let retries = retry_counts(&Columns(row))?;
+        Ok(DocdbStatementMetrics {
             read_requests: READ_RPCS.value(row, self),
             write_requests: WRITE_RPCS.value(row, self),
             read_operations: READ_OPS.value(row, self),
@@ -118,10 +146,10 @@ impl Instruments {
             prevs: PREVS.value(row, self),
             read_ms: READ_TIME.value(row, self),
             write_ms: WRITE_TIME.value(row, self),
-            retries: RETRIES.exact_count(row, self),
-            conflict_retries: CONFLICTS.exact_count(row, self),
-            read_restarts: RESTARTS.exact_count(row, self),
-        }
+            retries: retries.total,
+            conflict_retries: retries.conflicts,
+            read_restarts: retries.read_restarts,
+        })
     }
 }
 
@@ -148,4 +176,20 @@ pub struct DocdbStatementMetrics {
     pub seeks: Option<f64>,
     pub nexts: Option<f64>,
     pub prevs: Option<f64>,
+}
+
+impl DocdbStatementMetrics {
+    pub fn query_retries(
+        &self,
+        query_id: &str,
+        identity: &NativeQueryIdentity,
+    ) -> Option<(SharedResourceIdentity, RetryCounts)> {
+        if query_id != identity.query_id {
+            return None;
+        }
+        let member = statements::counter_member(identity)?;
+        let counts =
+            RetryCounts { total: self.retries, conflicts: self.conflict_retries, read_restarts: self.read_restarts };
+        Some((member, counts))
+    }
 }

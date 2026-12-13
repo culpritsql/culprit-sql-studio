@@ -1,4 +1,5 @@
 use super::*;
+use crate::statement_metrics::retry_counts;
 use culprit_model::workload::StatementTemporaryWork;
 use culprit_protocol::text_query::QueryRead;
 use std::collections::VecDeque;
@@ -397,7 +398,7 @@ fn missing_or_invalid_measurements_do_not_turn_into_zero_or_hide_independent_ret
         ("docdb_wait_time", Some("NaN")),
         ("docdb_read_time", Some("-1")),
     ]);
-    let costs = Instruments { rpc: true, storage: true }.measurements(&values);
+    let costs = Instruments { rpc: true, storage: true }.measurements(&values).unwrap();
     assert_eq!(costs.retries, None);
     assert_eq!(costs.conflict_retries, Some(culprit_model::Counter::new(0)));
     assert_eq!(costs.read_restarts, Some(culprit_model::Counter::new(2)));
@@ -408,7 +409,7 @@ fn missing_or_invalid_measurements_do_not_turn_into_zero_or_hide_independent_ret
 #[test]
 fn retry_counts_stay_exact_and_malformed_wire_numbers_refuse_the_row() {
     let exact = statement(&[("total_retries", Some("9007199254740993")), ("read_restart_retries", Some("0"))]);
-    let counts = retries(&Columns(&exact)).unwrap();
+    let counts = retry_counts(&Columns(&exact)).unwrap();
     assert_eq!(counts.total.unwrap().get(), 9_007_199_254_740_993);
     assert_eq!(counts.conflicts, None);
     assert_eq!(counts.read_restarts.unwrap().get(), 0);
@@ -419,6 +420,7 @@ fn retry_counts_stay_exact_and_malformed_wire_numbers_refuse_the_row() {
     assert_eq!(metrics.read_restarts.map(culprit_model::Counter::get), Some(0));
 
     let malformed = statement(&[("total_retries", Some("1.5"))]);
+    assert!(Instruments::default().measurements(&malformed).is_err());
     assert!(decode_statement(&malformed, Instruments::default()).is_err());
-    assert!(retries(&Columns(&row(&[("total_retries", None)]))).is_err(), "missing alias is not SQL NULL");
+    assert!(retry_counts(&Columns(&row(&[("total_retries", None)]))).is_err(), "missing alias is not SQL NULL");
 }
