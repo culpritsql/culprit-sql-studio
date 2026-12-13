@@ -2,7 +2,7 @@
 
 use super::*;
 
-posture_rule!(server_posture, decide);
+posture_rule!(server_posture, decide, |_| Some(FindingCause::IntegrityCheckAge));
 
 const MAX_INTEGRITY_AGE_DAYS: f64 = 14.0;
 

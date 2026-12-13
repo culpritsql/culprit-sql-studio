@@ -493,7 +493,15 @@ fn native_decimal(value: &str, max_digits: usize) -> bool {
 pub type BackupHistoryReport =
     culprit_mssql_portable::reports::backup::BackupHistoryReport<culprit_protocol::NativeReadContext>;
 
-pub fn last_full_backup_days(report: &BackupHistoryReport) -> Option<f64> {
+/// Backup age and the exact native entry that supplied it. With an exhaustive empty
+/// history, database age supplies the lower bound without inventing a backup row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FullBackupAge<'a> {
+    pub days: f64,
+    pub observation_key: Option<&'a str>,
+}
+
+pub fn last_full_backup(report: &BackupHistoryReport) -> Option<FullBackupAge<'_>> {
     if !report.read_complete
         || report.source_state == SourceState::Unavailable
         || report.source.error_code.is_some()
@@ -510,14 +518,15 @@ pub fn last_full_backup_days(report: &BackupHistoryReport) -> Option<f64> {
             entry.native.backup_type() == Some(MssqlBackupType::Database)
                 && !matches!(&entry.native, MssqlBackupRecord::Msdb(b) if b.flags.damaged == Some(true))
         })
-        .filter_map(|entry| match &entry.native {
-            MssqlBackupRecord::AzureSqlDatabase(b) => Some(b.finished_without_offset.as_str()),
-            MssqlBackupRecord::Msdb(b) => b.finished_without_offset.as_deref(),
+        .filter_map(|entry| {
+            let finished = match &entry.native {
+                MssqlBackupRecord::AzureSqlDatabase(b) => b.finished_without_offset.as_str(),
+                MssqlBackupRecord::Msdb(b) => b.finished_without_offset.as_deref()?,
+            };
+            let days = crate::native_time::conservative_offset_free_age_days(finished, &report.context.observed_until)?;
+            Some(FullBackupAge { days, observation_key: Some(&entry.observation_key) })
         })
-        .filter_map(|finished| {
-            crate::native_time::conservative_offset_free_age_days(finished, &report.context.observed_until)
-        })
-        .min_by(|a, b| a.total_cmp(b));
+        .min_by(|a, b| a.days.total_cmp(&b.days));
 
     youngest_full_age.or_else(|| {
         if report.source.stopped.is_some() {
@@ -526,7 +535,7 @@ pub fn last_full_backup_days(report: &BackupHistoryReport) -> Option<f64> {
         let created = report.scope.native_database.qualifiers.get("database_created_without_offset")?;
         let created_age =
             crate::native_time::conservative_offset_free_age_days(created, &report.context.observed_until)?;
-        (created_age > 7.0).then_some(created_age)
+        (created_age > 7.0).then_some(FullBackupAge { days: created_age, observation_key: None })
     })
 }
 

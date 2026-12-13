@@ -1161,6 +1161,7 @@ fn retained_backup_age_links_only_the_latest_eligible_full_backup() {
         let gold = policy().analyze_originals(&[&original], "2026-03-25T12:02:00Z", &display(), vec![]).unwrap();
         gold.validate().unwrap();
         let stale = gold.findings.iter().find(|row| row.finding.check == "backup-retention-short").unwrap();
+        assert_eq!(stale.finding.facts.cause, Some(culprit_model::finding::FindingCause::FullBackupAge));
         assert_eq!(stale.inputs, [original.reference(position).unwrap()]);
         records.reverse();
     }
@@ -1305,6 +1306,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         .find(|row| row.finding.check == "integrity-check-overdue")
         .expect("integrity-check-overdue synthesized on local SQL Server");
     assert_eq!(overdue.finding.severity, Severity::High);
+    assert_eq!(overdue.finding.facts.cause, Some(culprit_model::finding::FindingCause::IntegrityCheckAge));
     assert_eq!(overdue.inputs, vec![local_capture.verified_original().unwrap().reference(0).unwrap()]);
 
     let mut azure_props_source = local_source;
