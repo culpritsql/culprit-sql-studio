@@ -1,4 +1,5 @@
 //! Real collection against a disposable database owned by dev/smoke-providers.py.
+#[cfg(feature = "sqlite")]
 use culprit_core::engine_ids;
 use culprit_core::{
     AuthKind, ConnectionSpec, EngineId, Environment, LocalizedText, SnapshotDraft as Snapshot, SnapshotOptIn,
@@ -562,7 +563,7 @@ async fn native_telemetry_survives_outbox_restart_and_analytical_projection() {
     telemetry_roundtrip(connection(), true).await;
 }
 
-#[cfg(feature = "collector")]
+#[cfg(all(feature = "collector", feature = "sqlite"))]
 #[tokio::test]
 async fn sqlite_telemetry_survives_outbox_restart_and_analytical_projection() {
     let root = tempfile::TempDir::with_prefix("culprit-file-pipeline-").unwrap();
