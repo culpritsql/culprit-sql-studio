@@ -93,7 +93,7 @@ mod settings;
 mod signals;
 pub mod sources;
 mod spread;
-mod sql_time;
+pub(crate) use culprit_mssql_knowledge::sql_time;
 mod statement;
 mod statement_origin;
 mod statistics;

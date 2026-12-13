@@ -6,6 +6,11 @@ pub type MssqlActivityPoint = culprit_protocol::activity::ActivityPoint<
     locks::MssqlActivityLock,
 >;
 
+pub const FRAME_CLOCK: &str = concat!(
+    include_str!("database_identity/catalog_binding.sql"),
+    "\nDECLARE /* culprit */ @at datetime2=SYSUTCDATETIME(), @native_now datetime2=SYSDATETIME();\n"
+);
+
 pub mod blocking;
 pub mod live;
 pub mod locks;
