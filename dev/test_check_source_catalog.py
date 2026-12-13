@@ -164,7 +164,7 @@ pub const OTHER: &str = "unregistered-rows";
         registration = f"culprit_mssql::{module}::NATIVE_ID"
         self.write(CHECK.CORE_COVERAGE, COVERAGE.replace("crate::telemetry::LATE_SOURCE", registration))
         sources = f"""pub const ALL: &[Source] = &[CPU];
-pub const CPU: Source = Source {{ name: crate::{module}::NATIVE_ID, reads: label, delivers: &[] }};"""
+pub const CPU: Source = Source {{ name: culprit_mssql_knowledge::{module}::NATIVE_ID, reads: label, delivers: &[] }};"""
         self.assertEqual(self.owner_errors("mssql", sources), [])
         errors = self.owner_errors("mssql", sources.replace("::NATIVE_ID", "::OTHER"))
         self.assertEqual(len(errors), 1)
