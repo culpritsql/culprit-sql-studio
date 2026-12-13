@@ -3,6 +3,19 @@
 //! CollectorHealth readiness/freshness safety invariants. Runs in normal `cargo test` without I/O.
 use super::*;
 use culprit_core::engine_ids;
+use culprit_workspace::capture_fixtures::{
+    Recovery,
+    activity::activity_evidence_cases,
+    database_properties::{DatabasePropertiesCase, database_properties_evidence},
+    file_io::file_io_evidence_cases,
+    instance_resources::process_cpu_profile::{ProcessCpuIntervalCase, process_cpu_interval_evidence},
+    memory_clerks::{MemoryClerkCase, memory_clerk_evidence},
+    performance_counters::{PerformanceCounterCase, performance_counter_evidence},
+    replication::{ReplicationCase, replication_evidence},
+    session_census::recent::{RecentClientCase, recent_client_evidence},
+    storage::{StorageCase, storage_evidence},
+    wait_counters::{WaitCounterCase, wait_counter_evidence},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct WatcherDatasetSpec {
@@ -826,7 +839,7 @@ async fn project_wire_rows(
     records: Vec<TelemetryRecord>,
     sequence: u64,
 ) -> Vec<(TelemetryStream, Value)> {
-    let recovery = corpus::Recovery::capture("conformance-verify", catalog.digest(), source, records, sequence);
+    let recovery = Recovery::capture("conformance-verify", catalog.digest(), source, records, sequence);
     recovery.manifest.validate().unwrap();
     let mut out = Vec::new();
     for batch in &recovery.manifest.batches {
@@ -942,13 +955,12 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 
     // Project canonical corpus records for all 13 Hub SQL tables and verify every projected/envelope pointer exists!
     let mut table_wires: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-    let [(_, cpu_rows_a), (cpu_src, cpu_rows_b)] =
-        corpus::process_cpu_interval_evidence(corpus::ProcessCpuIntervalCase::Exact);
+    let [(_, cpu_rows_a), (cpu_src, cpu_rows_b)] = process_cpu_interval_evidence(ProcessCpuIntervalCase::Exact);
     let _ = cpu_rows_a;
     let cpu_projected = project_wire_rows(&catalog, cpu_src, cpu_rows_b, 1).await;
     table_wires.insert("SqlServerCPUUtilization", cpu_projected.into_iter().map(|(_, w)| w).collect());
 
-    let (wait_src, wait_rows) = corpus::wait_counter_evidence(corpus::WaitCounterCase::Exact);
+    let (wait_src, wait_rows) = wait_counter_evidence(WaitCounterCase::Exact);
     let TelemetryRecord::WaitCounter(wait_sample) = &wait_rows[0] else { panic!() };
     assert!(wait_sample.resource_wait_time_ms().is_some());
     table_wires.insert(
@@ -956,19 +968,19 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         project_wire_rows(&catalog, wait_src, wait_rows, 2).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (clerk_src, clerk_rows) = corpus::memory_clerk_evidence(corpus::MemoryClerkCase::SharedInstance);
+    let (clerk_src, clerk_rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     table_wires.insert(
         "SqlServerMemoryUtilization",
         project_wire_rows(&catalog, clerk_src, clerk_rows, 3).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (perf_src, perf_rows) = corpus::performance_counter_evidence(corpus::PerformanceCounterCase::Exact);
+    let (perf_src, perf_rows) = performance_counter_evidence(PerformanceCounterCase::Exact);
     let perf_wires: Vec<Value> =
         project_wire_rows(&catalog, perf_src, perf_rows, 4).await.into_iter().map(|(_, w)| w).collect();
     table_wires.insert("SqlServerPerformanceCountersCommon", perf_wires.clone());
     table_wires.insert("SqlServerPerformanceCountersDetailed", perf_wires);
 
-    let (io_src, io_rows) = corpus::file_io_evidence_cases()
+    let (io_src, io_rows) = file_io_evidence_cases()
         .into_iter()
         .find(|(src, rows)| src.target.engine() == engine_ids::MSSQL && !rows.is_empty())
         .unwrap();
@@ -977,19 +989,19 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         project_wire_rows(&catalog, io_src, io_rows, 5).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (storage_src, storage_rows) = corpus::storage_evidence(corpus::StorageCase::FileCensus);
+    let (storage_src, storage_rows) = storage_evidence(StorageCase::FileCensus);
     table_wires.insert(
         "SqlServerDatabaseStorageUtilization",
         project_wire_rows(&catalog, storage_src, storage_rows, 6).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (prop_src, prop_rows) = corpus::database_properties_evidence(corpus::DatabasePropertiesCase::Exact);
+    let (prop_src, prop_rows) = database_properties_evidence(DatabasePropertiesCase::Exact);
     table_wires.insert(
         "SqlServerDatabaseProperties",
         project_wire_rows(&catalog, prop_src, prop_rows, 7).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (act_src, act_rows) = corpus::activity_evidence_cases()
+    let (act_src, act_rows) = activity_evidence_cases()
         .into_iter()
         .find(|(src, rows)| src.target.engine() == engine_ids::MSSQL && !rows.is_empty())
         .unwrap();
@@ -998,12 +1010,12 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         project_wire_rows(&catalog, act_src, act_rows, 8).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (client_src, client_rows) = corpus::recent_client_evidence(corpus::RecentClientCase::IdlePool);
+    let (client_src, client_rows) = recent_client_evidence(RecentClientCase::IdlePool);
     let frame_rows: Vec<ActivityFrameRow<'_>> = client_rows
         .iter()
         .map(|row| {
             let TelemetryRecord::Activity(observation) = row else { panic!() };
-            ActivityFrameRow { observation, reference: None }
+            ActivityFrameRow { observation: observation.as_ref(), reference: None }
         })
         .collect();
     let frame = ActivityFrameEvidence::new(&client_src, &frame_rows, true).unwrap();
@@ -1014,7 +1026,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         project_wire_rows(&catalog, client_src, client_rows, 9).await.into_iter().map(|(_, w)| w).collect(),
     );
 
-    let (ag_src, ag_rows) = corpus::replication_evidence(corpus::ReplicationCase::MssqlAvailabilityGroup);
+    let (ag_src, ag_rows) = replication_evidence(ReplicationCase::MssqlAvailabilityGroup);
     let ag_wires: Vec<Value> =
         project_wire_rows(&catalog, ag_src, ag_rows, 10).await.into_iter().map(|(_, w)| w).collect();
     table_wires.insert("SqlServerAvailabilityGroupStates", ag_wires.clone());
@@ -1046,8 +1058,8 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
     }
 
     // Linux SystemIdle = 0 must never fabricate other-process CPU utilization (Plan §2 / §4).
-    assert_eq!(corpus::ProcessCpuIntervalCase::LinuxIdle.expected_history_other_percent(), None);
-    assert_eq!(corpus::ProcessCpuIntervalCase::Exact.expected_history_other_percent(), Some(40));
+    assert_eq!(ProcessCpuIntervalCase::LinuxIdle.expected_history_other_percent(), None);
+    assert_eq!(ProcessCpuIntervalCase::Exact.expected_history_other_percent(), Some(40));
 
     // Hub PostgreSQL native vs externally measured host/cloud boundaries & explicit Cosmos deferral (Plan §1.4, §12).
     #[cfg(feature = "postgres")]

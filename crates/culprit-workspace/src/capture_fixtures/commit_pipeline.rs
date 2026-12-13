@@ -22,17 +22,22 @@ pub enum CommitPipelineCase {
     Exact,
     SingleLifetime,
     Partial,
+    #[cfg(test)]
     Denied,
+    #[cfg(test)]
     ForeignMember,
+    #[cfg(test)]
     Restart,
     ReusedTransaction,
     DecreasedBytes,
     NativeClockBackwards,
     UnknownRole,
     ChangedRole,
+    #[cfg(test)]
     UnknownFileBasis,
     LogCapacityDenied,
     FileReplaced,
+    #[cfg(test)]
     DuplicateFile,
     MissingActor,
     Postgres17,
@@ -152,6 +157,7 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     let mut after = transaction_point(&source, &changed, "2020-01-01T12:00:02Z");
     mutate_after(&mut after, case);
     let storage_case = match case {
+        #[cfg(test)]
         CommitPipelineCase::UnknownFileBasis => StorageCase::FileCensusUnknownBasis,
         CommitPipelineCase::LogCapacityDenied => StorageCase::FileCensusLogDenied,
         _ => StorageCase::FileCensus,
@@ -159,7 +165,13 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     let files_before = files_point(&source, storage_case, false);
     let mut files_after = files_point(&source, storage_case, true);
     mutate_after(&mut files_after, case);
-    if matches!(case, CommitPipelineCase::FileReplaced | CommitPipelineCase::DuplicateFile) {
+    let replacement = match case {
+        CommitPipelineCase::FileReplaced => Some(("2001", Some("new-native-file-generation"))),
+        #[cfg(test)]
+        CommitPipelineCase::DuplicateFile => Some(("1", None)),
+        _ => None,
+    };
+    if let Some((id, generation)) = replacement {
         for row in &mut files_after.records {
             if let TelemetryRecord::Operational(point) = row
                 && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -167,11 +179,9 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
                 )) = &mut point.body
                 && file.kind == FileKind::Log
             {
-                if case == CommitPipelineCase::FileReplaced {
-                    file.file_id = "2001".into();
-                    file.file_guid = Some("new-native-file-generation".into());
-                } else {
-                    file.file_id = "1".into();
+                file.file_id = id.into();
+                if let Some(generation) = generation {
+                    file.file_guid = Some(generation.into());
                 }
                 point.key = file.key().unwrap();
             }
@@ -268,11 +278,13 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
 }
 fn mutate_after(original: &mut CommitPipelineOriginalFixture, case: CommitPipelineCase) {
     match case {
+        #[cfg(test)]
         CommitPipelineCase::ForeignMember => {
             if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut original.source.partition {
                 member.native.id = "foreign-native-member".into();
             }
         }
+        #[cfg(test)]
         CommitPipelineCase::Restart => {
             if let SourcePartition::InstanceLocal { epoch, .. } = &mut original.source.partition {
                 *epoch = Some("another-native-process".into());
@@ -297,26 +309,25 @@ fn mutate_after(original: &mut CommitPipelineOriginalFixture, case: CommitPipeli
                 *database_writable = false;
             }
         }
-        CommitPipelineCase::Partial | CommitPipelineCase::Denied => {
-            let SourceObservation::Snapshot { snapshot: header, .. } = &mut original.source.observation else {
-                unreachable!()
-            };
-            if case == CommitPipelineCase::Partial {
-                for coverage in &mut header.sources {
-                    coverage.state = culprit_model::SourceState::Partial;
-                    coverage.complete_scope = false;
-                }
-            } else {
-                for coverage in &mut header.sources {
-                    *coverage = StateSourceCoverage::unavailable(
-                        coverage.source.clone(),
-                        culprit_model::ErrorCode::PermissionDenied,
-                        None,
-                    );
-                }
-                header.records = 0;
-                original.records.clear();
+        CommitPipelineCase::Partial => {
+            let SourceObservation::Snapshot { snapshot, .. } = &mut original.source.observation else { unreachable!() };
+            for coverage in &mut snapshot.sources {
+                coverage.state = culprit_model::SourceState::Partial;
+                coverage.complete_scope = false;
             }
+        }
+        #[cfg(test)]
+        CommitPipelineCase::Denied => {
+            let SourceObservation::Snapshot { snapshot, .. } = &mut original.source.observation else { unreachable!() };
+            for coverage in &mut snapshot.sources {
+                *coverage = StateSourceCoverage::unavailable(
+                    coverage.source.clone(),
+                    culprit_model::ErrorCode::PermissionDenied,
+                    None,
+                );
+            }
+            snapshot.records = 0;
+            original.records.clear();
         }
         _ => {}
     }

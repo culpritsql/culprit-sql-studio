@@ -73,155 +73,40 @@ pub struct LocalSnapshotCase {
 pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
     let case = |analysis, (source, records)| LocalSnapshotCase { analysis, source, records };
     vec![
-        case(
-            "performance_counters",
-            crate::capture_fixtures::performance_counters::performance_counter_evidence(
-                crate::capture_fixtures::performance_counters::PerformanceCounterCase::Exact,
-            ),
-        ),
-        case(
-            "tempdb_metadata_memory",
-            crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence(
-                crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase::Reserved,
-            ),
-        ),
-        case(
-            "table_memory",
-            crate::capture_fixtures::table_memory::table_memory_evidence(
-                crate::capture_fixtures::table_memory::TableMemoryCase::Exact,
-            ),
-        ),
-        case(
-            "full_text_populations",
-            crate::capture_fixtures::full_text_populations::full_text_population_evidence(
-                crate::capture_fixtures::full_text_populations::FullTextPopulationCase::Processing,
-            ),
-        ),
-        case(
-            "instance_resources",
-            crate::capture_fixtures::instance_resources::schedulers::instance_resource_scheduler_evidence(
-                crate::capture_fixtures::instance_resources::schedulers::SchedulerCase::Exact,
-            ),
-        ),
-        case(
-            "database_properties",
-            crate::capture_fixtures::database_properties::database_properties_evidence(
-                crate::capture_fixtures::database_properties::DatabasePropertiesCase::Exact,
-            ),
-        ),
-        case(
-            "table_full_text",
-            crate::capture_fixtures::table_full_text::table_full_text_evidence(
-                crate::capture_fixtures::table_full_text::TableFullTextCase::Enabled,
-            ),
-        ),
-        case(
-            "table_temporal",
-            crate::capture_fixtures::table_temporal::table_temporal_evidence(
-                crate::capture_fixtures::table_temporal::TableTemporalCase::SystemVersioned,
-            ),
-        ),
-        case(
-            "index_configuration",
-            crate::capture_fixtures::index_configuration::index_configuration_evidence(
-                crate::capture_fixtures::index_configuration::IndexConfigurationCase::Mixed,
-            ),
-        ),
-        case(
-            "indexed_views",
-            crate::capture_fixtures::indexed_views::indexed_views_evidence(
-                crate::capture_fixtures::indexed_views::IndexedViewsCase::Present,
-            ),
-        ),
-        case("compilation", crate::capture_fixtures::query_compilation_evidence()),
-        case(
-            "configured_log_rates",
-            crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases().remove(0),
-        ),
-        case(
-            "connection_outcomes",
-            crate::capture_fixtures::connection_outcomes::connection_outcome_evidence_cases().remove(0),
-        ),
-        case("jobs", crate::capture_fixtures::jobs::jobs_evidence(crate::capture_fixtures::jobs::JobsCase::Failed)),
-        case(
-            "cdc",
-            crate::capture_fixtures::cdc::cdc_evidence(crate::capture_fixtures::cdc::CdcCase::ErrorAndProgress),
-        ),
-        case(
-            "change_feed",
-            crate::capture_fixtures::change_feed::change_feed_evidence(
-                crate::capture_fixtures::change_feed::ChangeFeedCase::ProgressAndError,
-            ),
-        ),
-        case(
-            "columnstore_rowgroups",
-            crate::capture_fixtures::columnstore_rowgroups::columnstore_rowgroup_evidence(
-                crate::capture_fixtures::columnstore_rowgroups::ColumnstoreRowgroupCase::States,
-            ),
-        ),
-        case(
-            "suspect_pages",
-            crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(
-                crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase::RepairedOnly,
-            ),
-        ),
-        case(
-            "backup_history",
-            crate::capture_fixtures::backup_history::backup_history_evidence(
-                crate::capture_fixtures::backup_history::BackupHistoryCase::MultipleRecords,
-            ),
-        ),
-        case("request_memory", crate::capture_fixtures::request_memory::request_memory_evidence_cases().remove(0)),
-        case("task_space", crate::capture_fixtures::task_space::task_space_evidence_cases().remove(0)),
-        case(
-            "current_request_work",
-            crate::capture_fixtures::current_request_work::current_request_work_evidence_cases().remove(0),
-        ),
-        case("statement_work", crate::capture_fixtures::statement_work::statement_work_evidence_cases().remove(0)),
-        case(
-            "maintenance_progress",
-            crate::capture_fixtures::maintenance_progress::maintenance_progress_evidence_cases().remove(0),
-        ),
+        case("performance_counters", performance_counter_evidence(PerformanceCounterCase::Exact)),
+        case("tempdb_metadata_memory", tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved)),
+        case("table_memory", table_memory_evidence(TableMemoryCase::Exact)),
+        case("full_text_populations", full_text_population_evidence(FullTextPopulationCase::Processing)),
+        case("instance_resources", instance_resource_scheduler_evidence(SchedulerCase::Exact)),
+        case("database_properties", database_properties_evidence(DatabasePropertiesCase::Exact)),
+        case("table_full_text", table_full_text_evidence(TableFullTextCase::Enabled)),
+        case("table_temporal", table_temporal_evidence(TableTemporalCase::SystemVersioned)),
+        case("index_configuration", index_configuration_evidence(IndexConfigurationCase::Mixed)),
+        case("indexed_views", indexed_views_evidence(IndexedViewsCase::Present)),
+        case("compilation", query_compilation_evidence()),
+        case("configured_log_rates", configured_log_rate_evidence_cases().remove(0)),
+        case("connection_outcomes", connection_outcome_evidence_cases().remove(0)),
+        case("jobs", jobs_evidence(JobsCase::Failed)),
+        case("cdc", cdc_evidence(CdcCase::ErrorAndProgress)),
+        case("change_feed", change_feed_evidence(ChangeFeedCase::ProgressAndError)),
+        case("columnstore_rowgroups", columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States)),
+        case("suspect_pages", suspect_page_history_evidence(SuspectPageHistoryCase::RepairedOnly)),
+        case("backup_history", backup_history_evidence(BackupHistoryCase::MultipleRecords)),
+        case("request_memory", request_memory_evidence_cases().remove(0)),
+        case("task_space", task_space_evidence_cases().remove(0)),
+        case("current_request_work", current_request_work_evidence_cases().remove(0)),
+        case("statement_work", statement_work_evidence_cases().remove(0)),
+        case("maintenance_progress", maintenance_progress_evidence_cases().remove(0)),
         case(
             "completed_spills",
-            crate::capture_fixtures::completed_spills::completed_spill_evidence_cases()
-                .into_iter()
-                .find(|case| case.name == "recorded_spills")
-                .unwrap()
-                .runtime,
+            completed_spill_evidence_cases().into_iter().find(|case| case.name == "recorded_spills").unwrap().runtime,
         ),
-        case(
-            "storage",
-            crate::capture_fixtures::storage::storage_evidence(crate::capture_fixtures::storage::StorageCase::Exact),
-        ),
-        case(
-            "pool_settings",
-            crate::capture_fixtures::pool_settings::pool_settings_evidence(
-                crate::capture_fixtures::pool_settings::PoolSettingsCase::Exact,
-            ),
-        ),
-        case(
-            "wait_counters",
-            crate::capture_fixtures::wait_counters::pool_wait_counter_evidence(
-                crate::capture_fixtures::wait_counters::PoolWaitCounterCase::GeneralPurpose,
-            ),
-        ),
-        case(
-            "replication",
-            crate::capture_fixtures::replication::replication_evidence(
-                crate::capture_fixtures::replication::ReplicationCase::MssqlHyperscale,
-            ),
-        ),
-        case(
-            "group_replication",
-            crate::capture_fixtures::group_replication::group_replication_evidence(
-                crate::capture_fixtures::group_replication::GroupReplicationCase::Queued,
-            ),
-        ),
-        case(
-            "galera",
-            crate::capture_fixtures::galera::galera_evidence(crate::capture_fixtures::galera::GaleraCase::Queued),
-        ),
+        case("storage", storage_evidence(StorageCase::Exact)),
+        case("pool_settings", pool_settings_evidence(PoolSettingsCase::Exact)),
+        case("wait_counters", pool_wait_counter_evidence(PoolWaitCounterCase::GeneralPurpose)),
+        case("replication", replication_evidence(ReplicationCase::MssqlHyperscale)),
+        case("group_replication", group_replication_evidence(GroupReplicationCase::Queued)),
+        case("galera", galera_evidence(GaleraCase::Queued)),
     ]
 }
 /// These modes exercise real local manifest settlement, never native database behavior or cost.
@@ -244,7 +129,7 @@ impl LocalCaptureFixture {
         case: SourceAcquisitionCase,
         route: Option<crate::collector::outbox::CaptureRoute<'_>>,
     ) -> Self {
-        let source = crate::capture_fixtures::page_server_reads::page_server_read_evidence_cases().remove(0).source;
+        let source = page_server_read_evidence_cases().remove(0).source;
         let records = vec![];
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("outbox");
@@ -714,7 +599,7 @@ impl TelemetrySource for OriginalSource {
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         self.acquisition.map(|case| {
-            let mut metrics = crate::capture_fixtures::source_overhead::native_source_overhead_read_metrics();
+            let mut metrics = native_source_overhead_read_metrics();
             if case == SourceAcquisitionCase::Unconfirmed {
                 metrics.active_tasks = 1;
             }
