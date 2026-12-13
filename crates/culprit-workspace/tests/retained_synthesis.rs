@@ -151,6 +151,9 @@ async fn newest_same_owner_interval_revision_replaces_prior_counts_and_retains_e
     assert_eq!(result.superseded[0].previous.capture, *old.capture());
     assert_eq!(result.superseded[0].selected.capture, *new.capture());
     assert!(result.gaps.is_empty());
+
+    let newest_first = analyze_window(&[&new, &old, &new], &window(6, 7)).unwrap();
+    assert_eq!(serde_json::to_value(newest_first).unwrap(), serde_json::to_value(result).unwrap());
 }
 #[tokio::test]
 async fn native_epoch_and_unknown_identity_never_become_one_time_window_total() {
