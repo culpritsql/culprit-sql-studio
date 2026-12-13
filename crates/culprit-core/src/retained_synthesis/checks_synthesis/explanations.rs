@@ -303,7 +303,10 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
     }
     if let Some(header) = source.observation.snapshot() {
         let valid = match header.dataset {
-            SnapshotDataset::Cleanup => record.retained_cleanup_point().is_some(),
+            SnapshotDataset::Cleanup => matches!(
+                record.operational().and_then(|row| row.body.cleanup_observation()),
+                Some(crate::facts::CleanupObservation::Horizon(_))
+            ),
             SnapshotDataset::NativeFailures => records.iter().all(|row| {
                 row.row()
                     .record
@@ -342,20 +345,10 @@ fn original_observation_impl(
             let selected = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
             dataset.incident_sample(selected.row().record.operational())?.explain(original, position, engine)
         }
-        SnapshotDataset::Cleanup => match original
-            .records()
-            .get(position)
-            .ok_or_else(|| locate_error!(invalid()))?
-            .row()
-            .record
-            .operational()
-            .and_then(|row| row.body.engine_fact())
-        {
-            Some(fact) if fact.is_retained_cleanup_owner() => {
-                TelemetryRecord::explain_retained_cleanup(original, position)
-            }
-            _ => Err(locate_error!(invalid())),
-        },
+        SnapshotDataset::Cleanup => {
+            let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
+            culprit_evidence::original_projection::cleanup::incident(original, position, report)
+        }
         SnapshotDataset::NativeFailures => native_failure_observation(original, position),
         SnapshotDataset::Operational => match declared_meaning(original.source())? {
             Some(meaning) => Ok(meaning.explain_original(original, position)?.unwrap_or_default()),
