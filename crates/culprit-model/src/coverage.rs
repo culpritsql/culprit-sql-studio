@@ -516,6 +516,14 @@ pub struct StateSourceCoverage {
     pub stopped: Option<CollectionStop>,
 }
 impl StateSourceCoverage {
+    /// A recorded stop is more specific than the generic source error accompanying it.
+    pub fn failure_message(
+        &self,
+        on_error: impl FnOnce(ErrorCode) -> crate::i18n::Message,
+    ) -> Option<crate::i18n::Message> {
+        self.stopped.map(CollectionStop::message).or_else(|| self.error_code.map(on_error))
+    }
+
     pub fn source_id(&self) -> crate::Result<SourceId> {
         SourceId::parse(&self.source)
     }
