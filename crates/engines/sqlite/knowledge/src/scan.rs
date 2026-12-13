@@ -1,4 +1,5 @@
 //! Assemble a portable scan and the native sample from one held read-only file session.
+use culprit_model::catalog::options;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_model::{
@@ -348,7 +349,7 @@ fn attach_triggers(session: &mut impl Session, tables: &mut [TableStat]) -> Resu
             t.storage
                 .get_or_insert_with(culprit_model::catalog::TableStorage::default)
                 .options
-                .push(format!("trigger={name}:{events}"));
+                .push(options::trigger(name, &events));
         }
     }
     Ok(())

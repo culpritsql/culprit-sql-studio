@@ -1,6 +1,7 @@
 //! Heap, freeze, WAL and job evidence. Each query keeps its original counter population.
 
 use crate::family::iso_seconds;
+use culprit_model::catalog::options;
 use culprit_model::{Counter, UtcInstant};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
@@ -318,9 +319,9 @@ pub fn decode_heap_storage(row: &impl culprit_protocol::NativeRow) -> culprit_mo
 pub fn project_table_storage(native: HeapStorage) -> ((String, String), culprit_model::catalog::TableStorage) {
     let mut options = native.options;
     if let Some(bound) = native.partition_bound {
-        options.push(format!("partition_bound={bound}"));
+        options.push(options::partition_bound(bound));
     }
-    options.extend(native.triggers.into_iter().map(|trigger| format!("trigger={trigger}")));
+    options.extend(native.triggers.into_iter().map(options::trigger_definition));
     (
         (native.schema_name, native.table_name),
         culprit_model::catalog::TableStorage {
