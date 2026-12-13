@@ -2,6 +2,7 @@ use super::*;
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, text};
 use culprit_model::{ErrorCode, Result};
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use std::collections::BTreeSet;
 
 pub mod report;
@@ -167,6 +168,32 @@ impl MssqlPoolSettingsMembership {
                 }
             }
     }
+}
+
+/// A pool setting must belong to the observed membership and current point.
+/// Ordinary source rows cannot borrow the pool namespace.
+pub fn setting_fits_membership(row: &SettingObservation, membership: Option<&MssqlPoolSettingsMembership>) -> bool {
+    if !row.is_valid() {
+        return false;
+    }
+    let Some(membership) = membership else {
+        return row.source != MSSQL_POOL_SETTINGS_SOURCE;
+    };
+    membership.point.is_some()
+        && row.source == MSSQL_POOL_SETTINGS_SOURCE
+        && row.namespace == MSSQL_POOL_SETTINGS_NAMESPACE
+        && row.scope == culprit_model::MeasurementScope::Pool
+        && row.nature == SettingNature::Configuration
+        && mssql_pool_setting_unit(&row.name).is_some_and(|unit| row.unit.as_deref() == Some(unit))
+        && row.value.as_deref().is_none_or(|value| valid_pool_setting_value(&row.name, value))
+        && row.value_in_use.is_none()
+        && row.value_for_secondary.is_none()
+        && row.native_source.as_deref() == Some(MSSQL_POOL_SETTINGS_NAMESPACE)
+        && row.native_context.is_none()
+        && row.pending_restart.is_none()
+        && row.native_is_default.is_none()
+        && row.default_value.is_none()
+        && row.default_source == SettingDefaultSource::Unknown
 }
 
 pub fn valid_pool_setting_value(name: &str, value: &str) -> bool {

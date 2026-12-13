@@ -8,6 +8,7 @@ use culprit_model::{
     },
 };
 use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_store_adx::projection::{self, ScalarType};
 use culprit_store_adx::schema::*;
 use serde_json::{Value, json};

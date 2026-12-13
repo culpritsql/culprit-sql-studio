@@ -14,6 +14,7 @@ use culprit_mssql::catalog::{
 };
 use culprit_mssql_portable::reports::catalog::MssqlIndexUsage;
 use culprit_protocol::SourcePartition;
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
 pub(super) fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(

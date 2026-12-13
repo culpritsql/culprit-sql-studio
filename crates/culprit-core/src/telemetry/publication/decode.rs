@@ -30,7 +30,9 @@ pub fn decode_record(
         TelemetryStream::WaitCounterSamples => {
             Decoded::Record(Box::new(TelemetryRecord::WaitCounter(WaitCounter::decode(values)?)))
         }
-        TelemetryStream::SettingObservations => Decoded::Record(Box::new(setting(values)?)),
+        TelemetryStream::SettingObservations => {
+            Decoded::Record(Box::new(TelemetryRecord::Setting(Setting::decode(values)?)))
+        }
         TelemetryStream::ActivityObservations => Activity::decode(&payloads)?.map(TelemetryRecord::from),
         TelemetryStream::OperationalSamples
         | TelemetryStream::ObjectDefinitions
@@ -138,25 +140,4 @@ fn resources(source: &CollectionDescription, values: &Map<String, Value>) -> Res
 
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
-}
-
-fn setting(values: &Map<String, Value>) -> Result<TelemetryRecord> {
-    let row = Setting::read(values);
-    Ok(TelemetryRecord::Setting(SettingObservation {
-        source: row.native_source.text()?.into(),
-        namespace: row.setting_namespace.text()?.into(),
-        name: row.setting_name.text()?.into(),
-        scope: row.measurement_scope.decode_text()?,
-        nature: row.setting_nature.decode_text()?,
-        value: row.configured_value.optional_text()?.map(str::to_owned),
-        value_in_use: row.active_value.optional_text()?.map(str::to_owned),
-        value_for_secondary: row.secondary_value.optional_text()?.map(str::to_owned),
-        unit: row.native_unit.optional_text()?.map(str::to_owned),
-        native_context: row.native_context.optional_text()?.map(str::to_owned),
-        native_source: row.native_value_source.optional_text()?.map(str::to_owned),
-        pending_restart: row.pending_restart.decode()?,
-        native_is_default: row.native_is_default.decode()?,
-        default_value: row.default_value.optional_text()?.map(str::to_owned),
-        default_source: row.default_source.decode_text()?,
-    }))
 }

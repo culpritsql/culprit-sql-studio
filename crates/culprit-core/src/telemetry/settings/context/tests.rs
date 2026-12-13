@@ -230,9 +230,9 @@ fn native_mssql_row(
 
 #[test]
 fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
-    use crate::telemetry::SettingObservation;
     use culprit_model::MeasurementScope;
     use culprit_mssql::catalog::settings::SettingsCatalog;
+    use culprit_protocol::settings::SettingObservation;
 
     let context = NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() };
     for (catalog, field) in [
@@ -245,26 +245,26 @@ fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
         let live = row.application().unwrap();
         let actual: SettingObservation = row.into();
         assert_eq!(context.project(&actual).as_ref(), Some(&live));
-        assert_eq!(actual.to_mssql_setting().as_ref(), Some(&live));
+        assert_eq!(culprit_mssql::catalog::settings::project_observation(&actual).as_ref(), Some(&live));
         assert_eq!(live.value, if catalog == SettingsCatalog::Server { "8" } else { "5" });
 
         let mut swapped = actual.clone();
         swapped.scope =
             if catalog == SettingsCatalog::Server { MeasurementScope::Database } else { MeasurementScope::Server };
         assert!(context.project(&swapped).is_none());
-        assert!(swapped.to_mssql_setting().is_none());
+        assert!(culprit_mssql::catalog::settings::project_observation(&swapped).is_none());
 
         let mut foreign = actual;
         foreign.source = SettingsCatalog::Pool.source().into();
         assert!(context.project(&foreign).is_none());
-        assert!(foreign.to_mssql_setting().is_none());
+        assert!(culprit_mssql::catalog::settings::project_observation(&foreign).is_none());
     }
 }
 
 #[test]
 fn recorded_sql_server_settings_refuse_grouped_and_substituted_source_names() {
-    use crate::telemetry::SettingObservation;
     use culprit_mssql::catalog::settings::SettingsCatalog;
+    use culprit_protocol::settings::SettingObservation;
     let context = NativeSettingsContext { format: NativeSettingsFormat::MssqlSettings, version: "16".into() };
     for (catalog, field, wrong) in [
         (SettingsCatalog::Scoped, "MAXDOP", SettingsCatalog::Database),
@@ -278,7 +278,7 @@ fn recorded_sql_server_settings_refuse_grouped_and_substituted_source_names() {
         for source in [culprit_model::coverage::sources::SETTINGS, wrong.source()] {
             saved.source = source.into();
             assert!(context.project(&saved).is_none(), "{catalog:?}: {source}");
-            assert!(saved.to_mssql_setting().is_none());
+            assert!(culprit_mssql::catalog::settings::project_observation(&saved).is_none());
         }
     }
 }

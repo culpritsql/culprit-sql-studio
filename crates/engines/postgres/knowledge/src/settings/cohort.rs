@@ -1,4 +1,5 @@
 //! PostgreSQL owns a settings cohort's version, point validity and advice.
+use culprit_protocol::settings::{SettingNature, SettingObservation};
 use std::collections::BTreeSet;
 
 use culprit_model::{DatabaseIdentity, MeasurementScope, SharedResourceKind, catalog::Setting};
@@ -34,13 +35,44 @@ impl PostgresSettingsContext {
     }
 
     pub fn project(&self, observation: &impl PostgresSettingRow) -> Option<Setting> {
-        self.is_valid().then(|| project(observation.postgres_setting_fields())).flatten()
+        self.is_valid().then(|| observation.to_postgres_setting()).flatten()
     }
 }
 
 /// A host settings record supplies only its intrinsic validity and observed native fields.
 pub trait PostgresSettingRow {
     fn postgres_setting_fields(&self) -> SettingsFields<'_>;
+
+    /// Project the observed native value independently of catalog completeness and action authority.
+    fn to_postgres_setting(&self) -> Option<Setting> {
+        project(self.postgres_setting_fields())
+    }
+
+    /// The observed recovery role is independent of session write permission.
+    /// Keep a standby's raw facts without diagnosing primary-only maintenance there.
+    fn to_postgres_setting_for_role(&self, database_writable: Option<bool>) -> Option<Setting> {
+        let fields = self.postgres_setting_fields();
+        if !applies_to_role(fields.name, database_writable) {
+            return None;
+        }
+        project(fields)
+    }
+}
+
+impl PostgresSettingRow for SettingObservation {
+    fn postgres_setting_fields(&self) -> SettingsFields<'_> {
+        SettingsFields {
+            valid: self.is_valid(),
+            configuration: self.nature == SettingNature::Configuration,
+            source: &self.source,
+            namespace: &self.namespace,
+            name: &self.name,
+            scope: self.scope,
+            current: self.value_in_use.as_deref().or(self.value.as_deref()),
+            unit: self.unit.as_deref(),
+            default: self.default_value.as_deref(),
+        }
+    }
 }
 
 impl PostgresSettingRow for crate::family::settings::SettingRow {
@@ -333,3 +365,6 @@ mod problem_tests {
         assert_eq!(settings_problem(&advice), Some(culprit_model::t!("engine.collected_analysis.recovery_settings")));
     }
 }
+
+#[cfg(test)]
+mod observations;

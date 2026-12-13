@@ -2,12 +2,13 @@
 use crate::{
     Observation, ObservationBody,
     telemetry::{
-        CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SettingDefaultSource, SettingNature,
-        SettingObservation, SnapshotDataset, SourceObservation, TelemetryRecord,
+        CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
+        TelemetryRecord,
     },
 };
 use culprit_model::{MeasurementScope, error::Result, error_detail::CollectionStop, native_counters::NativeCounterSet};
 use culprit_protocol::MeaningKey;
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_sqlite_knowledge::{
     reads::{self, FileDataset},
     selected::{
@@ -298,8 +299,8 @@ fn wal_health(observation: &Observation) -> Option<super::SqliteFileHealth> {
 #[cfg(test)]
 mod tests {
     use super::{SETTINGS_CONTEXT, SETTINGS_NAMESPACE, project_setting, reads};
-    use crate::telemetry::{SettingDefaultSource, SettingNature, SettingObservation};
     use culprit_model::{MeasurementScope, error_detail::CollectionStop};
+    use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
     fn setting_row(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
         SettingObservation {

@@ -79,7 +79,7 @@ impl NativeEngineSpec for Yugabyte {
     }
 
     fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
-        Some(crate::telemetry::SettingObservation::to_yugabyte_setting)
+        Some(culprit_yugabyte_knowledge::settings::project_observation)
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {

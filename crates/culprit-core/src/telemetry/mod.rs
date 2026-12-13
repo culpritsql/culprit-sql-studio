@@ -1,6 +1,7 @@
 //! Bounded source observations. Export completeness describes reads, never atomicity or proven source continuity.
 
 use culprit_protocol::connection_control::CollectorConnectionObservation;
+use culprit_protocol::settings::SettingObservation;
 #[cfg(test)]
 export_bindings!(CollectionRequest, TelemetryRecord,);
 
@@ -311,8 +312,7 @@ pub use retained_plans::NativeRetainedPlan;
 pub use runtime::RuntimeMeasurement;
 pub use settings::{
     CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, PostgresSettingsRead,
-    RecordedPoolSettingsRead, SettingDefaultSource, SettingNature, SettingObservation, mssql_pool_settings_membership,
-    validate_mssql_pool_settings_read,
+    RecordedPoolSettingsRead, mssql_pool_settings_membership, validate_mssql_pool_settings_read,
 };
 pub use state::{
     NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription, is_cached_runtime,

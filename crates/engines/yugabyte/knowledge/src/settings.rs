@@ -59,3 +59,24 @@ pub fn project_node(
         })
         .collect())
 }
+
+/// Only a native node-level observation describes a shared server setting. A session override does not.
+pub fn project_observation(
+    row: &culprit_protocol::settings::SettingObservation,
+) -> Option<culprit_model::catalog::Setting> {
+    use culprit_protocol::settings::SettingNature;
+    if !row.is_valid()
+        || row.nature != SettingNature::Configuration
+        || row.scope != culprit_model::MeasurementScope::Node
+    {
+        return None;
+    }
+    crate::family::settings::project(
+        &row.namespace,
+        row.scope,
+        &row.name,
+        row.value_in_use.as_deref().or(row.value.as_deref()),
+        row.unit.as_deref(),
+        row.default_value.as_deref(),
+    )
+}

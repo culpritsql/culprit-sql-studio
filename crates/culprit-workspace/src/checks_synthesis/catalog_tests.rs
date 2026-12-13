@@ -20,6 +20,7 @@ use culprit_model::{
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 #[cfg(feature = "collector")]
 use culprit_protocol::{CollectionStatus, DiagnosticCaptureRef, TelemetryStream};
 use culprit_protocol::{
@@ -1754,7 +1755,7 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
             Some(pool_bytes.into()),
         )
         .unwrap();
-        let row = TelemetryRecord::Setting(SettingObservation::from_mysql_global_variable(global).unwrap());
+        let row = TelemetryRecord::Setting(global.into_observation().unwrap());
         capture(source, vec![row], seq, from, EvidenceFamily::SettingObservations)
     };
     let my_s1 = my_settings_cap(402, "2020-01-01T10:00:00Z", "2020-01-01T10:00:01Z", "134217728").await;

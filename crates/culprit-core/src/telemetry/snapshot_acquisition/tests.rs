@@ -3,12 +3,13 @@ use super::{
     SnapshotDataset, SourceObservation, SourcePartition, StateSnapshotDescription,
 };
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, NativeSettingsFormat, PagedSnapshotDescription, SettingDefaultSource,
-    SettingNature, SettingObservation, SnapshotCompletionHeader, SourceCompletion, TelemetryRecord,
+    CollectionRequest, CollectionSelection, NativeSettingsFormat, PagedSnapshotDescription, SnapshotCompletionHeader,
+    SourceCompletion, TelemetryRecord,
 };
 use culprit_model::plan::digest;
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, TelemetryStream};
 
 fn execution(writable: bool) -> NativeReadContext {

@@ -1,5 +1,6 @@
 //! Explicit controlled Settings facts shared by pure rule and wording tests.
 use crate::SnapshotDraft as Snapshot;
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
 /// These are explicit controlled native facts for the existing pure rule tests, never provider admission.
 pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: bool) {

@@ -5,12 +5,11 @@ use super::{
     SnapshotSource, SourceCompletion, SourceObservation, SourcePartition, SourceShutdown, TelemetryRecord,
     TelemetrySource, TelemetryStream, UNTIL, batch,
 };
-use crate::telemetry::{
-    NativeSettingsContext, NativeSettingsFormat, SettingDefaultSource, SettingNature, SettingObservation,
-};
+use crate::telemetry::{NativeSettingsContext, NativeSettingsFormat};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::NativeReadContext;
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
 struct Acquired {
     inner: Reader,

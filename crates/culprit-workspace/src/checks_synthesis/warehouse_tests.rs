@@ -11,6 +11,7 @@ use culprit_model::{
     events::EventSource,
     time::canonical_time,
 };
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{
     CollectionTarget, MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES, SourcePartition, TelemetryStream,
     derived_diagnosis::DerivedChangeEvaluation,

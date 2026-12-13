@@ -37,7 +37,8 @@ pub(crate) use native::retained_settings_product_id;
 pub use native::{NativeEngineSpec, ReplicaStatuses, native_spec};
 
 /// Native projection for a plain snapshot that does not carry a settings-format header.
-pub type PlainSettingProjection = fn(&crate::telemetry::SettingObservation) -> Option<culprit_model::catalog::Setting>;
+pub type PlainSettingProjection =
+    fn(&culprit_protocol::settings::SettingObservation) -> Option<culprit_model::catalog::Setting>;
 
 /// Resolve the closed static [`culprit_model::AdviceFragmentSet`] for `engine_tag` during deserialization.
 ///

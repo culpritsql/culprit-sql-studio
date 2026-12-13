@@ -9,6 +9,7 @@ use culprit_model::{
 };
 use culprit_mssql::{catalog::settings::bounded_budget as settings_budget, resources::counter_capture::wait_budget};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 
 fn framed_settings_row(row: NativeRow) -> NativeRow {
@@ -132,7 +133,7 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
         assert_eq!(mi.close().await, SourceShutdown::Quiescent);
     }
 
-    // Null value/default produces SettingObservation whose to_mssql_setting() is None.
+    // Missing values and defaults must not produce an application setting.
     let mut null_scoped = boxed_settings_replies();
     null_scoped[8] = Ok(vec![framed_settings_row(replace(
         &scoped_setting_row(),
@@ -150,7 +151,7 @@ async fn boxed_mi_azure_and_profiled_settings_compose_export_and_safety_acquisit
     };
     assert_eq!(value.value, None);
     assert_eq!(value.native_is_default, None);
-    assert!(value.to_mssql_setting().is_none());
+    assert!(culprit_mssql::catalog::settings::project_observation(value).is_none());
     assert_eq!(null_src.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(null_src.close().await, SourceShutdown::Quiescent);
 

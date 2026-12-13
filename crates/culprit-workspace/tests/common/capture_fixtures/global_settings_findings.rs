@@ -1,7 +1,7 @@
 //! Controlled original SHOW/global settings facts; canonical readers still supply all original proof.
 use super::{
-    CollectionDescription, NativeSettingsContext, NativeSettingsFormat, SettingNature, SettingObservation,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, NativeSettingsContext, NativeSettingsFormat, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
 use culprit_model::{
@@ -12,6 +12,7 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::galera::MARIADB_SERVER_UID_NAMESPACE;
 use culprit_mysql_knowledge::{reads::Flavor, settings::GlobalVariableReading};
+use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlobalSettingsFindingCase {
@@ -47,10 +48,8 @@ pub fn global_settings_finding_evidence(
     case: GlobalSettingsFindingCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let format = NativeSettingsFormat::from(flavor);
-    let observed_setting = |name, value| {
-        SettingObservation::from_mysql_global_variable(GlobalVariableReading::new(flavor, name, value).unwrap())
-            .unwrap()
-    };
+    let observed_setting =
+        |name, value| GlobalVariableReading::new(flavor, name, value).unwrap().into_observation().unwrap();
     let target: CollectionTarget = DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MYSQL,
         "native-settings",

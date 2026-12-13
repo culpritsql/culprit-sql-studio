@@ -1,7 +1,7 @@
 use super::mssql_pool_settings_membership;
 use crate::telemetry::{
-    CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SettingDefaultSource, SettingNature,
-    SettingObservation, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+    CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
@@ -11,6 +11,7 @@ use culprit_mssql::resources::pool::settings::{
     MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
     MssqlPoolSettingsPoint, mssql_pool_setting_unit,
 };
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 
 fn source() -> CollectionDescription {
@@ -84,7 +85,7 @@ fn original_pool_membership_and_current_point_keep_nullable_zero_configuration_a
     for name in MSSQL_POOL_SETTING_NAMES {
         for value in [None, Some("0"), Some("100")] {
             let point = setting(name, value);
-            assert!(point.fits_source(&source));
+            assert!(source.accepts_setting(&point));
             let record = ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "pool-original".into(), revision: None },
@@ -106,7 +107,7 @@ fn database_group_fields_foreign_units_and_inferred_active_default_or_reset_valu
         if field == "min_cpu" {
             value.scope = MeasurementScope::Database;
         }
-        assert!(!value.fits_source(&source), "{field}");
+        assert!(!source.accepts_setting(&value), "{field}");
     }
     for mutation in ["unit", "in-use", "default", "context", "restart", "namespace", "source", "measurement"] {
         let mut value = setting("max_memory", Some("75"));
@@ -124,16 +125,16 @@ fn database_group_fields_foreign_units_and_inferred_active_default_or_reset_valu
             "source" => value.source = "another-source".into(),
             _ => value.nature = SettingNature::Measurement,
         }
-        assert!(!value.fits_source(&source), "{mutation}");
+        assert!(!source.accepts_setting(&value), "{mutation}");
     }
 }
 #[test]
 fn canonical_native_integers_reject_negative_fractional_nonfinite_overflow_and_out_of_range_percentages() {
     for value in ["-1", "1.0", "NaN", "inf", "01", "+1", "101", "4294967296"] {
-        assert!(!setting("min_cpu", Some(value)).fits_source(&source()), "{value}");
+        assert!(!source().accepts_setting(&setting("min_cpu", Some(value))), "{value}");
     }
-    assert!(setting("pool_max_io", Some("2147483647")).fits_source(&source()));
-    assert!(!setting("pool_max_io", Some("2147483648")).fits_source(&source()));
+    assert!(source().accepts_setting(&setting("pool_max_io", Some("2147483647"))));
+    assert!(!source().accepts_setting(&setting("pool_max_io", Some("2147483648"))));
 }
 #[test]
 fn native_member_guids_selected_point_role_and_clock_are_required_without_target_or_zero_substitutes() {
@@ -196,7 +197,7 @@ fn native_member_guids_selected_point_role_and_clock_are_required_without_target
                 }
             }
         }
-        assert!(!setting("min_cpu", Some("0")).fits_source(&value), "{mutation}");
+        assert!(!value.accepts_setting(&setting("min_cpu", Some("0"))), "{mutation}");
     }
 }
 #[test]
@@ -218,7 +219,7 @@ fn unavailable_layout_or_permission_keeps_original_membership_and_cannot_render_
         None,
     )];
     assert!(value.partition_is_consistent());
-    assert!(!setting("min_cpu", None).fits_source(&value));
+    assert!(!value.accepts_setting(&setting("min_cpu", None)));
     let SourceObservation::Snapshot {
         snapshot,
         header: None,
@@ -235,7 +236,7 @@ fn plain_snapshot_and_omitted_nullable_point_cannot_assert_pool_membership() {
     let mut value = source();
     let snapshot = value.observation.snapshot().unwrap().clone();
     value.observation = SourceObservation::plain_snapshot(snapshot);
-    assert!(!setting("min_cpu", Some("0")).fits_source(&value));
+    assert!(!value.accepts_setting(&setting("min_cpu", Some("0"))));
     let membership = mssql_pool_settings_membership(&source()).unwrap().unwrap().clone();
     let mut encoded = serde_json::to_value(membership).unwrap();
     encoded.as_object_mut().unwrap().remove("point");
@@ -272,7 +273,7 @@ fn database_originals_keep_native_pool_scope_with_or_without_elastic_membership(
         }
         original.target = membership.database.clone().into();
         assert!(original.partition_is_consistent());
-        assert!(setting("min_cpu", Some("0")).fits_source(&original));
+        assert!(original.accepts_setting(&setting("min_cpu", Some("0"))));
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: crate::facts::mssql::resource_pool_settings_selection(),
@@ -284,7 +285,7 @@ fn database_originals_keep_native_pool_scope_with_or_without_elastic_membership(
         assert!(original.matches_request(&ordinary).is_err());
         let CollectionTarget::Database(database) = &mut original.target else { panic!() };
         database.incarnation = Some("33333333-3333-3333-3333-333333333333".into());
-        assert!(!setting("min_cpu", Some("0")).fits_source(&original));
+        assert!(!original.accepts_setting(&setting("min_cpu", Some("0"))));
     }
 }
 #[test]
@@ -333,7 +334,7 @@ fn optional_visibility_failure_is_valid_only_for_a_database_target_without_an_as
     membership.elastic_pool = None;
     source.target = membership.database.clone().into();
     assert!(source.partition_is_consistent());
-    assert!(setting("min_cpu", Some("0")).fits_source(&source));
+    assert!(source.accepts_setting(&setting("min_cpu", Some("0"))));
     let mut encoded = serde_json::to_value(&source).unwrap();
     encoded["observation"]["data"]["scope"]["fact"]["data"]["membership"]
         .as_object_mut()

@@ -1,9 +1,9 @@
-use super::{
-    CollectionDescription, NativeSettingsFormat, OriginalProjection, Setting, SettingNature, SettingObservation,
-};
+use super::{CollectionDescription, NativeSettingsFormat, OriginalProjection, Setting};
 use crate::evidence::NativeProjection;
 use culprit_model::{EngineId, MeasurementScope, derived_diagnosis::DerivedContextIssue as Issue};
+use culprit_postgres_knowledge::settings::cohort::PostgresSettingRow;
 use culprit_protocol::SourcePartition;
+use culprit_protocol::settings::{SettingNature, SettingObservation};
 
 fn has_qualified_server_partition(source: &CollectionDescription) -> bool {
     matches!(source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })

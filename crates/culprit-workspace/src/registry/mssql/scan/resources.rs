@@ -5,7 +5,7 @@ use culprit_core::{
     ProviderReads, ResourceSample, TelemetryProvider,
     telemetry::{
         CollectionRead, CollectionRequest, CollectionSelection, NativeResourceReplicaRole, ResourceSampleRecord,
-        SettingNature, SourceCompletion, TelemetryRecord,
+        SourceCompletion, TelemetryRecord,
     },
 };
 use culprit_model::MeasurementScope;
@@ -20,6 +20,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_provider::native_test_support::scripted::{self, pool_member, replace};
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::settings::SettingNature;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use std::sync::Arc;
 

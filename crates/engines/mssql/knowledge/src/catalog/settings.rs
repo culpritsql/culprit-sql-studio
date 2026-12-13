@@ -5,6 +5,7 @@ use culprit_model::{
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
     ids::valid_evidence_key,
 };
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
 pub(crate) const QUERY_STORE_PREFIX: &str = "query_store_options.";
 
@@ -47,10 +48,13 @@ impl SettingsCatalog {
     }
 
     /// A retained ordinary setting must have the same catalog identity as a live row.
-    pub fn recorded(source: &str, namespace: &str, scope: MeasurementScope) -> Option<Self> {
-        [Self::Database, Self::Scoped, Self::Server, Self::QueryStore]
-            .into_iter()
-            .find(|catalog| catalog.source() == source && catalog.namespace() == namespace && catalog.scope() == scope)
+    pub fn recorded(row: &SettingObservation) -> Option<Self> {
+        if !row.is_valid() || row.nature == SettingNature::Unknown {
+            return None;
+        }
+        [Self::Database, Self::Scoped, Self::Server, Self::QueryStore].into_iter().find(|catalog| {
+            catalog.source() == row.source && catalog.namespace() == row.namespace && catalog.scope() == row.scope
+        })
     }
 
     /// The server catalog reports configured and effective values separately.
@@ -87,6 +91,55 @@ pub struct SettingRow {
     pub value_for_secondary: Option<String>,
     pub native_is_default: Option<bool>,
     pub engine_default: Option<String>,
+}
+
+impl From<OptionNature> for SettingNature {
+    fn from(nature: OptionNature) -> Self {
+        match nature {
+            OptionNature::Configuration => Self::Configuration,
+            OptionNature::State => Self::State,
+            OptionNature::Measurement => Self::Measurement,
+        }
+    }
+}
+
+impl From<SettingRow> for SettingObservation {
+    fn from(row: SettingRow) -> Self {
+        let default_value = row.default_value().map(str::to_owned);
+        let default_source = match (&default_value, row.native_is_default) {
+            (None, _) => SettingDefaultSource::Unknown,
+            (Some(_), Some(true)) => SettingDefaultSource::NativeFlag,
+            (Some(_), _) => SettingDefaultSource::EngineSpec,
+        };
+        let pool = row.catalog == SettingsCatalog::Pool;
+        Self {
+            source: row.catalog.source().into(),
+            namespace: row.catalog.namespace().into(),
+            scope: row.catalog.scope(),
+            nature: row.nature.into(),
+            unit: if pool { settings::mssql_pool_setting_unit(&row.name).map(str::to_owned) } else { None },
+            native_source: pool.then(|| row.catalog.namespace().to_owned()),
+            name: row.name,
+            value: row.value,
+            value_in_use: row.value_in_use,
+            value_for_secondary: row.value_for_secondary,
+            native_context: None,
+            pending_restart: None,
+            native_is_default: row.native_is_default,
+            default_value,
+            default_source,
+        }
+    }
+}
+
+/// Retained rows use the same configured or effective value as the live catalog.
+pub fn project_observation(row: &SettingObservation) -> Option<Setting> {
+    SettingsCatalog::recorded(row)?.application(
+        &row.name,
+        row.value.as_deref(),
+        row.value_in_use.as_deref(),
+        row.default_value.as_deref(),
+    )
 }
 
 impl SettingRow {

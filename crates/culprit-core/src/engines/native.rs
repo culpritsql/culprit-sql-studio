@@ -97,7 +97,11 @@ pub trait NativeEngineSpec: Send + Sync {
 
     /// Bind one finding to its original measurement. Engines whose checks
     /// combine several fields declare those inputs with the check.
-    fn supplies_setting_evidence(&self, setting: &crate::telemetry::SettingObservation, subject: &str) -> bool {
+    fn supplies_setting_evidence(
+        &self,
+        setting: &culprit_protocol::settings::SettingObservation,
+        subject: &str,
+    ) -> bool {
         use culprit_model::MeasurementScope;
         setting.name == subject
             && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database)

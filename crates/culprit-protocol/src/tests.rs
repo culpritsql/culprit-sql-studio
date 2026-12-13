@@ -360,6 +360,9 @@ fn export_protocol_declarations() {
     activity::NativeRelationLockEdge::export(&config).unwrap();
     activity::ActivitySessionContext::<()>::export(&config).unwrap();
     RetainedActualPlanRequest::export(&config).unwrap();
+    settings::SettingObservation::export(&config).unwrap();
+    settings::SettingNature::export(&config).unwrap();
+    settings::SettingDefaultSource::export(&config).unwrap();
     activity::ActivityPoint::<(), ()>::export(&config).unwrap();
     activity::ActivityRequestFocus::<()>::export(&config).unwrap();
     activity::ActivityWaitFocus::<()>::export(&config).unwrap();
