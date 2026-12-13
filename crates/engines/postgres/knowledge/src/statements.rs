@@ -15,6 +15,8 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution};
 
+pub const EVICTIONS_SETTING: &str = "pg_stat_statements.dealloc";
+
 pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
 pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
 

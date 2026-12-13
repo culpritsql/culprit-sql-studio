@@ -49,7 +49,7 @@ pub fn validated_reset(reset: &str) -> Result<String> {
 pub fn decode_dealloc_setting(row: &impl NativeRow) -> Option<Setting> {
     let dealloc = number(row, "dealloc")?;
     Some(Setting {
-        name: "pg_stat_statements.dealloc".into(),
+        name: crate::statements::EVICTIONS_SETTING.into(),
         value: format!("{dealloc:.0}"),
         default_value: None,
         scope: "status".into(),

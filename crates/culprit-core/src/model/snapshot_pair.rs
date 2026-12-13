@@ -385,7 +385,7 @@ impl Snapshot {
             escalations_before: native.escalations_before,
             compilations_before: native.compilations_before,
             contention_before: native.contention_before,
-            evictions_before: base.evictions_before.map(catalog_rows::composed_count),
+            evictions_before: base.evictions_before.map(Into::into),
             sizes_before: base.sizes_before.map(catalog_rows::composed_size),
             sources: base.sources,
             redaction_stamps: native.redaction_stamps,

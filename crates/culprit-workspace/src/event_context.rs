@@ -6,8 +6,10 @@ use crate::{
     connection::{Connections, SavedRoute},
     history, marks,
     reporting::Reports,
-    reports, trends,
+    reports,
 };
+use culprit_checks::history::{periods, trends::Counters};
+use culprit_core::analysis::history::counters;
 use culprit_core::{EngineAccess, Error, ErrorCode, OwnerVisitor, ResolvedEngine, Result, t};
 
 pub(crate) struct Events<'a> {
@@ -17,7 +19,7 @@ pub(crate) struct Events<'a> {
 
 #[derive(Default)]
 struct ComparisonContext {
-    counters: Option<trends::Counters>,
+    counters: Option<Counters>,
     log: Option<String>,
     windowed: Option<bool>,
     since: Option<f64>,
@@ -52,7 +54,7 @@ impl Events<'_> {
                 let latest = reports.report_on(&selected_route, None, None, requested_population.as_ref())?;
                 let workload = latest.as_ref().and_then(|r| r.snapshot.workload.as_ref());
                 Ok(ComparisonContext {
-                    counters: latest.as_ref().and_then(trends::Counters::of),
+                    counters: latest.as_ref().and_then(|report| counters(&report.snapshot)),
                     log: workload.and_then(|w| w.log.clone()),
                     windowed: workload.map(|w| w.is_windowed()),
                     since: workload.and_then(|w| w.window_start.as_deref()).and_then(culprit_core::changes::epoch),
@@ -63,7 +65,7 @@ impl Events<'_> {
         #[cfg(test)]
         crate::connection::route_change_test::after_snapshot();
         self.connections.require_current_route(route)?;
-        let options = changes::options(request);
+        let options = periods::options(request);
         let now = chrono::Utc::now().timestamp() as f64;
         // A log Culprit read is one period, and nothing counts between scans of it.
         if let Some(log) = context.log {
@@ -137,28 +139,8 @@ impl Events<'_> {
         let mut out = self
             .reports
             .background(move |reports| {
-                let history: Vec<trends::Counters> = reports::counters_history(&history_dir, &at, reports.roster)
-                    .into_iter()
-                    .filter(|c| match &latest_counters {
-                        Some(latest) => latest.same_series(c),
-                        None => c
-                            .measurement
-                            .as_ref()
-                            .is_some_and(|measurement| measurement.population == compare_request.workload_population),
-                    })
-                    .collect();
-                let times: Vec<f64> =
-                    history.iter().filter_map(|c| culprit_core::changes::epoch(&c.taken_at)).collect();
-                let first = times.iter().copied().fold(f64::INFINITY, f64::min);
-                let last = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let (first, last) =
-                    if first.is_finite() && last > first { (first, last) } else { (now - 86_400.0, now) };
-                let defaults = compare_request.is_default().then(|| changes::default_scan_periods(&history)).flatten();
-                let (baseline, recent) = match defaults {
-                    Some(periods) => periods,
-                    None => changes::resolve(&compare_request, (first, last))?,
-                };
-                let data = changes::from_scans(&history, &baseline, &recent);
+                let history = reports::counters_history(&history_dir, &at, reports.roster);
+                let data = periods::compare_scans(history, latest_counters.as_ref(), &compare_request, now)?;
                 Ok(culprit_core::changes::compare_in(&report_name, engine, data, &options))
             })
             .await?;

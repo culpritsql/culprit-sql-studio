@@ -34,12 +34,16 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &portable::ID,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
+        non_config_settings: &["datfrozenxid_age", culprit_postgres_knowledge::statements::EVICTIONS_SETTING],
         short_plan_rule_labels: culprit_yugabyte_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[crate::signal_id::SESSION_LENGTH, crate::signal_id::SESSIONS_ABANDONED],
     };
 
 impl NativeEngineSpec for Yugabyte {
+    fn statement_evictions_setting(&self) -> Option<&'static str> {
+        Some(culprit_postgres_knowledge::statements::EVICTIONS_SETTING)
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
     }

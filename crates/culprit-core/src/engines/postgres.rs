@@ -56,12 +56,16 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         id: &portable::ID,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &["datfrozenxid_age", "pg_stat_statements.dealloc"],
+        non_config_settings: &["datfrozenxid_age", culprit_postgres_knowledge::statements::EVICTIONS_SETTING],
         short_plan_rule_labels: culprit_postgres_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[crate::signal_id::SESSION_LENGTH, crate::signal_id::SESSIONS_ABANDONED],
     };
 
 impl NativeEngineSpec for Postgres {
+    fn statement_evictions_setting(&self) -> Option<&'static str> {
+        Some(culprit_postgres_knowledge::statements::EVICTIONS_SETTING)
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
     }
@@ -242,7 +246,7 @@ impl NativeEngineSpec for Postgres {
                     && culprit_postgres_knowledge::settings::SELECTED.names().any(|key| key == name)
             }
             "database" => name == "datfrozenxid_age",
-            "status" => name == "pg_stat_statements.dealloc",
+            "status" => name == culprit_postgres_knowledge::statements::EVICTIONS_SETTING,
             _ => false,
         }
     }

@@ -4,40 +4,9 @@
 
 #[cfg(test)]
 use culprit_core::engine_ids;
-use std::collections::{BTreeMap, BTreeSet};
-
-pub use culprit_core::changes::{ChangeRequest, iso, resolve};
-use culprit_core::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
 use culprit_core::{Changes, ResolvedEngine, Result, Roster, TimelineSource, engines::PlanView, t};
+pub use culprit_model::changes::{ChangeRequest, iso, resolve};
 use culprit_plans::ChangeKind;
-
-use crate::trends::{self, Counters, QueryMeta, StepKind};
-
-/// For sources compared through scans, the natural default: since the previous scan, against the gap before it.
-pub fn default_scan_periods(history: &[Counters]) -> Option<(Period, Period)> {
-    let anchor = history.iter().filter_map(|c| Some((epoch(&c.taken_at)?, c))).max_by(|a, b| a.0.total_cmp(&b.0))?.1;
-    let mut times: Vec<f64> =
-        history.iter().filter(|c| c.same_series(anchor)).filter_map(|c| epoch(&c.taken_at)).collect();
-    times.sort_by(f64::total_cmp);
-    let n = times.len();
-    (n >= 3).then(|| {
-        (
-            Period { start: iso(times[n - 3]), end: iso(times[n - 2]) },
-            Period { start: iso(times[n - 2]), end: iso(times[n - 1]) },
-        )
-    })
-}
-
-pub fn options(request: &ChangeRequest) -> CompareOptions {
-    let mut options = CompareOptions::default();
-    if let Some(min) = request.min_executions.filter(|m| *m >= 1.0) {
-        options.min_executions = min;
-    }
-    if let Some(threshold) = request.threshold.filter(|t| *t > 1.0) {
-        options.threshold = threshold;
-    }
-    options
-}
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
 fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_core::Result<Option<String>> {
@@ -66,224 +35,6 @@ fn readable_names(text: &str) -> String {
             if generated { format!("{}{rest}", t!("engine.changes.primary_key")) } else { part.to_string() }
         })
         .collect()
-}
-
-/// The scan nearest to `t`.
-fn nearest(points: &[(f64, &Counters)], t: f64) -> usize {
-    points
-        .iter()
-        .enumerate()
-        .min_by(|a, b| (a.1.0 - t).abs().total_cmp(&(b.1.0 - t).abs()))
-        .map(|(i, _)| i)
-        .unwrap_or(0)
-}
-
-/// What ran between scans `from` and `to` (indexes into `points`): totals, and each query's `[time, runs]` when every
-/// step in between could account for it.
-struct Span {
-    time_ms: f64,
-    executions: f64,
-    /// Steps whose totals shrank without the source resetting (entries evicted): the totals hold only what the
-    /// statements still there grew by.
-    unknown_steps: usize,
-    queries: BTreeMap<String, Option<[f64; 2]>>,
-}
-
-fn span(points: &[(f64, &Counters)], from: usize, to: usize) -> Span {
-    let mut out = Span { time_ms: 0.0, executions: 0.0, unknown_steps: 0, queries: BTreeMap::new() };
-    for (_, c) in &points[from..=to] {
-        for id in c.queries.keys() {
-            out.queries.entry(id.clone()).or_insert(Some([0.0, 0.0]));
-        }
-    }
-    for pair in points[from..=to].windows(2) {
-        let ((ta, a), (_, b)) = (pair[0], pair[1]);
-        // A reset only when the source says so: totals also shrink when entries are evicted, and then the later totals
-        // are not "everything since", only what the entries still there grew by.
-        let kind = trends::step_kind(a, b);
-        match kind {
-            StepKind::Reset => {
-                out.time_ms += b.total_time_ms;
-                out.executions += b.total_executions;
-            }
-            StepKind::Growth => {
-                out.time_ms += b.total_time_ms - a.total_time_ms;
-                out.executions += b.total_executions - a.total_executions;
-            }
-            StepKind::Unknown => {
-                out.unknown_steps += 1;
-                for id in b.queries.keys() {
-                    if let Some(v) = trends::query_step(kind, ta, a, b, id, None) {
-                        out.time_ms += v[0];
-                        out.executions += v[1];
-                    }
-                }
-            }
-        }
-        for (id, value) in out.queries.iter_mut() {
-            // Sources report first-seen to the second; an entry created in the scan's own second is new.
-            let first = b.meta.get(id).and_then(|m| m.first_seen.as_deref()).and_then(epoch);
-            let step = match (a.queries.get(id), b.queries.get(id)) {
-                (_, Some(_)) => trends::query_step(kind, ta, a, b, id, first),
-                // Gone from the later scan: either it stopped or it fell out of the heaviest queries; unknown.
-                (Some(_), None) => None,
-                (None, None) => Some([0.0, 0.0]),
-            };
-            *value = match (*value, step) {
-                (Some(v), Some(s)) => Some([v[0] + s[0], v[1] + s[1]]),
-                _ => None,
-            };
-        }
-    }
-    out
-}
-
-/// Period data from Culprit's own scans of a source that keeps only running totals.
-pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> PeriodData {
-    let mut data = PeriodData {
-        source: TimelineSource::Scans,
-        baseline: baseline.clone(),
-        recent: recent.clone(),
-        ..Default::default()
-    };
-    let cutoff = epoch(&recent.end).unwrap_or(f64::NEG_INFINITY);
-    let anchor = history
-        .iter()
-        .filter_map(|c| Some((epoch(&c.taken_at)?, c)))
-        .filter(|(at, _)| *at <= cutoff)
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, c)| c);
-    data.population = anchor.and_then(|c| c.measurement.as_ref()).and_then(|m| m.population.clone());
-    let mut points: Vec<(f64, &Counters)> = history
-        .iter()
-        .filter(|c| anchor.is_some_and(|a| c.same_series(a)))
-        .filter_map(|c| Some((epoch(&c.taken_at)?, c)))
-        .collect();
-    points.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let at = |p: &Period| (epoch(&p.start).unwrap_or(0.0), epoch(&p.end).unwrap_or(0.0));
-    let ((b0, _), (r0, r1)) = (at(baseline), at(recent));
-    if points.len() < 3 {
-        let why = format!(
-            "{} {}",
-            t!("engine.changes.too_few_scans", count = points.len().to_string()),
-            t!("engine.changes.scan_again")
-        );
-        data.notes.push(why.clone());
-        data.unavailable = Some(why);
-        return data;
-    }
-    let end = nearest(&points, r1);
-    let mut mid = nearest(&points, r0).min(end.saturating_sub(1));
-    let mut start = nearest(&points, b0).min(mid.saturating_sub(1));
-    if start == mid {
-        mid = (start + 1).min(end.saturating_sub(1));
-        if mid == start {
-            start = mid.saturating_sub(1);
-        }
-    }
-    if !(start < mid && mid < end) {
-        let why = t!("engine.changes.outside_periods");
-        data.notes.push(why.clone());
-        data.unavailable = Some(why);
-        return data;
-    }
-    data.baseline = Period { start: iso(points[start].0), end: iso(points[mid].0) };
-    data.recent = Period { start: iso(points[mid].0), end: iso(points[end].0) };
-    let wanted = (r0 - b0).max(1.0);
-    data.baseline_coverage = ((points[mid].0 - points[start].0) / wanted).clamp(0.0, 1.0);
-    let scans = end - start + 1;
-    data.periods_from_scans = Some(t!(
-        "engine.changes.periods_follow_scans",
-        n = scans,
-        count = scans.to_string(),
-        from = culprit_core::changes::short_time(&iso(points[start].0)),
-        to = culprit_core::changes::short_time(&iso(points[end].0))
-    ));
-
-    let before = span(&points, start, mid);
-    let after = span(&points, mid, end);
-    if before.unknown_steps + after.unknown_steps > 0 {
-        data.notes.push(t!("engine.changes.lower_bound"));
-    }
-    data.baseline_total = PeriodStats::measured(before.executions, before.time_ms);
-    data.recent_total = PeriodStats::measured(after.executions, after.time_ms);
-
-    let meta_at = |i: usize, id: &str| -> Option<&QueryMeta> { points[i].1.meta.get(id) };
-    // Scans that recorded no queries at all (statistics just reset, or nothing ran): a new query isn't "untracked", there
-    // was simply nothing to compare it with.
-    let baseline_empty = points[start..=mid].iter().all(|(_, c)| c.queries.is_empty());
-    let latest_meta = |id: &str, from: usize, to: usize| (from..=to).rev().find_map(|i| meta_at(i, id));
-    let ids: BTreeSet<String> = before.queries.keys().chain(after.queries.keys()).cloned().collect();
-    for id in ids {
-        let known = |s: &Span| s.queries.get(&id).copied().flatten();
-        let b = known(&before).filter(|v| v[1] > 0.0).map(|v| PeriodStats::measured(v[1], v[0]));
-        let r = known(&after).filter(|v| v[1] > 0.0).map(|v| PeriodStats::measured(v[1], v[0]));
-        let unknown_before = before.queries.get(&id).is_none_or(Option::is_none);
-        let unknown_after = after.queries.get(&id).is_none_or(Option::is_none);
-        let meta = latest_meta(&id, start, end);
-        let untracked = match (&b, &r) {
-            (None, Some(_)) if unknown_before && baseline_empty => Some(t!("engine.changes.untracked.empty_before")),
-            (None, Some(_)) if unknown_before => Some(t!("engine.changes.untracked.not_tracked")),
-            (Some(_), None) if unknown_after => Some(t!("engine.changes.untracked.dropped_out")),
-            _ => None,
-        };
-        // A query the source says last ran before the recent period really stopped; one it says first ran after the
-        // baseline really is new (pg_stat_statements' stats_since, Query Store's first execution).
-        let stopped = meta.and_then(|m| m.last_seen.as_deref()).and_then(epoch).is_some_and(|t| t < points[mid].0);
-        let started =
-            meta.and_then(|m| m.first_seen.as_deref()).and_then(epoch).is_some_and(|t| t + 1.0 >= points[mid].0);
-        let untracked = if stopped || (started && b.is_none()) { None } else { untracked };
-
-        let shape_before =
-            latest_meta(&id, start, mid).and_then(|m| Some((m.shape.clone()?, m.hot.as_ref().map(|hot| hot.label()))));
-        let shape_after =
-            latest_meta(&id, mid, end).and_then(|m| Some((m.shape.clone()?, m.hot.as_ref().map(|hot| hot.label()))));
-        let first_after = shape_after.as_ref().and_then(|(shape, _)| {
-            (mid..=end)
-                .find(|&i| meta_at(i, &id).and_then(|m| m.shape.as_ref()) == Some(shape))
-                .map(|i| iso(points[i].0))
-        });
-        let plans = match (shape_before, shape_after) {
-            (Some((a, hot_a)), Some((later, hot_b))) if a == later => vec![PlanPeriods {
-                id: short_hash(&a),
-                label: hot_a.or(hot_b),
-                baseline: b.clone(),
-                recent: r.clone(),
-                first_recent: None,
-            }],
-            (Some((a, hot_a)), Some((later, hot_b))) => vec![
-                PlanPeriods { id: short_hash(&a), label: hot_a, baseline: b.clone(), recent: None, first_recent: None },
-                PlanPeriods {
-                    id: short_hash(&later),
-                    label: hot_b,
-                    baseline: None,
-                    recent: r.clone(),
-                    first_recent: first_after,
-                },
-            ],
-            _ => Vec::new(),
-        };
-        data.queries.push(QueryPeriods {
-            query_id: id.clone(),
-            text: meta.map(|m| m.text.clone()).unwrap_or_default(),
-            object_name: None,
-            baseline: b,
-            recent: r,
-            plans,
-            untracked,
-        });
-    }
-    data
-}
-
-fn short_hash(text: &str) -> String {
-    // FNV-1a: stable across runs and platforms, enough to tell plan shapes apart in a list.
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in text.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    format!("{:06x}", hash & 0xff_ffff)
 }
 
 /// Explain plan switches the source can show both plans for (Query Store), most important first.
@@ -337,7 +88,12 @@ pub(crate) async fn describe_switches(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_checks::history::{
+        periods::{default_scan_periods, from_scans},
+        trends::{Counters, QueryMeta},
+    };
     use culprit_core::ChangeStatus;
+    use culprit_model::changes::{CompareOptions, Period, PeriodData, epoch};
 
     #[test]
     fn periods_default_to_the_last_half_and_its_neighbour() {
@@ -375,8 +131,10 @@ mod tests {
                     let meta = QueryMeta {
                         text: format!("SELECT {id}"),
                         shape: shape.map(str::to_string),
-                        hot: shape
-                            .map(|operator| crate::trends::PlanHotspot { operator: operator.into(), object: None }),
+                        hot: shape.map(|operator| culprit_checks::history::trends::PlanHotspot {
+                            operator: operator.into(),
+                            object: None,
+                        }),
                         ..Default::default()
                     };
                     (id.to_string(), meta)
@@ -434,6 +192,7 @@ mod tests {
         assert_eq!(a.status, ChangeStatus::Regressed, "2 ms → 20 ms per run");
         let switch = a.plan_switch.as_ref().expect("the captured plan changed");
         assert_eq!(switch.what.as_deref(), Some("Index Scan on orders → Seq Scan on orders"));
+        assert_eq!((switch.from.as_str(), switch.to.as_str()), ("1", "2"));
         assert!(a.headline.contains("when the plan Culprit captured for it changed"), "{}", a.headline);
         // b vanished from the heaviest queries: can't tell it stopped. c appeared without a first-seen time, so how much
         // of it ran recently is unknown: it isn't listed rather than guessed.

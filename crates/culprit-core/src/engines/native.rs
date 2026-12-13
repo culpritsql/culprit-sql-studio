@@ -17,6 +17,11 @@ pub trait NativeEngineSpec: Send + Sync {
         &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
     }
 
+    /// Running-total sources that record evictions name their counter alongside the native read.
+    fn statement_evictions_setting(&self) -> Option<&'static str> {
+        None
+    }
+
     fn replica_statuses(&self, _role: crate::ReplicaRole) -> ReplicaStatuses {
         ReplicaStatuses::default()
     }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::trends;
+use culprit_checks::views::history_diff::HISTORY_DAYS;
 use culprit_core::evidence::test_support::JobExecutionCase;
 use culprit_core::evidence::test_support::job_execution_evidence;
 use culprit_core::telemetry::TelemetryRecord;
@@ -37,7 +37,7 @@ fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_s
     assert_eq!(jobs, vec![&expected]);
     assert!(!events.iter().any(|event| event.id == old_mark.id), "other scan event boundaries stay unchanged");
 
-    current.taken_at = (ended + chrono::Duration::days(trends::HISTORY_DAYS as i64 + 1)).to_rfc3339();
+    current.taken_at = (ended + chrono::Duration::days(HISTORY_DAYS as i64 + 1)).to_rfc3339();
     assert!(
         diff_in(Some(&previous), &current, vec![], access).iter().all(|event| event.kind != EventKind::JobExecution)
     );
