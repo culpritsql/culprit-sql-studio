@@ -39,6 +39,8 @@ class SourceCatalogTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.write(CHECK.CORE_COVERAGE, COVERAGE)
         self.write(CHECK.MODEL_COVERAGE, MODEL_COVERAGE)
+        self.write(Path("crates/culprit-core/src/telemetry/resources.rs"),
+                   'pub const LATE_SOURCE: &str = "late";')
         self.write(PROVIDER / "Cargo.toml", '[package]\nname = "culprit-example"')
 
     def write(self, name, content):
@@ -133,6 +135,63 @@ pub mod source_id {
                 self.write(path, 'pub const UNUSED: &str = "sessions";')
                 with self.assertRaisesRegex(ValueError, "cannot resolve source ID"):
                     CHECK.shared_source_values(self.root, coverage, registered, {})
+
+    def test_core_source_catalog_resolves_native_names_public_aliases_and_descriptor_fields(self):
+        knowledge = Path("crates/engines/clickhouse/knowledge/src")
+        self.write(knowledge / "reads/source_id.rs", """
+pub const TABLE: &str = "system.table_log";
+pub const DETAIL: &str = "system.table_log.detail";
+pub const UNUSED: &str = "system.unregistered";""")
+        self.write(knowledge / "evidence.rs", "pub use detail::{ID as DETAIL_ID};")
+        self.write(knowledge / "evidence/detail.rs", "pub use crate::reads::source_id::DETAIL as ID;")
+        protocol = Path("crates/culprit-protocol/src")
+        self.write(protocol / "lib.rs", "pub use subject::{INTAKE as INTAKE_ID};")
+        self.write(protocol / "subject.rs", 'pub const INTAKE: &str = "intake";')
+        owner = Path("crates/engines/mysql/knowledge/src")
+        self.write(owner / "reads.rs", 'pub const JOBS: Source = Source { name: "scheduled-jobs", reads: label };')
+        self.write(owner / "reads/evidence.rs", "pub const JOBS_ID: &str = super::JOBS.name;")
+        self.write(owner / "reads/sources.rs", 'pub const MEMORY: Source = Source { name: "session memory" };')
+        coverage = """
+pub mod source_id {
+    use culprit_clickhouse_knowledge::reads::source_id::{TABLE, UNUSED};
+    use culprit_protocol::INTAKE_ID as INTAKE;
+    pub const MEMORY: &str = culprit_mysql_knowledge::reads::sources::MEMORY.name;
+    pub const ALL: &[&str] = &[
+        TABLE, INTAKE, MEMORY,
+        culprit_clickhouse_knowledge::evidence::DETAIL_ID,
+        culprit_mysql_knowledge::reads::evidence::JOBS_ID,
+    ];
+}
+"""
+        values = CHECK.shared_source_values(self.root, coverage, CHECK.core_catalog(coverage), {})
+        self.assertEqual(values, {'"intake"', '"system.table_log"', '"system.table_log.detail"',
+                                  '"session memory"', '"scheduled-jobs"'})
+        self.write(knowledge / "evidence/detail.rs", "use crate::reads::source_id::DETAIL as ID;")
+        with self.assertRaisesRegex(ValueError, "cannot resolve source ID"):
+            CHECK.shared_source_values(self.root, coverage, CHECK.core_catalog(coverage), {})
+
+    def test_missing_and_circular_core_identities_are_errors(self):
+        for reference in ["ABSENT", "culprit_unregistered::sources::ID"]:
+            with self.subTest(reference=reference), self.assertRaisesRegex(ValueError, "cannot resolve source ID"):
+                coverage = "mod source_id { const ALL: &[&str] = &[" + reference + "]; }"
+                CHECK.shared_source_values(self.root, coverage, CHECK.core_catalog(coverage), {})
+        owner = Path("crates/culprit-protocol/src")
+        self.write(owner / "a.rs", "pub use crate::b::ID;")
+        self.write(owner / "b.rs", "pub use crate::a::ID;")
+        coverage = "mod source_id { const ALL: &[&str] = &[culprit_protocol::a::ID]; }"
+        with self.assertRaisesRegex(ValueError, "circular source"):
+            CHECK.shared_source_values(self.root, coverage, CHECK.core_catalog(coverage), {})
+
+    def test_registry_rejects_names_that_compare_equal_in_coverage(self):
+        coverage = """
+mod source_id {
+    const A: &str = "session memory";
+    const B: &str = "Session_Memory";
+    const ALL: &[&str] = &[A, B];
+}
+"""
+        with self.assertRaisesRegex(ValueError, "duplicate source ID"):
+            CHECK.shared_source_values(self.root, coverage, CHECK.core_catalog(coverage), {})
 
     def test_owner_reexport_checks_membership_in_the_declaring_crate(self):
         inventory = Path("crates/engines/mysql/knowledge/src/reads/sources.rs")
