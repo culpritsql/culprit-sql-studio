@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_clickhouse_provider::{ClickHouseProvider, EstimatedPlan, component_version};
-use culprit_core::{LiveState, Provider, ProviderReadContext, QueryStat, SnapshotAcquisition, TelemetryProvider};
+use culprit_core::{
+    LiveState, Provider, ProviderReadContext, ProviderReads, QueryStat, SnapshotAcquisition, TelemetryProvider,
+};
 use culprit_model::{
     ComponentVersion, EngineId, EngineRefusal, NativeIdentity, Period, ResolveResult,
     plan::{ParsedPlan, PlanAdmission, PortablePlan},
@@ -50,7 +52,7 @@ impl StatementObserver for ReadObservation {
 }
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for ClickHouseBinding {
+impl ProviderReads for ClickHouseBinding {
     fn engine(&self) -> ResolvedEngine {
         self.0.engine()
     }

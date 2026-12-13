@@ -22,7 +22,7 @@ mod scripted;
 mod telemetry_routes;
 use culprit_core::facts::mssql::bind_reader_work as bind_source_metrics;
 use culprit_core::{
-    ChangeEvent, LiveState, LockWait, PopulationAcquisition, Provider, QueryProgress, ServerStatement,
+    ChangeEvent, LiveState, LockWait, PopulationAcquisition, Provider, ProviderReads, QueryProgress, ServerStatement,
     SnapshotAcquisition, TelemetryProvider, WaitSample,
     facts::mssql::bind_plan,
     telemetry::{
@@ -410,7 +410,7 @@ impl ReaderObserver<ReaderWork> for ReadObservation {
 }
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for MssqlBinding {
+impl ProviderReads for MssqlBinding {
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }

@@ -1,6 +1,6 @@
 //! Bind settled Yugabyte operations and owner-native plans at provider registration.
 use culprit_core::{
-    LiveState, Provider, SnapshotAcquisition,
+    LiveState, Provider, ProviderReads, SnapshotAcquisition,
     facts::yugabyte::{bind_plan, bind_progress, bind_sessions},
 };
 use culprit_model::{
@@ -15,7 +15,7 @@ use culprit_yugabyte_provider::{YugabyteProvider, component_version};
 pub(super) struct YugabyteBinding(pub(super) YugabyteProvider);
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for YugabyteBinding {
+impl ProviderReads for YugabyteBinding {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.0.engine()
     }
