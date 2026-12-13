@@ -9,7 +9,7 @@ use culprit_evidence::{
         publication::PublishedSource,
     },
     original_projection::context::read_metrics,
-    reader_contract::archive::ArchiveSource,
+    reader_contract::archive::{ArchiveSource, RetainedPlan},
 };
 use culprit_model::{
     Result, Roster,
@@ -173,7 +173,10 @@ fn interpret<D: ArchiveDomain>(
             }
             fence.check()?;
             let before = culprit_model::plan::json_size(artifact, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
-            (artifact.plan, artifact.limitations) = D::retained_plan(text, owner, roster)?;
+            match D::retained_plan(text, owner, roster)? {
+                RetainedPlan::Parsed(plan) => artifact.plan = Some(plan),
+                RetainedPlan::Unavailable(reason) => artifact.limitations.push(reason),
+            }
             let limit = before.checked_add(allowance.bytes).ok_or_else(capacity)?;
             let after = culprit_model::plan::json_size(artifact, limit).map_err(|_| capacity())?;
             allowance.bytes = limit.checked_sub(after).ok_or_else(capacity)?;
