@@ -10,10 +10,7 @@ use culprit_model::{
     native_counters::NativeCounterSet, replication::NativeReplicationSample, time::SourceContinuity,
 };
 use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
-use culprit_protocol::{
-    SourcePartition,
-    secondary_recovery::{RecoveryReaderEvidence, RecoveryWindow},
-};
+use culprit_protocol::{SourcePartition, secondary_recovery::RecoveryWindow};
 
 pub type PostgresRecoveryEndpoint = postgres::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
 pub type PostgresReadableSecondaryRecoveryPoint =
