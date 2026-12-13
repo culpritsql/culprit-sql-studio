@@ -222,20 +222,57 @@ fn client_output_episode_uses_the_producer_source_owner() {
     }
 }
 
-fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> DiagnosticEpisode {
+fn client_output_actor(engine: &EngineId, native_wait: &str) -> ActivityObservation {
     let mut row = actor();
-    if engine == culprit_portable_roster::engine_ids::POSTGRES {
+    if *engine == culprit_portable_roster::engine_ids::POSTGRES {
         row.key.session.generation = "2020-01-01T11:50:00.000001Z".into();
     }
     let wait = row.wait.as_mut().unwrap();
     wait.native_type = Some(native_wait.into());
     wait.identified_resources.clear();
-    observe(&frame_for(1, vec![row], true, engine.clone(), port), None)
+    row
+}
+
+fn client_output_episode(engine: EngineId, port: u16, native_wait: &str) -> DiagnosticEpisode {
+    let row = client_output_actor(&engine, native_wait);
+    observe(&frame_for(1, vec![row], true, engine, port), None)
         .checkpoint
         .episodes
         .into_iter()
         .find(|episode| matches!(episode.signal, DiagnosticSignal::ClientResultOutput { .. }))
         .unwrap()
+}
+
+#[test]
+fn shared_output_wait_owes_a_live_reservation_read_only_on_its_native_owner() {
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+
+    for (engine, port, native_wait, owes_reservation) in
+        [(POSTGRES, 5432, "Client: ClientWrite", false), (MSSQL, 1433, "ASYNC_NETWORK_IO", true)]
+    {
+        let row = client_output_actor(&engine, native_wait);
+        let frame = frame_for(1, vec![row], true, engine.clone(), port);
+        let observed = observe(&frame, None);
+        let active = observed
+            .checkpoint
+            .episodes
+            .iter()
+            .find(|episode| matches!(episode.signal, DiagnosticSignal::ClientResultOutput { .. }))
+            .unwrap();
+        assert_eq!(active.lifecycle, DiagnosticLifecycle::Active);
+        assert_eq!(active.analysis, DiagnosticAnalysisStatus::Pending);
+        assert!(active.source_reads.is_empty());
+        assert_eq!(active.has_owed_question(), owes_reservation, "{engine:?}");
+        assert!(active.retained_in_checkpoint());
+
+        let complete = frame_for(2, vec![], true, engine, port);
+        let recovered = observe(&complete, Some(&observed.checkpoint));
+        let resolved = &recovered.revisions.iter().find(|revision| revision.episode.id == active.id).unwrap().episode;
+        assert_eq!(resolved.lifecycle, DiagnosticLifecycle::Resolved);
+        assert_eq!(resolved.first, active.first);
+        assert!(!resolved.has_owed_question());
+        assert!(!resolved.retained_in_checkpoint());
+    }
 }
 
 #[test]
