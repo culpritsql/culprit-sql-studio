@@ -1,11 +1,11 @@
 //! Bind original catalog telemetry to the owner's native interpretation.
-use crate::GroupReplicationReport;
 use crate::telemetry::{
     CapturedOperationalRead, CollectionDescription, RecordedOperationalRead, SourceObservation,
     group_replication_context,
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
+use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
 use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, group_replication as owner};
 pub use owner::unavailable;
 

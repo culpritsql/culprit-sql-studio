@@ -4,6 +4,7 @@ use culprit_core::analysis::managed_instance_resources::{ManagedInstanceResource
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{coverage::SourceState, t};
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
 use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_protocol::{CollectionTarget, SampleHistoryHeader};
 fn rows(records: Vec<TelemetryRecord>) -> Vec<MssqlManagedInstanceResourceSample> {

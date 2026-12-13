@@ -2,8 +2,8 @@ use super::member_replication;
 use crate::capture_fixtures::group_replication::GroupReplicationCase;
 use crate::capture_fixtures::group_replication::group_replication_evidence;
 use crate::presentation::waits::wire::member_replication::value as public_json;
-use culprit_core::GroupReplicationReport;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
 
 fn redacted_policy() -> SqlDisclosure {
     let engine =

@@ -99,16 +99,16 @@ pub fn write_prepared_with(
             PreparedSection::GroupReplication(views) => {
                 response["group_replication"] = json!(
                     views
-                        .iter()
-                        .map(|report| member_replication::value_with(report.public_view(), policy, masker))
+                        .into_iter()
+                        .map(|report| member_replication::value_with(report, policy, masker))
                         .collect::<Vec<_>>()
                 )
             }
             PreparedSection::Galera(views) => {
                 response["galera"] = json!(
                     views
-                        .iter()
-                        .map(|report| member_replication::value_with(report.public_view(), policy, masker))
+                        .into_iter()
+                        .map(|report| member_replication::value_with(report, policy, masker))
                         .collect::<Vec<_>>()
                 )
             }

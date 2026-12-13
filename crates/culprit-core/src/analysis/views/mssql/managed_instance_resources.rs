@@ -1,9 +1,12 @@
 //! Admit the concrete source and its original receipts before SQL Server interprets the history.
 
-use crate::{ManagedInstanceResourceReport, telemetry::*};
+use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
+
+use crate::telemetry::*;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::managed_instance::report;
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 
 pub struct ManagedInstanceResourceEvidence<'a> {
     pub source: &'a CollectionDescription,

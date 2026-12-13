@@ -2,7 +2,9 @@
 use crate::SnapshotDraft as Snapshot;
 use culprit_mysql_knowledge::replication_reports::group_replication as owner;
 
-pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Vec<crate::GroupReplicationReport>> {
+pub(crate) fn explain(
+    snapshot: &mut Snapshot,
+) -> Option<Vec<culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport>> {
     super::recorded_operational::explain(
         &crate::facts::mysql::group_replication(snapshot),
         crate::analysis::group_replication::explain_recorded,

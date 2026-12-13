@@ -329,13 +329,13 @@ pub struct CollectedTableMemoryAnalysis {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedGroupReplicationAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::GroupReplicationReport>,
+    pub report: Box<culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedGaleraAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::GaleraReport>,
+    pub report: Box<culprit_mysql_knowledge::replication_reports::galera::GaleraReport>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
@@ -353,7 +353,7 @@ pub struct CollectedPoolSettingsAnalysis {
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
 pub struct CollectedManagedInstanceResourceAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::ManagedInstanceResourceReport>,
+    pub report: Box<culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
