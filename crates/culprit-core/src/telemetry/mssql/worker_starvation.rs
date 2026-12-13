@@ -1,10 +1,10 @@
-//! Bind the native worker point to its original read and the host activity index.
-use super::{CollectionDescription, Result, SnapshotDataset};
+//! Bind the native worker point to its original read and the admitted generation authority.
+use super::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{
-    ActivityEvidence, ActivityObservation, DiagnosticOriginalCondition, SnapshotCaptureHeader, SourceObservation,
-    SourceReadQuestion, TelemetryRecord,
+    ActivityObservation, DiagnosticOriginalCondition, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
+    TelemetryRecord,
 };
-use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
+use culprit_model::ActivityScopeBasis;
 use culprit_mssql::operations::queues::QueueKind;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_protocol::{ActivityWaitClass, ActivityWaitOwner};
@@ -12,10 +12,6 @@ use culprit_protocol::{ActivityWaitClass, ActivityWaitOwner};
 pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<ActivityObservation>;
 pub type MssqlWorkerStarvationPoint =
     culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<ActivityObservation>;
-pub type WorkerBlockingContribution =
-    culprit_mssql::request_work::workers::WorkerBlockingContribution<ActivityWaitOwner>;
-pub type WorkerStarvationEvidence = culprit_mssql::request_work::workers::WorkerStarvationEvidence<ActivityWaitOwner>;
-
 impl culprit_mssql::request_work::workers::WorkerRequestObservation for ActivityObservation {
     type BlockingOwner = ActivityWaitOwner;
 
@@ -34,25 +30,7 @@ impl culprit_mssql::request_work::workers::WorkerRequestObservation for Activity
             &[]
         }
     }
-
-    fn population_is_consistent(rows: &[MssqlWorkerRequest]) -> bool {
-        ActivityEvidence::validate(&rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>()).is_ok()
-    }
 }
-
-pub fn worker_starvation_evidence(point: &MssqlWorkerStarvationPoint) -> Result<WorkerStarvationEvidence> {
-    WorkerStarvationEvidence::from_point(point, || {
-        let mssql = crate::engines::native_policy::mssql();
-        let index = crate::telemetry::activity::ActivityIndex::with_authority(
-            point.requests.iter().map(|row| &row.observation),
-            |row| row.has_session_generation_authority_for_profile(mssql),
-        )?;
-        Ok(move |session: &NativeActivityIdentity| index.has_session_generation_authority(session))
-    })
-}
-
-/// Bounded Gold query detail; the entire native point remains retained and independently readable.
-pub const MAX_PRESENTED_WORKER_ACTORS: usize = (culprit_protocol::derived_diagnosis::MAX_DERIVED_QUERIES - 1) / 4;
 
 pub fn worker_point_fits_source(point: &MssqlWorkerStarvationPoint, source: &CollectionDescription) -> bool {
     let SourceObservation::Snapshot {

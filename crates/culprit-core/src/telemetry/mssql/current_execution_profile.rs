@@ -4,14 +4,10 @@ use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
     focused_request_original_scope_matches,
 };
-use culprit_model::i18n::ReportText;
 use culprit_model::{ActivityKey, NativeIdentity};
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use culprit_protocol::DiagnosticEvidenceRef;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use culprit_mssql::request_work::execution_profile::{CurrentExecutionProfileEvidence, ParallelOperatorContext};
 pub type MssqlCurrentExecutionProfilePoint =
     culprit_mssql::request_work::execution_profile::MssqlCurrentExecutionProfilePoint<ActivityRequestFocus>;
 
@@ -60,22 +56,6 @@ pub fn execution_profile_fits_source(
         && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CurrentExecutionProfile)
         && snapshot.records == 1
         && source.source == crate::source_id::CURRENT_EXECUTION_PROFILE
-}
-
-/// Shared source-free report used by the persisted answer, developer fields and ordinary local consumers.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct CurrentExecutionProfileReport {
-    pub context: NativeReadContext,
-    pub source_state: culprit_model::coverage::SourceState,
-    pub evidence: CurrentExecutionProfileEvidence,
-    /// Exact operator work and independently checked task state; never an exclusive active-operator verdict.
-    pub parallel_context: ParallelOperatorContext,
-    pub summary: String,
-    pub mechanisms: Vec<String>,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-    pub limitations: Vec<ReportText>,
 }
 
 #[cfg(test)]

@@ -8,15 +8,12 @@ use crate::telemetry::{
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
-use culprit_model::i18n::ReportText;
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
 use culprit_mssql::request_work::memory::focus::GrantPoint;
 use culprit_mssql::source_read::output_grant::{OutputGrantRetentionAnswer, output_wait_ms};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 impl SourceReadFocus {
     pub fn output_request(&self) -> Option<&ActivityRequestFocus> {
@@ -194,25 +191,4 @@ impl DiagnosticEpisode {
             },
         )
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum OutputGrantRetentionStatus {
-    Observed,
-    NotEstablished,
-    ContextUnavailable,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct OutputGrantRetentionReport {
-    pub status: OutputGrantRetentionStatus,
-    pub subject_key: Option<String>,
-    pub memory: culprit_model::reports::memory_participants::MemoryParticipantsReport,
-    pub summary: ReportText,
-    pub investigation: ReportText,
-    pub verify: ReportText,
-    pub limitations: Vec<ReportText>,
 }

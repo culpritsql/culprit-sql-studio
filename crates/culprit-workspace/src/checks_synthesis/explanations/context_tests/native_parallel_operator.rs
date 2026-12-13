@@ -104,7 +104,7 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Collect
     else {
         panic!()
     };
-    let report = culprit_core::analysis::current_execution_profile::explain(&answer, point)?;
+    let report = answer.explain(point)?;
     assert!(
         !report.parallel_context.observations.is_empty(),
         "real parallel operator observations expected; gaps={:?}",

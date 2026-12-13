@@ -9,6 +9,7 @@ use culprit_model::{
 };
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef, DiagnosticLifecycle, SourcePartition, SourceReadHeader,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

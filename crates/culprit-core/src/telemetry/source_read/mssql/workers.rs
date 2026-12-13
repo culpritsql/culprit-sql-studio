@@ -7,6 +7,7 @@ use crate::telemetry::{
     SourceReadQuestion, SourceReadStageState, worker_point_fits_source,
 };
 use culprit_model::error::Result;
+use culprit_mssql::request_work::workers::WorkerStarvationEvidence;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::SourceReadHeader;
@@ -75,7 +76,7 @@ impl SourceReadFocus {
             worker_scope: point.worker_scope.clone(),
             observed_at: point.observed_at.clone(),
             source_state: snapshot.coverage_state()?,
-            evidence: crate::telemetry::worker_starvation_evidence(point)?,
+            evidence: WorkerStarvationEvidence::from_point(point)?,
         };
         answer.is_valid().then_some(answer).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }

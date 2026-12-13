@@ -13,6 +13,9 @@ use ts_rs::TS;
 
 use super::{WorkerContributionKind, WorkerStarvationEvidence};
 
+/// Bounded Gold query detail; the entire native point remains retained and independently readable.
+pub const MAX_PRESENTED_WORKER_ACTORS: usize = (culprit_protocol::derived_diagnosis::MAX_DERIVED_QUERIES - 1) / 4;
+
 /// The same source-free explanation is used by durable incident history and every Gold consumer.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
@@ -29,13 +32,12 @@ pub struct WorkerStarvationReport {
     pub limitations: Vec<ReportText>,
 }
 
-pub fn render(
+pub(crate) fn render(
     context: NativeReadContext,
     worker_scope: SharedResourceIdentity,
     observed_at: String,
     source_state: SourceState,
     evidence: WorkerStarvationEvidence<ActivityWaitOwner>,
-    max_presented_actors: usize,
 ) -> WorkerStarvationReport {
     let mut mechanisms = Vec::new();
     for kind in [
@@ -64,7 +66,7 @@ pub fn render(
     if mechanisms.is_empty() {
         mechanisms.push(message!("view.worker_starvation.no_qualified_contributor"));
     }
-    let mut lims = limitations(&evidence, max_presented_actors);
+    let mut lims = limitations(&evidence);
     if source_state == SourceState::Partial {
         lims.push(message!("view.worker_starvation.partial"));
     }
@@ -83,7 +85,7 @@ pub fn render(
     }
 }
 
-pub fn summary<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> Message {
+pub(crate) fn summary<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> Message {
     message!(
         "view.worker_starvation.summary",
         tasks = evidence.observed_tasks,
@@ -92,7 +94,7 @@ pub fn summary<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> Message {
     )
 }
 
-pub fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>, max_presented_actors: usize) -> Vec<Message> {
+pub(crate) fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> Vec<Message> {
     let mut reasons = vec![
         message!("view.worker_starvation.scope"),
         message!("view.worker_starvation.clocks"),
@@ -109,14 +111,13 @@ pub fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>, max_presen
         reasons.push(message!("view.worker_starvation.scheduler_unknown"));
     }
     let actors = evidence.contributions.iter().map(|row| &row.request).collect::<BTreeSet<_>>();
-    let owners = evidence.blocking.iter().map(|row| &row.owner).collect::<Vec<_>>();
-    if evidence.affected_requests.len() > max_presented_actors
-        || actors.len() > max_presented_actors
-        || owners.len() > max_presented_actors
+    if evidence.affected_requests.len() > MAX_PRESENTED_WORKER_ACTORS
+        || actors.len() > MAX_PRESENTED_WORKER_ACTORS
+        || evidence.blocking.len() > MAX_PRESENTED_WORKER_ACTORS
     {
         reasons.push(message!(
             "view.worker_starvation.presentation_limited",
-            count = MessageValue::Digits(max_presented_actors.to_string())
+            count = MessageValue::Digits(MAX_PRESENTED_WORKER_ACTORS.to_string())
         ));
     }
     if evidence.unverified_worker_bindings > 0 {
@@ -131,10 +132,10 @@ pub fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>, max_presen
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::t;
 
-    #[test]
-    fn qualifies_unknown_scheduler_unassigned_waits_and_partial_context() {
-        let evidence = WorkerStarvationEvidence::<ActivityWaitOwner> {
+    fn partial_actor_evidence() -> WorkerStarvationEvidence<ActivityWaitOwner> {
+        WorkerStarvationEvidence::<ActivityWaitOwner> {
             observed_tasks: 0,
             assigned_workers: 0,
             observed_threadpool_waits: 1,
@@ -147,9 +148,31 @@ mod tests {
             waits_limited: false,
             unqualified_requests: 1,
             unverified_worker_bindings: 0,
-        };
+        }
+    }
+
+    #[test]
+    fn unknown_scheduler_unassigned_wait_and_partial_actor_context_are_independent_qualifications() {
+        let evidence = partial_actor_evidence();
+        assert!(evidence.is_valid());
+        let reasons: Vec<_> = limitations(&evidence).iter().map(|message| message.render()).collect();
+        for reason in [
+            t!("view.worker_starvation.scope"),
+            t!("view.worker_starvation.units"),
+            t!("view.worker_starvation.clocks"),
+            t!("view.worker_starvation.scheduler_unknown"),
+            t!("view.worker_starvation.request_unverified"),
+            t!("view.worker_starvation.limited"),
+        ] {
+            assert!(reasons.contains(&reason));
+        }
+    }
+
+    #[test]
+    fn qualifies_unknown_scheduler_unassigned_waits_and_partial_context() {
+        let evidence = partial_actor_evidence();
         assert!(summary(&evidence).is_catalog_message());
-        let reasons = limitations(&evidence, 8);
+        let reasons = limitations(&evidence);
         assert!(reasons.iter().all(Message::is_catalog_message));
         assert!(reasons.contains(&message!("view.worker_starvation.limited")));
         assert!(reasons.contains(&message!("view.worker_starvation.scheduler_unknown")));

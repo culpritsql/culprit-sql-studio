@@ -477,6 +477,33 @@ fn selected_unavailable_body_remains_answered_context_without_runtime_or_harm_cl
     assert!(!SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer))).matches_focus(&foreign));
 }
 #[test]
+fn relational_input_history_distinguishes_unavailable_absent_and_replaced_plans() {
+    use culprit_model::message;
+    let f = fixture();
+    for (generation, expected) in [
+        (Some("9007199254740993"), message!("view.relational_input_question.plan_unavailable")),
+        (None, message!("view.relational_input_question.not_observed")),
+        (Some("2"), message!("view.relational_input_question.changed")),
+    ] {
+        let answer = answer(&f, generation);
+        let reasons = answer.incident_history_words();
+        assert_eq!(reasons[0], expected);
+        assert_eq!(reasons[2], message!("view.relational_input_question.execution_limit"));
+        assert_eq!(
+            reasons[3..],
+            [
+                message!("view.relational_input_question.gap.plan"),
+                message!("view.relational_input_question.gap.values"),
+                message!("view.relational_input_question.gap.rows"),
+                message!("view.relational_input_question.gap.work"),
+                message!("view.relational_input_question.gap.waits"),
+                message!("view.relational_input_question.gap.statistics")
+            ]
+        );
+    }
+}
+
+#[test]
 fn completed_absence_and_changed_incarnation_are_distinct_and_neither_substitutes_originals() {
     let f = fixture();
     assert!(matches!(answer(&f, None).selection, RelationalInputSelection::NotObserved));

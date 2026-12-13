@@ -2,12 +2,13 @@
 use super::super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::{ActivityObservation, MAX_PRESENTED_WORKER_ACTORS, MssqlWorkerStarvationPoint};
+use crate::telemetry::{ActivityObservation, MssqlWorkerStarvationPoint};
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::{DerivedCausalRole, DerivedCausalRoleKind};
 use culprit_model::locate_error;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql::request_work::workers::WorkerContributionKind;
+use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 
 pub fn append(
@@ -31,7 +32,7 @@ pub fn append(
     else {
         return Err(locate_error!(invalid()));
     };
-    let report = culprit_core::analysis::worker_starvation::explain(answer, point)?;
+    let report = answer.explain(point)?;
     explanation.mechanism = Some(culprit_model::i18n::Message::paragraph(
         std::iter::once(report.summary)
             .chain(report.mechanisms)

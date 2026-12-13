@@ -16,7 +16,7 @@ mod operator_context;
 mod relational_inputs;
 
 /// Keep recorded messages through both the standalone report and its retained explanation.
-pub struct ExecutionProfileExplanation {
+pub(crate) struct ExecutionProfileExplanation {
     pub parallel_context: ParallelOperatorContext,
     pub summary: Message,
     pub mechanisms: Vec<Message>,
@@ -26,7 +26,7 @@ pub struct ExecutionProfileExplanation {
 }
 
 impl CurrentExecutionProfileEvidence {
-    pub fn incident_history_words(
+    pub(crate) fn incident_history_words(
         &self,
         profiles: ExecutionProfileAvailability,
         source_state: SourceState,
@@ -34,7 +34,7 @@ impl CurrentExecutionProfileEvidence {
         std::iter::once(summary(self, profiles)).chain(limitations(self, source_state))
     }
 
-    pub fn explain<Focus: ExecutionFocus>(
+    pub(crate) fn explain<Focus: ExecutionFocus>(
         &self,
         point: &MssqlCurrentExecutionProfilePoint<Focus>,
         source_state: SourceState,

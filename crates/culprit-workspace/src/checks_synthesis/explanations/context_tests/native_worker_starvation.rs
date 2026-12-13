@@ -130,7 +130,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
     else {
         panic!()
     };
-    let report = culprit_core::analysis::worker_starvation::explain(&answer, point)?;
+    let report = answer.explain(point)?;
     assert!(
         answer.evidence.assigned_workers >= 3,
         "waiter + parallel contributors must be observed: {:?}",

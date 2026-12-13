@@ -1,10 +1,13 @@
 //! Worker answers require a native process scope and a single authenticated worker-queue point.
 use super::{SharedResourceReadScope, WORKER_QUEUE_SOURCE};
-use crate::request_work::workers::WorkerStarvationEvidence;
-use culprit_model::{ObservationBounds, SharedResourceIdentity};
+use crate::request_work::workers::{
+    MssqlWorkerStarvationPoint, WorkerRequestObservation, WorkerStarvationEvidence,
+    report::{self, WorkerStarvationReport},
+};
+use culprit_model::{ObservationBounds, Result, SharedResourceIdentity, i18n::Message, locate_error};
 use culprit_protocol::{
-    ActivityWaitOwner, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope,
-    NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
+    ActivityWaitOwner, CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
+    LocalResourceReadScope, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -48,6 +51,31 @@ impl WorkerStarvationAnswer {
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         [&self.basis, &self.point].into_iter()
+    }
+
+    pub fn incident_history_words(&self) -> impl Iterator<Item = Message> {
+        std::iter::once(report::summary(&self.evidence)).chain(report::limitations(&self.evidence))
+    }
+
+    pub fn explain<Request: WorkerRequestObservation<BlockingOwner = ActivityWaitOwner>>(
+        &self,
+        point: &MssqlWorkerStarvationPoint<Request>,
+    ) -> Result<WorkerStarvationReport> {
+        if !self.is_valid()
+            || point.context != self.result_context
+            || point.worker_scope != self.worker_scope
+            || point.observed_at != self.observed_at
+            || WorkerStarvationEvidence::from_point(point)? != self.evidence
+        {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(report::render(
+            self.result_context.clone(),
+            self.worker_scope.clone(),
+            self.observed_at.clone(),
+            self.source_state,
+            self.evidence.clone(),
+        ))
     }
 
     fn matches_worker_scope(&self) -> bool {

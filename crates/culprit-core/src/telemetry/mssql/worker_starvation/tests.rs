@@ -1,16 +1,16 @@
 use super::{
     CollectionDescription, MssqlWorkerRequest, MssqlWorkerStarvationPoint, QueueKind, SnapshotDataset,
-    WorkerStarvationEvidence, worker_point_fits_source,
+    worker_point_fits_source,
 };
 use crate::telemetry::{
     ExportedRecord, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope, SourceReadQuestion,
     StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::plan::digest;
-use culprit_model::{CaptureIdentity, NativeActivityIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::operations::queues::QueueSample;
 use culprit_mssql::request_work::workers::{
-    MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, WorkerContributionKind,
+    MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, WorkerContributionKind, WorkerStarvationEvidence,
 };
 use culprit_mssql::{
     request_work::task_space::{TaskRequestCheck, TaskRequestState},
@@ -74,7 +74,7 @@ fn point() -> MssqlWorkerStarvationPoint {
 fn native_task_rows_do_not_become_occupied_workers_without_reciprocal_generation_and_state_facts() {
     let original = point();
     assert!(original.is_valid());
-    let evidence = crate::telemetry::worker_starvation_evidence(&original).unwrap();
+    let evidence = WorkerStarvationEvidence::from_point(&original).unwrap();
     assert_eq!((evidence.observed_tasks, evidence.assigned_workers), (1, 1));
     assert_eq!(evidence.contributions[0].kind, WorkerContributionKind::AssignedParallelWorkers);
     for defect in ["no-worker", "one-way", "creation", "bound", "unknown-state", "pending"] {
@@ -88,7 +88,7 @@ fn native_task_rows_do_not_become_occupied_workers_without_reciprocal_generation
             _ => point.tasks[0].state = "PENDING".into(),
         }
         assert!(point.is_valid());
-        let evidence = crate::telemetry::worker_starvation_evidence(&point).unwrap();
+        let evidence = WorkerStarvationEvidence::from_point(&point).unwrap();
         assert_eq!((evidence.observed_tasks, evidence.assigned_workers), (1, 0), "{defect}");
         assert!(evidence.contributions.is_empty(), "{defect}");
     }
@@ -113,7 +113,7 @@ fn sessionless_threadpool_has_no_request_database_or_guessed_scheduler() {
         blocking_execution_context_id: None,
     });
     assert!(point.is_valid());
-    let evidence = crate::telemetry::worker_starvation_evidence(&point).unwrap();
+    let evidence = WorkerStarvationEvidence::from_point(&point).unwrap();
     assert_eq!(evidence.unassigned_threadpool_waits, 1);
     assert!(evidence.affected_requests.is_empty());
     assert!(evidence.impacted_schedulers.is_empty());
@@ -126,7 +126,7 @@ fn changed_or_missing_native_requests_withhold_query_contributions_without_erasi
         let mut point = point();
         point.requests[0].after_check.as_mut().unwrap().state = state;
         assert!(point.is_valid());
-        let evidence = crate::telemetry::worker_starvation_evidence(&point).unwrap();
+        let evidence = WorkerStarvationEvidence::from_point(&point).unwrap();
         assert_eq!(evidence.assigned_workers, 1);
         assert_eq!(evidence.unqualified_requests, 1);
         assert!(evidence.contributions.is_empty());
@@ -191,7 +191,7 @@ fn native_signed_ticks_unknown_states_and_complete_original_point_roundtrip_with
     assert!(copy.is_valid());
     let mut point = copy;
     point.tasks[0].scheduler_work_queue_count = Some("0".into());
-    let evidence = crate::telemetry::worker_starvation_evidence(&point).unwrap();
+    let evidence = WorkerStarvationEvidence::from_point(&point).unwrap();
     assert!(evidence.impacted_schedulers.is_empty());
     assert!(evidence.contributions.iter().all(|row| row.queue_scheduler_id.is_none()));
 }
@@ -313,7 +313,7 @@ fn native_nullable_worker_fields_remain_required_and_unknown_bindings_are_explic
     value["tasks"][0]["worker"]["task_bound_ms_ticks"] = serde_json::Value::Null;
     let unknown: MssqlWorkerStarvationPoint = serde_json::from_value(value.clone()).unwrap();
     assert!(unknown.is_valid());
-    let evidence = crate::telemetry::worker_starvation_evidence(&unknown).unwrap();
+    let evidence = WorkerStarvationEvidence::from_point(&unknown).unwrap();
     assert_eq!(evidence.unverified_worker_bindings, 1);
     assert_eq!(evidence.assigned_workers, 0);
     value["tasks"][0]["worker"].as_object_mut().unwrap().remove("task_bound_ms_ticks");
@@ -321,14 +321,24 @@ fn native_nullable_worker_fields_remain_required_and_unknown_bindings_are_explic
 }
 
 #[test]
-fn invalid_native_worker_population_is_refused_before_projecting_request_authority() {
+fn worker_contributions_require_the_admitted_engines_generation_authority() {
     let mut point = point();
-    point.tasks.push(point.tasks[0].clone());
-    let projected = std::cell::Cell::new(false);
-    let refused = WorkerStarvationEvidence::from_point(&point, || {
-        projected.set(true);
-        Ok(|_: &NativeActivityIdentity| true)
-    });
-    assert!(refused.is_err());
-    assert!(!projected.get());
+    assert_eq!(WorkerStarvationEvidence::from_point(&point).unwrap().contributions.len(), 1);
+    let request = &mut point.requests[0].observation;
+    request.key.session.generation = "not-a-native-login".into();
+    point.tasks[0].request = Some(request.key.clone());
+    let evidence = WorkerStarvationEvidence::from_point(&point).unwrap();
+    assert_eq!(evidence.assigned_workers, 1);
+    assert_eq!(evidence.unqualified_requests, 1);
+    assert!(evidence.contributions.is_empty());
+    assert!(evidence.blocking.is_empty());
+}
+
+#[test]
+fn conflicting_native_login_generations_cannot_share_worker_authority() {
+    let mut point = point();
+    let mut foreign = point.requests[0].clone();
+    foreign.observation.key.session.generation = "2020-01-01T08:00:00.1533333".into();
+    point.requests.push(foreign);
+    assert!(WorkerStarvationEvidence::from_point(&point).is_err());
 }

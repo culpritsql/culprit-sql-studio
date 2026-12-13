@@ -1,10 +1,11 @@
 //! The saved execution profile is valid only for the original request, current-work receipt and observed point.
 use crate::request_work::execution_profile::{
     CURRENT_EXECUTION_PROFILE_SOURCE, CurrentExecutionProfileEvidence, ExecutionFocus, ExecutionProfileAvailability,
-    MssqlCurrentExecutionProfilePoint, report::ExecutionProfileExplanation,
+    MssqlCurrentExecutionProfilePoint, ParallelOperatorContext,
 };
 use culprit_model::{
     ObservationBounds, Result,
+    i18n::{Message, ReportText},
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     locate_error,
 };
@@ -14,6 +15,21 @@ use culprit_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// Shared source-free report used by the persisted answer, developer fields and ordinary local consumers.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+pub struct CurrentExecutionProfileReport {
+    pub context: NativeReadContext,
+    pub source_state: culprit_model::coverage::SourceState,
+    pub evidence: CurrentExecutionProfileEvidence,
+    /// Exact operator work and independently checked task state; never an exclusive active-operator verdict.
+    pub parallel_context: ParallelOperatorContext,
+    pub summary: String,
+    pub mechanisms: Vec<String>,
+    pub investigation: ReportText,
+    pub verify: ReportText,
+    pub limitations: Vec<ReportText>,
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -74,11 +90,23 @@ impl CurrentExecutionProfileAnswer {
         [&self.basis, &self.current_work, &self.observation].into_iter()
     }
 
-    /// Reopen only the exact point selected by this answer. The evidence owner then verifies the complete native rows.
+    pub fn incident_history_words(&self) -> impl Iterator<Item = Message> {
+        self.evidence.incident_history_words(self.profiles, self.source_state)
+    }
+
+    /// Reopen only the exact point selected by this answer.
     pub fn explain<Focus: ExecutionFocus>(
         &self,
         point: &MssqlCurrentExecutionProfilePoint<Focus>,
-    ) -> Result<ExecutionProfileExplanation> {
+    ) -> Result<CurrentExecutionProfileReport> {
+        Ok(self.explain_recorded(point)?.0)
+    }
+
+    /// The report and the original catalog paragraph that renders its summary and mechanisms.
+    pub fn explain_recorded<Focus: ExecutionFocus>(
+        &self,
+        point: &MssqlCurrentExecutionProfilePoint<Focus>,
+    ) -> Result<(CurrentExecutionProfileReport, Message)> {
         if !self.is_valid()
             || point.context != self.result_context
             || point.observed_at != self.observed_at
@@ -89,6 +117,20 @@ impl CurrentExecutionProfileAnswer {
         {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        self.evidence.explain(point, self.source_state)
+        let explanation = self.evidence.explain(point, self.source_state)?;
+        let report = CurrentExecutionProfileReport {
+            context: point.context.clone(),
+            source_state: self.source_state,
+            evidence: self.evidence.clone(),
+            parallel_context: explanation.parallel_context,
+            summary: explanation.summary.render(),
+            mechanisms: explanation.mechanisms.iter().map(Message::render).collect(),
+            investigation: explanation.investigation,
+            verify: explanation.verify,
+            limitations: explanation.limitations.into_iter().map(ReportText::from).collect(),
+        };
+        let paragraph =
+            Message::paragraph(std::iter::once(explanation.summary).chain(explanation.mechanisms).collect());
+        Ok((report, paragraph))
     }
 }

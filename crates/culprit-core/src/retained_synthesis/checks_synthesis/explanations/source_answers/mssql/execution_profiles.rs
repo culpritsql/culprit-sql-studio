@@ -28,7 +28,7 @@ pub fn append(
     else {
         return Err(locate_error!(invalid()));
     };
-    let (report, mechanism) = culprit_core::analysis::current_execution_profile::explain_recorded(answer, point)?;
+    let (report, mechanism) = answer.explain_recorded(point)?;
     explanation.mechanism = Some(mechanism);
     explanation.action = Some(report.investigation.into_message());
     explanation.verify = Some(report.verify.into_message());

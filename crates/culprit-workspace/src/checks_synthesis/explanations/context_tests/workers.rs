@@ -1,6 +1,7 @@
 //! Actual neutral capture/proof/EOF then the same pure synthesizer, without Collector or source credentials.
 
 use culprit_mssql::request_work::task_space::TaskRequestState;
+use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 
 use super::*;
 use crate::capture_fixtures::worker_starvation::{worker_starvation_basis, worker_starvation_result};
