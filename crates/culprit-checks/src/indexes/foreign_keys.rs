@@ -1,5 +1,6 @@
 //! Decide foreign-key access and type advice over admitted catalog and workload measurements.
 use super::*;
+use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, IndexAdviceRole, QueryRef};
 use culprit_model::workload::QueryStat;
@@ -26,7 +27,6 @@ pub trait Measurements<'a>: Send + Sync {
     fn catalog_available(&self) -> bool;
     fn indexed(&self, key: &ForeignKey) -> bool;
     fn catalog_for_key(&self, key: &ForeignKey) -> bool;
-    fn enforced(&self, key: &ForeignKey) -> bool;
     fn filtered_index(&self, key: &ForeignKey) -> Option<&'a IndexStat>;
     fn touching(&self, key: &ForeignKey) -> Vec<KeyRead>;
     fn history(&self, position: usize) -> bool;
@@ -77,8 +77,10 @@ impl<'a, M: Measurements<'a>> Diagnosis for ForeignKeyCheck<'a, M> {
         let counters = *scan.contribution(&self.counters)?;
         let profile = scan.engine().spec();
         let host = &self.host;
+        let fields = self.base.fields();
+        let enforced: Vec<_> = enforced_foreign_keys(&fields.foreign_keys, &fields.constraints).collect();
         let unindexed = select_unindexed(
-            self.base.fields().foreign_keys.iter().filter(|key| !key.columns.is_empty() && host.enforced(key)),
+            enforced.iter().copied(),
             |key| !host.indexed(key) && host.catalog_for_key(key),
             |key| self.base.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
         );
@@ -89,8 +91,11 @@ impl<'a, M: Measurements<'a>> Diagnosis for ForeignKeyCheck<'a, M> {
                     .map(|r| UnindexedFk::Key(Box::new(unindexed_key(self.base, key, r, profile, host, counters))))
             })
             .collect();
-        cases.extend(unindexed_fk_pattern(self.base, host, &unindexed, profile).map(UnindexedFk::Pattern));
-        cases.extend(fk_type_mismatches(self.base, profile, host).into_iter().map(UnindexedFk::TypeMismatch));
+        cases.extend(
+            unindexed_fk_pattern(self.base, host, &unindexed, enforced.len(), profile).map(UnindexedFk::Pattern),
+        );
+        cases
+            .extend(fk_type_mismatches(self.base, profile, host, &enforced).into_iter().map(UnindexedFk::TypeMismatch));
         cases.extend(uuid_text_indexed_columns(self.base, profile, host).into_iter().map(UnindexedFk::UuidText));
         Ok(cases.into_iter().map(decision).collect())
     }
@@ -272,6 +277,7 @@ fn fk_type_mismatches<'a>(
     base: &'a SnapshotBase,
     profile: &culprit_model::Profile,
     host: &dyn Measurements<'a>,
+    enforced: &[&'a ForeignKey],
 ) -> Vec<TypeMismatch<'a>> {
     if !host.catalog_available() || base.fields().columns.is_empty() {
         return Vec::new();
@@ -285,13 +291,7 @@ fn fk_type_mismatches<'a>(
         })
     };
     let mut out: Vec<TypeMismatch> = Vec::new();
-    for fk in base
-        .fields()
-        .foreign_keys
-        .iter()
-        .filter(|fk| !fk.columns.is_empty() && host.enforced(fk))
-        .filter(|fk| !is_partition(fk))
-    {
+    for fk in enforced.iter().copied().filter(|fk| !is_partition(fk)) {
         for (c_name, p_name) in fk.columns.iter().zip(&fk.ref_columns) {
             let (Some(c_col), Some(p_col)) =
                 (find_col(&fk.schema, &fk.table, c_name), find_col(&fk.ref_schema, &fk.ref_table, p_name))
@@ -889,9 +889,9 @@ fn unindexed_fk_pattern<'s>(
     base: &'s SnapshotBase,
     host: &dyn Measurements<'s>,
     unindexed: &[(&'s ForeignKey, Option<f64>)],
+    total: usize,
     profile: &culprit_model::Profile,
 ) -> Option<UnindexedPattern<'s>> {
-    let total = base.fields().foreign_keys.iter().filter(|key| !key.columns.is_empty() && host.enforced(key)).count();
     let small: Vec<(&ForeignKey, f64)> =
         unindexed.iter().filter_map(|(fk, rows)| rows.filter(|r| *r < FK_OWN_FINDING_ROWS).map(|r| (*fk, r))).collect();
     if small.len() < 3 || (unindexed.len() as f64) < total as f64 * 0.25 {
@@ -1092,16 +1092,6 @@ pub fn leads_with_keys(existing_keys: &[&str], can_seek: bool, columns: &[String
         && can_seek
         && culprit_check_kit::index_findings::lower_set(&existing_keys[..columns.len()])
             == culprit_check_kit::index_findings::lower_set(columns)
-}
-
-pub fn fk_is_enforced(constraints: &[culprit_model::catalog::ConstraintIssue], fk: &ForeignKey) -> bool {
-    !constraints.iter().any(|c| {
-        c.kind == culprit_model::catalog::ConstraintKind::ForeignKey
-            && c.disabled
-            && c.name.eq_ignore_ascii_case(&fk.name)
-            && c.schema.eq_ignore_ascii_case(&fk.schema)
-            && c.table.eq_ignore_ascii_case(&fk.table)
-    })
 }
 
 /// Whether `plan` shows no index serving `table` by `columns`: a full scan filtering on the key or an automatic index.

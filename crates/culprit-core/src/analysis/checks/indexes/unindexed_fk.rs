@@ -105,9 +105,6 @@ impl<'a> portable::Measurements<'a> for ForeignKeys<'a> {
         crate::analysis::evidence::index_catalog_for_table_in(self.snapshot, &key.schema, &key.table, self.access)
             .is_none()
     }
-    fn enforced(&self, key: &ForeignKey) -> bool {
-        fk_is_enforced(self.snapshot, key)
-    }
     fn filtered_index(&self, key: &ForeignKey) -> Option<&'a PortableIndex> {
         let position = self.snapshot.indexes.iter().position(|index| {
             index.schema.eq_ignore_ascii_case(&key.schema)
@@ -206,16 +203,6 @@ pub(super) fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool 
     portable::only_excludes_null_keys(filter, columns)
 }
 
-/// Whether the database checks the key when a parent row is deleted or re-keyed.
-pub(crate) fn fk_is_enforced(snapshot: &Snapshot, fk: &culprit_model::catalog::ForeignKey) -> bool {
-    portable::fk_is_enforced(&snapshot.constraints, fk)
-}
-
-/// The foreign keys the database checks (see [`fk_is_enforced`]) that have columns.
-pub(crate) fn enforced_foreign_keys(snapshot: &Snapshot) -> impl Iterator<Item = &culprit_model::catalog::ForeignKey> {
-    snapshot.foreign_keys.iter().filter(|fk| !fk.columns.is_empty() && fk_is_enforced(snapshot, fk))
-}
-
 /// Whether `q`'s captured plan shows no index serving `table` by `columns`: a step that reads the table in full looking
 /// for rows by the key (its filter names a key column and keeps few of the rows it reads), or an index the engine
 /// builds on those columns for itself on every run. The engine's own account, never the text alone; a statement without
@@ -255,7 +242,7 @@ pub(crate) fn unindexed_foreign_keys_in(
     // Absence needs the catalog of the key's own table: a source that failed, or (on YugabyteDB) one of its indexes
     // without sharding metadata, leaves the key unjudged.
     portable::select_unindexed(
-        enforced_foreign_keys(snapshot),
+        culprit_check_kit::index_findings::enforced_foreign_keys(&snapshot.foreign_keys, &snapshot.constraints),
         |fk| {
             !fk_is_indexed(snapshot, fk)
                 && crate::analysis::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, access)
