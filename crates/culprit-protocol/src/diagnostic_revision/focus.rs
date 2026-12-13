@@ -1,6 +1,6 @@
 //! One focused capture can revise several eligible episodes. Admission binds the logical
 //! checkpoint owner before any decision can alter the retained history.
-use super::{DiagnosticRevision, RevisionEpisode, RevisionEvent};
+use super::{DiagnosticRevision, FocusResult, FocusedEpisode, RevisionEpisode, RevisionEvent};
 use crate::{
     CheckpointEpisode, CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
     invalid_page,
@@ -41,15 +41,16 @@ impl<'a, Episode: CheckpointEpisode + Clone, Intent: FocusIntent<Episode>> Focus
         Ok(Self { previous, input, analyzed_at, intent })
     }
 
-    pub fn apply<'r, Event>(
+    pub fn apply<'r, Event, Report>(
         self,
         originals: impl IntoIterator<Item = &'r DiagnosticEvidenceRef>,
         eligible: impl Fn(&Episode) -> bool,
-        analyze: impl Fn(&mut Episode) -> Result<()>,
+        analyze: impl Fn(&Episode) -> Result<FocusResult<Report>>,
     ) -> Result<DiagnosticFocusUpdate<Episode, Event>>
     where
         'a: 'r,
-        Episode: RevisionEpisode<Event>,
+        Episode: RevisionEpisode<Event> + FocusedEpisode,
+        Episode::Report: From<Report>,
         Event: RevisionEvent<Episode>,
     {
         let mut inputs = originals.into_iter().take(Episode::MAX_INPUTS.saturating_add(1)).collect::<Vec<_>>();
@@ -67,7 +68,7 @@ impl<'a, Episode: CheckpointEpisode + Clone, Intent: FocusIntent<Episode>> Focus
                 episodes.push(next);
                 continue;
             }
-            analyze(&mut next)?;
+            analyze(before)?.install(next.focus_state(), self.input);
             let Some(revision) = DiagnosticRevision::with_inputs(Some(before), next, self.analyzed_at, &inputs)? else {
                 episodes.push(before.clone());
                 continue;

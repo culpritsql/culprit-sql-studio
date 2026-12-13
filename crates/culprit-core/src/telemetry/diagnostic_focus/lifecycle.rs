@@ -3,12 +3,33 @@
 use super::{DiagnosticCheckpoint, invalid};
 use crate::telemetry::{
     CollectionDescription, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationIntent,
+    DiagnosticReport, NativeDiagnosticReport,
 };
 use culprit_model::Result;
 use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    diagnostic_revision::{FocusIntent, FocusedCheckpoint},
+    diagnostic_revision::{FocusIntent, FocusState, FocusedCheckpoint, FocusedEpisode},
 };
+
+impl From<NativeDiagnosticReport> for DiagnosticReport {
+    fn from(report: NativeDiagnosticReport) -> Self {
+        Self::Native(report)
+    }
+}
+
+impl FocusedEpisode for DiagnosticEpisode {
+    type Report = DiagnosticReport;
+
+    fn focus_state(&mut self) -> FocusState<'_, DiagnosticReport> {
+        FocusState {
+            analysis: &mut self.analysis,
+            issue: &mut self.issue,
+            report: &mut self.report,
+            lifecycle: &mut self.lifecycle,
+            recovery: &mut self.recovery,
+        }
+    }
+}
 
 impl FocusIntent<DiagnosticEpisode> for DiagnosticInvestigationIntent {
     fn accepts_episode(&self, episode: &DiagnosticEpisode) -> bool {

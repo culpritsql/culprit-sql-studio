@@ -140,6 +140,32 @@ impl<Row> PageWaitWriterFocus<Row> {
 }
 
 impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>> {
+    /// Only a checked coordinator page in its original database and native generation
+    /// admits a writer question. Missing role and unsupported page are distinct refusals.
+    pub fn eligibility(
+        source: &impl culprit_protocol::activity::ActivityFocusSource,
+        page: &PageWaitObservation<RequestPoint<N, L>>,
+        original: &ActivityWaitFocus<RequestPoint<N, L>>,
+    ) -> std::result::Result<(), culprit_protocol::collector_fleet::DiagnosticAnalysisIssue> {
+        use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+        let (target, partition) = source.target_partition();
+        let participant = original.participant();
+        if target != &participant.target
+            || partition != &participant.partition
+            || !partition.is_qualified_for(target)
+            || !page.supports_writers(&original.resource)
+        {
+            return Err(DiagnosticAnalysisIssue::Unsupported);
+        }
+        if participant.database_writable.is_none() {
+            return Err(DiagnosticAnalysisIssue::EvidenceUnavailable);
+        }
+        if !Self::accepts_waiter(original) {
+            return Err(DiagnosticAnalysisIssue::Unsupported);
+        }
+        Ok(())
+    }
+
     /// This SQL Server question needs a known original database role and one qualified native local owner.
     /// Read-only is a known role; neither role permits mutation or establishes that a plan executed a write.
     pub fn accepts_waiter(waiter: &ActivityWaitFocus<RequestPoint<N, L>>) -> bool {

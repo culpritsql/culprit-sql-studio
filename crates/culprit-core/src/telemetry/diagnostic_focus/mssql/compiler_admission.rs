@@ -1,11 +1,9 @@
 //! A later compiler-admission read explains the retained affected request without asserting recovery or ownership.
 use super::{
-    CollectionDescription, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
-    DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticReport,
-    ReferencedObservation, Result, SourceObservation, TelemetryRecord, focused_checkpoint, invalid,
+    CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
+    DiagnosticInvestigationIntent, ReferencedObservation, Result, SourceObservation, TelemetryRecord,
+    focused_checkpoint, invalid,
 };
-use crate::telemetry::NativeDiagnosticReport;
-use culprit_mssql_portable::reports::focus::FocusSourceState;
 
 pub type DiagnosticCompilerRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
@@ -44,28 +42,6 @@ pub fn analyze_diagnostic_compilation_admission(
     checkpoint.apply(
         [&result.focus.parent],
         |before| before.owes_primary_analysis() && before.matches_compilation_admission_focus(&result.focus),
-        |next| {
-            if let Some(report) = &report {
-                next.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
-                    report: Box::new(report.clone()),
-                }));
-                next.analysis = if snapshot.sources.iter().all(|source| source.complete_scope) {
-                    DiagnosticAnalysisStatus::Analyzed
-                } else {
-                    DiagnosticAnalysisStatus::Partial
-                };
-                next.issue = (next.analysis == DiagnosticAnalysisStatus::Partial)
-                    .then_some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-            } else {
-                next.analysis = DiagnosticAnalysisStatus::Unresolved;
-                next.issue = Some(if result.source == FocusSourceState::Changed {
-                    DiagnosticAnalysisIssue::SourceChanged
-                } else {
-                    DiagnosticAnalysisIssue::EvidenceUnavailable
-                });
-            }
-            // A missing current waiter or idle gateway does not prove the original request disappeared.
-            Ok(())
-        },
+        |_| Ok(result.compiler_analysis(snapshot, report.as_ref())),
     )
 }

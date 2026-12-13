@@ -13,7 +13,7 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
     MAX_DIAGNOSTIC_INPUTS, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
-    analyze_diagnostic_page_writers, plan_page_wait_writer_focus, supports_page_wait_writers,
+    analyze_diagnostic_page_writers, plan_page_wait_writer_focus,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
@@ -352,7 +352,10 @@ fn a_mapped_header_for_another_page_cannot_start_a_writer_investigation() {
         vec![page],
     );
     let (reference, page) = &focused.2[0];
-    assert!(!supports_page_wait_writers(&focused.0, page, &scenario.original));
+    assert_eq!(
+        PageWaitWriterFocus::eligibility(&focused.0, page, &scenario.original),
+        Err(DiagnosticAnalysisIssue::Unsupported)
+    );
     let frame = frame_evidence(&scenario.baseline, true);
     assert_eq!(
         plan_page_wait_writer_focus(&focused.0, page, reference, &scenario.original, &frame).unwrap(),
@@ -366,7 +369,10 @@ fn unknown_original_updateability_cannot_authorize_or_advertise_a_writer_questio
     let frame = frame_evidence(&scenario.baseline, true);
     assert!(scenario.original.is_valid(), "ordinary page evidence does not acquire stronger writer prerequisites");
     assert!(!PageWaitWriterFocus::accepts_waiter(&scenario.original));
-    assert!(!supports_page_wait_writers(&scenario.page_source, &scenario.page, &scenario.original));
+    assert_eq!(
+        PageWaitWriterFocus::eligibility(&scenario.page_source, &scenario.page, &scenario.original),
+        Err(DiagnosticAnalysisIssue::EvidenceUnavailable)
+    );
     assert_eq!(
         plan_page_wait_writer_focus(
             &scenario.page_source,
@@ -433,7 +439,10 @@ fn unsupported_outside_io_and_allocation_questions_do_not_become_missing_role_wr
             DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
             "{kind} retains its independent original question, without acquiring writer scope or a role",
         );
-        assert!(!supports_page_wait_writers(&focused.0, page, original));
+        assert_eq!(
+            PageWaitWriterFocus::eligibility(&focused.0, page, original),
+            Err(DiagnosticAnalysisIssue::Unsupported)
+        );
     }
 }
 
