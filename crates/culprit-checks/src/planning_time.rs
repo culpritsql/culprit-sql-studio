@@ -175,6 +175,12 @@ pub struct ComparablePlanningTime {
     share: f64,
 }
 
+/// Share of combined planning and execution time, absent for missing or invalid work.
+pub(crate) fn planning_share(plan_ms: f64, total_time_ms: f64) -> Option<f64> {
+    let combined = plan_ms + total_time_ms;
+    (combined > 0.0 && combined.is_finite() && plan_ms >= 0.0 && total_time_ms >= 0.0).then(|| plan_ms / combined)
+}
+
 /// The same measured-work bar keeps historical policy context from replacing a qualified runtime-impact case.
 pub fn comparable_planning_time(
     executions: f64,
@@ -186,7 +192,7 @@ pub fn comparable_planning_time(
     if !total_time_ms.is_finite() || total_time_ms < 0.0 || !executions.is_finite() || executions < 50.0 {
         return None;
     }
-    let share = plan_ms / (plan_ms + total_time_ms);
+    let share = planning_share(plan_ms, total_time_ms)?;
     let events = events.filter(|events| events.is_finite() && *events >= 0.0);
     (share >= 0.25).then_some(ComparablePlanningTime { plan_ms, events, share })
 }

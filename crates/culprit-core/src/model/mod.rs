@@ -579,7 +579,7 @@ mod telemetry_model {
         }
 
         pub fn setting(&self, name: &str) -> Option<&Setting> {
-            self.settings.iter().find(|s| s.name.eq_ignore_ascii_case(name))
+            Setting::named(&self.settings, name)
         }
 
         pub fn queries(&self) -> &[QueryStat] {

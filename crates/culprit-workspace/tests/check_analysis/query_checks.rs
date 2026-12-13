@@ -7,6 +7,8 @@ use culprit_core::{
     SnapshotDraft as Snapshot, Spread, TuningAdvice, TuningRecommendation, Unit, WaitStat,
 };
 
+mod workload_assessment;
+
 fn snapshot(name: &str) -> Snapshot {
     let text =
         std::fs::read_to_string(format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).expect("fixture");
