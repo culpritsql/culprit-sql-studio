@@ -171,11 +171,19 @@ mod tests {
         assert!(f.summary.contains("Check current estimates against actual rows"));
     }
 
-    // A staging SQL Server reading: "no query has used it since it fell behind" for a statistic a plan that ran 6.3K
-    // times in the window lists in its StatisticsInfo. A cached plan reused doesn't compile, so it runs on with the
-    // statistic as it was; "No update is needed" was wrong for it.
-    #[test]
-    fn a_saved_statistics_reference_does_not_prove_current_use() {
+    const PRODUCTS_STATISTIC: &str = r#"<StatisticsInfo LastUpdate="2026-10-01T00:00:00.00" ModificationCount="10" SamplingPercent="100" Statistics="[st_products]" Table="[products]" Schema="[shop]" Database="[culprit_demo]" />"#;
+
+    fn products_statement(hash: &str, statistics: &str) -> String {
+        format!(
+            r#"<StmtSimple QueryHash="{hash}" StatementText="SELECT * FROM shop.products"><QueryPlan>
+            <OptimizerStatsUsage>{statistics}</OptimizerStatsUsage>
+            <RelOp NodeId="1" PhysicalOp="Index Scan" LogicalOp="Index Scan" EstimateRows="10">
+                <IndexScan><Object Database="[culprit_demo]" Schema="[shop]" Table="[products]" /></IndexScan>
+            </RelOp></QueryPlan></StmtSimple>"#
+        )
+    }
+
+    fn compiled_products(statistics: &str, other_statement: &str) -> Snapshot {
         let mut s = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         s.statistics = vec![StatisticsInfo {
             schema: "shop".into(),
@@ -189,13 +197,52 @@ mod tests {
         }];
         let q =
             s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").expect("the demo's read of products");
+        let xml = format!("<ShowPlanXML>{other_statement}{}</ShowPlanXML>", products_statement("0x01", statistics));
+        q.plan = Some(crate::analysis::mssql_plan_capture::parse_native_statement(&xml, Some("0x01")).unwrap());
+        s
+    }
+
+    fn references_products(s: &Snapshot) -> bool {
+        stale_stats(s)
+            .into_iter()
+            .find(|f| f.id == "stale-stats:shop.products")
+            .unwrap()
+            .queries
+            .iter()
+            .any(|r| r.id == "6")
+    }
+
+    #[test]
+    fn only_the_selected_compilation_can_witness_a_statistics_reference() {
+        let other = products_statement("0x02", PRODUCTS_STATISTIC);
+        assert!(references_products(&compiled_products(PRODUCTS_STATISTIC, &other)));
+        assert!(!references_products(&compiled_products("", &other)));
+        assert!(!references_products(&compiled_products(&format!("<!-- {PRODUCTS_STATISTIC} -->"), "")));
+    }
+
+    #[test]
+    fn statistics_references_must_identify_the_captured_catalog_and_schema() {
+        for statistic in [
+            PRODUCTS_STATISTIC.replace("[culprit_demo]", "[another_database]"),
+            PRODUCTS_STATISTIC.replace(r#"Database="[culprit_demo]""#, ""),
+            PRODUCTS_STATISTIC.replace(r#"Schema="[shop]""#, ""),
+            PRODUCTS_STATISTIC.replace("[shop]", "[other]"),
+            PRODUCTS_STATISTIC.replace("[products]", "[orders]"),
+            PRODUCTS_STATISTIC.replace("[st_products]", "[other_stat]"),
+        ] {
+            assert!(!references_products(&compiled_products(&statistic, "")), "{statistic}");
+        }
+    }
+
+    // A staging SQL Server reading: "no query has used it since it fell behind" for a statistic a plan that ran 6.3K
+    // times in the window lists in its StatisticsInfo. A cached plan reused doesn't compile, so it runs on with the
+    // statistic as it was; "No update is needed" was wrong for it.
+    #[test]
+    fn a_saved_statistics_reference_does_not_prove_current_use() {
+        let mut s = compiled_products(PRODUCTS_STATISTIC, "");
+        let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
         crate::analysis::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| {
             plan.root.seek_predicate = Some("[id] > [@P1]".into())
-        });
-        crate::analysis::plan_fixture::edit(q.plan.as_mut().expect("a plan"), |plan| {
-            plan.raw = Some(
-            r#"<ShowPlanXML><StatisticsInfo LastUpdate="2026-10-01T00:00:00.00" ModificationCount="10" SamplingPercent="100" Statistics="[st_products]" Table="[products]" Schema="[shop]" Database="[culprit_demo]" /></ShowPlanXML>"#.into(),
-        )
         });
         let f = stale_stats(&s).into_iter().find(|f| f.id == "stale-stats:shop.products").expect("finding");
         assert!(f.summary.contains("captured compilation"), "{}", f.summary);
@@ -221,28 +268,19 @@ mod tests {
         assert!(f.fix.as_ref().unwrap().sql.is_none());
 
         // Losing the typed identity or the catalog proof removes the unique-key exemption.
-        let references = |s: &Snapshot| {
-            stale_stats(s)
-                .into_iter()
-                .find(|f| f.id == "stale-stats:shop.products")
-                .unwrap()
-                .queries
-                .iter()
-                .any(|r| r.id == "6")
-        };
         let mut stale_label = s.clone();
         let q = stale_label.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "6").unwrap();
         crate::analysis::plan_fixture::edit(q.plan.as_mut().unwrap(), |plan| {
             plan.root.names.index = Some(culprit_model::SqlIdent::new("different_index").unwrap());
         });
-        assert!(references(&stale_label), "the display label cannot establish a unique access path");
+        assert!(references_products(&stale_label), "the display label cannot establish a unique access path");
 
         let mut duplicate = s.indexes.iter().find(|index| index.name == "pk_products").unwrap().clone();
         duplicate.is_unique = false;
         s.indexes.push(duplicate);
-        assert!(references(&s), "competing definitions cannot prove uniqueness");
+        assert!(references_products(&s), "competing definitions cannot prove uniqueness");
         s.indexes.reverse();
-        assert!(references(&s));
+        assert!(references_products(&s));
     }
 
     // A staging SQL Server reading: "26K rows changed (2026-09-08)" for two statistics, the count and the date of one of
