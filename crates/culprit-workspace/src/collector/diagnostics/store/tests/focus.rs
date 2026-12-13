@@ -4,6 +4,7 @@ use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest, time::SourceContinuity};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
     OutboxCaptureState, OutboxLimits, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,

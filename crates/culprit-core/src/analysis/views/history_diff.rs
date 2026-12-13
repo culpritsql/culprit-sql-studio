@@ -63,7 +63,7 @@ pub fn diff_with_policies(
     let constraint_sources = &[crate::source_id::CONSTRAINTS, culprit_model::coverage::sources::CATALOG];
     let compare_sharding =
         |pi: usize, ci: usize| match (previous.and_then(|p| p.indexes.get(pi)), current.indexes.get(ci)) {
-            (Some(a), Some(b)) if a.same_sharding(b) => IndexDefinitionMatch::Same,
+            (Some(a), Some(b)) if a.key_layout().same(b.key_layout()) => IndexDefinitionMatch::Same,
             (Some(a), Some(b)) if a.docdb.is_none() || b.docdb.is_none() => IndexDefinitionMatch::Unknown,
             (Some(_), Some(_)) => IndexDefinitionMatch::Different,
             _ => IndexDefinitionMatch::Unknown,

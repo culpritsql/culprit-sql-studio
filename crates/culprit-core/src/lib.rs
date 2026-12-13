@@ -61,7 +61,7 @@ pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report, canonical_index_key, snapshot_index_usage};
 pub use model::{
     IndexNative, IndexStat, LiveState, PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative,
-    QueryStat, REPLICA_SETTING, ResourceSample, SNAPSHOT_FORMAT, SessionActionRequest, SessionActionRoute, Snapshot,
+    QueryStat, ResourceSample, SNAPSHOT_FORMAT, SessionActionRequest, SessionActionRoute, Snapshot,
     SnapshotAcquisition, SnapshotDeclaration, SnapshotDraft, SnapshotNative, TableNative, TableStat, WaitStat,
     Workload, WorkloadNative, WorkloadPlanSlot,
 };

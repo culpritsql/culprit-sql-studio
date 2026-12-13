@@ -35,7 +35,7 @@ pub fn drift_with_policies(
 
     let non_config_settings = policies.non_config_settings_for(a_engine.resolved());
     let compare_sharding = |ai: usize, bi: usize| match (sa.indexes.get(ai), sb.indexes.get(bi)) {
-        (Some(i), Some(j)) if i.same_sharding(j) => IndexDefinitionMatch::Same,
+        (Some(i), Some(j)) if i.key_layout().same(j.key_layout()) => IndexDefinitionMatch::Same,
         (Some(i), Some(j)) if i.docdb.is_none() || j.docdb.is_none() => IndexDefinitionMatch::Unknown,
         (Some(_), Some(_)) => IndexDefinitionMatch::Different,
         _ => IndexDefinitionMatch::Unknown,

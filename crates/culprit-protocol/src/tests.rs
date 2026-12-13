@@ -366,6 +366,7 @@ fn export_protocol_declarations() {
     activity::ActivityPoint::<(), ()>::export(&config).unwrap();
     activity::ActivityRequestFocus::<()>::export(&config).unwrap();
     activity::ActivityWaitFocus::<()>::export(&config).unwrap();
+    activity::ActivityBlockingFocusResult::<()>::export(&config).unwrap();
     activity::ActivityWait::<()>::export(&config).unwrap();
     activity::ActivityCounters::export(&config).unwrap();
     activity::RequestResourceCounters::export(&config).unwrap();
@@ -615,6 +616,9 @@ fn export_protocol_declarations() {
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
+    blocking::BlockNode::<()>::export(&config).unwrap();
+    blocking::BlockingChain::<()>::export(&config).unwrap();
+    blocking::Blocking::<()>::export(&config).unwrap();
 }
 
 #[test]

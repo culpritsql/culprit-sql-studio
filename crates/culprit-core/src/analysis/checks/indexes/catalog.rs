@@ -29,7 +29,7 @@ fn catalog<'a>(
                 index.filter_facts.as_ref(),
                 linked,
             ),
-            equality_usable: index.can_seek(shape.equality),
+            equality_usable: index.key_layout().can_seek(shape.equality),
             is_disabled: index.is_disabled,
             is_clustered: index.is_clustered,
             is_primary_key: index.is_primary_key,

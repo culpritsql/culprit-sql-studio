@@ -145,8 +145,12 @@ impl<'a> AdmittedCatalog<'a> {
     pub fn covered_or_rebuilt(&self, rebuilt: impl Iterator<Item = usize>) -> Result<Vec<usize>> {
         use std::collections::HashSet;
         let catalog = &self.review;
-        let normalized = |index: &SearchIndex<'_>| {
-            (index.schema.to_ascii_lowercase(), index.table.to_ascii_lowercase(), index.name.to_ascii_lowercase())
+        let normalized = |row: &SearchIndex<'_>| {
+            (
+                row.index.schema.to_ascii_lowercase(),
+                row.index.table.to_ascii_lowercase(),
+                row.index.name.to_ascii_lowercase(),
+            )
         };
         let rebuilt = rebuilt
             .map(|position| catalog.rows.get(position).map(normalized).ok_or(EngineRefusal::InvalidSource))
@@ -203,7 +207,9 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
         let catalog = &self.catalog.review;
         let reading = self.catalog.reading;
         let index = |position: usize| &fields.indexes[position];
-        let table_kind = |i: &SearchIndex<'_>| base.table(i.schema, i.table).and_then(|table| table.kind.as_deref());
+        let table_kind = |i: &SearchIndex<'_>| {
+            base.table(i.index.schema.as_str(), i.index.table.as_str()).and_then(|table| table.kind.as_deref())
+        };
         let cleanup = |position: usize| {
             let row = &catalog.rows[position];
             row.reversible_cleanup(profile, server, table_kind(row))
@@ -287,9 +293,9 @@ impl SearchIndex<'_> {
     ) -> Option<culprit_model::AdviceSql> {
         culprit_check_kit::index_findings::drop_index_for_table_in(
             table_kind,
-            self.schema,
-            self.table,
-            self.name,
+            self.index.schema.as_str(),
+            self.index.table.as_str(),
+            self.index.name.as_str(),
             profile,
         )
     }
@@ -301,8 +307,13 @@ impl SearchIndex<'_> {
         server: culprit_model::ServerPolicyInput<'_>,
         table_kind: Option<&str>,
     ) -> IndexCleanup {
-        if !self.disabled
-            && let Some(sql) = profile.hide_index(server, self.schema, self.table, self.name)
+        if !self.index.is_disabled
+            && let Some(sql) = profile.hide_index(
+                server,
+                self.index.schema.as_str(),
+                self.index.table.as_str(),
+                self.index.name.as_str(),
+            )
         {
             IndexCleanup { sql: Some(sql), role: FixActionKind::AlterIndex }
         } else {

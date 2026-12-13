@@ -6,10 +6,11 @@ use super::{
 };
 use crate::telemetry::ActivityWaitFocusResult;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{ActivityWait, FocusSourceState, SnapshotDataset, StateSnapshotDescription};
+use crate::telemetry::{ActivityWait, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ActivityPopulation;
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,

@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ResourceCharts } from "../components/Health";
-import type { ResourceSample } from "../gen/ResourceSample";
+import type { Snapshot } from "../gen/Snapshot";
 import { t } from "./i18n";
+
+type ResourceSample = Snapshot["resources"][number];
 
 function samples(basis: ResourceSample["data_io_accounting"]): ResourceSample[] {
   return Array.from({ length: 4 }, (_, index) => ({

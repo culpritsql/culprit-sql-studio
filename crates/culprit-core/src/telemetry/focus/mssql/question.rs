@@ -1,5 +1,4 @@
 use crate::telemetry::NativeDataset;
-use crate::telemetry::RequestFocusPolicy;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 #[cfg(test)]
 export_bindings!(MssqlDiagnosticFocus,);
@@ -100,8 +99,8 @@ impl MssqlDiagnosticFocus {
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 focus.clone(),
             ),
-            Self::PageWaitWriters { focus } => focus.selection(),
-            Self::PageTaskHolders { focus } => focus.selection(),
+            Self::PageWaitWriters { focus } => crate::facts::mssql::page_wait_writers_selection(focus.clone()),
+            Self::PageTaskHolders { focus } => crate::facts::mssql::page_task_holders_selection(focus.clone()),
             Self::RequestMemory { focus } => CollectionSelection::focused_request_snapshot(
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 focus.clone(),

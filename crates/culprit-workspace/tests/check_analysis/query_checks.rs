@@ -961,13 +961,14 @@ fn an_unstable_insert_says_what_its_foreign_keys_lock() {
 
     // A unique key on the columns it sets: another transaction inserting the same order and product holds it.
     let pkey = s.indexes.iter().find(|i| i.name == "order_items_pkey").cloned().expect("demo index");
-    s.indexes.push(culprit_core::IndexStat {
-        mssql: None,
-        filter_facts: None,
-        name: "order_items_order_product_key".into(),
-        columns: vec!["order_id".into(), "product_id".into()],
-        is_primary_key: false,
-        ..pkey
+    s.indexes.push({
+        let mut derived_index = pkey;
+        derived_index.base.filter_facts = None;
+        derived_index.base.name = "order_items_order_product_key".into();
+        derived_index.base.columns = vec!["order_id".into(), "product_id".into()];
+        derived_index.base.is_primary_key = false;
+        derived_index.mssql = None;
+        derived_index
     });
     let report = {
         let snapshot = s;
@@ -1148,13 +1149,14 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
         "public.order_items",
     );
     let pkey = keyed.indexes.iter().find(|i| i.name == "order_items_pkey").cloned().expect("demo index");
-    keyed.indexes.push(culprit_core::IndexStat {
-        mssql: None,
-        filter_facts: None,
-        name: "order_items_order_product_key".into(),
-        columns: vec!["order_id".into(), "product_id".into()],
-        is_primary_key: false,
-        ..pkey
+    keyed.indexes.push({
+        let mut derived_index = pkey;
+        derived_index.base.filter_facts = None;
+        derived_index.base.name = "order_items_order_product_key".into();
+        derived_index.base.columns = vec!["order_id".into(), "product_id".into()];
+        derived_index.base.is_primary_key = false;
+        derived_index.mssql = None;
+        derived_index
     });
     let q = query(&mut keyed, PG);
     q.rows = Some(q.executions * 0.25);

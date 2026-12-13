@@ -2,6 +2,7 @@ use super::super::holders::{MssqlPageTaskHolderPoint, PageTaskHolderObservation}
 use super::super::writers::PageWriterTargetState;
 use super::*;
 use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
+use culprit_protocol::activity::ActivityRequestFocus;
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     pub fn supports_task_holders(&self, target: &CollectionTarget) -> bool {
@@ -14,40 +15,20 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
 
 /// A checked task and its original page. A coordinator's current wait cannot
 /// identify a parallel task or fill in a missing task generation.
-pub struct TaskSelection<'a> {
+struct TaskSelection<'a> {
     wait: MappedWait<'a>,
     task: &'a MssqlPageTaskWait,
     observed_until: &'a str,
 }
 
-impl<'a> TaskSelection<'a> {
-    pub fn accepts_participant(source: &str, scope: ActivityScopeBasis) -> bool {
-        source == ACTIVITY_SESSIONS_SOURCE && scope == ActivityScopeBasis::RequestDatabase
-    }
-
-    pub fn new(
-        origin: RequestOrigin<'a>,
-        reference: &'a DiagnosticEvidenceRef,
-        address: PageWaitAddress,
-        target: &'a MappedPageTarget,
-        task: &'a MssqlPageTaskWait,
-        observed_until: &'a str,
-    ) -> Option<Self> {
-        let wait = MappedWait::new(origin, reference, &task.resource, address, target, Some(task))?;
-        (task.is_valid()
-            && task.matches_activity_key(origin.actor)
-            && ObservationBounds::new(origin.observed_at, &task.observed_at).is_some()
-            && ObservationBounds::new(&task.observed_at, observed_until).is_some())
-        .then_some(Self { wait, task, observed_until })
-    }
-
-    pub fn matches_page<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {
+impl TaskSelection<'_> {
+    fn matches_page<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {
         self.wait.matches_original(page)
             && page.task_wait.as_ref() == Some(self.task)
             && page.observed_until == self.observed_until
     }
 
-    pub fn accepts_observation<Request: PageWaitRequest>(
+    fn accepts_observation<Request: PageWaitRequest>(
         &self,
         context: &NativeReadContext,
         row: &PageTaskHolderObservation<Request>,
@@ -104,5 +85,107 @@ impl<'a> TaskSelection<'a> {
                         && task.wait_type == self.task.wait_type
                         && same_sql_server_page(&task.resource, &self.task.resource))
         })
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct PageTaskHolderFocus<Row> {
+    /// The original request owns its generations. A parallel task need not share its coordinator's wait type.
+    pub participant: ActivityRequestFocus<Row>,
+    pub page: DiagnosticEvidenceRef,
+    pub address: PageWaitAddress,
+    pub task: MssqlPageTaskWait,
+    pub target: Box<MappedPageTarget>,
+    pub original_observed_until: String,
+}
+
+impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>> {
+    fn native_selection(&self) -> Option<TaskSelection<'_>> {
+        if !self.participant.is_valid()
+            || self.participant.source != ACTIVITY_SESSIONS_SOURCE
+            || self.participant.original.scope != ActivityScopeBasis::RequestDatabase
+        {
+            return None;
+        }
+        let origin = self.participant.request_origin();
+        let task = &self.task;
+        let wait = MappedWait::new(origin, &self.page, &task.resource, self.address, &self.target, Some(task))?;
+        let observed_until = self.original_observed_until.as_str();
+        (task.is_valid()
+            && task.matches_activity_key(origin.actor)
+            && ObservationBounds::new(origin.observed_at, &task.observed_at).is_some()
+            && ObservationBounds::new(&task.observed_at, observed_until).is_some())
+        .then_some(TaskSelection { wait, task, observed_until })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.native_selection().is_some()
+    }
+
+    pub fn key(&self) -> Result<String>
+    where
+        Self: Serialize,
+    {
+        self.native_selection().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
+        self.encoded_key()
+    }
+
+    fn encoded_key(&self) -> Result<String>
+    where
+        Self: Serialize,
+    {
+        hash(&("page-task-holder-focus-v1", self))
+    }
+
+    /// Storage authentication is the caller's responsibility. This comparison never replaces the original
+    /// task or request with a later sample or assumes that a reused task address has its own generation.
+    pub fn matches_page(
+        &self,
+        source: &impl PageCapture<RequestPoint<N, L>>,
+        row: &PageWaitObservation<RequestPoint<N, L>>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool {
+        self.native_selection().is_some_and(|selected| {
+            selected.wait.belongs_to(source, row, reference)
+                && source.activity_receipt().is_none_or(|activity| *activity == self.participant.parent.capture_ref())
+                && source.observed_role().is_ok_and(|role| role == self.participant.database_writable)
+                && selected.matches_page(row)
+        })
+    }
+
+    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool {
+        self.is_valid() && frame.matches_page_activity(&self.participant)
+    }
+
+    pub fn accepts_observation(
+        &self,
+        context: &NativeReadContext,
+        row: &PageTaskHolderObservation<RequestPoint<N, L>>,
+    ) -> bool
+    where
+        Self: Serialize,
+    {
+        self.native_selection().is_some_and(|selected| {
+            self.encoded_key().is_ok_and(|key| key == row.focus_key) && selected.accepts_observation(context, row)
+        })
+    }
+
+    pub(crate) fn matches_snapshot<D>(
+        &self,
+        snapshot: &StateSnapshotDescription<D>,
+        database_writable: Option<bool>,
+    ) -> bool {
+        self.is_valid()
+            && crate::request_work::page_waits::holders::validates_scope_header(
+                snapshot.records,
+                &snapshot.sources,
+                database_writable,
+                self.participant.database_writable,
+                &self.original_observed_until,
+                &snapshot.observed_from,
+            )
     }
 }

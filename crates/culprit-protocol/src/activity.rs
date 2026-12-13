@@ -17,7 +17,9 @@ pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
 pub const MAX_ACTIVITY_FRAME_OBSERVATIONS: usize = 10_000;
 
 mod blocking;
+mod blocking_focus;
 pub use blocking::{LockWait, MAX_ACTIVITY_LOCK_RESOURCES, NativeBlockingOwnerContext, NativeRelationLockEdge};
+pub use blocking_focus::ActivityBlockingFocusResult;
 mod counters;
 pub use counters::{ActivityCounters, RequestResourceCounters};
 mod context;
@@ -77,6 +79,15 @@ impl ActivityWaitOwner {
             Self::Transaction { native_id, .. } | Self::Unknown { native_id, .. } => identifier(native_id),
         }
     }
+    /// A missing generation or the native zero placeholder cannot name a distinct owner.
+    pub fn has_causal_identity(&self) -> bool {
+        match self {
+            Self::Session { generation, .. } => generation.is_some(),
+            Self::Transaction { native_id, .. } => native_id != "0",
+            Self::Unknown { .. } => false,
+        }
+    }
+
     pub fn is_blocker(&self) -> bool {
         !matches!(self, Self::Unknown { .. })
     }
@@ -150,6 +161,14 @@ pub struct BlockingObservation {
     pub owner_observed: bool,
 }
 impl BlockingObservation {
+    pub fn identified_owner_of(&self, waiter: &ActivityKey) -> Option<&ActivityWaitOwner> {
+        (&self.waiter == waiter
+            && !self.reports_waiter_session_id()
+            && self.owner.has_causal_identity()
+            && (!matches!(self.owner, ActivityWaitOwner::Session { .. }) || self.owner_observed))
+            .then_some(&self.owner)
+    }
+
     /// Equality of reported session tokens cannot establish which request owns a lock, even when both session
     /// generations agree. Keep the native relationship without manufacturing a cross-request owner.
     pub fn reports_waiter_session_id(&self) -> bool {

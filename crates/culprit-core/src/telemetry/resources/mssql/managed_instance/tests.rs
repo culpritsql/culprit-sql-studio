@@ -175,8 +175,7 @@ fn historical_intervals_never_inherit_current_observer_member_role_or_process() 
     let row = measurement();
     assert!(history.accepts(&row));
     assert_ne!(history.current_reader.as_ref().unwrap().observed_from, row.ended_at);
-    let portable = ResourceSampleRecord::ManagedInstance(Box::new(row.clone()));
-    let projection = portable.analytical_measurement().into_owned();
+    let projection: crate::telemetry::ResourceMeasurement = row.analytical_measurement();
     assert!(projection.replica_id.is_none());
     assert!(projection.replica_role.is_none());
     assert_eq!(projection.metrics[0].scope, MeasurementScope::Server);

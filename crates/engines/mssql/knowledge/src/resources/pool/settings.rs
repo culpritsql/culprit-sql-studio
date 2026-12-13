@@ -170,6 +170,37 @@ impl MssqlPoolSettingsMembership {
     }
 }
 
+/// A verified original or partial subset in the native publication order.
+/// The fixed roster prevents a duplicate from filling another setting's slot.
+pub struct PoolSettingsRows<'a> {
+    membership: &'a MssqlPoolSettingsMembership,
+    rows: [Option<&'a SettingObservation>; MSSQL_POOL_SETTING_NAMES.len()],
+    read_complete: bool,
+}
+
+impl MssqlPoolSettingsMembership {
+    pub fn checked_rows<'a>(
+        &'a self,
+        observations: impl IntoIterator<Item = &'a SettingObservation>,
+        read_complete: bool,
+    ) -> Option<PoolSettingsRows<'a>> {
+        if !self.is_valid() {
+            return None;
+        }
+        let mut rows = [None; MSSQL_POOL_SETTING_NAMES.len()];
+        for row in observations {
+            let slot = MSSQL_POOL_SETTING_NAMES.iter().position(|name| *name == row.name)?;
+            if !setting_fits_membership(row, Some(self)) || rows[slot].replace(row).is_some() {
+                return None;
+            }
+        }
+        if read_complete && self.point.is_some() && rows.iter().any(Option::is_none) {
+            return None;
+        }
+        Some(PoolSettingsRows { membership: self, rows, read_complete })
+    }
+}
+
 /// A pool setting must belong to the observed membership and current point.
 /// Ordinary source rows cannot borrow the pool namespace.
 pub fn setting_fits_membership(row: &SettingObservation, membership: Option<&MssqlPoolSettingsMembership>) -> bool {

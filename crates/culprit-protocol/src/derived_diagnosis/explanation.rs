@@ -62,6 +62,15 @@ impl<Q> IncidentExplanation<Q> {
         Self::from_messages(explanation.message(), action.message(), verify.message())
     }
 
+    pub fn with_victim(
+        summary: &ReportText,
+        explanation: &ReportText,
+        action: &ReportText,
+        verify: &ReportText,
+    ) -> Self {
+        Self { victim_summary: Some(summary.message()), ..Self::words(explanation, action, verify) }
+    }
+
     pub fn from_messages(explanation: Message, action: Message, verify: Message) -> Self {
         Self { mechanism: Some(explanation), action: Some(action), verify: Some(verify), ..Self::default() }
     }

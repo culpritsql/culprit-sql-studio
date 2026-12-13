@@ -86,7 +86,7 @@ fn a_candidate_cohort_cannot_be_laundered_into_the_existing_reachable_blocking_f
     let rows = actors.iter().map(|actor| ActivityFrameRow { observation: actor, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &rows, true).unwrap();
     let (_, result) = source.observation.focused_blocking_result().unwrap();
-    assert!(!result.accepts_frame(&frame), "candidate presence cannot repair missing native reachability");
+    assert!(!frame.accepts_focused_blocking(result), "candidate presence cannot repair missing native reachability");
     let (mut source, records) = metadata_lock_context_evidence(Case::Mysql);
     let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
     *epoch = Some("recreated-process".into());

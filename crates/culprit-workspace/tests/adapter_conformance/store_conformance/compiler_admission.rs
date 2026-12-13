@@ -3,6 +3,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::CompilationAdmissionMembership;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 

@@ -1,8 +1,8 @@
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus, ActivitySessionContext,
-    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, FocusSourceState, PageWaitObservation,
-    SnapshotDataset, SourceObservation, SourceState, StateSnapshotDescription, TelemetryRecord, WaitResourceKind,
-    explain, observation, source, t,
+    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, PageWaitObservation, SnapshotDataset,
+    SourceObservation, SourceState, StateSnapshotDescription, TelemetryRecord, WaitResourceKind, explain, observation,
+    source, t,
 };
 use crate::PageWaitActivityEvidence;
 use crate::telemetry::NativeDataset;
@@ -19,6 +19,7 @@ use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition,

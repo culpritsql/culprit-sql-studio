@@ -598,6 +598,11 @@ mod tests {
         assert_eq!(wait_category("wait/io/file/innodb/innodb_log_file"), "Log");
         assert_eq!(wait_category("wait/io/file/innodb/innodb_data_file"), "IO");
         assert_eq!(wait_category("wait/io/table/sql/handler"), "Table IO");
+        use crate::activity::native_wait_class;
+        use culprit_model::WaitClass;
+        assert_eq!(native_wait_class("wait/io/table/sql/handler"), Some(WaitClass::Rows));
+        assert_eq!(native_wait_class("wait/io/file/innodb/innodb_data_file"), Some(WaitClass::Io));
+        assert_eq!(native_wait_class("wait/not_instrumented"), None);
         assert_eq!(wait_category("wait/lock/metadata/sql/mdl"), "Lock");
         let folded = fold(vec![
             ("wait/io/file/innodb/innodb_data_file".into(), 30.0, 3.0),

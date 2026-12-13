@@ -234,7 +234,7 @@ impl NativeEngineSpec for Postgres {
 
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
         match scope {
-            "server" if name == crate::REPLICA_SETTING => true,
+            "server" if name == culprit_model::catalog::REPLICA_SETTING => true,
             "server" | "session" => {
                 name != "application_name"
                     && culprit_postgres_knowledge::settings::SELECTED.names().any(|key| key == name)

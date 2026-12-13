@@ -1,6 +1,6 @@
 //! Bind the owner-declared history to the live or saved collection envelope.
 use super::SourceObservation;
-use crate::telemetry::{NativeResourceReplicaRole, ResourceMeasurement};
+use crate::telemetry::NativeResourceReplicaRole;
 use culprit_mssql::resources::readable_history::MssqlReadableResourceHistory;
 
 pub fn readable_resource_observation(history: MssqlReadableResourceHistory) -> SourceObservation {
@@ -10,11 +10,11 @@ pub fn readable_resource_observation(history: MssqlReadableResourceHistory) -> S
     )
 }
 
-impl ResourceMeasurement {
-    /// Project the observed role from the union. The native history decides whether it owns this point.
-    pub(crate) fn belongs_to_readable_history(&self, history: &MssqlReadableResourceHistory) -> bool {
-        let role = self.replica_role.map(|NativeResourceReplicaRole::MssqlDbResourceStats(role)| role);
-        history.accepts_point(&self.at, self.replica_id.as_deref(), role, &self.metrics)
+impl From<NativeResourceReplicaRole> for culprit_mssql::resources::readable_history::MssqlResourceReplicaRole {
+    fn from(role: NativeResourceReplicaRole) -> Self {
+        match role {
+            NativeResourceReplicaRole::MssqlDbResourceStats(role) => role,
+        }
     }
 }
 

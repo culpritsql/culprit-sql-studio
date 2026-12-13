@@ -8,9 +8,7 @@ use culprit_protocol::SourcePartition;
 pub trait RequestFocusPolicy {
     fn is_current_request_work_focus(&self) -> bool;
     fn is_readable_secondary_recovery_focus(&self) -> bool;
-    fn is_output_memory_focus(&self) -> bool;
     fn is_output_memory_focus_in(&self, owner: culprit_model::ResolvedEngine) -> bool;
-    fn is_request_memory_focus(&self) -> bool;
 }
 
 impl RequestFocusPolicy for ActivityRequestFocus {
@@ -26,21 +24,9 @@ impl RequestFocusPolicy for ActivityRequestFocus {
             && self.original.key.request.is_some()
     }
 
-    /// Exact source-owned result-output meaning; elapsed time and generic long-running state confer no admission.
-    fn is_output_memory_focus(&self) -> bool {
-        self.output_memory_wait().is_some_and(|wait| {
-            crate::engines::native_spec_for_id(&self.target.engine()).native_wait_mechanism(wait)
-                == Some(WaitMechanism::ClientResultOutput)
-        })
-    }
-
     fn is_output_memory_focus_in(&self, owner: culprit_model::ResolvedEngine) -> bool {
         self.output_memory_wait().is_some_and(|wait| {
             crate::native_spec(owner).native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
         })
-    }
-    /// A grant follow-up requires the original connected compute member and generation, not a target namespace.
-    fn is_request_memory_focus(&self) -> bool {
-        self.is_execution_grant_focus() || self.is_output_memory_focus()
     }
 }

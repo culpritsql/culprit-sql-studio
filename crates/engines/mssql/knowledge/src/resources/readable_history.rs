@@ -1,7 +1,7 @@
 //! Native Azure resource-history interpretation for one currently authenticated reader.
 use culprit_model::{
     MeasurementScope, parse_utc_instant,
-    resources::ResourceMetricSample,
+    resources::ResourceMeasurement,
     time::{ObservationBounds, SourceContinuity},
     valid_digest,
 };
@@ -72,23 +72,21 @@ impl MssqlReadableResourceHistory {
             && (self.observed_role.is_some() || self.history.expected_samples == 0)
     }
 
-    pub fn accepts_point(
+    pub fn accepts_point<Role: Copy + Into<MssqlResourceReplicaRole>>(
         &self,
-        at: &str,
-        replica_id: Option<&str>,
-        observed_role: Option<MssqlResourceReplicaRole>,
-        metrics: &[ResourceMetricSample],
+        point: &ResourceMeasurement<Role>,
     ) -> bool {
         self.is_valid()
-            && culprit_model::resources::valid_resource_measurement(at, replica_id, metrics)
-            && replica_id.is_none()
-            && observed_role == self.observed_role
+            && point.is_valid()
+            && point.replica_id.is_none()
+            && point.replica_role.map(Into::into) == self.observed_role
             && self.observed_role.is_some()
-            && metrics
+            && point
+                .metrics
                 .iter()
                 .all(|metric| matches!(metric.scope, MeasurementScope::Database | MeasurementScope::Server))
-            && ObservationBounds::new(&self.history.from, at).is_some()
-            && parse_utc_instant(at).ok() < parse_utc_instant(&self.history.until).ok()
+            && ObservationBounds::new(&self.history.from, &point.at).is_some()
+            && parse_utc_instant(&point.at).ok() < parse_utc_instant(&self.history.until).ok()
     }
 
     pub fn matches_source(

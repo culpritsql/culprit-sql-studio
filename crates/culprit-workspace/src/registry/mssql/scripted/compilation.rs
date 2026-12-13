@@ -3,6 +3,7 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
 use super::*;
 use culprit_core::facts::mssql::{LogicalBinding, bind_activity_point, bind_reader_work};

@@ -166,7 +166,7 @@ pub struct PageServerReadEntry<Ref, Evidence> {
     pub executions: String,
     pub explanation: PageServerReadExplanation,
     /// Optional independently authenticated original query definition; native statistics remain unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub statement: Option<Box<QueryStoreStatementExplanation<Evidence>>>,
 }

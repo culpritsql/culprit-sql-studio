@@ -36,6 +36,8 @@ NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
         PageServerReadAvailability PageServerReadExplanation
         PageServerReadStatistics PageServerReadSummary
+        PageServerReadReport PageServerReadEntry PageServerReadEntryIdentity
+        FocusSourceState RequestMemoryMembership CompilationAdmissionMembership
         QueryRuntimeFragmentEntry QueryRuntimeFragmentReport QueryWaitFragmentEntry
         QueryWaitFragmentReport QueryRuntimeFragmentMetric
         ActivityRequestSelector MssqlPageTaskIdentity PageTaskHolderBound PageTaskHolderExplanation
@@ -145,6 +147,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     OperationalCounter OperationalCounterKind ConnectionOutcomeAvailability ConnectionOutcomeMetricKind
     ConnectionOutcomeRate CompilationMemory
     ResourceLimitBasis ResourceMetricSample ResourceStatistic ResourceUnit
+    ResourceMeasurement ResourceSample
     ActivityCategory ActivityQuery ActivityReport WaitCategory WaitMechanismSummary WaitQuery WaitsReport
     WaitStat WaitSample
     DatabaseFailure ErrorDiagnostic FailureClass HttpFailure IoFailure StorageCode
@@ -240,6 +243,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SourceObservation
     ActivityRequestFocus ActivityWaitFocus
     SettingObservation SettingNature SettingDefaultSource
+    BlockNode BlockingChain Blocking
+    ActivityBlockingFocusResult
     HeadKind
 """.split())
 
@@ -391,6 +396,8 @@ def binding_owners():
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
             MssqlFact
+            PageTaskHolderFocus PageWaitWriterFocus
+            ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
             ChangeCaptureReports
 
             MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession

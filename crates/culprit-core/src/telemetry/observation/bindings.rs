@@ -1,8 +1,8 @@
 //! Bind the protocol's native admission rules to the installed capture types.
 use super::*;
 use culprit_protocol::{
-    ActivitySnapshotDescription, NativeReadContext,
-    source_observation::{AcquisitionPolicy, BlockingReceipt, ReadQuestion, RequestReceipt},
+    NativeReadContext,
+    source_observation::{AcquisitionPolicy, ReadQuestion, RequestReceipt},
 };
 
 impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
@@ -22,15 +22,6 @@ impl ReadQuestion<SnapshotDataset> for SourceReadQuestion {
     fn accepts_execution(self, dataset: Option<SnapshotDataset>, execution: &NativeReadContext) -> bool {
         dataset.is_none_or(|dataset| self.accepts_dataset(dataset))
             && SourceReadExecutionScope::from_context(self, execution).is_ok()
-    }
-}
-
-impl BlockingReceipt for ActivityBlockingFocusResult {
-    fn focus_key(&self) -> Result<String> {
-        self.focus.key()
-    }
-    fn accepts_header(&self, snapshot: &ActivitySnapshotDescription) -> bool {
-        self.is_valid_header(snapshot)
     }
 }
 

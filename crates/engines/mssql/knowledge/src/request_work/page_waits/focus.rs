@@ -1,12 +1,28 @@
 //! One authenticated page and original request can support two distinct investigations.
 //! Writers retain the coordinator wait. Holders retain the exact parallel task.
 use super::*;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin};
+use culprit_protocol::{
+    StateSnapshotDescription,
+    activity::{ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession},
+};
 
-mod holders;
-mod writers;
-pub use holders::TaskSelection;
-pub use writers::WriterSelection;
+pub mod holders;
+pub mod writers;
+
+/// The host binds the page row and original Activity receipt to its authenticated native capture.
+pub trait PageCapture<Row>: culprit_protocol::activity::ActivityFocusSource {
+    fn contains_page(&self, row: &PageWaitObservation<Row>, reference: &DiagnosticEvidenceRef) -> bool;
+    fn activity_receipt(&self) -> Option<&culprit_protocol::DiagnosticCaptureRef>;
+    fn observed_role(&self) -> Result<Option<bool>>;
+}
+
+/// A current request id is insufficient. Every actor needs an established generation and a retained receipt.
+pub trait PageActivityFrame<Row> {
+    fn matches_page_activity(&self, focus: &culprit_protocol::activity::ActivityRequestFocus<Row>) -> bool;
+    fn established_request(&self, key: &ActivityKey) -> Option<(&Row, &DiagnosticEvidenceRef)>;
+}
 
 struct MappedWait<'a> {
     origin: RequestOrigin<'a>,
@@ -39,6 +55,17 @@ impl<'a> MappedWait<'a> {
             && address.matches_focused_target(resource, target)
             && *key == page_key(origin.actor, resource, task).ok()?)
         .then_some(Self { origin, reference, resource, address, target })
+    }
+
+    fn belongs_to<Request>(
+        &self,
+        source: &impl PageCapture<Request>,
+        row: &PageWaitObservation<Request>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> bool {
+        self.reference == reference
+            && source.target_partition() == (self.origin.target, self.origin.partition)
+            && source.contains_page(row, reference)
     }
 
     fn matches_original<Request: PageWaitRequest>(&self, row: &PageWaitObservation<Request>) -> bool {
@@ -96,5 +123,74 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
                 CollectionTarget::ConfiguredConnection(_) => false,
             },
         }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct ActivityWaitFocusResult<Row> {
+    pub focus: ActivityWaitFocus<Row>,
+    pub observed_from: String,
+    pub observed_until: String,
+    pub source: FocusSourceState,
+    pub request: PageWaitRequestState,
+    pub wait: PageWaitRelation,
+}
+
+impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
+    pub fn confirms_disappearance(&self, parent: &DiagnosticEvidenceRef, last_positive_at: &str) -> bool {
+        &self.focus.participant().parent == parent
+            && self.request.confirms_disappearance(
+                self.wait,
+                last_positive_at,
+                (self.source == FocusSourceState::Matched).then_some(self.observed_until.as_str()),
+            )
+    }
+
+    /// A later frame keeps its own counters and SQL availability. Only exact native binding links it to the parent.
+    pub fn accepts_observation(&self, page: &PageWaitObservation<RequestPoint<N, L>>) -> bool {
+        let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else {
+            return false;
+        };
+        self.is_valid()
+            && page.is_valid()
+            // This focus names an original coordinator observation, not any parallel task sharing its request.
+            && page.task_wait.is_none()
+            && self.source == FocusSourceState::Matched
+            && bounds.contains(&page.observed_from)
+            && bounds.contains(&page.observed_until)
+            && page.request.key == self.focus.participant().original.key
+            && page.request.statement_identity.as_ref() == Some(&self.focus.participant().statement_identity)
+            && page.request.wait.as_ref().and_then(|wait| wait.native_type.as_ref())
+                == self.focus.participant().original.wait.as_ref().and_then(|wait| wait.native_type.as_ref())
+            && page.resource == self.focus.resource
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.focus.participant().target.engine() == crate::ID
+            && self.focus.is_valid()
+            && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
+            && (self.source != FocusSourceState::Matched
+                || ObservationBounds::new(&self.focus.participant().original_observed_at, &self.observed_from)
+                    .is_some())
+            && (self.source == FocusSourceState::Matched
+                || self.request == PageWaitRequestState::Unverified && self.wait == PageWaitRelation::Unqualified)
+            && self.request.admits_wait_relation(self.wait)
+    }
+
+    /// Eligibility for bounded header work at this observation, not proof of continuous waiting or a latch owner.
+    pub fn permits_page_lookup(&self) -> bool {
+        self.is_valid() && self.source == FocusSourceState::Matched && self.request.permits_page_lookup(self.wait)
+    }
+
+    pub(crate) fn matches_snapshot<D>(&self, snapshot: &StateSnapshotDescription<D>) -> bool {
+        self.is_valid()
+            && crate::request_work::page_waits::capture::matches_focused_snapshot(
+                snapshot,
+                &self.observed_from,
+                &self.observed_until,
+            )
     }
 }

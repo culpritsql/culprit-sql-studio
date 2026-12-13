@@ -344,8 +344,8 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);
     let rows = activity_rows(&current);
     let frame = ActivityFrameEvidence::new(&current.source, &rows, true).unwrap();
-    assert!(result.accepts_frame(&frame));
-    assert!(result.has_complete_owner_context(&frame), "the original native acquisition already qualified its owner");
+    assert!(frame.accepts_focused_blocking(result));
+    assert!(frame.has_complete_owner_context(result), "the original native acquisition already qualified its owner");
     let report = culprit_core::analysis::focused_blocking::explain_in_roster(
         &current.source,
         &rows,
@@ -443,7 +443,7 @@ async fn an_explicit_new_qualified_parent_gives_only_the_fresh_owner_a_native_ge
     let (_, result) = current.source.observation.focused_blocking_result().unwrap();
     let rows = activity_rows(&current);
     let frame = ActivityFrameEvidence::new(&current.source, &rows, true).unwrap();
-    assert!(result.has_complete_owner_context(&frame));
+    assert!(frame.has_complete_owner_context(result));
     let owner = rows.iter().find(|row| row.observation.key.session.id == "43").unwrap().observation;
     assert_eq!(owner.key.session.generation, NEW_OWNER_BACKEND);
     assert!(owner.key.request.is_none() && owner.statement_identity.is_none());

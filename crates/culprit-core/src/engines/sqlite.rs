@@ -43,7 +43,7 @@ pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
     meaning: ReadProjection::Catalog {
         project: crate::retained_synthesis::collected_evidence::catalogs::project_sqlite_catalog,
         section: selected::catalog_section,
-        setting: selected::project_setting,
+        setting: culprit_sqlite_knowledge::selected::project_retained_setting,
     },
     check_description: selected::check_description,
     check_record: selected::check_record,

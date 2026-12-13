@@ -53,6 +53,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::SourceState::export(&config)?;
     crate::resources::ResourceLimitBasis::export(&config)?;
     crate::resources::ResourceMetricSample::export(&config)?;
+    crate::resources::ResourceMeasurement::<()>::export(&config)?;
+    crate::resources::ResourceSample::<()>::export(&config)?;
     crate::resources::ResourceStatistic::export(&config)?;
     crate::resources::ResourceUnit::export(&config)?;
     crate::StateSourceCoverage::export(&config)?;

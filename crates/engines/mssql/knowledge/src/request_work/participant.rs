@@ -55,7 +55,8 @@ impl<N: NativeSessionDetails, L: ActivityLock> RequestObservation for RequestPoi
 pub trait MssqlRequestFocus {
     fn is_page_wait_tasks_focus(&self, context: &NativeReadContext) -> bool;
     fn is_compilation_admission_focus(&self) -> bool;
-    fn is_execution_grant_focus(&self) -> bool;
+    fn is_request_memory_focus(&self) -> bool;
+    fn is_output_memory_focus(&self) -> bool;
     fn output_memory_wait(&self) -> Option<&str>;
 }
 
@@ -77,8 +78,16 @@ impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFo
         local_wait(self).is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission))
     }
 
-    fn is_execution_grant_focus(&self) -> bool {
-        local_wait(self).is_some_and(|wait| wait.class == Some(ActivityWaitClass::ExecutionGrant))
+    /// A grant follow-up requires the observed native class or SQL Server's specific result-output wait.
+    fn is_request_memory_focus(&self) -> bool {
+        local_wait(self).is_some_and(|wait| {
+            wait.class == Some(ActivityWaitClass::ExecutionGrant)
+                || wait.native_type.as_deref().is_some_and(is_result_output)
+        })
+    }
+
+    fn is_output_memory_focus(&self) -> bool {
+        self.output_memory_wait().is_some_and(is_result_output)
     }
 
     fn output_memory_wait(&self) -> Option<&str> {
@@ -89,11 +98,16 @@ impl<N: RequestSession, L: ActivityLock> MssqlRequestFocus for ActivityRequestFo
 fn local_wait<N: RequestSession, L: ActivityLock>(
     focus: &ActivityRequestFocus<RequestPoint<N, L>>,
 ) -> Option<&culprit_protocol::activity::ActivityWait<L>> {
-    if !focus.is_valid()
+    if focus.target.engine() != crate::ID
+        || !focus.is_valid()
         || focus.original.scope != ActivityScopeBasis::RequestDatabase
         || focus.partition.native_epoch().is_none()
     {
         return None;
     }
     focus.original.wait.as_ref()
+}
+
+fn is_result_output(native: &str) -> bool {
+    crate::activity::waits::mechanism(native) == Some(culprit_model::waits::WaitMechanism::ClientResultOutput)
 }

@@ -181,9 +181,10 @@ impl Snapshot {
                     .get(*i)
                     .is_none_or(|row| row.schema != facts.schema || row.table != facts.table || row.name != facts.name)
             })
-            || native.resource_measurements.iter().any(|(i, facts)| {
-                fields.resources.get(*i).is_none_or(|row| !catalog_rows::matches_resource(row, facts))
-            })
+            || native
+                .resource_measurements
+                .iter()
+                .any(|(i, facts)| fields.resources.get(*i).is_none_or(|row| !row.matches_measurement(facts)))
             || !portable_waits::WaitStat::labels_match(&fields.waits, &native.wait_categories)
         {
             return Err(invalid_pair());

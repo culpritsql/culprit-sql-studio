@@ -220,7 +220,7 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
     let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
     let (_, result) = source.observation.focused_blocking_result().unwrap();
-    assert!(result.accepts_frame(&frame), "{case:?}");
+    assert!(frame.accepts_focused_blocking(result), "{case:?}");
     (source, rows.into_iter().map(TelemetryRecord::from).collect())
 }
 
@@ -313,5 +313,5 @@ pub fn assert_blocking_capture(
         .collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(source, &activity, true).unwrap();
     let (_, result) = source.observation.focused_blocking_result().expect("focused closure");
-    assert!(result.accepts_frame(&frame));
+    assert!(frame.accepts_focused_blocking(result));
 }

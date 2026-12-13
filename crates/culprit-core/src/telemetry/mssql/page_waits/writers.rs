@@ -1,21 +1,9 @@
-//! Bind the owner-defined candidates to the original host focus and receipt.
+//! The host binds its activity row to the SQL Server candidate and its acquired evidence.
 use crate::telemetry::ActivityObservation;
-use culprit_model::error::Result;
-use culprit_model::plan::digest;
-use culprit_protocol::CollectionStop;
-use serde::Serialize;
 
-mod focus;
-pub use focus::PageWaitWriterFocus;
+pub type PageWaitWriterFocus =
+    culprit_mssql::request_work::page_waits::focus::writers::PageWaitWriterFocus<ActivityObservation>;
 pub type PageWaitWriterCandidate =
     culprit_mssql::request_work::page_waits::writers::PageWaitWriterCandidate<ActivityObservation>;
 pub type PageWaitWriterObservation =
     culprit_mssql::request_work::page_waits::writers::PageWaitWriterObservation<ActivityObservation>;
-
-fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| culprit_model::locate_error!(invalid()))
-}
-
-fn invalid() -> culprit_model::error::Error {
-    CollectionStop::InvalidPage.error()
-}

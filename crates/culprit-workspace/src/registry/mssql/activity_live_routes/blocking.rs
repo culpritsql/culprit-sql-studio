@@ -277,7 +277,7 @@ async fn bound_missing_or_changed_blocking_participant_and_unverified_owner_keep
         .map(|observation| ActivityFrameRow { observation, reference: None })
         .collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&description, &rows, true).unwrap();
-    assert!(!result.has_complete_owner_context(&frame));
+    assert!(!frame.has_complete_owner_context(result));
     let report = explain_blocking(&description, &records);
     assert_eq!(report.relationships.len(), 1);
     assert!(!report.relationships[0].owner_observed);

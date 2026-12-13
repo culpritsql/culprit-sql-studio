@@ -4,7 +4,7 @@ import type { Engine } from "../gen/Engine";
 import type { OpenTransaction } from "../gen/OpenTransaction";
 import type { Pressure } from "../gen/Pressure";
 import type { Report } from "../gen/Report";
-import type { ResourceSample } from "../gen/ResourceSample";
+import type { Snapshot } from "../gen/Snapshot";
 import type { Signal } from "../gen/Signal";
 import type { SignalStatus } from "../gen/SignalStatus";
 import { evidencePresentation } from "../lib/engines";
@@ -35,6 +35,8 @@ import { NativeFailureSourceIssue, nativeFailureReadIssue } from "./RetainedNati
 import { SourceAcquisitions } from "./SourceAcquisitions";
 import { StatementWork } from "./StatementWork";
 import { WaitCounters } from "./WaitCounters";
+
+type ResourceSample = Snapshot["resources"][number];
 
 const RANK: Record<Signal["status"], number> = { bad: 0, watch: 1, good: 2, info: 3 };
 

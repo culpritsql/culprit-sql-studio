@@ -70,7 +70,7 @@ fn focused_membership<'a>(
 ) -> Result<(&'a ActivitySnapshotDescription, &'a ActivityBlockingFocusResult)> {
     validate_activity_owners(source.target.engine(), frame)?;
     if let Some((snapshot, result)) = source.observation.focused_blocking_result()
-        && result.accepts_frame(frame)
+        && frame.accepts_focused_blocking(result)
     {
         Ok((snapshot, result))
     } else if let Some((snapshot, _, result)) = source.metadata_lock_context()

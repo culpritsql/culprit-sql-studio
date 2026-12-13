@@ -1,7 +1,8 @@
-import type { BlockNode } from "../gen/BlockNode";
 import type { LiveState } from "../gen/LiveState";
 import type { Session } from "../gen/Session";
 import { sessionActionRoute, sessionActionTarget } from "./session-actions";
+
+type BlockNode = NonNullable<LiveState["blocking"]>["chains"][number]["tree"];
 
 function session(id: string, blockedBy: string | null): Session {
   return {

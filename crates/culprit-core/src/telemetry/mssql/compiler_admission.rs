@@ -95,9 +95,9 @@ fn invalid() -> Error {
 #[cfg(test)]
 pub(in crate::telemetry) mod tests;
 
-impl crate::Observation {
-    pub(in crate::telemetry) fn compiler_input(&self) -> Option<CompilerInput<'_, ActivityObservation>> {
-        if self.source != crate::source_id::COMPILATION_GATEWAYS {
+impl culprit_mssql::request_work::compiler::focus::CompilerEvidence<ActivityObservation> for crate::Observation {
+    fn compiler_input(&self) -> Option<CompilerInput<'_, ActivityObservation>> {
+        if self.source != crate::source_id::COMPILATION_GATEWAYS || !self.is_valid() {
             return None;
         }
         match &self.body {

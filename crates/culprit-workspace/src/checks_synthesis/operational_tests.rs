@@ -255,6 +255,72 @@ async fn cleanup_capture_synthesizes_held_cleanup_for_confirmed_database_horizon
     assert_eq!(held.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
 }
 
+fn retained_operational_report(capture: &EvidenceCapture) -> culprit_model::Result<culprit_core::Report> {
+    let roster = crate::fixture_admission::fixture_roster();
+    let result = crate::collected_evidence::analyze_operational_original_in(
+        &capture.verified_original()?,
+        &Default::default(),
+        &culprit_core::analysis::Pipeline::builtin(),
+        roster,
+        roster.require(&capture.source().target.engine())?,
+    )?;
+    Ok(result.report)
+}
+
+#[tokio::test]
+async fn retained_cleanup_preserves_the_native_sleeping_writer_without_borrowing_version_store_bytes() {
+    use culprit_model::resources::TransactionActivity;
+    let (source, records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let capture = seal_operational(source, records).await;
+    let report = retained_operational_report(&capture).unwrap();
+    let owner = report.snapshot.pressure.as_ref().unwrap().oldest_transaction.as_ref().unwrap();
+    assert_eq!(owner.wrote, Some(true));
+    assert_eq!(owner.held_bytes, None, "database version usage cannot establish a writer's snapshot");
+    assert_eq!(owner.activity, TransactionActivity::IdleInTransaction);
+    assert_eq!(owner.state, None);
+    assert_eq!(owner.database, None);
+    assert!(report.findings.iter().any(|finding| finding.check == "held-cleanup"));
+}
+
+#[tokio::test]
+async fn retained_cleanup_preserves_an_unknown_log_count_and_zero_vs_unmeasured_version_usage() {
+    use culprit_model::resources::TransactionActivity;
+    for (case, expected) in [
+        (CleanupCase::LocalSnapshotProtector, Some(64.0 * 1024.0)),
+        (CleanupCase::LocalSnapshotZeroVersions, Some(0.0)),
+        (CleanupCase::LocalSnapshotUnknownVersions, None),
+    ] {
+        let (source, mut records) = crate::capture_fixtures::cleanup::cleanup_evidence(case);
+        let TelemetryRecord::Operational(row) = &mut records[0] else { unreachable!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::MssqlCleanupHorizon(horizon),
+        )) = &mut row.body
+        else {
+            unreachable!()
+        };
+        let owner = horizon.oldest_confirmed.as_mut().unwrap();
+        owner.native_status = Some("running".into());
+        owner.log_record_count = None;
+        owner.log_bytes_used = None;
+        let capture = seal_operational(source, records).await;
+        let report = retained_operational_report(&capture).unwrap();
+        let owner = report.snapshot.pressure.as_ref().unwrap().oldest_transaction.as_ref().unwrap();
+        assert_eq!(owner.wrote, None);
+        assert_eq!(owner.activity, TransactionActivity::Snapshot);
+        assert_eq!(owner.held_bytes, expected);
+    }
+}
+
+#[tokio::test]
+async fn retained_cleanup_rejects_a_different_gauge_of_the_same_unit() {
+    let (source, mut records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalSnapshotProtector);
+    let TelemetryRecord::Operational(row) = &mut records[1] else { unreachable!() };
+    let culprit_core::ObservationBody::CounterSample(sample) = &mut row.body else { unreachable!() };
+    sample.native_name = "unrelated_space_kb".into();
+    let capture = seal_operational(source, records).await;
+    assert!(retained_operational_report(&capture).is_err());
+}
+
 #[tokio::test]
 async fn retained_idle_transaction_uses_postgres_prevention_and_requires_verified_scope() {
     let (idle_source, idle_records) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::IdleOwner);

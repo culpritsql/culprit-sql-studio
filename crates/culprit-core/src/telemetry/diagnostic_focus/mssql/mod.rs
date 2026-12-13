@@ -3,11 +3,12 @@ use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, DiagnosticRevision, Ref
 use crate::telemetry::{
     ActivityWaitFocusResult, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode,
     DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticRecoveryProof, DiagnosticReport,
-    FocusSourceState, PageWaitObservation, SourceObservation, TelemetryRecord, supports_page_wait_writers,
+    PageWaitObservation, SourceObservation, TelemetryRecord, supports_page_wait_writers,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
 use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
+use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
