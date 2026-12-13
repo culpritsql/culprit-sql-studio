@@ -59,7 +59,9 @@ async fn denied_target(fixture: &mut Fixture<'_>, target: &MssqlColumnstoreTarge
         let visible = denied_visibility(&mut reader, fixture, &target.table)
             .await
             .expect("native denied permission and exact owned SELECT");
-        let Err(error) = crate::columnstore_rowgroups::target(&mut reader, target).await else {
+        let Err(error) =
+            culprit_mssql_knowledge::catalog::reads::columnstore_rowgroups::target(&mut reader, target).await
+        else {
             panic!("the native denied target cannot produce an available observation");
         };
         assert!(
