@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import type { QueryStat } from "./report-workload";
 import type { Engine } from "../gen/Engine";
 import type { Finding } from "../gen/Finding";
-import type { QueryStat } from "../gen/QueryStat";
 import { partial } from "../test/fixtures";
 import { capturedEditorInput, editorDraft, locateFindingSpan } from "./editor-sql";
 

@@ -362,6 +362,25 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
 }
 
 #[tokio::test]
+async fn retained_mssql_catalog_identity_cannot_bypass_server_partition_qualification() {
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let (source, mut rows) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("5"), false);
+    let TelemetryRecord::Setting(setting) = &mut rows[0] else { panic!() };
+    setting.namespace = "sys.configurations".into();
+    setting.name = "cost threshold for parallelism".into();
+    setting.value_in_use = Some("5".into());
+    assert_eq!(setting.scope, MeasurementScope::Database);
+    let capture = capture(source, rows, 63, "2020-01-01T10:00:00Z", EvidenceFamily::SettingObservations).await;
+    let supplied = capture.verified_original().unwrap();
+    let context =
+        CatalogContext::from_originals_in(&primary, &[&primary, &supplied], crate::fixture_admission::fixture_roster())
+            .unwrap();
+    assert!(!context.settings_complete());
+    assert!(context.issues().contains(&DerivedContextIssue::PartialCatalog));
+}
+
+#[tokio::test]
 async fn a_foreign_engine_original_and_hidden_server_settings_never_supply_database_catalog_context() {
     let query = query().await;
     let primary = query.verified_original().unwrap();

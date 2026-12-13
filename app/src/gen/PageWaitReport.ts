@@ -4,7 +4,7 @@ import type { PageWaitRecordedIncident } from "./PageWaitRecordedIncident";
 import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type PageWaitReport<EvidenceRef, NativeContext, WaitOwner> = { source_state: SourceState | null, source_reason: string | null, title: string, summary: string, 
+export type PageWaitReport<EvidenceRef, NativeContext, WaitOwner> = { source_state: SourceState | null, source_reason: ReportText | null, title: ReportText, summary: string, 
 /**
  * Authenticated original waiter context, independent of a later changed or missing request/page lookup.
  * This records an incident; it establishes no current statement, physical target or latch ownership.

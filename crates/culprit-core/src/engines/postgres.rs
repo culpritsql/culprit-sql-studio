@@ -219,18 +219,9 @@ impl NativeEngineSpec for Postgres {
             .iter()
             .filter_map(|table| {
                 let rows = table.rows?;
-                use culprit_postgres_knowledge::dead_rows::{AutovacuumTask, autovacuum_trigger};
-                let disabled = table.storage.as_ref().is_some_and(|storage| storage.autovacuum_off())
-                    || snapshot
-                        .setting("autovacuum")
-                        .is_some_and(|setting| !matches!(setting.value.trim(), "on" | "true" | "1"));
-                let trigger = autovacuum_trigger(AutovacuumTask::Analyze, rows, disabled, |name| {
-                    table
-                        .storage
-                        .as_ref()
-                        .and_then(|storage| storage.option(name))
-                        .or_else(|| snapshot.setting(name).and_then(|setting| setting.value.trim().parse().ok()))
-                });
+                let options = table.storage.as_ref().map(|storage| storage.parsed_options()).unwrap_or_default();
+                let trigger = culprit_postgres_knowledge::autovacuum::Autovacuum::new(options, &snapshot.settings)
+                    .analyze_trigger(rows);
                 culprit_postgres_knowledge::stale_statistics::assess(
                     &table.schema,
                     &table.name,

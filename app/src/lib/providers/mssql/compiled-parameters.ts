@@ -1,4 +1,4 @@
-import type { QueryStat } from "../../../gen/QueryStat";
+import type { QueryStat } from "../../report-workload";
 
 /** Use recorded values from the requested plan only. Display properties may be truncated. */
 export function compiledParameters(query: QueryStat, observed?: QueryStat["plans"][number]): string | null {

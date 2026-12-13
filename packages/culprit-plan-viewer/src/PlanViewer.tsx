@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from "react";
-import { planEngineName, planKindLabel } from "./host.js";
+import { planEngineName, planKindLabel, type PlanQueryIdentity } from "./host.js";
 import { PlanSurface, type PlanLook } from "./PlanSurface.js";
 import { Sql } from "./Sql.js";
-import type { Plan, QueryStat } from "./types.js";
+import type { Plan } from "./types.js";
 
 export type PlanViewerTheme = "light" | "dark" | "system";
 
 export type PlanViewerProps = {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   focus?: number | null;
   /** Controlled view mode ("diagram" | "tree" | "operations"). */
   look?: PlanLook;

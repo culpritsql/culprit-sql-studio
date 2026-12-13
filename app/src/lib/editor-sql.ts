@@ -1,7 +1,7 @@
+import type { QueryStat } from "./report-workload";
 import type { CapturedEditorQuery } from "../gen/CapturedEditorQuery";
 import type { Engine } from "../gen/Engine";
 import type { Finding } from "../gen/Finding";
-import type { QueryStat } from "../gen/QueryStat";
 import { compiledParameters } from "./providers";
 import { admitEngine } from "./engines";
 import { t } from "./i18n";

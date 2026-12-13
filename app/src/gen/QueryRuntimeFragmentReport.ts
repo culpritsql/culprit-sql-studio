@@ -2,6 +2,7 @@
 import type { CapturedReadRef } from "./CapturedReadRef";
 import type { CollectionDescription } from "./CollectionDescription";
 import type { QueryRuntimeFragmentEntry } from "./QueryRuntimeFragmentEntry";
+import type { ReportText } from "./ReportText";
 import type { SourceState } from "./SourceState";
 
-export type QueryRuntimeFragmentReport = { source: string, source_state: SourceState, source_reason: string | null, title: string, summary: string, limitations: Array<string>, selected_rows: number | null, observed_rows: number, read_complete: boolean, references_complete: boolean | null, presentation_limited: boolean, read: CapturedReadRef | null, description: CollectionDescription | null, collected_from: string | null, collected_until: string | null, entries: Array<QueryRuntimeFragmentEntry>, };
+export type QueryRuntimeFragmentReport = { source: string, source_state: SourceState, source_reason: ReportText | null, title: ReportText, summary: string, limitations: Array<string>, selected_rows: number | null, observed_rows: number, read_complete: boolean, references_complete: boolean | null, presentation_limited: boolean, read: CapturedReadRef | null, description: CollectionDescription | null, collected_from: string | null, collected_until: string | null, entries: Array<QueryRuntimeFragmentEntry>, };

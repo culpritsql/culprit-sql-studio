@@ -1,7 +1,7 @@
 import { SquarePen } from "lucide-react";
 import { useMemo } from "react";
+import type { QueryStat } from "../lib/report-workload";
 import type { Engine } from "../gen/Engine";
-import type { QueryStat } from "../gen/QueryStat";
 import { api, isArchiveWeb } from "../lib/api";
 import { capturedEditorInput, editorDraft } from "../lib/editor-sql";
 import { t } from "../lib/i18n";

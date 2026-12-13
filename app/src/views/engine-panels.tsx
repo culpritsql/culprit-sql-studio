@@ -1,3 +1,4 @@
+import type { QueryStat } from "../lib/report-workload";
 import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
 import type { ComponentType } from "react";
 import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
@@ -5,7 +6,6 @@ import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { Engine } from "../gen/Engine";
 import type { IndexStat } from "../gen/IndexStat";
-import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { SourceState } from "../gen/SourceState";

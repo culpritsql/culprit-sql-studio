@@ -94,7 +94,7 @@ fn expiring_from_raw_bounds(snapshot: &Snapshot) -> Vec<ExpiringPartition> {
     let mut by_parent: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
     for t in &snapshot.tables {
         if let Some(parent) = t.partition_of.as_deref() {
-            if let Some(bound) = t.storage.as_ref().and_then(|s| s.partition_bounds().into_iter().next()) {
+            if let Some(bound) = t.storage.as_ref().and_then(|s| s.parsed_options().partition_bounds().next()) {
                 let parent_qual = if parent.contains('.') || t.schema.is_empty() {
                     parent.to_string()
                 } else {
@@ -107,7 +107,7 @@ fn expiring_from_raw_bounds(snapshot: &Snapshot) -> Vec<ExpiringPartition> {
             }
         } else if let Some(storage) = t.storage.as_ref() {
             let parent = t.qualified();
-            for bound in storage.partition_bounds() {
+            for bound in storage.parsed_options().partition_bounds() {
                 let (expr, part_name) = bound
                     .rsplit_once("):")
                     .map(|(left, right)| (format!("{left})"), right.to_string()))

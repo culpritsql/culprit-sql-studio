@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import samples from "../../../fixtures/plan-view.sample.json";
+import type { QueryStat } from "./report-workload";
 import type { Plan } from "../gen/Plan";
-import type { QueryStat } from "../gen/QueryStat";
 import { findingNoShareReason, noShareReason, sharesNote } from "@culpritsql/plan-viewer";
 import { addPlan, getPlans, removePlan } from "./plans";
 import { fromRust } from "../test/fixtures";
@@ -19,6 +19,9 @@ test("Plan renderer preserves Rust's explanations, variants and retained measure
   check(sharesNote(slow.plan, slow.query)!.includes("322 pages a run"), "The selected variant's evidence was lost");
   check(!sharesNote(fast.plan, fast.query)!.includes("322 pages"), "Another variant's measurements leaked in");
   check(sharesNote(slow.plan, fast.query)!.includes("different statement or plan measurements"), "Mismatched variant context must not reuse an explanation");
+  const identity = { id: slow.query.id, plan_id: slow.query.plan_id };
+  check(sharesNote(slow.plan, identity) === sharesNote(slow.plan, slow.query), "Plan shares require only the captured identity");
+  check(sharesNote(slow.plan, { ...identity, id: "another-query" }) === sharesNote(slow.plan, fast.query), "A different query must not borrow a matching plan ID");
   const outlier = sample("outlier");
   check(sharesNote(outlier.plan, outlier.query)!.includes("4 runs took 2.4 s in all"), "The renderer lost the outlier-aware wording");
   const small = sample("small-scan");

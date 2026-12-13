@@ -4,7 +4,8 @@ use std::{path::PathBuf, sync::Arc};
 use async_trait::async_trait;
 use culprit_core::analysis::history::{Preparation, counters};
 use culprit_core::{
-    ContentionBaseline, CountBaseline, EscalationBaseline, LiveState, Provider, SizeBaseline, SnapshotDraft as Snapshot,
+    ContentionBaseline, EscalationBaseline, LiveState, Provider, SnapshotDraft as Snapshot,
+    signals::{setting_baseline, size_baseline},
 };
 use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
 use culprit_model::{
@@ -285,7 +286,7 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
     current.workload.as_mut().unwrap().history_inputs.clear();
     current.escalations_before = Some(EscalationBaseline::from_scan(&previous, &current).unwrap());
     current.contention_before = Some(ContentionBaseline::from_scan(&previous, &current).unwrap());
-    current.sizes_before = Some(SizeBaseline::from_scan(&previous).unwrap());
+    current.sizes_before = Some(size_baseline(&previous).unwrap());
     let refs = current.baseline_references();
     for purpose in [BaselinePurpose::Escalations, BaselinePurpose::Contention, BaselinePurpose::TableGrowth] {
         let reference = refs.iter().find(|r| r.purpose == purpose).unwrap();
@@ -352,7 +353,7 @@ fn replay_builds_an_initial_scan_timeline_and_replaces_only_the_history_it_used(
     assert_eq!(current.workload.as_ref().unwrap().history_inputs, refs);
     assert_eq!(refs.iter().filter(|r| r.purpose == BaselinePurpose::WorkloadTrend).count(), 1);
     // Pruning the old artifact does not erase measurements already retained with a historical scan.
-    current.sizes_before = SizeBaseline::from_scan(&old);
+    current.sizes_before = size_baseline(&old);
     let retained = current.sizes_before.clone();
     std::fs::remove_dir_all(&home).unwrap();
     reports::rebase_on_scans_for_roster(&home, &mut current, &roster).unwrap();
@@ -410,8 +411,7 @@ fn eviction_and_operational_comparisons_retain_their_actual_source_point() {
     });
     current.set_counters(previous.counters().cloned().collect());
     current.counters_mut().next().unwrap().count = 2.0;
-    current.evictions_before =
-        Some(CountBaseline::from_setting(&previous, &current, "pg_stat_statements.dealloc").unwrap());
+    current.evictions_before = Some(setting_baseline(&previous, &current, "pg_stat_statements.dealloc").unwrap());
     culprit_core::operations::compare(&previous, &mut current);
     let refs = current.baseline_references();
     for purpose in [BaselinePurpose::Evictions, BaselinePurpose::Operations] {

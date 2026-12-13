@@ -95,23 +95,11 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
 
     // Big tables that churn and still follow the server's scale factor. A table that only grows (no updates or
     // deletes) leaves no dead rows for the factor to wait for, and one with its own factor isn't following it.
-    let configured_factor = configuration.and_then(|read| read.setting("autovacuum_vacuum_scale_factor"));
+    let configured_factor = configuration.and_then(|read| read.setting(crate::autovacuum::SCALE_FACTOR));
     let factor = configured_factor.and_then(|setting| setting.value.trim().parse::<f64>().ok());
-    let big: Vec<&TableStat> = fields
-        .tables
-        .iter()
-        .filter(|t| t.rows.unwrap_or(0.0) >= 10_000_000.0)
-        .filter(|t| {
-            t.storage
-                .as_ref()
-                .is_none_or(|s| s.option("autovacuum_vacuum_scale_factor").is_none() && !s.autovacuum_off())
-        })
-        .filter(|t| {
-            let churn = t.updates.unwrap_or(0.0) + t.deletes.unwrap_or(0.0);
-            t.updates.is_none() && t.deletes.is_none() || churn >= t.rows.unwrap_or(0.0) * 0.01
-        })
-        .collect();
-    if let Some(factor) = factor.filter(|v| *v >= 0.2)
+    let big: Vec<&TableStat> =
+        fields.tables.iter().filter(|t| crate::autovacuum::server_scale_applies(t, factor)).collect();
+    if let Some(factor) = factor
         && !big.is_empty()
     {
         let biggest = big

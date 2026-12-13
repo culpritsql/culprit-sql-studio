@@ -125,7 +125,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
     }
 
     fn compared_queries(&self, index: &RecommendedIndex) -> Vec<&'a PortableQuery> {
-        let value = |text: &str| owner::is_index_comparison_value(text, indexes::is_literal);
+        let value = |text: &str| owner::is_index_comparison_value(text, culprit_check_kit::index_filter::is_literal);
         let mut queries = support::check_queries_touching(
             self.snapshot,
             &index.schema,
@@ -140,7 +140,15 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
         })
         .map(|(query, _)| query)
         .filter(|query| {
-            index.columns.iter().all(|column| indexes::compared_to(&query.text, &index.table, column, value))
+            index.columns.iter().all(|column| {
+                culprit_check_kit::index_filter::compared_to(
+                    self.access.grammar(),
+                    &query.text,
+                    &index.table,
+                    column,
+                    value,
+                )
+            })
         })
         .filter_map(|query| self.portable_query(query))
         .collect::<Vec<_>>();
@@ -151,7 +159,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
     fn matches_filter(&self, index: &PortableIndex, query: &PortableQuery) -> bool {
         self.native_index(index)
             .zip(self.native_query(query))
-            .is_some_and(|(index, query)| indexes::fits_index_filter(index, &[query]))
+            .is_some_and(|(index, query)| indexes::fits_index_filter(self.access.grammar(), index, &[query]))
     }
 
     fn covered_create(&self, index: &RecommendedIndex) -> bool {
@@ -181,7 +189,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
     }
 
     fn readable_filter(&self, predicate: &str) -> String {
-        culprit_mssql::index_filter::readable_filter(predicate)
+        culprit_check_kit::index_filter::readable_filter(predicate)
     }
 
     fn index_counter_period(&self) -> String {

@@ -1,4 +1,4 @@
-import type { PlanVariant } from "../gen/PlanVariant";
+import type { PlanVariant } from "../lib/report-workload";
 import { t } from "../lib/i18n";
 
 export function PlanForcingStatus({ isForced }: { isForced: PlanVariant["is_forced"] }) {

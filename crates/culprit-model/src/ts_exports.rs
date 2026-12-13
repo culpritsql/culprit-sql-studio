@@ -136,6 +136,8 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::resources::FileWriteOperation::export(&config)?;
     crate::resources::FileIoContext::export(&config)?;
     crate::resources::IoAccounting::export(&config)?;
+    crate::resources::CountBaseline::export(&config)?;
+    crate::resources::SizeBaseline::export(&config)?;
     crate::resources::ScanRequestSummary::export(&config)?;
     crate::resources::PopulationIntent::export(&config)?;
     crate::resources::ConnectionOutcomeObservation::export(&config)?;

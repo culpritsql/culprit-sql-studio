@@ -286,8 +286,8 @@ fn target_table_triggers(
     let table = snapshot.tables.iter().find(|t| t.name.eq_ignore_ascii_case(leaf))?;
     let storage = table.storage.as_ref()?;
     let mut names: Vec<String> = storage
+        .parsed_options()
         .triggers()
-        .into_iter()
         .filter(|(_, events)| events.is_empty() || wanted.iter().any(|w| events.contains(*w)))
         .map(|(name, _)| name.to_string())
         .collect();

@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import { PlanDiagram, type DiagramLens, type Mark } from "./PlanDiagram.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Plan, PlanNode, QueryStat } from "./types.js";
+import type { PlanQueryIdentity } from "./host.js";
+import type { Plan, PlanNode } from "./types.js";
 
 export type PlanCanvasProps = {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   /** Controlled active metric lens ("time" | "cost" | "rows" | "reads"). */
   lens?: DiagramLens;
   /** Initial metric lens when uncontrolled. */

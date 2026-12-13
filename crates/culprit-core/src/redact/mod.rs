@@ -390,10 +390,10 @@ fn redact_snapshot_with<E>(
                 matching_queries: snapshot
                     .queries()
                     .iter()
-                    .filter(|q| culprit_mssql::index_filter::matches(&index.table, filter, &q.text))
+                    .filter(|q| culprit_check_kit::index_filter::matches(grammar, &index.table, filter, &q.text))
                     .map(|q| q.id.clone())
                     .collect(),
-                equalities: culprit_mssql::index_filter::filter_equalities(filter)
+                equalities: culprit_check_kit::index_filter::filter_equalities(filter)
                     .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_expr(&value))).collect()),
             });
         }

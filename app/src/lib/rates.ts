@@ -1,11 +1,10 @@
+import type { QueryStat, Workload } from "./report-workload";
 import type { Capability } from "../gen/Capability";
 import { firstAvailable } from "./engine-adapters";
 import * as readNotes from "./providers/workload";
-import type { QueryStat } from "../gen/QueryStat";
 import type { StatementAssessment } from "../gen/StatementAssessment";
 import type { StatementActivity } from "../gen/StatementActivity";
 import type { Report } from "../gen/Report";
-import type { Workload } from "../gen/Workload";
 import type { WorkloadKind } from "../gen/WorkloadKind";
 import { byPeriod } from "./format";
 import { key, t } from "./i18n";
