@@ -250,6 +250,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     FocusedRequestResult
     SnapshotSelectionFocus SchedulerSnapshot
     ReadableSecondaryRecoveryReport
+    CollectionSelection SnapshotInput
     HeadKind
 """.split())
 

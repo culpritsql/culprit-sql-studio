@@ -5,7 +5,7 @@ use culprit_protocol::PagePrerequisite;
 
 impl CaptureStore {
     pub(crate) fn authenticate_page_selection(&mut self, selection: &CollectionSelection) -> Result<bool> {
-        match selection.page_prerequisite() {
+        match selection.snapshot_target().and_then(culprit_core::facts::EngineFact::page_prerequisite) {
             Some(PagePrerequisite::Tasks { activity, context, requests }) => {
                 let (_, verified_context, verified_requests) = self.verified_page_task_activity(activity)?;
                 if verified_context != *context || verified_requests != requests {

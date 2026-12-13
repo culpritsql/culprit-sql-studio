@@ -1,5 +1,6 @@
 //! Bind the observed request while preserving the original native page and task evidence.
 use super::bind_activity_point;
+use crate::telemetry::SnapshotInput;
 use crate::telemetry::{PageWaitObservation, PageWaitSnapshot};
 use culprit_mssql::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
 use culprit_mssql_portable::reports::focus::FocusSourceState;
@@ -64,30 +65,30 @@ pub fn page_population_request(
     request.validate()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-        source: None,
-        focus,
-        target,
-        partition,
+        input,
     } = &request.selection
     else {
         return Err(culprit_mssql::row::invalid_data());
     };
-    let (selection, focused) = match (target.as_deref(), focus) {
-        (None, None) => (PagePopulationSelection::None, None),
-        (
-            Some(EngineFact::Mssql(super::MssqlFact::PageWaitTasksSelection {
-                original_context,
-                original_requests,
-                ..
-            })),
-            None,
-        ) => (PagePopulationSelection::Paired { original: original_context, requests: original_requests }, None),
-        (None, Some(SnapshotSelectionFocus::Wait(focus))) => {
-            (PagePopulationSelection::Focused { valid_for_subject: focus.is_valid_for(&request.subject) }, Some(focus))
+    let (selection, focused, partition) = match input {
+        None => (PagePopulationSelection::None, None, None),
+        Some(SnapshotInput::Target(target)) => {
+            let EngineFact::Mssql(super::MssqlFact::PageWaitTasksSelection {
+                original_context, original_requests, ..
+            }) = target.as_ref()
+            else {
+                return Err(culprit_mssql::row::invalid_data());
+            };
+            (PagePopulationSelection::Paired { original: original_context, requests: original_requests }, None, None)
         }
+        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), partition }) => (
+            PagePopulationSelection::Focused { valid_for_subject: focus.is_valid_for(&request.subject) },
+            Some(focus),
+            partition.as_ref(),
+        ),
         _ => return Err(culprit_mssql::row::invalid_data()),
     };
-    PagePopulation::admit(&request.subject, partition.as_ref(), selection, || {
+    PagePopulation::admit(&request.subject, partition, selection, || {
         page_wait_lookup(focused.ok_or_else(culprit_mssql::row::invalid_data)?)
     })
 }
@@ -114,14 +115,18 @@ fn bind_page_population(
     use culprit_mssql_portable::capture::MssqlDataset;
 
     let focus = match (&request.selection, read.focus.take()) {
-        (CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. }, Some(check)) => {
-            Some(bind_page_wait_check(focus, check)?)
-        }
-        (CollectionSelection::Snapshot { focus: None, .. }, None) => None,
+        (
+            CollectionSelection::Snapshot {
+                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
+                ..
+            },
+            Some(check),
+        ) => Some(bind_page_wait_check(focus, check)?),
+        (CollectionSelection::Snapshot { input: None | Some(SnapshotInput::Target(_)), .. }, None) => None,
         _ => return Err(culprit_mssql::row::invalid_data()),
     };
     let original_activity = match &request.selection {
-        CollectionSelection::Snapshot { target: Some(target), .. } => {
+        CollectionSelection::Snapshot { input: Some(SnapshotInput::Target(target)), .. } => {
             let EngineFact::Mssql(super::MssqlFact::PageWaitTasksSelection { activity, original_context, .. }) =
                 target.as_ref()
             else {
@@ -134,9 +139,7 @@ fn bind_page_population(
         }
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            source: None,
-            target: None,
-            ..
+            input: None | Some(SnapshotInput::Focused { .. }),
         } => None,
         _ => return Err(culprit_mssql::row::invalid_data()),
     };

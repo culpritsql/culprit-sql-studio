@@ -11,7 +11,7 @@ use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key
 use culprit_protocol::NativeReadContext;
 
 use super::{
-    ExecutionGrantObservation, ExecutionGrantState, GrantStatementRelationship, RequestGrantAssociation,
+    ExecutionGrantObservation, ExecutionGrantState, RequestGrantAssociation,
     participants::{AdmissionShortfall, Participant, ReservationMechanism, has_shared_admission_scope},
 };
 use crate::request_work::participant::RequestObservation;
@@ -292,14 +292,14 @@ fn queue_details<Request>(observation: &ExecutionGrantObservation<Request>, deta
     }
 }
 
-fn request_context<Request>(participant: &Participant<'_, Request>) -> Message {
+fn request_context<Request: RequestObservation>(participant: &Participant<'_, Request>) -> Message {
     let observation = participant.observation();
     match observation.request_association {
         RequestGrantAssociation::GenerationChecked if participant.qualified_request().is_none() => {
             message!("view.request_memory.request.unqualified")
         }
         RequestGrantAssociation::GenerationChecked => {
-            if observation.statement_relationship == GrantStatementRelationship::ObservedCurrentStatement {
+            if participant.current_statement().is_some() {
                 message!("view.request_memory.request.observed_statement")
             } else {
                 message!("view.request_memory.request.statement_unavailable")
@@ -542,6 +542,7 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
 
 #[cfg(test)]
 mod tests {
+    use super::super::GrantStatementRelationship;
     use super::*;
     use crate::request_work::memory::{ExecutionGrantQueue, participants::qualified_participants};
     use culprit_model::{DatabaseIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, t};

@@ -1,247 +1,46 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
-use crate::telemetry::NativeDataset;
 #[cfg(test)]
-export_bindings!(CollectionSelection, CollectionDescription,);
+export_bindings!(CollectionDescription,);
 
 use crate::telemetry::MetadataLockContextReceipt;
 
 use super::{
-    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, ActivityWaitFocus,
-    CurrentRequestWorkProfile, Deserialize, DiagnosticFocus, DiagnosticScope, FocusedRecipeKind, FocusedRequestResult,
-    NativeSettingsContext, PagedSnapshotDescription, RecipeSelector, Result, Serialize, SnapshotCompletionHeader,
-    SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion,
+    ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
+    DiagnosticFocus, DiagnosticScope, FocusedRequestResult, NativeSettingsContext, PagedSnapshotDescription, Result,
+    Serialize, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
     StateSnapshotDescription, TS, same_time,
 };
 use culprit_model::{
-    CaptureIdentity,
     error_detail::CollectionStop,
     runtime_measurement::NativeMeasurementKey,
     time::{ObservationBounds, SourceContinuity},
 };
 use culprit_protocol::{
-    ActivitySnapshotDescription, CollectionTarget, DiagnosticCaptureRef, SourcePartition,
-    derived_diagnosis::DerivedDiagnosisDescription,
+    ActivitySnapshotDescription, CollectionTarget, SourcePartition, derived_diagnosis::DerivedDiagnosisDescription,
 };
+
+impl culprit_protocol::collection_selection::SelectedRead<super::NativeDataset> for SourceReadFocus {
+    fn collection(&self) -> TelemetryCollection {
+        self.question.collection()
+    }
+}
 
 mod bindings;
 mod request_match;
 
+pub type SnapshotInput =
+    culprit_protocol::collection_selection::SnapshotInput<super::ActivityObservation, crate::facts::EngineFact>;
+pub type CollectionSelection = culprit_protocol::collection_selection::CollectionSelection<
+    super::NativeDataset,
+    super::ActivityObservation,
+    crate::facts::EngineFact,
+    SourceReadFocus,
+    SourceReadExecutionScope,
+>;
+
 pub type SnapshotSelectionFocus = culprit_protocol::activity::SnapshotSelectionFocus<super::ActivityObservation>;
 
 pub type TelemetryCollection = culprit_protocol::TelemetryCollection<SnapshotDataset>;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum CollectionSelection {
-    QueryHistory {
-        from: String,
-        until: String,
-    },
-    ResourceHistory {
-        from: String,
-        until: String,
-    },
-    DeadlockHistory {
-        from: String,
-        until: String,
-    },
-    Activity {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        focus: Option<Box<ActivityRequestFocus>>,
-    },
-    Snapshot {
-        dataset: SnapshotDataset,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        source: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        focus: Option<SnapshotSelectionFocus>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        target: Option<Box<crate::facts::EngineFact>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        partition: Option<SourcePartition>,
-    },
-    SourceRead {
-        focus: Box<SourceReadFocus>,
-        execution: Box<SourceReadExecutionScope>,
-    },
-    CollectorConnection {
-        attempt: CaptureIdentity,
-    },
-    Diagnostics {
-        parent: DiagnosticCaptureRef,
-        controller_version: u32,
-        step_id: String,
-    },
-    DerivedDiagnosis {
-        analysis_id: String,
-    },
-}
-
-impl CollectionSelection {
-    pub const fn plain_activity() -> Self {
-        Self::Activity { focus: None }
-    }
-
-    pub fn focused_blocking(focus: impl Into<Box<ActivityRequestFocus>>) -> Self {
-        Self::Activity { focus: Some(focus.into()) }
-    }
-
-    pub const fn plain_snapshot(dataset: SnapshotDataset) -> Self {
-        Self::Snapshot { dataset, source: None, focus: None, target: None, partition: None }
-    }
-
-    pub fn source_snapshot(dataset: SnapshotDataset, source: impl Into<String>) -> Self {
-        Self::Snapshot { dataset, source: Some(source.into()), focus: None, target: None, partition: None }
-    }
-
-    pub fn focused_request_snapshot(dataset: SnapshotDataset, focus: impl Into<Box<ActivityRequestFocus>>) -> Self {
-        Self::Snapshot {
-            dataset,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus.into())),
-            target: None,
-            partition: None,
-        }
-    }
-
-    pub fn shared_request_snapshot(
-        dataset: SnapshotDataset,
-        focus: impl Into<Box<ActivityRequestFocus>>,
-        partition: SourcePartition,
-    ) -> Self {
-        Self::Snapshot {
-            dataset,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus.into())),
-            target: None,
-            partition: Some(partition),
-        }
-    }
-
-    pub fn focused_wait_snapshot(dataset: SnapshotDataset, focus: impl Into<Box<ActivityWaitFocus>>) -> Self {
-        Self::Snapshot {
-            dataset,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Wait(focus.into())),
-            target: None,
-            partition: None,
-        }
-    }
-
-    pub fn shared_wait_snapshot(
-        dataset: SnapshotDataset,
-        focus: impl Into<Box<ActivityWaitFocus>>,
-        partition: SourcePartition,
-    ) -> Self {
-        Self::Snapshot {
-            dataset,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Wait(focus.into())),
-            target: None,
-            partition: Some(partition),
-        }
-    }
-
-    pub fn target_snapshot(dataset: SnapshotDataset, target: impl Into<crate::facts::EngineFact>) -> Self {
-        Self::Snapshot { dataset, source: None, focus: None, target: Some(Box::new(target.into())), partition: None }
-    }
-
-    pub fn collection(&self) -> TelemetryCollection {
-        match self {
-            Self::SourceRead { focus, .. } => focus.question.collection(),
-            Self::QueryHistory { .. } => TelemetryCollection::QueryHistory,
-            Self::ResourceHistory { .. } => TelemetryCollection::ResourceHistory,
-            Self::DeadlockHistory { .. } => TelemetryCollection::DeadlockHistory,
-            Self::Activity { .. } => TelemetryCollection::Activity,
-            Self::DerivedDiagnosis { .. } => TelemetryCollection::DerivedDiagnosis,
-            Self::CollectorConnection { .. } => TelemetryCollection::CollectorConnections,
-            Self::Diagnostics { .. } => TelemetryCollection::Diagnostics,
-            Self::Snapshot { dataset, .. } => TelemetryCollection::Snapshot(*dataset),
-        }
-    }
-
-    pub fn recipe_selector(&self) -> Option<RecipeSelector> {
-        match self {
-            Self::QueryHistory { .. } => Some(RecipeSelector::Collection(TelemetryCollection::QueryHistory)),
-            Self::ResourceHistory { .. } => Some(RecipeSelector::Collection(TelemetryCollection::ResourceHistory)),
-            Self::DeadlockHistory { .. } => Some(RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)),
-            Self::Activity { focus: None } => Some(RecipeSelector::Collection(TelemetryCollection::Activity)),
-            Self::Activity { focus: Some(_) } => Some(RecipeSelector::Focused(FocusedRecipeKind::Blocking)),
-            Self::SourceRead { focus, .. } => Some(focus.question.selector()),
-            Self::CollectorConnection { .. } => {
-                Some(RecipeSelector::Collection(TelemetryCollection::CollectorConnections))
-            }
-            Self::Diagnostics { .. } => Some(RecipeSelector::Collection(TelemetryCollection::Diagnostics)),
-            Self::DerivedDiagnosis { .. } => Some(RecipeSelector::Collection(TelemetryCollection::DerivedDiagnosis)),
-            Self::Snapshot { dataset, source, focus, target, partition } => {
-                match (dataset, source, focus, target, partition) {
-                    (dataset, None, None, None, None) => {
-                        Some(RecipeSelector::Collection(TelemetryCollection::Snapshot(*dataset)))
-                    }
-                    (dataset, Some(source), None, None, None)
-                        if !SourceReadQuestion::reserves_source(TelemetryCollection::Snapshot(*dataset), source) =>
-                    {
-                        Some(RecipeSelector::Source {
-                            collection: TelemetryCollection::Snapshot(*dataset),
-                            source: std::borrow::Cow::Owned(source.clone()),
-                        })
-                    }
-                    (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), None, Some(focus), None, partition) => {
-                        culprit_mssql::dataset::FocusedSelection::from_parts(*dataset, focus, partition.as_ref())
-                            .map(|selection| RecipeSelector::Focused(FocusedRecipeKind::Mssql(selection.recipe())))
-                    }
-                    (
-                        SnapshotDataset::MaintenanceProgress,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(_)),
-                        None,
-                        None,
-                    ) => Some(RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress)),
-                    (
-                        SnapshotDataset::CurrentRequestWork,
-                        None,
-                        Some(SnapshotSelectionFocus::Request(_)),
-                        None,
-                        None,
-                    ) => Some(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
-                    (dataset, None, None, Some(target), None) => {
-                        target.selection_recipe_kind(*dataset).map(RecipeSelector::Focused)
-                    }
-                    _ => None,
-                }
-            }
-        }
-    }
-
-    pub fn focus(&self) -> Option<&ActivityRequestFocus> {
-        match self {
-            Self::Activity { focus } => focus.as_deref(),
-            Self::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } => Some(&focus.participant),
-            Self::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } => Some(focus),
-            Self::Snapshot { target: Some(target), .. } => target.selection_activity_focus(),
-            _ => None,
-        }
-    }
-
-    /// The outbox/recovery owner must authenticate retained capture receipts before this work can begin.
-    pub fn requires_authenticated_parent(&self) -> bool {
-        self.focus().is_some()
-            || matches!(self, Self::SourceRead { .. } | Self::Diagnostics { .. })
-            || matches!(self, Self::Snapshot { target: Some(target), .. } if target.selection_requires_authenticated_parent())
-    }
-
-    pub fn shared_partition(&self) -> Option<&SourcePartition> {
-        match self {
-            Self::Snapshot { partition: Some(partition), .. } => Some(partition),
-            _ => None,
-        }
-    }
-}
 
 use culprit_protocol::QueryHistoryDescription;
 use culprit_protocol::SampleHistoryHeader;

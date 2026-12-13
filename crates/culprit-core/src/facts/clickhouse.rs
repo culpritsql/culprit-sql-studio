@@ -1,5 +1,6 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
+use crate::telemetry::SnapshotInput;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
 
 use culprit_protocol::{CollectionSubject, NativeReadContext};
@@ -83,10 +84,7 @@ impl CaptureEnvelope for ClickhouseFact {
     ) -> bool {
         let CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Operational,
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
+            input: Some(SnapshotInput::Target(target)),
         } = &request.selection
         else {
             return false;
@@ -96,7 +94,6 @@ impl CaptureEnvelope for ClickhouseFact {
             requested.investigation() == Some(focus)
                 && focus.matches_capture(&source.source, &source.target, &source.partition)
         }) && source.observation.covers_request()
-            && snapshot.records <= request.budget.max_snapshot_rows
     }
 
     fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
@@ -242,10 +239,7 @@ pub fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHous
     match selection {
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::Operational,
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
+            input: Some(SnapshotInput::Target(target)),
         } => match target.as_ref() {
             EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => Some(focus.as_ref()),
             _ => None,

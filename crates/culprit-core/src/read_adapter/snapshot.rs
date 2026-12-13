@@ -58,7 +58,7 @@ impl<R: SnapshotReader> SnapshotSource<R> {
     pub fn new(reader: R, request: &CollectionRequest) -> Result<Self> {
         request.validate()?;
         match &request.selection {
-            CollectionSelection::Snapshot { source: None, focus: None, target: None, partition: None, .. } => (),
+            CollectionSelection::Snapshot { input: None, .. } => (),
             CollectionSelection::SourceRead { focus, .. } if reader.supports_source_read(focus.question) => (),
             _ => return Err(invalid_source()),
         }

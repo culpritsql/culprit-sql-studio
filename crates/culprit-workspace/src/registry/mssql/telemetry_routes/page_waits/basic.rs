@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, plan::digest};
 use culprit_mssql::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
@@ -102,7 +103,10 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
     assert_eq!(snapshot.records, 0);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert_eq!(result.request, PageWaitRequestState::Missing);
-    let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } = &request.selection
+    let CollectionSelection::Snapshot {
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Wait(focus), .. }),
+        ..
+    } = &request.selection
     else {
         panic!("expected wait focus")
     };
@@ -376,7 +380,9 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
     assert!(matches!(description.observation.range().unwrap(), TelemetryRange::Focused { .. }));
     assert!(description.matches_request(&request()).is_err());
     let mut other = paired_request.clone();
-    let CollectionSelection::Snapshot { target: Some(target), .. } = &mut other.selection else { panic!() };
+    let CollectionSelection::Snapshot { input: Some(SnapshotInput::Target(target)), .. } = &mut other.selection else {
+        panic!()
+    };
     let EngineFact::Mssql(MssqlFact::PageWaitTasksSelection { activity, .. }) = target.as_mut() else { panic!() };
     activity.manifest_sha256 = digest(b"different-original-capture");
     assert!(description.matches_request(&other).is_err());

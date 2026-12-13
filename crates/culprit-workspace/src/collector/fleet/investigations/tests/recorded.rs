@@ -8,6 +8,7 @@ use crate::collector::{
     fleet::scheduler::Outcome,
 };
 use culprit_clickhouse_knowledge::evidence::{ClickHouseExecution, ClickHouseInvestigation, ClickHouseObservation};
+use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
@@ -64,8 +65,10 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
     let job = runtime.take_focus().await;
     let intent = runtime.fixture.journal.focused_intent(&job.key).await.unwrap().unwrap();
     assert_eq!(intent.focus.parent(), &parent);
-    let CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational, target: Some(target), .. } =
-        intent.selection().unwrap()
+    let CollectionSelection::Snapshot {
+        dataset: SnapshotDataset::Operational,
+        input: Some(SnapshotInput::Target(target)),
+    } = intent.selection().unwrap()
     else {
         panic!()
     };

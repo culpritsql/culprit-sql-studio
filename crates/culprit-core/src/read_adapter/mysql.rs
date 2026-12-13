@@ -2,6 +2,7 @@
 
 use super::FrozenObservation;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SnapshotInput;
 use crate::{
     Observation,
     facts::{EngineFact, MysqlFact},
@@ -170,10 +171,7 @@ fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protocol::r
     request.subject.require_database()?;
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::CurrentRequestWork,
-        source: None,
-        focus: Some(SnapshotSelectionFocus::Request(focus)),
-        target: None,
-        partition: None,
+        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
     } = &request.selection
     else {
         return Err(CollectionStop::InvalidPage.error());
@@ -785,10 +783,8 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             use crate::telemetry::SnapshotSelectionFocus;
             let CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::CurrentRequestWork,
-                source: None,
-                focus: Some(SnapshotSelectionFocus::Request(original)),
-                target: None,
-                partition: None,
+                input:
+                    Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(original), partition: None }),
             } = &request.selection
             else {
                 return Err(CollectionStop::InvalidPage.error());

@@ -42,6 +42,22 @@ impl<Q> Default for IncidentExplanation<Q> {
 }
 
 impl<Q> IncidentExplanation<Q> {
+    /// Bind an owner's qualified participants to original receipts, preserving
+    /// order, separate roles and every word of the original explanation.
+    pub fn try_map_queries<T>(self, mut bind: impl FnMut(Q) -> Result<T>) -> Result<IncidentExplanation<T>> {
+        Ok(IncidentExplanation {
+            victim_summary: self.victim_summary,
+            mechanism: self.mechanism,
+            action: self.action,
+            verify: self.verify,
+            affected: self.affected.into_iter().map(&mut bind).collect::<Result<_>>()?,
+            candidates: self.candidates.into_iter().map(&mut bind).collect::<Result<_>>()?,
+            culprits: self.culprits.into_iter().map(bind).collect::<Result<_>>()?,
+            limitations: self.limitations,
+            context_evidence: self.context_evidence,
+        })
+    }
+
     pub fn merge_followup(&mut self, followup: Self) {
         append_paragraph(&mut self.victim_summary, followup.victim_summary);
         append_paragraph(&mut self.mechanism, followup.mechanism);

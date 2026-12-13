@@ -1,6 +1,7 @@
 //! Own the admitted page/task receipt and its exact wire budget at the host boundary.
 
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SnapshotInput;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point};
@@ -35,10 +36,7 @@ pub fn holder_lookup(focus: &PageTaskHolderFocus) -> Result<HolderLookup> {
 fn holder_selection(request: &CollectionRequest) -> Result<&PageTaskHolderFocus> {
     let CollectionSelection::Snapshot {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
-        source: None,
-        focus: None,
-        target: Some(target),
-        partition: None,
+        input: Some(SnapshotInput::Target(target)),
     } = &request.selection
     else {
         return Err(invalid());

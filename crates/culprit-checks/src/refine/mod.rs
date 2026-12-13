@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use culprit_check_kit::evidence::ran_once as kit_ran_once;
 use culprit_check_kit::evidence::requirements::workload_absence_problem;
+use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{
     Handle, app_queries_with_profile, first_verb, statement_handle_of, write_target_in,
@@ -28,7 +29,7 @@ use culprit_model::finding::{
 };
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire, PortablePlan};
 use culprit_model::refinement::RefinementDecision;
-use culprit_model::resources::{CleanupHorizon, SizeBaseline};
+use culprit_model::resources::SizeBaseline;
 use culprit_model::sql::{
     main_statement,
     scanner::{RawSpan, ScanOptions, scan_spans},
@@ -487,15 +488,6 @@ impl<R> RefinePlanVariant for PlanVariant<R> {
     fn logical_reads(&self) -> Option<f64> {
         self.logical_reads
     }
-}
-
-/// Positive native retention proof for a replication slot uniquely holding back a complete cleanup horizon.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RetentionSlotProof {
-    pub key: String,
-    pub horizon: CleanupHorizon,
-    pub name: String,
-    pub transactions: f64,
 }
 
 /// Typed proofs supplied by the host for refinement rules that cross native and portable boundaries.

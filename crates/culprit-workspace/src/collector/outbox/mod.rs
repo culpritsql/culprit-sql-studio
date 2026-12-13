@@ -159,7 +159,7 @@ fn reserve_capture(
                 connection_control::pin(tx, &identity.observation_id)?;
             }
             connection_control::allocated_output(tx, request, identity)?;
-            repository::pin_focus(tx, &identity.observation_id, saved_binding::prerequisites(&request.selection))?;
+            repository::pin_focus(tx, &identity.observation_id, saved_binding::prerequisites(request))?;
             enroll(tx, identity)
         },
     )?;
@@ -603,7 +603,7 @@ impl Files {
             Some(binding)
                 if request.selection.requires_authenticated_parent() && !request.collection().is_local_output() =>
             {
-                let parents = saved_binding::prerequisites(&request.selection);
+                let parents = saved_binding::prerequisites(request);
                 for parent in &parents {
                     self.require_parent_owner(parent, &binding.id)?;
                 }

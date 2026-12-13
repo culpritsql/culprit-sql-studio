@@ -3,6 +3,7 @@ use super::{
     BuiltinRecipeSafety, CollectionRequest, CollectionSelection, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
     RecipeDescriptor, RecipeSelector, Result,
 };
+use crate::telemetry::SnapshotInput;
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, valid_digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
@@ -158,20 +159,14 @@ impl SourceProfileAdmission {
                     && scope.matches_target(&focus.target)
             }
             (
-                CollectionSelection::Snapshot {
-                    dataset,
-                    source: None,
-                    focus: None,
-                    target: Some(target),
-                    partition: None,
-                },
+                CollectionSelection::Snapshot { dataset, input: Some(SnapshotInput::Target(target)) },
                 RecipePurpose::Investigation,
                 Some(RecipeCostScope::RecordedExecution(scope)),
             ) if target.is_recorded_execution_selection(*dataset) => {
                 target.matches_recorded_execution_scope(*dataset, scope)
             }
             (_, _, Some(RecipeCostScope::RecordedExecution(_))) => false,
-            (CollectionSelection::Snapshot { dataset, target: Some(target), .. }, _, _)
+            (CollectionSelection::Snapshot { dataset, input: Some(SnapshotInput::Target(target)) }, _, _)
                 if target.is_recorded_execution_selection(*dataset) =>
             {
                 false

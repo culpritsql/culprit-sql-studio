@@ -8,6 +8,7 @@ use super::{
 };
 use crate::telemetry::DiagnosticFocusPlan;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::SnapshotInput;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint,
     DiagnosticFocus,
@@ -197,13 +198,7 @@ fn paired_question_retains_the_full_native_frame_context_without_fabricating_a_c
     let selection = question.activity_selection().unwrap();
     assert!(matches!(
         &selection,
-        CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            source: None,
-            focus: None,
-            target: Some(target),
-            partition: None,
-        } if matches!(
+        CollectionSelection::Snapshot { dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)), input: Some(SnapshotInput::Target(target)) } if matches!(
             target.as_ref(),
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTasksSelection {
                 activity,

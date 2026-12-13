@@ -583,6 +583,12 @@ impl EngineFact {
         snapshot: &crate::telemetry::StateSnapshotDescription,
         request: &crate::telemetry::CollectionRequest,
     ) -> bool {
+        let crate::telemetry::CollectionSelection::Snapshot { dataset, .. } = &request.selection else {
+            return false;
+        };
+        if *dataset != snapshot.dataset || snapshot.records > request.budget.max_snapshot_rows {
+            return false;
+        }
         match self {
             Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, request),
             Self::Postgres(fact) => fact.matches_selection_scope(source, snapshot, request),
@@ -615,20 +621,6 @@ impl EngineFact {
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) => false,
             Self::Clickhouse(fact) => fact.is_valid_snapshot_selection(subject, dataset),
             Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn selection_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
-        match self {
-            Self::Mssql(fact) => fact.selection_activity_focus(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
-    }
-
-    pub(crate) fn selection_requires_authenticated_parent(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.selection_requires_authenticated_parent(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -1202,3 +1194,19 @@ fn collect_owner_limitations<'a, T: MaintenanceLimitations + 'a>(facts: Vec<&'a 
 }
 
 mod publication;
+
+impl culprit_protocol::collection_selection::SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
+    fn selection_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
+        match self {
+            Self::Mssql(fact) => fact.selection_activity_focus(),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
+    fn selection_requires_authenticated_parent(&self) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.selection_requires_authenticated_parent(),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+        }
+    }
+}

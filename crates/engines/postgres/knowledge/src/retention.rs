@@ -1,4 +1,5 @@
 //! Observed cleanup retainers keep native horizons and lifecycle context separate from causal claims.
+use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, Result, SourceState,
     ids::valid_evidence_key as valid_key,
@@ -242,10 +243,53 @@ impl RetentionSnapshot {
     /// Source visibility and native boundary qualification are both necessary. A complete database read does not
     /// establish the shared-catalog boundary across databases.
     pub fn is_horizon_complete(&self, horizon: CleanupHorizon) -> bool {
-        self.is_valid()
-            && self.coverage.qualified_horizons.contains(&horizon)
-            && self.sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
+        self.is_valid() && self.complete_observations(horizon)
     }
+
+    fn complete_observations(&self, horizon: CleanupHorizon) -> bool {
+        self.coverage.qualified_horizons.contains(&horizon)
+            && self.sources.iter().all(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
+            && every_distance_known(&self.holders, horizon)
+    }
+
+    /// The table checks use data holders, even when a catalog horizon is older.
+    pub fn data_cleanup_holders(&self) -> Vec<OpenTransaction> {
+        let horizon = CleanupHorizon::Data;
+        self.oldest_observed(horizon)
+            .into_iter()
+            .filter(|row| row.transactions_behind(horizon).is_some_and(|age| age > 0))
+            .map(|row| row.display(horizon))
+            .collect()
+    }
+
+    /// A complete horizon identifies a slot only when the slot itself is the
+    /// unique oldest observed holder. A different holder's lead proves nothing
+    /// about a younger slot, even if the slot has a positive distance.
+    pub fn unique_slot_proofs(&self) -> Vec<RetentionSlotProof> {
+        if !self.is_valid() {
+            return Vec::new();
+        }
+        self.coverage
+            .qualified_horizons
+            .iter()
+            .copied()
+            .filter(|&horizon| self.complete_observations(horizon))
+            .filter_map(|horizon| {
+                let oldest = oldest_retention_holders(&self.holders, horizon);
+                let [slot] = oldest.as_slice() else { return None };
+                if slot.holder != CleanupHolder::ReplicationSlot || slot.source != read::Kind::Slot.source() {
+                    return None;
+                }
+                Some(RetentionSlotProof {
+                    key: slot.key().ok()?,
+                    horizon,
+                    name: slot.name.clone(),
+                    transactions: slot.transactions_behind(horizon).filter(|age| *age > 0)?,
+                })
+            })
+            .collect()
+    }
+
     /// Select each horizon independently and preserve ties. Partial reads never establish a unique global oldest.
     pub fn oldest_observed(&self, kind: CleanupHorizon) -> Vec<&RetentionObservation> {
         if !self.is_valid() {
@@ -253,6 +297,18 @@ impl RetentionSnapshot {
         }
         oldest_retention_holders(&self.holders, kind)
     }
+}
+
+/// A native horizon with an unknown distance can precede any measured holder of that horizon.
+fn every_distance_known<'a>(
+    holders: impl IntoIterator<Item = &'a RetentionObservation>,
+    horizon: CleanupHorizon,
+) -> bool {
+    holders
+        .into_iter()
+        .flat_map(|holder| &holder.horizons)
+        .filter(|h| h.protects.contains(&horizon))
+        .all(|h| h.transactions_behind.as_deref().and_then(|age| age.parse::<i32>().ok()).is_some_and(|age| age >= 0))
 }
 
 /// Age is the engine's XID distance. Equal ages retain each observed holder of the same boundary.
@@ -294,10 +350,13 @@ pub fn declares_source(name: &str) -> bool {
 /// The holders eligible to be diagnosed, tied to the native horizon and original row key.
 pub fn diagnosis_holders(read: &RetentionSnapshot) -> Vec<culprit_check_kit::maintenance::RetainedCleanup> {
     use culprit_check_kit::maintenance::RetainedCleanup;
+    if !read.is_valid() {
+        return Vec::new();
+    }
     let mut result = Vec::new();
     for horizon in [CleanupHorizon::Data, CleanupHorizon::Catalog] {
-        let complete = read.is_horizon_complete(horizon);
-        let oldest = read.oldest_observed(horizon);
+        let complete = read.complete_observations(horizon);
+        let oldest = oldest_retention_holders(&read.holders, horizon);
         let tied = oldest.len() as u32;
         for row in oldest {
             if row.holder != CleanupHolder::ReplicationSlot && row.age_seconds.is_none() {

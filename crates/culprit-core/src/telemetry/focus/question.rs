@@ -1,6 +1,7 @@
 //! Implemented questions retain an exact original receipt; only request questions carry an Activity participant.
 use crate::telemetry::NativeDataset;
 use crate::telemetry::RequestFocusPolicy;
+use crate::telemetry::SnapshotInput;
 #[cfg(test)]
 export_bindings!(DiagnosticFocus,);
 
@@ -109,25 +110,15 @@ impl DiagnosticFocus {
             CollectionSelection::Activity { focus: Some(focus) } => Some(Self::Blocking { focus: focus.clone() }),
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
-                source: None,
-                target: None,
-                focus: Some(focus),
-                partition,
+                input: Some(SnapshotInput::Focused { focus, partition }),
             } => MssqlDiagnosticFocus::from_dataset(*dataset, focus, partition.is_some()),
             CollectionSelection::Snapshot {
                 dataset: SnapshotDataset::CurrentRequestWork,
-                source: None,
-                focus: Some(SnapshotSelectionFocus::Request(focus)),
-                target: None,
-                partition: None,
+                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
             } => Some(Self::CurrentRequestWork { focus: focus.clone() }),
-            CollectionSelection::Snapshot {
-                dataset,
-                source: None,
-                focus: None,
-                target: Some(target),
-                partition: None,
-            } => target.selection_diagnostic_focus(*dataset),
+            CollectionSelection::Snapshot { dataset, input: Some(SnapshotInput::Target(target)) } => {
+                target.selection_diagnostic_focus(*dataset)
+            }
             _ => None,
         }
     }

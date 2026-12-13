@@ -9,6 +9,13 @@ use culprit_protocol::activity::{
 };
 use culprit_protocol::{ActivityWaitClass, NativeReadContext};
 
+/// A current statement and a native relationship are separate facts. The latter
+/// identifies a request at this point, never the SQL that acquired the resource.
+pub enum RequestParticipant<'a, Request> {
+    Statement { request: &'a Request, sql: DefinitionPayload },
+    Actor { request: &'a Request, role: culprit_model::derived_diagnosis::DerivedCausalRoleKind },
+}
+
 pub trait RequestObservation {
     fn is_valid(&self) -> bool;
     fn key(&self) -> &ActivityKey;

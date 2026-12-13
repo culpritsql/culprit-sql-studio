@@ -176,21 +176,15 @@ impl MysqlRecords for MysqlFact {
         snapshot: &StateSnapshotDescription,
         request: &CollectionRequest,
     ) -> bool {
-        let CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None } =
-            &request.selection
-        else {
+        let CollectionSelection::Snapshot { dataset, input: None } = &request.selection else {
             return false;
         };
         match self {
             Self::MysqlEventsScope { metadata } => {
-                *dataset == SnapshotDataset::Jobs
-                    && event_metadata_matches_source(metadata, source, snapshot)
-                    && snapshot.records <= request.budget.max_snapshot_rows
+                *dataset == SnapshotDataset::Jobs && event_metadata_matches_source(metadata, source, snapshot)
             }
             Self::GroupReplicationScope { .. } | Self::GaleraScope { .. } => {
-                source.observation.covers_request()
-                    && snapshot.dataset == *dataset
-                    && snapshot.records <= request.budget.max_snapshot_rows
+                source.observation.covers_request() && snapshot.dataset == *dataset
             }
             _ => false,
         }

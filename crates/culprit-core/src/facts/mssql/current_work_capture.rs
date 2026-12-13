@@ -1,6 +1,7 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
 
 use crate::telemetry::CapturedActivity;
+use crate::telemetry::SnapshotInput;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
@@ -31,10 +32,7 @@ fn current_work_focus(request: &CollectionRequest) -> Result<&ActivityRequestFoc
     match &request.selection {
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::CurrentRequestWork,
-            source: None,
-            focus: Some(SnapshotSelectionFocus::Request(focus)),
-            target: None,
-            partition: None,
+            input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
         } => Ok(focus),
         _ => Err(invalid()),
     }

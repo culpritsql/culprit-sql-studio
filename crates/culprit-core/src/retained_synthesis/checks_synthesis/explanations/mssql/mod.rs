@@ -1,7 +1,7 @@
 use super::{
     DefinitionPayload, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact,
     Explanation, IncidentHistoryEvidence, LocalSnapshotReport, OriginalProjection, ResolvedEngine, Result,
-    RetainedAccess, Roster, TelemetryRecord, invalid, native_rows, push_unique, source,
+    RetainedAccess, Roster, TelemetryRecord, invalid, native_rows, source,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
@@ -13,21 +13,11 @@ use crate::telemetry::{
     CollectionDescription, CompilerAdmissionSnapshot, ExportedRecord, PageWaitObservation, SourceObservation,
 };
 use culprit_model::engine_access::EngineAccess;
-use culprit_model::key;
 use culprit_model::locate_error;
+use culprit_model::message;
 use culprit_model::plan::ActivityClient;
-use culprit_model::{
-    i18n::{Message, ReportText},
-    message,
-};
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
-use culprit_mssql::request_work::page_waits::MappedPageTarget;
-use culprit_mssql::request_work::{
-    memory::ExecutionGrantState,
-    page_waits::{PageWaitRelation, PageWaitRequestState, holders::PageTaskHolderRelation},
-};
-use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
-use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
+use culprit_mssql::request_work::{memory, page_waits::report::incident};
 use culprit_mssql_portable::reports::task_space::{TaskSpaceExplanation, TaskSpaceReport};
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
@@ -40,7 +30,9 @@ pub fn request_memory(
     roster: &Roster,
 ) -> Result<Explanation> {
     let read = native_rows(original)?;
-    let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
+    let TelemetryRecord::Operational(point) =
+        &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record
+    else {
         return Err(locate_error!(invalid()));
     };
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(report)) =
@@ -54,47 +46,14 @@ pub fn request_memory(
     else {
         return Err(locate_error!(invalid()));
     };
-    let mut explanation = report
-        .entries
-        .iter()
-        .find(|entry| entry.observation_key == point.key)
-        .map(|entry| Explanation::words(&entry.explanation, &entry.investigation, &entry.verify))
-        .unwrap_or_default();
-    explanation.add_limits(report.limitations.clone());
-    let peers = report
-        .admission_resources
-        .iter()
-        .filter(|resource| resource.participants.iter().any(|entry| entry.observation_key == point.key))
-        .flat_map(|resource| &resource.participants)
-        .filter(|entry| entry.observation_key != point.key)
-        .collect::<Vec<_>>();
-    for (candidate_position, row) in original.records().iter().enumerate() {
-        let TelemetryRecord::Operational(candidate) = &row.row().record else { continue };
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(
-            grant,
-        ))) = &candidate.body
-        else {
-            continue;
-        };
-        if grant.state != ExecutionGrantState::Granted
-            || !peers.iter().any(|peer| peer.observation_key == candidate.key)
-        {
-            continue;
-        }
-        let Some(entry) = report.entries.iter().find(|entry| entry.observation_key == candidate.key) else { continue };
-        let Some(request) =
-            grant.request.as_ref().filter(|request| entry.qualified_request.as_ref() == Some(&request.key))
-        else {
-            continue;
-        };
-        let evidence = original.reference(candidate_position)?;
-        if let Some(contributor) =
-            super::super::causal_actors::reservation(original, candidate_position, entry, request)?
-        {
-            explanation.culprits.push(contributor);
-        }
-        explanation.candidates.push(queries::from_qualified_request(request, evidence));
-    }
+    let rows = original.records().iter().enumerate().filter_map(|(index, record)| {
+        let TelemetryRecord::Operational(point) = &record.row().record else { return None };
+        Some((index, point.body.execution_grant()?))
+    });
+    let incident = memory::incident::reservations(*report, &point.key, rows)?;
+    let mut explanation = incident.try_map_queries(|(index, participant)| {
+        super::super::causal_actors::mssql::bind_request(original, index, participant)
+    })?;
     deduplicate(&mut explanation.candidates)?;
     deduplicate(&mut explanation.culprits)?;
     Ok(explanation)
@@ -185,54 +144,8 @@ pub fn writers(
         return Err(locate_error!(invalid()));
     };
     let outcome = source(&read, &point.source)?;
-    let report = culprit_mssql::request_work::page_waits::report::writers::explain_writers(
-        focus,
-        &context,
-        Some(observation),
-        Some(&outcome),
-        owner,
-    )?;
-    let mut mechanisms = vec![report.summary.message(), mapped_target_detail(&report.original_target)];
-    for entry in report.entries.iter().take(8) {
-        push_unique(&mut mechanisms, entry.explanation.message());
-    }
-    let has_target_writer = report.entries.iter().any(|entry| entry.relation == PageWriterRelation::TargetObjectWrite);
-    let mut actions = Vec::new();
-    let mut verifies = Vec::new();
-    for entry in report
-        .entries
-        .iter()
-        .filter(|entry| !has_target_writer || entry.relation == PageWriterRelation::TargetObjectWrite)
-        .take(8)
-    {
-        push_unique(&mut actions, entry.investigation.message());
-        push_unique(&mut verifies, entry.verify.message());
-    }
-    let mut explanation = Explanation {
-        mechanism: Some(Message::sequence(mechanisms, "\n\n")),
-        action: (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n")),
-        verify: (!verifies.is_empty()).then(|| Message::sequence(verifies, "\n\n")),
-        limitations: report.limitations.iter().map(ReportText::message).collect(),
-        ..Default::default()
-    };
-    for entry in &report.entries {
-        if let Some(sql) = &entry.sql {
-            let request = observation
-                .candidates
-                .iter()
-                .find(|candidate| candidate.parent == entry.parent)
-                .and_then(|candidate| candidate.request.as_ref())
-                .filter(|request| {
-                    request.key == entry.request && request.statement_identity.as_ref() == Some(&entry.statement)
-                })
-                .ok_or_else(|| locate_error!(invalid()))?;
-            let mut candidate = queries::from_qualified_request(request, original.reference(position)?);
-            candidate.sql = sql.clone();
-            explanation.candidates.push(candidate);
-        }
-    }
-    deduplicate(&mut explanation.candidates)?;
-    Ok(explanation)
+    let explanation = incident::writers(focus, &context, observation, &outcome, owner)?;
+    super::super::causal_actors::mssql::bind(explanation, original, position)
 }
 
 pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
@@ -257,98 +170,8 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
         return Err(locate_error!(invalid()));
     };
     let outcome = source(&read, &point.source)?;
-    let report = culprit_mssql::request_work::page_waits::report::holders::explain_task_holders(
-        focus,
-        &context,
-        Some(observation),
-        Some(&outcome),
-    )?;
-    let mut mechanisms = vec![report.summary.message(), mapped_target_detail(&focus.target)];
-    for entry in &report.entries {
-        push_unique(&mut mechanisms, entry.explanation.message());
-    }
-    let is_qualified = |entry: &culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderExplanation| {
-        entry.request_state == PageWaitRequestState::SameStatement
-            && entry.wait_state == PageWaitRelation::OriginalObserved
-            && entry.relation == PageTaskHolderRelation::QualifiedRequest
-    };
-    let has_qualified = report.entries.iter().any(&is_qualified);
-    let mut actions = Vec::new();
-    let mut verifies = Vec::new();
-    for entry in report.entries.iter().filter(|entry| !has_qualified || is_qualified(entry)) {
-        push_unique(&mut actions, entry.investigation.message());
-        push_unique(&mut verifies, entry.verify.message());
-    }
-    let mut explanation = Explanation {
-        mechanism: Some(Message::sequence(mechanisms, "\n\n")),
-        action: (!actions.is_empty()).then(|| Message::sequence(actions, "\n\n")),
-        verify: (!verifies.is_empty()).then(|| Message::sequence(verifies, "\n\n")),
-        limitations: report.limitations.iter().map(ReportText::message).collect(),
-        ..Default::default()
-    };
-    for entry in &report.entries {
-        if let Some(holder) = super::super::causal_actors::holder(original, position, &report, entry)? {
-            explanation.culprits.push(holder);
-        }
-        if let (Some(actor), Some(statement), Some(sql)) = (&entry.request, &entry.statement_identity, &entry.statement)
-        {
-            let point = match entry.bound {
-                culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::Before => {
-                    &observation.before
-                }
-                culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound::After => {
-                    &observation.after
-                }
-            };
-            let request = point
-                .holder
-                .request
-                .as_ref()
-                .filter(|request| &request.key == actor && request.statement_identity.as_ref() == Some(statement))
-                .ok_or_else(|| locate_error!(invalid()))?;
-            let mut candidate = queries::from_qualified_request(request, original.reference(position)?);
-            candidate.sql = sql.clone();
-            explanation.candidates.push(candidate);
-        }
-    }
-    deduplicate(&mut explanation.candidates)?;
-    deduplicate(&mut explanation.culprits)?;
-    Ok(explanation)
-}
-
-fn mapped_target_detail(target: &MappedPageTarget) -> Message {
-    let kind = match target.kind {
-        PageWaitTargetKind::IndexLeaf => key!("view.page_waits.kind.leaf"),
-        PageWaitTargetKind::IndexBranch => key!("view.page_waits.kind.branch"),
-        PageWaitTargetKind::HeapData => key!("view.page_waits.kind.heap"),
-        PageWaitTargetKind::Pfs => key!("view.page_waits.kind.pfs"),
-        PageWaitTargetKind::Gam => key!("view.page_waits.kind.gam"),
-        PageWaitTargetKind::Sgam => key!("view.page_waits.kind.sgam"),
-        PageWaitTargetKind::Iam => key!("view.page_waits.kind.iam"),
-        PageWaitTargetKind::Unclassified => key!("view.page_waits.kind.unclassified"),
-    };
-    let kind_text = Message::catalog(kind, &[]);
-    match &target.object {
-        Some(object) => {
-            let object_text = match &object.index_name {
-                Some(index) => message!(
-                    "view.page_waits.target.index",
-                    schema = object.schema.as_str(),
-                    object = object.name.as_str(),
-                    index = index.as_str()
-                ),
-                None => {
-                    message!(
-                        "view.page_waits.target.object",
-                        schema = object.schema.as_str(),
-                        object = object.name.as_str()
-                    )
-                }
-            };
-            Message::paragraph(vec![kind_text, object_text])
-        }
-        None => kind_text,
-    }
+    let explanation = incident::holders(focus, &context, observation, &outcome)?;
+    super::super::causal_actors::mssql::bind(explanation, original, position)
 }
 
 /// The source owner selects a family. Bind only the locator carried by that family's native row.
