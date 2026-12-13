@@ -1,4 +1,5 @@
 //! Documented MI service history uses one bounded selected-window read. Native labels do not identify a host.
+pub mod capture;
 use crate::instance;
 use crate::resources::managed_instance::{
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MssqlManagedInstanceResourceSample,
@@ -45,6 +46,9 @@ impl<'a> HistoryRead<'a> {
         }
 
         Ok(Self { window, layout, limit })
+    }
+    pub fn stream(&self) -> crate::session::StreamQuery {
+        crate::session::StreamQuery { sql: self.sql(), parameters: self.parameters(), row_limit: self.row_limit() }
     }
     pub fn sql(&self) -> String {
         sql::samples(self.layout, &instance_point_columns(InstancePointClock::ManagedInstanceRead))
