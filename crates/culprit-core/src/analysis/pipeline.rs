@@ -213,7 +213,7 @@ fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: culprit_model:
         &mut snapshot.notes,
         |q| culprit_mysql_knowledge::lock_capture::lock_time_counts_the_run(settings, q, product),
         |w| w.category.as_str(),
-        |n| t!("pipeline.note.mariadb_lock_time", n = n, count = n.to_string()),
+        culprit_mysql_knowledge::lock_capture::inflated_lock_time_note,
     );
 }
 

@@ -6,7 +6,9 @@ use culprit_check_kit::lock_advice::LockHolder;
 use culprit_model::{
     NativeIdentity, Profile, Result, ServerInfo,
     catalog::Setting,
-    format, t,
+    format,
+    i18n::{Message, MessageValue},
+    message, t,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
@@ -345,6 +347,11 @@ pub fn log_next_waits(
         lead: [t!("support.lock_holder.logged_instead"), change.how, keeps("then")].join(" "),
         sql: change.sql,
     }
+}
+
+/// Explain how many statement measurements were withdrawn because the logged duration included the whole run.
+pub fn inflated_lock_time_note(statements: usize) -> Message {
+    message!("pipeline.note.mariadb_lock_time", n = statements, count = MessageValue::Digits(statements.to_string()))
 }
 
 pub fn lock_time_counts_the_run<P, C, V, W: culprit_model::waits::RecordedWait, T>(
