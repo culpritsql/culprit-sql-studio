@@ -1,11 +1,10 @@
 # Published Core bindings, including types reached by its report and capture compositions.
 # Add or remove an export here with its Rust definition. The UI tree is never the inventory.
 Actionability.ts
-ActivityCensusRead.ts ActivityCompilationAdmissionFocusResult.ts
+ActivityCensusRead.ts
 ActivityEvent.ts ActivityHistory.ts
 ActivityPeriod.ts
-ActivityReferenceCoverage.ts ActivityRequestMemoryFocusResult.ts
-ActivityWaitFocusResult.ts
+ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 BlockingReport.ts
