@@ -1,22 +1,19 @@
 //! One selected metadata-ticket question preserves candidates and the native pending-edge limitation.
 use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, MysqlAnswer, MysqlPrerequisite,
-    Result, SourceReadFocus,
+    CollectionDescription, DiagnosticEpisode, DiagnosticEvidenceRef, ExportedRecord, MysqlPrerequisite, Result,
+    SourceReadFocus,
 };
 use crate::blocking::MetadataQueueEvidence;
 use crate::telemetry::MetadataLockContextReceipt;
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{invalid, receipts::verify_export};
 use crate::telemetry::{
-    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticSignal, MetadataLockContextDescription, SourceObservation,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState,
-    TelemetryRecord,
+    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticSignal,
+    MetadataLockContextDescription, SourceObservation, SourceReadExecutionScope, SourceReadPrerequisite,
+    SourceReadQuestion, TelemetryRecord,
 };
-use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
-use std::collections::BTreeSet;
 
 impl SourceObservation {
     pub fn metadata_lock_context(
@@ -85,17 +82,7 @@ impl SourceReadFocus {
         {
             return Ok(None);
         }
-        let TelemetryRecord::Activity(original) = &row.record else {
-            return Ok(None);
-        };
-        reference.validate_canonical_record(source, &row.record)?;
-        if reference.capture != row.capture
-            || reference.batch_id != row.batch_id
-            || reference.payload_sha256 != row.payload_sha256()?
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(request) = episode.original_request_focus(source, original, reference)? else {
+        let Some(request) = episode.request_from_activity_export(source, reference, row)? else {
             return Ok(None);
         };
         if !request.is_metadata_lock_focus() {
@@ -135,19 +122,12 @@ pub fn reopen_mysql_metadata_lock_answer(
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let mut references = BTreeSet::new();
     let mut borrowed = Vec::new();
     for (ordinal, (reference, row)) in rows.iter().enumerate() {
-        reference.validate_canonical_record(source, &row.record)?;
-        if reference.row_ordinal != ordinal as u32
-            || reference.capture_ref() != *capture
-            || reference.capture != row.capture
-            || reference.batch_id != row.batch_id
-            || reference.payload_sha256 != row.payload_sha256()?
-            || !references.insert(reference.key()?)
-        {
+        if reference.row_ordinal != ordinal as u32 || reference.capture_ref() != *capture {
             return Err(culprit_model::locate_error!(invalid()));
         }
+        verify_export(source, reference, row)?;
         let TelemetryRecord::Activity(observation) = &row.record else {
             return Err(culprit_model::locate_error!(invalid()));
         };
@@ -170,44 +150,4 @@ pub fn reopen_mysql_metadata_lock_answer(
         return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(answer)
-}
-
-impl culprit_mysql_knowledge::source_question::MetadataLockQueueEvidence for MetadataQueueEvidence {
-    fn reports_no_pending_blocker_edges(&self) -> bool {
-        self.status == MetadataQueueStatus::Unavailable
-            && self.cascades.is_empty()
-            && self.issues.contains(&MetadataQueueIssue::PendingBlockerNotExposed)
-            && self.candidates.len() <= MAX_BLOCKING_PARTICIPANTS as usize
-            && self.candidates.iter().all(|candidate| candidate.is_valid())
-    }
-}
-
-impl DiagnosticEpisode {
-    pub fn complete_metadata_lock_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let answer = reopen_mysql_metadata_lock_answer(focus, original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(Box::new(answer)))),
-            },
-        )
-    }
 }

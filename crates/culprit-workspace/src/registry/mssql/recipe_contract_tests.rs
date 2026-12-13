@@ -1,5 +1,6 @@
 //! Exercise static registration through the same SQL Server binding used for native collection.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
@@ -157,7 +158,8 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     let mut shared_state = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wanted)).unwrap();
     assert_eq!(shared_state.query_count(), 0);
     assert_eq!(shared_state.close().await, SourceShutdown::Quiescent);
-    wanted.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters));
+    wanted.selection =
+        CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)));
     let mut instance_waits = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wanted)).unwrap();
     assert_eq!(instance_waits.query_count(), 0, "construction grants no native instance wait authority");
     assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
@@ -244,7 +246,7 @@ fn foreign_runtime_distributions_and_session_memory_are_rejected_before_native_w
         for dataset in [MysqlDataset::RuntimeDistributions, MysqlDataset::SessionMemory] {
             let request = CollectionRequest {
                 subject: subject.clone(),
-                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(dataset)),
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(dataset))),
                 budget: CollectionBudget::default(),
             };
             let error = provider
@@ -261,7 +263,9 @@ fn foreign_runtime_distributions_and_session_memory_are_rejected_before_native_w
 async fn constructing_the_profile_does_not_open_a_connection_or_query() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory,
+        ))),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     };
     let mut source = fixture_binding().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();

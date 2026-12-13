@@ -91,26 +91,26 @@ mod mysql;
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
 pub use mssql::{
-    CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionReferences,
-    CompilerAdmissionSnapshot, CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead,
-    MAX_CLEANUP_OBSERVATIONS, MAX_WAIT_COUNTER_OBSERVATIONS, MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder,
-    MssqlPageTaskHolderPoint, MssqlPoolOperationalRead, MssqlWorkerRequest, MssqlWorkerStarvationPoint,
-    PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate,
-    PageWaitWriterFocus, PageWaitWriterObservation, PageWaitWriterRequest, RecordedChangeCaptureHistories,
-    RequestMemorySnapshot, StatementGrantSnapshot, WaitCounterSnapshot, backup_history_context,
-    backup_history_header_is_valid, bind_cached_relational_inputs, bind_retained_parameter_context,
-    bind_retained_relational_inputs, cached_plan_proofs_match, cached_relational_inputs_match,
-    cached_statement_read_id, cached_statement_read_key, cdc_from_capture, cdc_from_original, cdc_header_is_valid,
-    change_feed_from_capture, change_feed_from_original, columnstore_point_fits_source, columnstore_rowgroup_context,
-    columnstore_rowgroup_header_is_valid, compilation_baseline_from_observations, compilation_baseline_from_snapshot,
-    compilation_counter_point, compiler_gateway_facts, configured_log_rate_read, execution_profile_fits_source,
-    full_text_population_context, full_text_population_header_is_valid, full_text_populations_from_capture,
-    full_text_populations_from_original, mssql_pool_current_authority, page_wait_fits_source,
-    parameter_context_matches_source, request_memory_acquisition_context, retained_plan_proofs_match,
-    retained_relational_inputs_match, retained_suspect_pages, source_supports_parameter_context,
-    source_supports_relational_inputs, suspect_page_context, suspect_page_observation, suspect_page_sample,
-    suspect_pages_header_is_valid, table_memory_context, table_memory_from_capture, table_memory_from_original,
-    table_memory_header_is_valid, valid_change_capture_header, worker_point_fits_source,
+    CachedRuntimeRead, CachedRuntimeReadOrigin, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot,
+    CompilerWaiterObservation, ExecutionGrantObservation, HyperscaleLogComponentRead, MAX_CLEANUP_OBSERVATIONS,
+    MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder, MssqlPageTaskHolderPoint,
+    MssqlPoolOperationalRead, MssqlWorkerRequest, MssqlWorkerStarvationPoint, PageTaskHolderFocus,
+    PageTaskHolderObservation, PageWaitObservation, PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus,
+    PageWaitWriterObservation, PageWaitWriterRequest, RecordedChangeCaptureHistories, RequestMemorySnapshot,
+    StatementGrantSnapshot, WaitCounterSnapshot, backup_history_context, backup_history_header_is_valid,
+    bind_cached_relational_inputs, bind_retained_parameter_context, bind_retained_relational_inputs,
+    cached_plan_proofs_match, cached_relational_inputs_match, cached_statement_read_id, cached_statement_read_key,
+    cdc_from_capture, cdc_from_original, cdc_header_is_valid, change_feed_from_capture, change_feed_from_original,
+    columnstore_point_fits_source, columnstore_rowgroup_context, columnstore_rowgroup_header_is_valid,
+    compilation_baseline_from_observations, compilation_baseline_from_snapshot, compilation_counter_point,
+    compiler_gateway_facts, configured_log_rate_read, execution_profile_fits_source, full_text_population_context,
+    full_text_population_header_is_valid, full_text_populations_from_capture, full_text_populations_from_original,
+    mssql_pool_current_authority, page_wait_fits_source, parameter_context_matches_source,
+    request_memory_acquisition_context, retained_plan_proofs_match, retained_relational_inputs_match,
+    retained_suspect_pages, source_supports_parameter_context, source_supports_relational_inputs, suspect_page_context,
+    suspect_page_observation, suspect_page_sample, suspect_pages_header_is_valid, table_memory_context,
+    table_memory_from_capture, table_memory_from_original, table_memory_header_is_valid, valid_change_capture_header,
+    worker_point_fits_source,
 };
 pub(crate) use mssql::{
     backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
@@ -166,10 +166,8 @@ mod readable_secondary_recovery;
 use readable_secondary_recovery::supports_readable_secondary_recovery;
 pub use readable_secondary_recovery::{
     MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
-    ReadableSecondaryRecoveryReport, RecoveryReaderEvidence, RecoveryReaderRole, postgres_recovery_fits_source,
-    postgres_recovery_key, postgres_recovery_source_read,
+    ReadableSecondaryRecoveryReport, recovery_source_read,
 };
-pub(crate) use readable_secondary_recovery::{postgres_recovery_matches_answer, postgres_recovery_readers};
 mod recipe_safety;
 pub use recipe_safety::{BuiltinRecipeSafety, RecipeExecutionAdmission};
 mod recipes;
@@ -245,14 +243,14 @@ pub use diagnostic_observation::{
     observe_diagnostic_original, observe_diagnostic_page_task,
 };
 pub use diagnostics::{
-    CompilationAdmissionReport, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint,
-    DiagnosticCheckpointPart, DiagnosticEpisode, DiagnosticInputIneligibility, DiagnosticInputQualification,
-    DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, OriginalIncidentDetail,
-    OriginalObservationVerdict, PageFocusPrerequisite, PageSelectionPrerequisite, ProviderIncident,
-    ProviderIncidentSource, ReplicationIncident, ReportActivityEvidence, diagnostic_baseline_can_resolve,
-    diagnostic_original_input_qualification, diagnostic_original_observed_until, diagnostic_original_source_kind,
-    mysql_purged_gtids_from_observation, original_revision,
+    DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
+    DiagnosticEpisode, DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticOriginalCondition,
+    DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
+    DiagnosticSignal, DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, OriginalIncidentDetail, OriginalObservationVerdict,
+    PageFocusPrerequisite, PageSelectionPrerequisite, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
+    ReportActivityEvidence, diagnostic_baseline_can_resolve, diagnostic_original_input_qualification,
+    diagnostic_original_observed_until, diagnostic_original_source_kind, mysql_purged_gtids_from_observation,
+    original_revision,
 };
 pub use fleet::{FleetInventory, FleetSchedule, FleetTarget, ScheduledCollection};
 pub use focus::{
@@ -274,7 +272,7 @@ pub use investigations::{
 pub use jobs::{
     MAX_MSSQL_AGENT_JOB_OBSERVATIONS, MAX_MYSQL_SCHEDULED_EVENTS, MssqlAgentJobsSnapshot, MysqlEventsSnapshot,
     TimescaleJobsSnapshot, bind_event_acquisition, check_mysql_event_wire_size, event_fits_source,
-    event_metadata_matches_source, reopen_mysql_events, timescale_jobs_from_source,
+    event_metadata_matches_source,
 };
 pub(crate) use jobs::{
     agent_accepts_row, agent_metadata_matches_snapshot, agent_metadata_matches_source, event_metadata_matches_snapshot,
@@ -321,7 +319,10 @@ pub use settings::{
     RecordedPoolSettingsRead, SettingDefaultSource, SettingNature, SettingObservation, mssql_pool_settings_membership,
     pool_settings_match_snapshot, validate_mssql_pool_settings_read,
 };
-pub use state::{PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
+pub use state::{
+    NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription, is_cached_runtime,
+    is_mssql_database_catalog,
+};
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};
 pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
@@ -387,8 +388,12 @@ impl CollectionRequest {
             CollectionSelection::Snapshot { dataset, source, focus, target, partition } => {
                 match (dataset, source, focus, target, partition) {
                     (dataset, None, None, None, None) => match dataset {
-                        SnapshotDataset::Mssql(dataset) => dataset.validate_plain_subject(&self.subject)?,
-                        SnapshotDataset::Mysql(dataset) => dataset.validate_plain_subject(&self.subject)?,
+                        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
+                            dataset.validate_plain_subject(&self.subject)?
+                        }
+                        SnapshotDataset::Native(NativeDataset::Mysql(dataset)) => {
+                            dataset.validate_plain_subject(&self.subject)?
+                        }
                         SnapshotDataset::Jobs => {
                             if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
                             {
@@ -433,8 +438,8 @@ impl CollectionRequest {
                             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
-                    (dataset @ SnapshotDataset::Mssql(_), None, Some(focus), None, partition) => {
-                        dataset.validate_focused_request(self, focus, partition.as_ref())?;
+                    (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), None, Some(focus), None, partition) => {
+                        state::mssql::validate_focused_request(*dataset, self, focus, partition.as_ref())?;
                     }
                     (dataset, None, None, Some(target), None) => {
                         if !target.is_valid_snapshot_selection(&self.subject, *dataset) {

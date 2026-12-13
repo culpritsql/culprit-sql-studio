@@ -2,14 +2,17 @@
 use super::{
     CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, MssqlAnswer, MysqlAnswer,
     PostgresAnswer, ReadableSecondaryRecoveryAnswer, Result, Serialize, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, TS, invalid, mysql::MysqlQuestionReceipts, postgres::PostgresQuestionReceipts,
+    SourceReadQuestion, SourceReadStageState, TS, invalid, mysql::MysqlQuestionReceipts,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
 use culprit_model::i18n::Message;
 use culprit_protocol::DiagnosticCaptureRef;
 
+mod snapshot;
+
 macro_rules! native_answers {
-    ($name:ident, $question:ident, $( $variant:ident($body:ty) => $identity:ident ),+ $(,)?) => {
+    ($name:ident, $question:ident, capture_only = [$($capture_only:ident),*],
+        $( $variant:ident($body:ty) => $identity:ident($reader:ident) ),+ $(,)?) => {
         #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
         #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
         #[ts(export)]
@@ -17,6 +20,20 @@ macro_rules! native_answers {
         pub enum $name { $( $variant(Box<$body>), )+ }
 
         impl $name {
+            pub(in crate::telemetry::source_read) fn from_originals(
+                question: $question,
+                originals: &$crate::telemetry::source_read::SourceReadOriginals<'_>,
+            ) -> culprit_model::Result<Self> {
+                let $crate::telemetry::source_read::SourceReadOriginals {
+                    focus, original_source, original, source, capture, rows,
+                } = *originals;
+                match question {
+                    $( $question::$identity => focus.$reader(original_source, original, source, capture, rows)
+                        .map(|answer| Self::$variant(Box::new(answer))), )+
+                    $( $question::$capture_only => Err(culprit_model::locate_error!($crate::telemetry::source_read::invalid())), )*
+                }
+            }
+
             pub(in crate::telemetry::source_read) fn is_valid(&self) -> bool {
                 match self {
                     $( Self::$variant(value) => value.is_valid(), )+
@@ -146,20 +163,42 @@ impl DiagnosticEpisode {
         if !intent.matches_parent_record(original_source, original) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let originals = SourceReadOriginals { intent, original_source, original, source, capture, rows };
-        match focus.question {
-            SourceReadQuestion::Mssql(question) => self.complete_mssql_question(question, focus, &originals),
-            SourceReadQuestion::Mysql(question) => question.complete(self, &originals),
-            SourceReadQuestion::Postgres(question) => question.complete(self, &originals),
-            SourceReadQuestion::ReadableSecondaryRecovery => {
-                self.complete_readable_secondary_recovery(intent, original_source, original, source, capture, rows)
+        if !focus.retains_result_rows() {
+            if !rows.is_empty() {
+                return Err(culprit_model::locate_error!(invalid()));
             }
+            return self.complete_source_read(intent, source, capture);
         }
+        if !self.accepts_source_read_result(intent, source) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let originals = SourceReadOriginals { focus, original_source, original, source, capture, rows };
+        let answer = match focus.question {
+            SourceReadQuestion::Mssql(question) => {
+                SourceReadAnswer::Mssql(MssqlAnswer::from_originals(question, &originals)?)
+            }
+            SourceReadQuestion::Mysql(question) => SourceReadAnswer::Mysql(question.answer(&originals)?),
+            SourceReadQuestion::Postgres(question) => {
+                SourceReadAnswer::Postgres(PostgresAnswer::from_originals(question, &originals)?)
+            }
+            SourceReadQuestion::ReadableSecondaryRecovery => {
+                SourceReadAnswer::ReadableSecondaryRecovery(Box::new(ReadableSecondaryRecoveryAnswer::from_originals(
+                    focus,
+                    original_source,
+                    original,
+                    source,
+                    capture,
+                    rows,
+                )?))
+            }
+        };
+        self.transition_source_read(focus, SourceReadStageState::Answered { answer: Box::new(answer) })
     }
 }
 
+/// A verified parent and the exact result rows supplied to the selected native reader.
 pub(super) struct SourceReadOriginals<'a> {
-    pub(super) intent: &'a DiagnosticInvestigationIntent,
+    pub(super) focus: &'a SourceReadFocus,
     pub(super) original_source: &'a CollectionDescription,
     pub(super) original: &'a ExportedRecord,
     pub(super) source: &'a CollectionDescription,

@@ -1,7 +1,9 @@
 //! SQL Server temporary-space evidence. Cleanup, allocation counters and checked requests
 //! remain separate observations. None proves which statement allocated the retained pages.
+use super::operational::{distinct_rows, native_key};
 use crate::{
     operations::transactions::MssqlCleanupHorizon,
+    read_sources::activity::TASK_SPACE,
     request_work::task_space::{
         TaskSpaceObservation,
         report::{TaskSpaceRequest, checked_request, refused_sessions},
@@ -111,15 +113,18 @@ impl TemporaryResourceAnswer {
         source_state: SourceState,
         tasks: &[(&DiagnosticEvidenceRef, &TaskSpaceObservation<R>)],
     ) -> Result<Self> {
-        if tasks.len() > MAX_TEMPORARY_ANSWER_TASKS || !boundary.is_valid() {
+        if tasks.len() > MAX_TEMPORARY_ANSWER_TASKS
+            || !boundary.is_valid()
+            || !DiagnosticEvidenceRef::are_distinct(tasks.iter().map(|(receipt, _)| *receipt))
+        {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut keys = BTreeSet::new();
         let bounds = ObservationBounds::new(&result_context.observed_from, &result_context.observed_until)
             .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         for (ordinal, (receipt, task)) in tasks.iter().enumerate() {
-            if !receipt.is_valid()
-                || receipt.stream != TelemetryStream::OperationalSamples
+            if task.source != TASK_SPACE.id
+                || native_key(receipt, TASK_SPACE.id) != Some(task.key()?.as_str())
                 || receipt.capture_ref() != *result
                 || receipt.row_ordinal != ordinal as u32
                 || !task.is_valid()
@@ -173,7 +178,7 @@ impl TemporaryResourceAnswer {
             && self.observed_tasks as usize <= MAX_TEMPORARY_ANSWER_TASKS
             && self.source_population_is_consistent()
             && self.contributions_are_valid()
-            && self.checked_contexts_are_valid()
+            && self.task_receipts_are_valid()
     }
     fn source_population_is_consistent(&self) -> bool {
         match self.source_state {
@@ -190,20 +195,22 @@ impl TemporaryResourceAnswer {
                 .iter()
                 .all(|contribution| kinds.insert(contribution.mechanism()) && contribution.is_valid_for(self))
     }
-    fn checked_contexts_are_valid(&self) -> bool {
-        let mut references = BTreeSet::new();
+    fn task_receipts_are_valid(&self) -> bool {
+        let allocations = self
+            .contributions
+            .iter()
+            .filter(|contribution| contribution.is_task_allocation())
+            .map(TemporaryResourceContribution::evidence);
         self.checked_task_context_count <= self.observed_tasks
             && self.checked_task_contexts.len()
                 == (self.checked_task_context_count as usize).min(MAX_TEMPORARY_CHECKED_CONTEXTS)
-            && self.checked_task_contexts.iter().all(|reference| {
-                self.task_reference_is_valid(reference) && reference.key().is_ok_and(|key| references.insert(key))
-            })
-    }
-    fn task_reference_is_valid(&self, reference: &DiagnosticEvidenceRef) -> bool {
-        reference.is_valid()
-            && reference.capture_ref() == self.result
-            && reference.stream == TelemetryStream::OperationalSamples
-            && reference.row_ordinal < self.observed_tasks
+            && distinct_rows(
+                &self.result,
+                TASK_SPACE.id,
+                self.observed_tasks as usize,
+                std::iter::once(self.checked_task_contexts.as_slice()).chain(allocations),
+            )
+            .is_some()
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis)
@@ -213,30 +220,27 @@ impl TemporaryResourceAnswer {
 }
 
 impl TemporaryResourceContribution {
+    fn is_task_allocation(&self) -> bool {
+        matches!(
+            self.mechanism(),
+            TemporaryResourceMechanism::UserAllocations | TemporaryResourceMechanism::InternalAllocations
+        )
+    }
+
     fn is_valid_for(&self, answer: &TemporaryResourceAnswer) -> bool {
         let Self::Observed { mechanism, observations, evidence } = self else {
             return self.mechanism() != TemporaryResourceMechanism::CleanupBoundary;
         };
-        let boundary = matches!(
+        if matches!(
             mechanism,
             TemporaryResourceMechanism::CleanupBoundary | TemporaryResourceMechanism::VersionProtection
-        );
-        let allowed = boundary
-            || matches!(
-                mechanism,
-                TemporaryResourceMechanism::UserAllocations | TemporaryResourceMechanism::InternalAllocations
-            );
-        let maximum = if boundary { 1 } else { answer.observed_tasks };
-        let mut references = BTreeSet::new();
-        allowed
+        ) {
+            return *observations == 1 && evidence.as_slice() == std::slice::from_ref(&answer.basis);
+        }
+        self.is_task_allocation()
             && *observations > 0
-            && *observations <= maximum
+            && *observations <= answer.observed_tasks
             && evidence.len() == (*observations as usize).min(MAX_TEMPORARY_EVIDENCE_PER_MECHANISM)
-            && evidence.iter().all(|reference| {
-                reference.is_valid()
-                    && if boundary { reference == &answer.basis } else { answer.task_reference_is_valid(reference) }
-            })
-            && evidence.iter().all(|reference| reference.key().is_ok_and(|key| references.insert(key)))
     }
 }
 

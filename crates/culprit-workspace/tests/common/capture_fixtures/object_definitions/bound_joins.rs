@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
     cached_definition, cached_payload_plan, cached_payload_sql, hydration_native_inputs, qualified_source,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
@@ -39,8 +40,11 @@ pub fn object_definition_bound_join_evidence() -> Vec<(CollectionDescription, Ve
 }
 
 fn bound_join(sql: &str, raw_xml: &str, retained: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let dataset =
-        if retained { SnapshotDataset::RetainedPlans } else { SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) };
+    let dataset = if retained {
+        SnapshotDataset::RetainedPlans
+    } else {
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
+    };
     let source = qualified_source(dataset, 1, SourceState::Collected);
     let mut definition = cached_definition();
     definition.context.query_hash = Some("0x1023456789ABCDEF".into());

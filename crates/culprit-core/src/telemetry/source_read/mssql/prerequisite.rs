@@ -5,17 +5,18 @@ use super::{
 use crate::telemetry::mssql::worker_starvation;
 use crate::telemetry::source_read::{basis_is_activity, basis_is_operational};
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CompilationAdmissionReport, DiagnosticEpisode,
-    DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceReadExecutionScope,
-    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport,
+    DiagnosticSignal, ExportedRecord, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion,
 };
 use culprit_model::error::Result;
 use culprit_model::i18n::Message;
-use culprit_model::workload::StatementOrigin;
-use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, ObservationBounds};
+use culprit_model::{ActivityScopeBasis, NativeActivityIdentity};
+use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql::{
     plan_cache::runtime::CachedStatementContext,
-    query_store::identity::{query_store_query_identity_is_complete, query_store_query_incarnation_key},
+    query_store::identity::{query_store_query_identity_is_complete, same_query_incarnation},
+    source_read::current_work::{admits_relational_input, valid_work_receipt},
 };
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityCondition, ActivityWaitClass};
@@ -69,16 +70,7 @@ impl MssqlPrerequisite {
             (
                 Self::ObservedCurrentRequestPlan { observation, context, observed_from, observed_until },
                 MssqlQuestion::RelationalInputContext,
-            ) => {
-                observation.is_valid()
-                    && matches!(&observation.native_key, NativeRecordIdentity::Operational { source, .. } if source == crate::source_id::MSSQL_CURRENT_REQUEST_WORK)
-                    && observation.stream == TelemetryStream::OperationalSamples
-                    && context.is_valid()
-                    && context.identity.has_plan_handle()
-                    && context.identity.has_sql_handle()
-                    && context.origin == StatementOrigin::Application
-                    && ObservationBounds::new(observed_from, observed_until).is_some()
-            }
+            ) => valid_work_receipt(observation) && admits_relational_input(context, observed_from, observed_until),
             (Self::ObservedCleanupBoundary { session, transaction }, MssqlQuestion::TemporarySpaceContributors) => {
                 session.is_valid()
                     && transaction.is_valid()
@@ -250,11 +242,8 @@ impl MssqlPrerequisite {
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
     ) -> bool {
         let prerequisite = match self {
-            Self::ObservedCurrentExecutionRequest(_) => {
-                return focus.matches_execution_profile_input(original_source, original_row, source, rows);
-            }
-            Self::ObservedCurrentRequestPlan { .. } => {
-                return focus.matches_current_plan_input(original_source, original_row, source, rows);
+            Self::ObservedCurrentExecutionRequest(_) | Self::ObservedCurrentRequestPlan { .. } => {
+                return focus.matches_current_work_input(original_source, original_row, source, rows);
             }
             Self::CompilationAdmission { report } => report,
             _ => return false,
@@ -283,7 +272,7 @@ impl MssqlPrerequisite {
                 .request_key(&actor.key, statement)
                 .zip(context.request_key(&participant.original.key, &participant.statement_identity))
                 .is_some_and(|(left, right)| left == right)
-            && prerequisite.matches_input(source, rows)
+            && result.matches_report(prerequisite, rows)
     }
 }
 
@@ -311,15 +300,10 @@ impl MssqlPrerequisite {
                 else {
                     return false;
                 };
-                query_store_query_incarnation_key(query).is_ok_and(|key| {
-                    query_store_query_incarnation_key(&NativeQueryIdentity {
-                        query_id: original.id,
-                        qualifiers: original.qualifiers,
-                    })
-                    .ok()
-                    .as_ref()
-                        == Some(&key)
-                })
+                same_query_incarnation(
+                    query,
+                    &NativeQueryIdentity { query_id: original.id, qualifiers: original.qualifiers },
+                )
             }
             Self::ObservedWorkerQueue => worker_starvation::original_worker_queue_matches(source, row),
             Self::ObservedCurrentExecutionRequest(proof) => {
@@ -436,9 +420,8 @@ impl DiagnosticEpisode {
     ) -> Result<Option<SourceReadFocus>> {
         match question {
             MssqlQuestion::OutputGrantRetention => SourceReadFocus::from_output_activity(self, source, reference, row),
-            MssqlQuestion::RelationalInputContext => SourceReadFocus::from_current_work(self, source, reference, row),
-            MssqlQuestion::CurrentExecutionProfile => {
-                SourceReadFocus::from_current_execution_work(self, source, reference, row)
+            MssqlQuestion::RelationalInputContext | MssqlQuestion::CurrentExecutionProfile => {
+                SourceReadFocus::from_current_work(question, self, source, reference, row)
             }
             MssqlQuestion::CompilationHistory
             | MssqlQuestion::HyperscaleLogComponents

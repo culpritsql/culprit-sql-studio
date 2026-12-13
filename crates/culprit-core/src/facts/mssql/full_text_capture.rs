@@ -1,3 +1,4 @@
+use crate::telemetry::NativeDataset;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
@@ -43,7 +44,7 @@ fn bind_frame(frame: FullTextPopulationFrame, request: &CollectionRequest) -> Re
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations)),
                 observed_from: context.observed_from,
                 observed_until: context.observed_until,
                 records: records.len() as u32,

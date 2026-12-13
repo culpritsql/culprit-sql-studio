@@ -1,5 +1,6 @@
 //! Bind performance-counter observations to the owner's pure counter interpreter.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql::resources::performance::{MssqlResourceGovernorCounterSet, resource_governor_candidate};
 
 use crate::{PerformanceCounterReport, SnapshotDraft as Snapshot, telemetry::*};
@@ -92,7 +93,7 @@ fn explain_source_with(
 ) -> Result<PerformanceCounterReport> {
     let context = source.snapshot_read_context().map_err(|_| locate_error!(invalid()))?;
     let evidence = match source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset {
-        SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => {
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)) => {
             PerformanceCounterEvidence::Database { source, coverage, observations, read_complete }
         }
         SnapshotDataset::Operational
@@ -250,8 +251,8 @@ fn render(
     let profile = profile_for_owner(engine.spec()).ok_or_else(|| locate_error!(invalid()))?;
     let presentation = render_samples(profile, samples, source, read_complete, population)?;
     let ratios = if samples.iter().any(|sample| !sample.ratios.is_empty()) {
-        Some(Box::new(crate::analysis::counter_ratios::explain_borrowed(
-            samples,
+        Some(Box::new(culprit_mssql::resources::performance::ratios::explain(
+            samples.iter().copied(),
             source,
             read_complete.unwrap_or(false),
         )?))

@@ -1,5 +1,6 @@
 use super::operational::OwnedServer;
 use crate::collector::analytical::test_support::native_capture::{Captured, OwnedCaptures};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_mysql_provider::native_test_support as support;
@@ -17,7 +18,7 @@ fn capture<'a, W>(
 ) -> impl std::future::Future<Output = Box<Captured>> + use<'a, W> {
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: witness.member.clone() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(dataset)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(dataset))),
         budget: witness.capture_budget.clone(),
     };
     server.capture_request(captures, label, request)

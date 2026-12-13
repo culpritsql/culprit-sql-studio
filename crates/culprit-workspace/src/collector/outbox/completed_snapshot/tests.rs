@@ -3,6 +3,7 @@ use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use culprit_admission::SourceGate;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::ErrorDetail;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -103,7 +104,9 @@ impl Fixture {
         header.sources[0] = StateSourceCoverage::observed(header.sources[0].source.clone(), rows, !partial);
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::CachedRuntime,
+            ))),
             budget: CollectionBudget::default(),
         };
         assert!(source.matches_request(&request).is_ok());
@@ -146,7 +149,7 @@ impl Fixture {
             .delivery()
             .completed_snapshot(
                 &self.attempt,
-                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                 budget,
                 &CollectionCancellation::default(),
             )
@@ -229,7 +232,7 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
             .delivery()
             .completed_snapshot(
                 &attempt,
-                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                 CompletedCaptureBudget::default(),
                 &CollectionCancellation::default(),
             )
@@ -243,7 +246,7 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
         .delivery()
         .completed_snapshot(
             &fixture.attempt,
-            SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
             CompletedCaptureBudget::default(),
             &CollectionCancellation::default(),
         )
@@ -275,7 +278,7 @@ async fn a_wrong_attempt_digest_is_refused_before_opening_the_capture_body() {
         .delivery()
         .completed_snapshot(
             &attempt,
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
             CompletedCaptureBudget::default(),
             &CollectionCancellation::default(),
         )
@@ -347,7 +350,7 @@ async fn a_queued_read_obeys_its_original_deadline_and_cancellation_without_touc
         delivery
             .completed_snapshot(
                 &attempt,
-                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                 CompletedCaptureBudget { timeout: Duration::from_millis(1), ..Default::default() },
                 &CollectionCancellation::default(),
             )
@@ -365,7 +368,7 @@ async fn a_queued_read_obeys_its_original_deadline_and_cancellation_without_touc
         delivery
             .completed_snapshot(
                 &attempt,
-                SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                 CompletedCaptureBudget::default(),
                 &token,
             )
@@ -424,7 +427,7 @@ impl artifacts::VerificationObserver for ObservedRead {
 fn reader(attempt: DiagnosticAttemptReceipt) -> CompletedCaptureRead {
     CompletedCaptureRead::snapshot(
         attempt,
-        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
         CompletedCaptureBudget::default(),
         CollectionCancellation::default(),
     )

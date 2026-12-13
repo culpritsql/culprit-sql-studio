@@ -2,19 +2,12 @@
 use super::{Field, MssqlIdleSessionConnection, MssqlSessionContext, t};
 use culprit_model::plan::ActivityClient;
 use culprit_protocol::activity::ActivityCounters;
+use culprit_protocol::reports::session_census_report::RecentClientDisposition;
 use std::collections::BTreeSet;
 
 pub const COMPLETION_WINDOW_MS: u32 = 3_600_000;
 pub const REPORTED_LABEL_POLICY: &str = "culprit-reported-client-tools-v1";
 const EXCLUDED_PROGRAM_PREFIXES: [&str; 3] = ["microsoft sql server management studio", "sqlserverextension", "azdata"];
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Disposition {
-    Recent,
-    OutsideWindow,
-    Excluded,
-    Unknown,
-}
 
 pub struct RecentSession<'a> {
     client: ClientDetails<'a>,
@@ -62,15 +55,15 @@ impl<'a> RecentSession<'a> {
         Some(self)
     }
 
-    pub fn disposition(&self) -> Disposition {
+    pub fn disposition(&self) -> RecentClientDisposition {
         let program = self.client.application;
         if program.is_some_and(excluded_label) {
-            return Disposition::Excluded;
+            return RecentClientDisposition::Excluded;
         }
         match self.client.last_end_age_ms.and_then(|age| age.parse::<u64>().ok()) {
-            Some(age) if age >= u64::from(COMPLETION_WINDOW_MS) => Disposition::OutsideWindow,
-            Some(_) if program.is_some() => Disposition::Recent,
-            _ => Disposition::Unknown,
+            Some(age) if age >= u64::from(COMPLETION_WINDOW_MS) => RecentClientDisposition::OutsideWindow,
+            Some(_) if program.is_some() => RecentClientDisposition::Recent,
+            _ => RecentClientDisposition::Unknown,
         }
     }
 

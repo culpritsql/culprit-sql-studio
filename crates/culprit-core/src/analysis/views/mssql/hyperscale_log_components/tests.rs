@@ -2,6 +2,7 @@ use super::{
     CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset, SourceObservation, StateSnapshotDescription,
     explain,
 };
+use crate::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
@@ -35,7 +36,7 @@ fn read() -> HyperscaleLogComponentRead {
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents)),
             observed_from: "2026-11-18T12:00:00.000000001Z".into(),
             observed_until: "2026-11-18T12:00:00.000000009Z".into(),
             records: 1,

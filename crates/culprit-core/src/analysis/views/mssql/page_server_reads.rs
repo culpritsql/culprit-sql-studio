@@ -3,10 +3,7 @@
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use std::collections::BTreeSet;
 
-use super::query_store_definitions::{
-    QueryStoreDefinitionBinding, QueryStoreDefinitionEvidence, QueryStoreDefinitions, QueryStoreStatementScope,
-    runtime_query_identity,
-};
+use super::query_store_definitions::{QueryStoreDefinitionEvidence, runtime_query_identity};
 use crate::{
     Workload,
     page_server_read_report::*,
@@ -14,11 +11,11 @@ use crate::{
 };
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
+use culprit_mssql::query_store::definitions::binding::DefinitionIndex;
 use culprit_mssql::query_store::page_server_reads::PageServerReadAvailability;
 use culprit_mssql::query_store::page_server_reads::report::{
     self as owner, ArchiveEntryInput, ArchiveRenderInput, MAX_DETAIL_ENTRIES, MAX_RETAINED_ROWS,
-    PageServerReadEntryData, PageServerReadEntryIdentityData, PageServerReadReportData, StatementBindingInput,
-    WorkloadPlanInput, invalid,
+    PageServerReadEntryData, PageServerReadEntryIdentityData, PageServerReadReportData, WorkloadPlanInput, invalid,
 };
 use culprit_protocol::{CollectionTarget, ReferenceCoverage, SourcePartition};
 
@@ -62,9 +59,7 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
         .and_then(|history| history.native_properties.get(PageServerReadAvailability::PROPERTY))
         .map(|value| PageServerReadAvailability::from_native_property(value).ok_or_else(|| locate_error!(invalid())))
         .transpose()?;
-    let definitions = definitions
-        .map(|input| QueryStoreDefinitions::new(QueryStoreStatementScope::CapturedHistory { source, read }, input))
-        .transpose()?;
+    let definitions = definitions.map(|input| input.for_history(source, read)).transpose()?;
     let mut physical_rows = BTreeSet::new();
     let mut entries = Vec::with_capacity(rows.len().min(MAX_DETAIL_ENTRIES));
     for row in rows {
@@ -81,25 +76,7 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
         }
         let statement = definitions
             .as_ref()
-            .map(|definitions| {
-                let recorded_id =
-                    row.runtime.key.references.query.as_ref().and_then(|query| query.definition_id.as_deref());
-                definitions.resolve(identity.as_ref(), recorded_id).map(|binding| {
-                    let state = binding.state();
-                    let definition = match binding {
-                        QueryStoreDefinitionBinding::Captured(row) | QueryStoreDefinitionBinding::Matched(row) => {
-                            Some((
-                                &row.definition.sql,
-                                row.definition.origin,
-                                row.definition.monitoring_template_id.as_deref(),
-                                &row.reference,
-                            ))
-                        }
-                        _ => None,
-                    };
-                    owner::render_statement(StatementBindingInput { binding: state, definition })
-                })
-            })
+            .map(|index| owner::render_statement(index, &row.runtime.key, identity.as_ref()))
             .transpose()?;
         entries.push(ArchiveEntryInput {
             informational_reference: row.reference.is_informational(),
@@ -118,8 +95,8 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
         observed_rows: rows.len(),
         read_complete,
         entries,
-        definition_read: definitions.as_ref().map(QueryStoreDefinitions::report),
-        definition_same_capture: definitions.as_ref().is_some_and(QueryStoreDefinitions::shares_original_capture),
+        definition_read: definitions.as_ref().map(DefinitionIndex::report),
+        definition_same_capture: definitions.as_ref().is_some_and(DefinitionIndex::shares_original_capture),
     })?;
     Ok(into_report(data, Some(Box::new(read.clone()))))
 }

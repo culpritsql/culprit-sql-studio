@@ -214,16 +214,16 @@ pub enum ScheduledCollection<D> {
         dataset: D,
     },
 }
-/// The host maps configured datasets to its admitted collection vocabulary.
-pub trait ScheduledDataset: Sized {
-    type Collection;
-
-    fn collection(schedule: &ScheduledCollection<Self>) -> Self::Collection;
-}
-
-impl<D: ScheduledDataset> ScheduledCollection<D> {
-    pub fn collection(&self) -> D::Collection {
-        D::collection(self)
+impl<D: Copy> ScheduledCollection<D> {
+    pub fn collection(&self) -> crate::TelemetryCollection<D> {
+        use crate::TelemetryCollection;
+        match self {
+            Self::QueryHistory { .. } => TelemetryCollection::QueryHistory,
+            Self::ResourceHistory { .. } => TelemetryCollection::ResourceHistory,
+            Self::DeadlockHistory { .. } => TelemetryCollection::DeadlockHistory,
+            Self::Activity { .. } => TelemetryCollection::Activity,
+            Self::Snapshot { dataset } => TelemetryCollection::Snapshot(*dataset),
+        }
     }
 }
 

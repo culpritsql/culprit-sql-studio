@@ -1,5 +1,6 @@
 use super::{cpu_profile_header_is_valid, cpu_profile_observation_fits};
 use crate::source_id;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_model::{
@@ -92,7 +93,7 @@ fn description() -> CollectionDescription {
         source: MSSQL_CPU_PROFILE_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 2,

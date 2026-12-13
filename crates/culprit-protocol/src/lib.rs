@@ -84,8 +84,11 @@ pub use query_history::{
     QueryExecutionPopulation, QueryHistoryDescription, QueryHistoryPopulationBinding,
     QueryHistoryPopulationBindingEntry,
 };
+mod dataset;
+pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};
 mod request;
 pub mod request_work;
+pub mod secondary_recovery;
 mod session;
 mod snapshot;
 pub use snapshot::{
@@ -152,8 +155,8 @@ pub use published_resources::*;
 pub use range_domain::{RangeDomain, StreamAdvance};
 pub use read_fingerprint::declared_read_fingerprint;
 pub use request::{
-    CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, RequestBinding,
-    Selection, SelectionFields, history_bounds,
+    CollectionRequest, CollectionRequestFields, Dataset, MAX_HISTORY_WINDOW_SECONDS, RequestBinding, Selection,
+    SelectionFields, history_bounds,
 };
 pub use session::{SettledSession, SourceShutdown, confirm_shutdown};
 pub use stream::{TelemetrySemantics, TelemetryStream};

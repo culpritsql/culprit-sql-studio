@@ -10,7 +10,6 @@ pub(crate) use crate::analysis::support::{
 pub(crate) use crate::{Finding, PlanVariant, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_check_kit::{
     lock_advice::LockHolder,
-    predicate_columns::predicate_columns,
     statement_handle::{first_verb, names_table, write_target_in},
 };
 #[cfg(test)]

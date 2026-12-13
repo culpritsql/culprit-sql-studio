@@ -197,10 +197,14 @@ fn snapshot(captured: &capture::Capture) -> MysqlEventsSnapshot {
             _ => panic!("native event operational stream"),
         })
         .collect();
-    required(
-        reopen_mysql_events(captured.manifest.description.as_ref().unwrap(), observations),
+    use culprit_core::facts::{EngineFact, MysqlFact};
+    let EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete: true }) = required(
+        EngineFact::jobs_from_source(captured.manifest.description.as_ref().unwrap(), observations, true),
         "original event replay",
-    )
+    ) else {
+        panic!("complete event inventory")
+    };
+    *snapshot
 }
 fn assert_event(captured: &capture::Capture, expected: &NativeEvent, status: MysqlEventStatus) {
     let read = snapshot(captured);

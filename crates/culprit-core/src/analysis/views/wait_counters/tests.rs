@@ -1,12 +1,12 @@
-use super::{
-    MeasurementScope, ObservationReadContext, ResetMarker, SourceState, StateSourceCoverage, WaitCounterIssue,
-    WaitCounterObservation, WaitCounterSnapshot, explain, explain_snapshot, t,
-};
+use super::{ObservationReadContext, WaitCounterSnapshot, explain, explain_snapshot, t};
 use crate::SnapshotDraft as Snapshot;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::*;
 use culprit_model::time::SourceContinuity;
+use culprit_model::{MeasurementScope, ResetMarker, SourceState, StateSourceCoverage};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::SourcePartition;
+use culprit_protocol::{reports::wait_counter_report::WaitCounterIssue, wait_semantics::WaitCounterObservation};
 use std::time::{Duration, SystemTime};
 
 fn read() -> WaitCounterSnapshot {
@@ -121,6 +121,8 @@ fn presentation_limits_do_not_shrink_native_population_or_body_completeness() {
     assert_eq!((report.native_rows, report.observed_rows, report.presented_rows), (300, 300, 256));
     assert!(report.entries_limited && report.read_complete);
     assert_eq!(read.observations.len(), 300);
+    read.observations.last_mut().unwrap().wait_type = "CUSTOM_0".into();
+    assert!(explain(&read, culprit_portable_roster::engine_ids::MSSQL).is_err());
 }
 
 #[test]
@@ -152,7 +154,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
         source: "logical-waits".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:01Z".into(),
             records: read.observations.len() as u32,
@@ -223,7 +225,7 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
             observed_from: "2020-01-01T00:00:00.000000001Z".into(),
             observed_until: "2020-01-01T00:00:00.000000009Z".into(),
             records: read.observations.len() as u32,

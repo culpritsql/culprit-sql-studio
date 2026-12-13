@@ -2,11 +2,15 @@
 use crate::collected_resource_analysis::CollectedRuntimeDistributionAnalysis;
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
 pub fn runtime_distributions(capture: &EvidenceCapture) -> Result<CollectedRuntimeDistributionAnalysis> {
-    let inputs = CapturedState::sources(capture, SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions))?;
+    let inputs = CapturedState::sources(
+        capture,
+        SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+    )?;
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     for input in inputs {

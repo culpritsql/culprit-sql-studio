@@ -12,6 +12,7 @@ use culprit_model::{
     Capability, EngineOwners, EngineRefusal, Fix, Result, Severity, SnapshotBase, SourceState, Unit, format, key,
     message, t,
 };
+use std::sync::Arc;
 
 pub mod catalog;
 mod duplicate;
@@ -67,21 +68,104 @@ impl CatalogRule {
     }
 }
 
-pub struct CatalogCheck<'a> {
+/// One catalog observation belongs to one admitted base and one engine profile.
+/// Cloned check bindings borrow the same rows and share the comparison result.
+#[derive(Clone)]
+pub struct AdmittedCatalog<'a> {
     base: &'a SnapshotBase,
-    facts: Contributed<CatalogFacts<'a>>,
+    review: Arc<CatalogReview<'a>>,
+    reading: CounterReading,
+    available: bool,
+}
+
+impl<'a> AdmittedCatalog<'a> {
+    pub fn admit(scan: &Scan<'a>, contribution: &Contributed<CatalogFacts<'a>>) -> Result<Self> {
+        let facts = scan.contribution(contribution)?;
+        let base = scan.base();
+        let fields = base.fields();
+        if facts.layouts.len() != fields.indexes.len() {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let rows = fields
+            .indexes
+            .iter()
+            .zip(&facts.layouts)
+            .map(|(index, layout)| SearchIndex::from_catalog(index, *layout))
+            .collect();
+        let review =
+            CatalogReview::new(rows, &fields.foreign_keys, facts.usage, fields.taken_at.as_str(), scan.engine().spec());
+        Ok(Self { base, review: Arc::new(review), reading: facts.reading, available: facts.catalog_available })
+    }
+
+    fn require_scan(&self, scan: &Scan<'_>) -> Result<&'static culprit_model::Profile> {
+        let profile = scan.engine().spec();
+        if std::ptr::eq(scan.base(), self.base) && std::ptr::eq(profile, self.review.profile) {
+            Ok(profile)
+        } else {
+            Err(EngineRefusal::InvalidSource.into())
+        }
+    }
+
+    pub fn base(&self) -> &'a SnapshotBase {
+        self.base
+    }
+
+    pub fn available(&self) -> bool {
+        self.available
+    }
+
+    pub fn usage(&self) -> Usage {
+        self.review.usage
+    }
+
+    pub fn reading(&self) -> CounterReading {
+        self.reading
+    }
+
+    /// A native recommendation adds no evidence when these counters already establish
+    /// disuse or a covering index makes this one redundant. A foreign position has no verdict.
+    pub fn covered_drop(&self, position: usize) -> Option<bool> {
+        let catalog = &self.review;
+        let row = catalog.rows.get(position)?;
+        Some(
+            catalog.usage.proves_unused(row, catalog.taken_at)
+                || catalog.covered().iter().any(|&(redundant, _)| redundant == position),
+        )
+    }
+
+    /// Exclude work already covered by another diagnosis. A rebuild follows
+    /// the plan's case-insensitive lookup. Catalog comparisons use exact names.
+    pub fn covered_or_rebuilt(&self, rebuilt: impl Iterator<Item = usize>) -> Result<Vec<usize>> {
+        use std::collections::HashSet;
+        let catalog = &self.review;
+        let normalized = |index: &SearchIndex<'_>| {
+            (index.schema.to_ascii_lowercase(), index.table.to_ascii_lowercase(), index.name.to_ascii_lowercase())
+        };
+        let rebuilt = rebuilt
+            .map(|position| catalog.rows.get(position).map(normalized).ok_or(EngineRefusal::InvalidSource))
+            .collect::<std::result::Result<HashSet<_>, _>>()?;
+        let covered: HashSet<_> = catalog.covered().iter().map(|(a, _)| catalog.rows[*a].identity()).collect();
+        Ok(catalog
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(position, row)| {
+                (covered.contains(&row.identity()) || (!rebuilt.is_empty() && rebuilt.contains(&normalized(row))))
+                    .then_some(position)
+            })
+            .collect())
+    }
+}
+
+pub struct CatalogCheck<'a> {
+    catalog: AdmittedCatalog<'a>,
     rule: CatalogRule,
     declaration: CheckDecl,
 }
 
 impl<'a> CatalogCheck<'a> {
-    pub fn bind(
-        base: &'a SnapshotBase,
-        facts: Contributed<CatalogFacts<'a>>,
-        rule: CatalogRule,
-        id: culprit_model::CheckId,
-    ) -> Self {
-        Self { base, facts, rule, declaration: rule.declaration(id) }
+    pub fn bind(catalog: AdmittedCatalog<'a>, rule: CatalogRule, id: culprit_model::CheckId) -> Self {
+        Self { catalog, rule, declaration: rule.declaration(id) }
     }
 }
 
@@ -100,31 +184,19 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        if !std::ptr::eq(scan.base(), self.base) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
-        let facts = scan.contribution(&self.facts)?;
-        let fields = self.base.fields();
-        if facts.layouts.len() != fields.indexes.len() {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
-        if !facts.catalog_available {
+        let profile = self.catalog.require_scan(scan)?;
+        if !self.catalog.available {
             return Ok(Vec::new());
         }
-        let profile = scan.engine().spec();
+        let base = self.catalog.base;
+        let fields = base.fields();
         let Ok(server) = profile.server_policy(&fields.server) else {
             return Ok(Vec::new());
         };
-        let rows: Vec<_> = fields
-            .indexes
-            .iter()
-            .zip(&facts.layouts)
-            .map(|(index, layout)| SearchIndex::from_catalog(index, *layout))
-            .collect();
-        let catalog = CatalogReview::new(rows, &fields.foreign_keys, facts.usage, fields.taken_at.as_str(), profile);
+        let catalog = &self.catalog.review;
+        let reading = self.catalog.reading;
         let index = |position: usize| &fields.indexes[position];
-        let table_kind =
-            |i: &SearchIndex<'_>| self.base.table(i.schema, i.table).and_then(|table| table.kind.as_deref());
+        let table_kind = |i: &SearchIndex<'_>| base.table(i.schema, i.table).and_then(|table| table.kind.as_deref());
         let cleanup = |position: usize| {
             let row = &catalog.rows[position];
             row.reversible_cleanup(profile, server, table_kind(row))
@@ -143,7 +215,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                         keeper,
                         exact,
                         row.drop_sql(profile, table_kind(row)),
-                        facts.usage,
+                        catalog.usage,
                     ))
                     .map_case(CatalogCase::Duplicate)
                 })
@@ -157,17 +229,17 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
                         index,
                         wider,
                         catalog.backing_foreign_key(a),
-                        facts.reading.period,
+                        reading.period,
                         cleanup(a),
                     ))
                     .map_case(CatalogCase::Overlapping)
                 })
                 .collect(),
-            CatalogRule::OverIndexed => overindexed::cases(self.base, profile, facts, &catalog, cleanup)
+            CatalogRule::OverIndexed => overindexed::cases(base, profile, reading, catalog, cleanup)
                 .into_iter()
                 .map(|case| case.map_case(CatalogCase::OverIndexed))
                 .collect(),
-            CatalogRule::Unused => unused::cases(self.base, profile, facts, &catalog, cleanup)
+            CatalogRule::Unused => unused::cases(base, profile, reading, catalog, cleanup)
                 .into_iter()
                 .map(|case| case.map_case(CatalogCase::Unused))
                 .collect(),

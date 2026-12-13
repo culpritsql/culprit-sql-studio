@@ -17,6 +17,21 @@ pub fn definition_id(value: &str) -> Result<i64> {
     value.parse().map_err(|_| invalid())
 }
 
+/// A query reference can be incomplete. A contradictory plan reference is always invalid.
+pub fn runtime_query_reference(
+    key: &culprit_model::runtime_measurement::NativeMeasurementKey,
+) -> Result<Option<NativeQueryIdentity>> {
+    if let Some(plan) = &key.references.plan
+        && key.native.qualifiers.get("plan_id").is_some_and(|actual| actual != &plan.native.id)
+    {
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    let Some(reference) = &key.references.query else { return Ok(None) };
+    let identity =
+        NativeQueryIdentity { query_id: reference.native.id.clone(), qualifiers: reference.native.qualifiers.clone() };
+    Ok(Some(identity))
+}
+
 pub fn query_identity(row: &NativeRow) -> Result<NativeQueryIdentity> {
     prefixed_query_identity(row, "")
 }
@@ -104,6 +119,11 @@ pub fn query_store_query_identity_is_complete(identity: &NativeQueryIdentity) ->
             .qualifiers
             .get("initial_compile_at")
             .is_some_and(|value| value.len() <= 64 && canonical_time(value).is_ok())
+}
+
+pub fn same_query_incarnation(expected: &NativeQueryIdentity, candidate: &NativeQueryIdentity) -> bool {
+    query_store_query_incarnation_key(expected)
+        .is_ok_and(|key| query_store_query_incarnation_key(candidate).is_ok_and(|actual| key == actual))
 }
 
 /// Canonical comparison of the complete native query incarnation; this supplies no source authentication.

@@ -1,3 +1,4 @@
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, identity::NativeIdentity, plan::DefinitionPayload,
@@ -187,7 +188,7 @@ impl Harness {
                     })),
                 ..
             } => CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 result.focus.clone(),
             ),
             SourceObservation::Snapshot {
@@ -216,7 +217,9 @@ impl Harness {
                         ..
                     })),
                 ..
-            } => CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            } => CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::PageWaitTargets,
+            ))),
             SourceObservation::Snapshot {
                 scope:
                     Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
@@ -387,7 +390,7 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     observed_from: clock(second),
                     observed_until: clock(second + 1),
                     records: 0,

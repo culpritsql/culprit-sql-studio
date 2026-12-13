@@ -1,5 +1,6 @@
 //! Attach the admitted worker question to a settled native task and request population.
 
+use crate::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlFact, bind_activity_point};
@@ -50,7 +51,7 @@ fn bind_worker_read(point: NativeWorkerStarvationPoint, request: &CollectionRequ
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,

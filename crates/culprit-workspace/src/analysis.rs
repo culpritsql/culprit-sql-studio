@@ -505,13 +505,15 @@ mod tests {
                 },
                 source: "fixture-jobs".into(),
                 observation_key: "c".repeat(64),
-                native: JobExecutionIdentity::MssqlAgentHistory {
-                    job_id: "refresh".into(),
-                    history_id: "12".into(),
-                    step_id: "0".into(),
-                    run_date: "20261101".into(),
-                    run_time: "100000".into(),
-                },
+                native: JobExecutionIdentity::MssqlAgentHistory(
+                    culprit_mssql::agent_jobs::recorded::AgentHistoryIdentity {
+                        job_id: "refresh".into(),
+                        history_id: "12".into(),
+                        step_id: "0".into(),
+                        run_date: "20261101".into(),
+                        run_time: "100000".into(),
+                    },
+                ),
             },
             status: JobExecutionStatus::Succeeded,
         });

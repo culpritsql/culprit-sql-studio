@@ -1,5 +1,6 @@
 //! Composed SQL Server task-space snapshot and temporary-space-contributors tests driven through the installed binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -23,7 +24,9 @@ const MAX_AZURE_QUERIES: u32 = 8;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::TaskSpace,
+        ))),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -448,8 +451,10 @@ async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owne
 async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task_factory() {
     let (_, focus) = activity_focus(activity_metadata_row(42), "task-wrong-focus", b"task-wrong-focus").await;
     let mut focused = request();
-    focused.selection =
-        CollectionSelection::focused_request_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace), Box::new(focus));
+    focused.selection = CollectionSelection::focused_request_snapshot(
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
+        Box::new(focus),
+    );
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&focused)).is_err());
 
@@ -465,12 +470,15 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&shared)).is_err());
 
-    let selector =
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace)));
+    let selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(
+        NativeDataset::Mssql(MssqlDataset::TaskSpace),
+    )));
     assert!(selector.matches(&request()));
     assert!(!selector.matches(&CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory
+        ))),
         budget: CollectionBudget::default(),
     }));
     assert!(!selector.matches(&focused));

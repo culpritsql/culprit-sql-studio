@@ -1,43 +1,44 @@
-use crate::analysis::views::jobs::executions::{JobsReadDescriptor, reference};
-use crate::analysis::views::jobs::{invalid, outcome};
+use crate::analysis::views::jobs::executions::RecordedExecutions;
+use crate::analysis::views::jobs::outcome;
 use crate::{
-    JobEntry, JobEntryKind, JobExecution, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection,
-    JobExecutionTime, JobsReport, telemetry::*,
+    JobEntry, JobEntryKind, JobExecutionDiagnostics, JobExecutionIdentity, JobExecutionProjection, JobExecutionTime,
+    JobsReport, telemetry::MssqlAgentJobsSnapshot,
 };
-use culprit_model::{
-    JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus,
-    reports::jobs::{JobAcquisitionReference, JobExecutionPlacement, MAX_JOB_EXECUTION_ENTRIES},
-};
-use culprit_model::{Result, locate_error};
-use culprit_mssql::agent_jobs::{JOBS as MSSQL_AGENT_JOBS_SOURCE, MssqlAgentObject};
+use culprit_model::{Result, reports::jobs::MAX_JOB_EXECUTION_ENTRIES};
+use culprit_mssql::agent_jobs::{AgentObservation, AgentRowRef};
 use std::collections::BTreeMap;
-
 pub(crate) mod agent;
-pub(crate) mod executions;
 
 impl crate::analysis::views::jobs::NativeSchedule for MssqlAgentJobsSnapshot {
-    fn descriptor(&self, read_complete: bool) -> JobsReadDescriptor<'_> {
-        let namespace_bytes =
-            serde_json::to_vec(&(MSSQL_AGENT_JOBS_SOURCE, self.metadata.capability(MssqlAgentObject::History)))
-                .map_err(|_| locate_error!(invalid()));
-        JobsReadDescriptor {
-            primary_source: MSSQL_AGENT_JOBS_SOURCE,
-            context: &self.context,
-            sources: &self.sources,
-            observations: &self.observations,
+    fn executions(&self, read_complete: bool) -> Result<RecordedExecutions<'_>> {
+        let window = self.qualified_active_bounds(read_complete);
+        RecordedExecutions::bind(
+            &self.context,
+            &self.sources,
+            &self.observations,
             read_complete,
-            namespace_bytes,
-            collect_entries: Box::new(move |acquisition| {
-                let qualified = executions::qualified_active_bounds(self, read_complete);
-                let mut out = Vec::new();
-                for row in &self.observations {
-                    if let Some(entry) = executions::entry(row, acquisition, qualified.as_ref())? {
-                        out.push(entry);
-                    }
-                }
-                Ok(out)
-            }),
-        }
+            &self.execution_namespace()?,
+            |binding| {
+                let Some(sample) = binding.row.agent_sample() else { return Ok(None) };
+                Ok(match sample.row {
+                    AgentRowRef::History(point) => Some(binding.attach(
+                        point.recorded_execution(),
+                        JobExecutionIdentity::MssqlAgentHistory,
+                        JobExecutionTime::MssqlLocal,
+                        JobExecutionDiagnostics::Mssql,
+                    )),
+                    AgentRowRef::Job(point) => point.active_execution(window.as_ref())?.map(|record| {
+                        binding.attach(
+                            record,
+                            JobExecutionIdentity::MssqlAgentActive,
+                            JobExecutionTime::MssqlAgentActive,
+                            |()| JobExecutionDiagnostics::Unavailable,
+                        )
+                    }),
+                    AgentRowRef::Context(_) | AgentRowRef::Step(_) => None,
+                })
+            },
+        )
     }
 
     fn explain(

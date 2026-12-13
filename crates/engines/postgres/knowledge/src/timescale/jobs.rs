@@ -17,6 +17,7 @@ pub use report::{ScheduleEntry, SchedulePresentation};
 pub mod acquisition;
 pub mod discovery;
 pub mod evidence;
+pub mod recorded;
 mod schedule_view;
 
 use evidence::TimescaleRelationLabel;

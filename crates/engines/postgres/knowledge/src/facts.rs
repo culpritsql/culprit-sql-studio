@@ -56,6 +56,37 @@ pub enum PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay> {
 impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
     PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
 {
+    pub fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
+        match self {
+            Self::SettingsRead(_) => Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database)),
+            Self::TimescaleJobs { .. } => Some((TIMESCALE_JOBS_SOURCE, MeasurementScope::Database)),
+            Self::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Server)),
+            Self::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
+            _ => None,
+        }
+    }
+
+    pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)
+    where
+        Actor: culprit_protocol::StatementPayload,
+        Original: culprit_protocol::StatementPayload,
+    {
+        use culprit_protocol::DefinitionContentKind::Sql;
+        match self {
+            Self::PostgresTransactionMetadata(value) => {
+                for (index, cache) in value.caches.iter().enumerate() {
+                    fields.add(Sql, format_args!("caches/{index}/actor/statement"), cache.actor.recorded_statement());
+                }
+            }
+            Self::PostgresLog(value) => fields.add(Sql, "statement", &value.statement),
+            Self::ReadableSecondaryRecovery(value) => {
+                fields.add(Sql, "focus/original/statement", value.focus.recorded_statement())
+            }
+            Self::CurrentRequestWork(value) => fields.add(Sql, "statement", &value.statement),
+            _ => {}
+        }
+    }
+
     pub fn as_multixact(&self) -> Option<&FreezeAge> {
         match self {
             Self::MultixactFreezeAge(age) => Some(age),
@@ -67,6 +98,13 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         match self {
             Self::PostgresLog(_) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
+        }
+    }
+
+    pub fn jobs_context(&self) -> Option<&culprit_protocol::NativeReadContext> {
+        match self {
+            Self::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
+            _ => None,
         }
     }
 
@@ -146,7 +184,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
 where
     Row: SchedulerRow,
     Actor: transaction_metadata::TransactionActor,
-    Original: secondary_recovery::RecoveryFocus,
+    Original: culprit_protocol::secondary_recovery::RecoveryFocus,
     Conflicts: secondary_recovery::RecoveryConflicts,
     Replay: secondary_recovery::RecoveryReplay,
 {
@@ -171,6 +209,23 @@ where
             Self::MaintenanceProgress(point) => point.is_valid(),
             _ => false,
         }
+    }
+
+    pub fn matches_sample_key(&self, key: &str) -> bool {
+        let expected = match self {
+            Self::PostgresTransactionMetadata(obs) => obs.key(),
+            Self::PostgresLog(obs) => obs.key(),
+            Self::TimescaleJobState(point) => point.key(),
+            Self::TimescaleJobRun(point) => point.key(),
+            Self::TimescaleContinuousAggregate(point) => point.key(),
+            Self::Retention(retainer) => retainer.key(),
+            Self::RetentionCoverage(coverage) => coverage.key(),
+            Self::ReadableSecondaryRecovery(point) => point.key(),
+            Self::CurrentRequestWork(point) => point.key(),
+            Self::MaintenanceProgress(point) => point.key(),
+            _ => return false,
+        };
+        expected.is_ok_and(|expected| expected == key)
     }
 
     pub fn matches_sample_source(&self, source: &str) -> bool {

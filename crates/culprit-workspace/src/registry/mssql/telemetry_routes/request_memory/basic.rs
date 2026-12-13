@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -8,7 +9,9 @@ use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, Tele
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CurrentRequestMemory,
+        ))),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -47,7 +50,7 @@ async fn explicit_request_memory_pages_export_the_same_typed_participants_and_gu
     let mut source = memory_source(database_context(5));
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
+    assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)));
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, SourceState::Collected);
     assert_eq!(source.query_count(), 5);

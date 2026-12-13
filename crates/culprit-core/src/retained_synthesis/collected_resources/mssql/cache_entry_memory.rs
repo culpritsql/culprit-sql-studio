@@ -3,6 +3,7 @@ use super::super::{
     CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, SourceOutcome, invalid,
 };
 use crate::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
+use crate::telemetry::NativeDataset;
 use culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -42,7 +43,8 @@ struct CapturedEntries<'a> {
 
 impl<'a> CapturedEntries<'a> {
     fn new(capture: &'a EvidenceCapture) -> Result<Self> {
-        let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory))?;
+        let input =
+            CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CacheEntryMemory)))?;
         input.database()?;
         let SourceObservation::Snapshot {
             header: None,

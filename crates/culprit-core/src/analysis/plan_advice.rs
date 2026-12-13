@@ -3,6 +3,7 @@
 
 use culprit_check_kit::index_remedy::{IndexShape, MAX_INCLUDE};
 use culprit_check_kit::predicate_columns::predicate_columns;
+use culprit_checks::indexes::filtered_scan::{plan_target_in, relation_target_in};
 
 use crate::analysis::plan_presentation::PlanInput;
 use crate::{QueryStat, SnapshotDraft as Snapshot};
@@ -219,14 +220,14 @@ fn qualify_catalog_insight(
     let plan_policy = policies.plan_for_policy(input.policy());
     let request = match &i.rule {
         rule if plan_policy.missing_index_hint_rule.as_ref() == Some(rule) => i.index_hint.as_ref().and_then(|hint| {
-            let (schema, table) = crate::analysis::indexes::relation_target(snapshot, hint.target.as_ref()?)?;
+            let (schema, table) = relation_target_in(&snapshot.server.database, hint.target.as_ref()?)?;
             let columns =
                 |items: &[culprit_model::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
             Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))
         }),
         rule if *rule == culprit_model::PortablePlanRule::ScanFilter.id() => {
             i.nodes.first().and_then(|id| plan.nodes().into_iter().find(|n| n.id == *id)).and_then(|n| {
-                let (s, t) = plan_target(snapshot, input.policy().plan, n)?;
+                let (s, t) = plan_target_in(&snapshot.server.database, input.policy().plan, n)?;
                 let combined = culprit_checks::plan_advice::scan_filter_predicate(n)?;
                 let cols = predicate_columns(&combined);
                 Some((s, t, cols.equality, cols.range.into_iter().take(1).collect(), Vec::new()))
@@ -295,7 +296,7 @@ fn lookup_advice(
 ) {
     let nodes = plan.nodes();
     let Some(lookup) = i.nodes.first().and_then(|id| nodes.iter().find(|n| n.id == *id)) else { return };
-    let Some((schema, table)) = plan_target(snapshot, policy.plan, lookup) else { return };
+    let Some((schema, table)) = plan_target_in(&snapshot.server.database, policy.plan, lookup) else { return };
     let catalog: Vec<_> = snapshot
         .columns
         .iter()

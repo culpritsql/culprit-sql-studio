@@ -16,47 +16,27 @@ use {
     },
     culprit_protocol::{CollectionBudget, NativeReadContext},
 };
-mod mssql;
+pub(in crate::telemetry) mod mssql;
 #[cfg(test)]
 use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_postgres_portable::capture::PostgresDataset;
+pub use mssql::{is_cached_runtime, is_mssql_database_catalog};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
-pub enum SnapshotDataset {
-    StatementCounters,
-    StatementDefinitions,
-    Sequences,
-    Cleanup,
-    Operational,
-    Replication,
-    Settings,
-    CurrentRequestWork,
-    ReadableSecondaryRecovery,
-    NativeFailures,
-    Jobs,
-    Tables,
-    ForeignKeys,
-    Columns,
-    Statistics,
-    Indexes,
-    CheckConstraints,
-    MaintenanceProgress,
-    Objects,
-    Triggers,
-    Partitions,
-    RetainedPlans,
+pub enum NativeDataset {
     Mssql(MssqlDataset),
     Mysql(MysqlDataset),
     Postgres(PostgresDataset),
 }
 
 use culprit_protocol::RetainedPointFamily;
+pub type SnapshotDataset = culprit_protocol::DatasetFields<NativeDataset>;
 
 pub(super) enum LocalResourceRead {
     Catalog,
@@ -69,110 +49,42 @@ pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option
     }
     match snapshot.dataset {
         SnapshotDataset::Cleanup => Some(LocalResourceRead::Measurement),
-        SnapshotDataset::Mssql(dataset) if dataset.is_local_resource_measurement() => {
+        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) if dataset.is_local_resource_measurement() => {
             Some(LocalResourceRead::Measurement)
         }
-        dataset if dataset.is_mssql_database_catalog() => Some(LocalResourceRead::Catalog),
+        dataset if is_mssql_database_catalog(dataset) => Some(LocalResourceRead::Catalog),
         _ => None,
     }
 }
 
-impl culprit_protocol::SnapshotStreams for SnapshotDataset {
-    fn snapshot_streams(&self) -> &'static [TelemetryStream] {
-        self.streams()
+impl NativeDataset {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+        Some(match self {
+            Self::Mssql(_) => crate::engines::admission_ids::MSSQL,
+            Self::Mysql(_) => crate::engines::admission_ids::MYSQL,
+            Self::Postgres(_) => crate::engines::admission_ids::POSTGRES,
+        })
     }
 }
 
-impl SnapshotDataset {
-    pub fn retained_point_family(self) -> Option<RetainedPointFamily> {
-        use RetainedPointFamily::*;
+impl culprit_protocol::NativeDatasetRules for NativeDataset {
+    fn retained_point_family(self) -> Option<RetainedPointFamily> {
         match self {
-            Self::Operational | Self::Cleanup | Self::Replication | Self::MaintenanceProgress => Some(Commit),
-            Self::StatementCounters | Self::StatementDefinitions => Some(Statement),
-            Self::Mssql(dataset) => dataset.is_commit_point().then_some(Commit),
+            Self::Mssql(dataset) => dataset.is_commit_point().then_some(RetainedPointFamily::Commit),
             Self::Mysql(dataset) => dataset.retained_point_family(),
             Self::Postgres(dataset) => Some(dataset.retained_point_family()),
-            _ => None,
         }
     }
 
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+    fn permits_plain_capture(self) -> bool {
         match self {
-            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
-            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
-            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
-            Self::StatementCounters
-            | Self::StatementDefinitions
-            | Self::Sequences
-            | Self::Cleanup
-            | Self::Operational
-            | Self::Replication
-            | Self::Settings
-            | Self::CurrentRequestWork
-            | Self::ReadableSecondaryRecovery
-            | Self::NativeFailures
-            | Self::Jobs
-            | Self::Tables
-            | Self::ForeignKeys
-            | Self::Columns
-            | Self::Statistics
-            | Self::Indexes
-            | Self::CheckConstraints
-            | Self::MaintenanceProgress
-            | Self::Objects
-            | Self::Triggers
-            | Self::Partitions
-            | Self::RetainedPlans => None,
+            Self::Mssql(dataset) => dataset.permits_plain_capture(),
+            Self::Mysql(_) | Self::Postgres(_) => true,
         }
     }
 
-    /// Stable external name derived from the same typed identity used in saved captures.
-    pub fn qualified_name(self) -> Result<String> {
-        match serde_json::to_value(self)
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
-        {
-            serde_json::Value::String(name) => Ok(name),
-            serde_json::Value::Object(owner) if owner.len() == 1 => {
-                let (engine, name) = owner
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-                Ok(format!(
-                    "{engine}.{}",
-                    name.as_str().ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?
-                ))
-            }
-            _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
-        }
-    }
-
-    pub fn stream(self) -> TelemetryStream {
-        self.streams()[0]
-    }
-    pub fn streams(self) -> &'static [TelemetryStream] {
+    fn streams(self) -> &'static [TelemetryStream] {
         match self {
-            Self::StatementCounters
-            | Self::Sequences
-            | Self::Cleanup
-            | Self::Operational
-            | Self::CurrentRequestWork
-            | Self::ReadableSecondaryRecovery
-            | Self::NativeFailures
-            | Self::Jobs
-            | Self::Tables
-            | Self::Statistics
-            | Self::Indexes
-            | Self::MaintenanceProgress => &[TelemetryStream::OperationalSamples],
-            Self::Replication => &[TelemetryStream::ReplicationSamples],
-            Self::Settings => &[TelemetryStream::SettingObservations],
-            Self::StatementDefinitions
-            | Self::ForeignKeys
-            | Self::Columns
-            | Self::CheckConstraints
-            | Self::Objects
-            | Self::Triggers
-            | Self::Partitions
-            | Self::RetainedPlans => &[TelemetryStream::ObjectDefinitions],
             Self::Mssql(dataset) => dataset.streams(),
             Self::Mysql(dataset) => dataset.streams(),
             Self::Postgres(dataset) => dataset.streams(),
@@ -182,6 +94,30 @@ impl SnapshotDataset {
 
 pub type PagedSnapshotDescription = culprit_protocol::PagedSnapshotDescription<SnapshotDataset>;
 pub type StateSnapshotDescription = culprit_protocol::StateSnapshotDescription<SnapshotDataset>;
+
+#[cfg(test)]
+mod dataset_tests {
+    use super::{MssqlDataset, NativeDataset, SnapshotDataset};
+
+    #[test]
+    fn stored_dataset_names_remain_distinct_from_declared_read_namespaces() {
+        for (dataset, wire, name) in [
+            (SnapshotDataset::Jobs, r#""jobs""#, "jobs"),
+            (
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
+                r#"{"mssql":"wait-counters"}"#,
+                "mssql.wait-counters",
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&dataset).unwrap(), wire);
+            assert_eq!(serde_json::from_str::<SnapshotDataset>(wire).unwrap(), dataset);
+            assert_eq!(dataset.qualified_name().unwrap(), name);
+        }
+        for wrong in [r#"{"native":"jobs"}"#, r#"{"mssql":"jobs"}"#, r#""wait-counters""#] {
+            assert!(serde_json::from_str::<SnapshotDataset>(wrong).is_err(), "{wrong}");
+        }
+    }
+}
 
 #[cfg(test)]
 mod paging_tests {
@@ -467,31 +403,5 @@ mod coverage_tests {
             invalid.coverage_state().is_err(),
             "contradictory native qualification cannot be summarized as complete"
         );
-    }
-}
-impl SnapshotDataset {
-    pub(in crate::telemetry) fn permits_plain_capture(self) -> bool {
-        match self {
-            Self::Jobs | Self::MaintenanceProgress | Self::CurrentRequestWork => false,
-            Self::Mssql(dataset) => dataset.permits_plain_capture(),
-            _ => true,
-        }
-    }
-}
-
-impl From<culprit_protocol::CatalogDefinitionKind> for SnapshotDataset {
-    fn from(kind: culprit_protocol::CatalogDefinitionKind) -> Self {
-        use culprit_protocol::CatalogDefinitionKind;
-        match kind {
-            CatalogDefinitionKind::Columns => SnapshotDataset::Columns,
-            CatalogDefinitionKind::ForeignKeys => SnapshotDataset::ForeignKeys,
-            CatalogDefinitionKind::Checks
-            | CatalogDefinitionKind::UnvalidatedChecks
-            | CatalogDefinitionKind::UnvalidatedConstraints => SnapshotDataset::CheckConstraints,
-            CatalogDefinitionKind::Objects => SnapshotDataset::Objects,
-            CatalogDefinitionKind::Triggers => SnapshotDataset::Triggers,
-            CatalogDefinitionKind::Partitions => SnapshotDataset::Partitions,
-            CatalogDefinitionKind::Statistics => SnapshotDataset::Statistics,
-        }
     }
 }

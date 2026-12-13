@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     plan::{ActivityClient, DefinitionPayload, digest},
@@ -105,7 +106,7 @@ fn focused_capture(intent: &DiagnosticInvestigationIntent) -> crate::capture_fix
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,

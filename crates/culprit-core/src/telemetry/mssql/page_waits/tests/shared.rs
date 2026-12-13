@@ -2,6 +2,7 @@ use super::{
     MappedPageTarget, PageTargetIdentityBasis, PageTargetScope, PageWaitObservation, PageWaitTargetKind, SOURCE,
     observation, snapshot,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
@@ -104,7 +105,7 @@ fn source(row: &PageWaitObservation) -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,

@@ -5,7 +5,7 @@ use crate::telemetry::DiagnosticEpisode;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 
 pub(super) trait MysqlQuestionReceipts {
-    fn complete(self, episode: &DiagnosticEpisode, originals: &SourceReadOriginals<'_>) -> Result<DiagnosticEpisode>;
+    fn answer(self, originals: &SourceReadOriginals<'_>) -> Result<MysqlAnswer>;
     fn nominate_followup(
         self,
         episode: &DiagnosticEpisode,
@@ -16,16 +16,17 @@ pub(super) trait MysqlQuestionReceipts {
 }
 
 impl MysqlQuestionReceipts for MysqlQuestion {
-    fn complete(self, episode: &DiagnosticEpisode, originals: &SourceReadOriginals<'_>) -> Result<DiagnosticEpisode> {
+    fn answer(self, originals: &SourceReadOriginals<'_>) -> Result<MysqlAnswer> {
         match self {
-            Self::MetadataLockContext => episode.complete_metadata_lock_read(
-                originals.intent,
+            Self::MetadataLockContext => reopen_mysql_metadata_lock_answer(
+                originals.focus,
                 originals.original_source,
                 originals.original,
                 originals.source,
                 originals.capture,
                 originals.rows,
-            ),
+            )
+            .map(|answer| MysqlAnswer::MetadataLockContext(Box::new(answer))),
         }
     }
 

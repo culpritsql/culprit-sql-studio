@@ -1,6 +1,7 @@
 use super::*;
 use crate::reports::fixtures::{ReportFixture, set_section};
 use crate::reports::mssql::CompletedSpillReference;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     CachedRuntimeRead, CachedRuntimeReadOrigin, CollectionDescription, ExportedRecord, SnapshotDataset,
     SourceObservation, StateSnapshotDescription, TelemetryRecord, cached_statement_read_id,
@@ -112,7 +113,7 @@ fn data(count: usize) -> Box<Report> {
                 epoch: Some("private-spill-process".into()),
             },
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
                 records: count as u32,

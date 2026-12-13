@@ -2,6 +2,7 @@ use super::{
     MappedPageTarget, PageTargetScope, PageWaitRelation, PageWaitRequestState, PageWaitTargetKind, SOURCE,
     WaitResourceKind, observation,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, ActivitySessionContext, ActivityWaitFocus, ExportedRecord,
     SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -474,7 +475,7 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
@@ -559,7 +560,7 @@ fn a_parallel_task_page_cannot_be_reconstructed_as_a_coordinator_writer_question
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: page.observed_from.clone(),
                 observed_until: page.observed_until.clone(),
                 records: 1,

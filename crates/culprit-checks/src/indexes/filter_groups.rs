@@ -1,7 +1,11 @@
 //! Select indexable scans using admitted plans and measured or estimated selectivity.
+use super::catalog::SearchIndex;
+use super::filtered_scan::{leading_index, measured_keeps_few_in, plan_target_in, scan_rows_in};
+use culprit_check_kit::predicate_columns::predicate_columns;
 use culprit_model::plan::{
     INDEX_KEEPS_AT_MOST, NodeKind, PlanNode, PortablePlan, condition_count, fixed_filtered_guess,
 };
+use culprit_model::workload::QueryStat;
 use culprit_model::{format, t};
 
 pub struct PlanReading<'a, Q> {
@@ -11,22 +15,16 @@ pub struct PlanReading<'a, Q> {
     pub share: f64,
 }
 
-pub use culprit_check_kit::predicate_columns::PredicateColumns;
-
-pub trait Measurements<Q> {
-    fn query_id<'a>(&self, query: &'a Q) -> &'a str;
-    fn original_indexed_view_input(&self, node: &PlanNode) -> bool;
-    fn scan_target(&self, node: &PlanNode) -> Option<(String, String)>;
-    fn permits_table(&self, schema: &str, table: &str) -> bool;
-    fn scan_rows(&self, node: &PlanNode, schema: &str, table: &str) -> Option<f64>;
-    fn measured_keeps_few(&self, query: &Q, rows: f64) -> Option<bool>;
-    fn predicate_columns(&self, predicate: &str) -> PredicateColumns;
-    fn existing_leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> bool;
+/// Scan selection reads only the catalog facts needed to interpret a plan.
+/// Each projected index retains its original catalog position.
+pub trait ScanCatalog {
+    fn database(&self) -> &str;
+    fn table_rows(&self, schema: &str, table: &str) -> Option<f64>;
+    fn indexes(&self) -> impl Iterator<Item = SearchIndex<'_>>;
 }
 
 pub fn same_keys(left: &[String], right: &[String]) -> bool {
-    left.iter().all(|l| right.iter().any(|r| r.eq_ignore_ascii_case(l)))
-        && right.iter().all(|r| left.iter().any(|l| l.eq_ignore_ascii_case(r)))
+    culprit_check_kit::index_findings::same_key_set(left.iter().map(String::as_str), right)
 }
 
 /// A scan keeps the admitted plan and exact node that established its selectivity.
@@ -64,11 +62,13 @@ impl ScanGroup<'_> {
     }
 }
 
-pub fn select<'a, Q: 'a>(
-    queries: impl Iterator<Item = PlanReading<'a, Q>>,
-    reads_count_examined_rows: bool,
-    evidence: &impl Measurements<Q>,
+pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
+    queries: impl Iterator<Item = PlanReading<'a, QueryStat<P, C, V, W>>>,
+    profile: &culprit_model::Profile,
+    catalog: &impl ScanCatalog,
+    permits_table: impl Fn(&str, &str) -> bool,
 ) -> Vec<ScanGroup<'a>> {
+    let reads_count_examined_rows = profile.statement_metrics().reads == culprit_model::ReadUnit::RowsExamined;
     let mut groups: Vec<ScanGroup> = Vec::new();
     for PlanReading { position, query, plan, share } in queries {
         if share < 0.005 {
@@ -76,7 +76,7 @@ pub fn select<'a, Q: 'a>(
         }
         let nodes = plan.nodes();
         for &node in &nodes {
-            if evidence.original_indexed_view_input(node) {
+            if culprit_plans::insights::original_indexed_view_input(profile.plan, node) {
                 continue;
             }
             if !matches!(node.kind, NodeKind::Scan | NodeKind::Seek) {
@@ -95,12 +95,11 @@ pub fn select<'a, Q: 'a>(
             {
                 continue;
             }
-            let Some((schema, table)) = evidence.scan_target(node) else { continue };
-            if !evidence.permits_table(&schema, &table) {
+            let Some((schema, table)) = plan_target_in(catalog.database(), profile.plan, node) else { continue };
+            if !permits_table(&schema, &table) {
                 continue;
             }
-            let rows = evidence
-                .scan_rows(node, &schema, &table)
+            let rows = scan_rows_in(catalog, node, &schema, &table)
                 .or_else(|| filter_parent.and(node.act_rows).map(|read| read / node.runs()))
                 .unwrap_or(0.0);
             // An estimate is the optimizer's word only where it isn't a default guess: PostgreSQL's for a parameter
@@ -131,15 +130,15 @@ pub fn select<'a, Q: 'a>(
             let keeps_few = if node.kind == NodeKind::Seek {
                 estimate_keeps_few
             } else {
-                evidence.measured_keeps_few(query, rows).unwrap_or(estimate_keeps_few)
+                measured_keeps_few_in(profile, query, rows).unwrap_or(estimate_keeps_few)
             };
             if rows < 10_000.0 || !keeps_few {
                 continue;
             }
             let keys = if node.kind == NodeKind::Seek {
                 let Some(seek_pred) = node.seek_predicate.as_deref() else { continue };
-                let seek_cols = evidence.predicate_columns(seek_pred);
-                let filter_cols = evidence.predicate_columns(predicate);
+                let seek_cols = predicate_columns(seek_pred);
+                let filter_cols = predicate_columns(predicate);
                 let seek_all: Vec<&String> = seek_cols.equality.iter().chain(&seek_cols.range).collect();
                 let filter_all: Vec<&String> = filter_cols.equality.iter().chain(&filter_cols.range).collect();
                 if seek_all.is_empty()
@@ -149,23 +148,23 @@ pub fn select<'a, Q: 'a>(
                     continue;
                 }
                 let combined = format!("{seek_pred} AND {predicate}");
-                let cols = evidence.predicate_columns(&combined);
+                let cols = predicate_columns(&combined);
                 let mut keys = cols.equality.clone();
                 keys.extend(cols.range.into_iter().take(1));
-                if keys.is_empty() || evidence.existing_leading_index(&schema, &table, &keys, &keys) {
+                if keys.is_empty() || leading_index(catalog, &schema, &table, &keys, &keys).is_some() {
                     continue;
                 }
                 keys
             } else {
-                let cols = evidence.predicate_columns(predicate);
+                let cols = predicate_columns(predicate);
                 let mut keys = cols.equality.clone();
                 keys.extend(cols.range.into_iter().take(1));
-                if keys.is_empty() || evidence.existing_leading_index(&schema, &table, &cols.equality, &keys) {
+                if keys.is_empty() || leading_index(catalog, &schema, &table, &cols.equality, &keys).is_some() {
                     continue;
                 }
                 keys
             };
-            let matched = MatchedScan { position, query_id: evidence.query_id(query), plan, node };
+            let matched = MatchedScan { position, query_id: &query.id, plan, node };
             match groups.iter_mut().find(|g| g.schema == schema && g.table == table && same_keys(&g.keys, &keys)) {
                 Some(g) => {
                     if !g.queries.iter().any(|scan| scan.query_id == matched.query_id) {

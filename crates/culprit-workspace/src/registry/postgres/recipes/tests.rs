@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
@@ -126,9 +127,9 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
 fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_source() {
     let driver = driver();
     for (dataset, kind) in [
-        (SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets), RecipeSubject::Database),
-        (SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions), RecipeSubject::Database),
-        (SnapshotDataset::Mssql(MssqlDataset::TaskSpace), RecipeSubject::Database),
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)), RecipeSubject::Database),
+        (SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)), RecipeSubject::Database),
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)), RecipeSubject::Database),
         (SnapshotDataset::NativeFailures, RecipeSubject::Database),
         (SnapshotDataset::RetainedPlans, RecipeSubject::Database),
         (SnapshotDataset::StatementCounters, RecipeSubject::Shared(SharedResourceKind::Instance)),

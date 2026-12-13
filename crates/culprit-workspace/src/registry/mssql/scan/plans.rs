@@ -1,5 +1,6 @@
 //! Host-bound cached/retained plan proof, export and replay tests routed through `MssqlBinding`.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -105,7 +106,9 @@ pub(in crate::registry::mssql) async fn bind_cached_record(
         super::harness::streaming_provider("controlled-fixture.invalid", 1433, Some(1), replies, batches);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::CachedDefinitions,
+        ))),
         budget: capture_budgets::retained_definitions(&CollectionBudget::default()),
     };
     let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;

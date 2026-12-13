@@ -2,6 +2,7 @@ use super::{
     ActivityPopulation, CollectionDescription, SharedResourceKind, SnapshotDataset, SourceObservation, SourcePartition,
     StateSourceCoverage,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityObservation, DiagnosticScope, ExportedRecord, StateSnapshotDescription, TelemetryRecord,
 };
@@ -226,10 +227,10 @@ fn local_resource_header_requires_instance_catalog_authority_but_preserves_node_
     };
     for (dataset, partition, expected) in [
         (SnapshotDataset::Tables, instance.clone(), true),
-        (SnapshotDataset::Mssql(MssqlDataset::IndexOperations), instance.clone(), true),
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::IndexOperations)), instance.clone(), true),
         (SnapshotDataset::Tables, node.clone(), false),
         (SnapshotDataset::Cleanup, node.clone(), true),
-        (SnapshotDataset::Mssql(MssqlDataset::TaskSpace), node, true),
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)), node, true),
         (SnapshotDataset::Settings, instance, false),
         (SnapshotDataset::Cleanup, SourcePartition::Target, false),
     ] {

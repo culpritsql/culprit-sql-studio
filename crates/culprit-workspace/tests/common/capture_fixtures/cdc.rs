@@ -4,6 +4,7 @@ use super::{
     cdc_header_is_valid,
 };
 pub use crate::fixture_admission::cases::CdcCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::operations::cdc::{
@@ -122,7 +123,7 @@ pub fn cdc_evidence(case: CdcCase) -> (CollectionDescription, Vec<TelemetryRecor
         source: "mssql-cdc".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::Cdc),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc)),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: rows.len() as u32,

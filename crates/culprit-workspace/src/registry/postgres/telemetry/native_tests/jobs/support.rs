@@ -122,7 +122,13 @@ pub(super) async fn capture_with_cancellation(
             row.clone()
         })
         .collect();
-    let snapshot = timescale_jobs_from_source(source, observations).unwrap();
+    use culprit_core::facts::{EngineFact, PostgresFact};
+    let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete: true }) =
+        EngineFact::jobs_from_source(source, observations, true).unwrap()
+    else {
+        panic!("complete Timescale inventory")
+    };
+    let snapshot = *snapshot;
     assert!(snapshot.is_valid());
     assert_eq!(snapshot.context.target, source.target);
     assert_eq!(snapshot.context.partition, SourcePartition::Target);

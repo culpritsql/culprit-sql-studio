@@ -1,11 +1,10 @@
 //! A native recovery question preserves the affected original and a separately acquired local-secondary point.
 use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext,
-    NativeRecordIdentity, Result, Serialize, SnapshotCaptureHeader, SourceObservation, SourcePartition,
-    SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    SourceReadStageState, TS, TelemetryRecord, TelemetryStream, invalid,
+    NativeRecordIdentity, Result, Serialize, SourcePartition, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion, TS, TelemetryStream, invalid,
 };
-use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticSignal};
+use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_model::ObservationBounds;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::LocalResourceReadScope;
@@ -36,15 +35,7 @@ impl SourceReadFocus {
         {
             return Ok(None);
         }
-        let TelemetryRecord::Activity(original) = &row.record else { return Ok(None) };
-        reference.validate_canonical_record(source, &row.record)?;
-        if row.capture != reference.capture
-            || row.batch_id != reference.batch_id
-            || row.payload_sha256()? != reference.payload_sha256
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(request) = episode.original_request_focus(source, original, reference)? else { return Ok(None) };
+        let Some(request) = episode.request_from_activity_export(source, reference, row)? else { return Ok(None) };
         if !request.is_readable_secondary_recovery_focus() {
             return Ok(None);
         }
@@ -93,45 +84,25 @@ impl ReadableSecondaryRecoveryAnswer {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
         let request = focus.readable_secondary_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(header)),
-            scope: Some(_),
-        } = &source.observation
-        else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        let authority = SourceReadExecutionScope::from_context(focus.question, &header.execution)?;
-        if !focus.matches_basis(original_source, original, &authority)
-            || !source.partition_is_consistent()
-            || !source.observation.covers_request()
-            || source.observation.source_read_question() != Some(focus.question)
-            || header.focus_key != focus.key()?
-            || !capture.is_valid()
-            || capture.capture == focus.basis.capture
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || snapshot.records as usize != rows.len()
-            || rows.len() > 1
-        {
+        let result = focus.snapshot_result(
+            SourceReadQuestion::ReadableSecondaryRecovery,
+            original_source,
+            original,
+            source,
+            capture,
+        )?;
+        if result.snapshot.records as usize != rows.len() || rows.len() > 1 {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let observation = match rows {
             [] => None,
             [(reference, row)] => {
-                reference.validate_canonical_record(source, &row.record)?;
-                let TelemetryRecord::Operational(crate::Observation {
-                    body: crate::ObservationBody::Engine(fact), ..
-                }) = &row.record
+                let crate::Observation { body: crate::ObservationBody::Engine(fact), .. } =
+                    result.point(reference, row)?
                 else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
-                if row.capture != capture.capture
-                    || row.batch_id != reference.batch_id
-                    || row.payload_sha256()? != reference.payload_sha256
-                    || reference.capture_ref() != *capture
-                    || reference.row_ordinal != 0
-                    || !fact.fits_readable_secondary_recovery_request(request, source)
-                {
+                if reference.row_ordinal != 0 || !fact.fits_readable_secondary_recovery_request(request, source) {
                     return Err(culprit_model::locate_error!(invalid()));
                 }
                 Some((*reference).clone())
@@ -142,8 +113,8 @@ impl ReadableSecondaryRecoveryAnswer {
             basis: focus.basis.as_ref().clone(),
             basis_context: focus.original_context(original_source)?,
             result: capture.clone(),
-            result_context: header.execution.as_ref().clone(),
-            source_state: snapshot.coverage_state()?,
+            result_context: result.context.clone(),
+            source_state: result.snapshot.coverage_state()?,
             observation,
         };
         if !answer.is_valid() {
@@ -169,19 +140,15 @@ impl ReadableSecondaryRecoveryAnswer {
                 _ => self.observation.is_none(),
             }
     }
-    pub(in crate::telemetry) fn matches_point_fields(
+    pub(crate) fn matches_window(
         &self,
-        valid: bool,
-        context: &NativeReadContext,
-        focus: &ActivityRequestFocus,
-        key: Result<String>,
+        window: &culprit_protocol::secondary_recovery::RecoveryWindow<'_, ActivityRequestFocus>,
     ) -> bool {
         self.is_valid()
-            && valid
-            && context == &self.result_context
-            && focus.parent == self.basis
+            && window.context() == &self.result_context
+            && window.focus().parent == self.basis
             && self.observation.as_ref().is_some_and(|r| {
-                key.is_ok_and(|key| {
+                window.key().is_ok_and(|key| {
                     r.native_key
                         == NativeRecordIdentity::Operational {
                             source: culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.into(),
@@ -196,35 +163,5 @@ impl ReadableSecondaryRecoveryAnswer {
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(self.observation.iter())
-    }
-}
-impl DiagnosticEpisode {
-    pub fn complete_readable_secondary_recovery(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let answer =
-            ReadableSecondaryRecoveryAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::ReadableSecondaryRecovery(Box::new(answer))),
-            },
-        )
     }
 }

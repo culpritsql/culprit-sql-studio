@@ -1,5 +1,11 @@
 //! Portable job-execution report shapes and source-coverage validation.
 
+mod executions;
+pub use executions::{
+    JobExecution, JobExecutionEvent, JobExecutionProjection, JobExecutionReference, JobSubject, JobTimeline,
+    NativeExecution, NativeJobIdentity,
+};
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

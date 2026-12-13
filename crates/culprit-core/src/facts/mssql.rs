@@ -1,31 +1,16 @@
 //! SQL Server native facts (`MssqlFact`).
 
 use culprit_mssql::{
-    agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
-    catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-    operations::{cdc::MSSQL_CDC_STATUS_SOURCE, transactions::MssqlCleanupHorizon},
-    plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
-    request_work::{
-        execution_profile::{MssqlExecutionOperators, MssqlExecutionProfiles},
-        original::MssqlCurrentRequestPlan,
-        page_waits::capture::ActivityRequestSelector,
-        task_space::TaskRequestContext,
-    },
-    resources::{
-        files::MssqlDatabaseFile, hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-        pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
-    },
+    operations::transactions::MssqlCleanupHorizon,
+    request_work::{page_waits::capture::ActivityRequestSelector, task_space::TaskRequestContext},
+    resources::files::MssqlDatabaseFile,
 };
 
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use culprit_mssql_portable::plan::MssqlExtendedEventObservation;
 
-use culprit_model::{
-    ActivityKey,
-    error_detail::CollectionStop,
-    identity::{FocusedRequestMembership, NativeIdentity},
-};
-use culprit_protocol::{DefinitionContentKind, DefinitionReference, NativeReadContext};
+use culprit_model::{ActivityKey, identity::NativeIdentity};
+use culprit_protocol::NativeReadContext;
 
 mod logical_capture;
 pub(super) mod sharing;
@@ -196,13 +181,12 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
     CapturedOperationalRead,
     RecordedChangeCaptureHistories,
     CompilationSnapshot,
-    MssqlAgentJobsSnapshot,
+    crate::Observation,
     CleanupSnapshot,
     StorageRead,
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlReadableSecondaryRecoveryPoint,
     MssqlQualificationReadWork,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
@@ -213,25 +197,6 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
 
 pub(crate) trait MssqlHostFact {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn recovery_reader(
-        &self,
-        source: &CollectionDescription,
-    ) -> Option<(FocusedRequestMembership, &ActivityObservation)>;
-    fn is_valid_sample(&self) -> bool;
-    fn matches_sample_key(&self, key: &str) -> bool;
-    fn matches_sample_source(&self, source: &str) -> bool;
-    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<crate::Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<Self>
-    where
-        Self: Sized;
-    fn is_valid_jobs_read(&self) -> bool;
-    fn jobs_context(&self) -> Option<&NativeReadContext>;
-    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
@@ -246,291 +211,6 @@ impl MssqlHostFact for MssqlFact {
         match self {
             Self::SourceQuestion(question) => Some(SourceReadQuestion::Mssql(*question)),
             Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
-            _ => None,
-        }
-    }
-
-    fn recovery_reader(
-        &self,
-        source: &CollectionDescription,
-    ) -> Option<(FocusedRequestMembership, &ActivityObservation)> {
-        match self {
-            Self::ReadableSecondaryRecovery(point) if point.fits_source(source) => {
-                Some((point.membership, &point.focus.original))
-            }
-            _ => None,
-        }
-    }
-
-    fn is_valid_sample(&self) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.is_valid(),
-            _ => self.is_valid_native_sample(),
-        }
-    }
-
-    fn matches_sample_key(&self, key: &str) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.key().is_ok_and(|value| value == key),
-            _ => self.matches_native_sample_key(key),
-        }
-    }
-
-    fn matches_sample_source(&self, source: &str) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-            _ => self.matches_native_sample_source(source),
-        }
-    }
-
-    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
-        let reference = |kind, suffix: String, payload| DefinitionReference {
-            kind,
-            pointer: format!("{prefix}/{suffix}").into(),
-            payload,
-        };
-        match self {
-            Self::MssqlCacheEntryMemory(value) => value
-                .statements
-                .iter()
-                .enumerate()
-                .map(|(index, statement)| {
-                    reference(DefinitionContentKind::Sql, format!("statements/{index}/statement"), &statement.statement)
-                })
-                .collect(),
-            Self::MssqlIndex(value) => value
-                .filter
-                .as_ref()
-                .map(|v| reference(DefinitionContentKind::Expression, "filter/payload".into(), &v.payload))
-                .into_iter()
-                .collect(),
-            Self::TaskSpace(value) => value
-                .request
-                .as_ref()
-                .map(|r| reference(DefinitionContentKind::Sql, "request/statement".into(), &r.statement))
-                .into_iter()
-                .collect(),
-            Self::PageWait(value) => {
-                vec![reference(DefinitionContentKind::Sql, "request/statement".into(), &value.request.statement)]
-            }
-            Self::PageTaskHolders(value) => {
-                let mut fields = Vec::new();
-                if let Some(page) = &value.page {
-                    fields.push(reference(
-                        DefinitionContentKind::Sql,
-                        "page/request/statement".into(),
-                        &page.request.statement,
-                    ));
-                }
-                for (bound, point) in [("before", &value.before), ("after", &value.after)] {
-                    if let Some(request) = &point.holder.request {
-                        fields.push(reference(
-                            DefinitionContentKind::Sql,
-                            format!("{bound}/holder/request/statement"),
-                            &request.statement,
-                        ));
-                    }
-                }
-                fields
-            }
-            Self::PageWaitWriters(value) => {
-                let mut fields = Vec::new();
-                if let Some(page) = &value.page {
-                    fields.push(reference(
-                        DefinitionContentKind::Sql,
-                        "page/request/statement".into(),
-                        &page.request.statement,
-                    ));
-                }
-                for (index, candidate) in value.candidates.iter().enumerate() {
-                    fields.push(reference(
-                        DefinitionContentKind::Plan,
-                        format!("candidates/{index}/plan"),
-                        &candidate.plan,
-                    ));
-                    if let Some(request) = &candidate.request {
-                        fields.push(reference(
-                            DefinitionContentKind::Sql,
-                            format!("candidates/{index}/request/statement"),
-                            &request.statement,
-                        ));
-                    }
-                }
-                fields
-            }
-            Self::MssqlCurrentExecutionProfile(value) => {
-                let mut fields = vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)];
-                if let Some(work) = &value.work
-                    && let MssqlCurrentRequestPlan::Observed { plan, .. } = &work.current_plan
-                {
-                    fields.push(reference(DefinitionContentKind::Plan, "work/current_plan/plan".into(), plan));
-                }
-                if let MssqlExecutionProfiles::Observed {
-                    operators: MssqlExecutionOperators::Observed { nodes, .. },
-                    ..
-                } = &value.profiles
-                {
-                    for (index, node) in nodes.iter().enumerate() {
-                        fields.push(reference(
-                            DefinitionContentKind::Expression,
-                            format!("profiles/operators/nodes/{index}/predicate"),
-                            &node.predicate,
-                        ));
-                        fields.push(reference(
-                            DefinitionContentKind::Expression,
-                            format!("profiles/operators/nodes/{index}/seek_predicate"),
-                            &node.seek_predicate,
-                        ));
-                    }
-                }
-                fields
-            }
-            Self::MssqlWorkerStarvation(value) => value
-                .requests
-                .iter()
-                .enumerate()
-                .map(|(index, request)| {
-                    reference(
-                        DefinitionContentKind::Sql,
-                        format!("requests/{index}/observation/statement"),
-                        &request.observation.statement,
-                    )
-                })
-                .collect(),
-            Self::CompilerWaiter(value) => {
-                vec![reference(DefinitionContentKind::Sql, "request/statement".into(), &value.request.statement)]
-            }
-            Self::MssqlExtendedEvent(value) => {
-                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
-            }
-            Self::MssqlStatementGrants(value) => {
-                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
-            }
-            Self::MssqlQueryCompilation(value) => {
-                vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)]
-            }
-            Self::MssqlColumn(column) => [
-                column
-                    .default
-                    .as_ref()
-                    .map(|v| reference(DefinitionContentKind::Expression, "default/payload".into(), &v.payload)),
-                column
-                    .computed
-                    .as_ref()
-                    .map(|v| reference(DefinitionContentKind::Expression, "computed/payload".into(), &v.payload)),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            Self::MssqlCheckConstraint(value) => {
-                vec![reference(
-                    DefinitionContentKind::Expression,
-                    "definition/payload".into(),
-                    &value.definition.payload,
-                )]
-            }
-            Self::MssqlPartitionBoundary(value) => value
-                .display_value
-                .as_ref()
-                .map(|v| reference(DefinitionContentKind::Expression, "display_value/payload".into(), &v.payload))
-                .into_iter()
-                .collect(),
-            Self::MssqlCachedDefinition(value) => vec![
-                reference(DefinitionContentKind::Sql, "statement/payload".into(), &value.statement.payload),
-                reference(DefinitionContentKind::Plan, "estimated_plan/payload".into(), &value.estimated_plan.payload),
-            ],
-            Self::MssqlRetainedPlan(value) => vec![
-                reference(DefinitionContentKind::Sql, "statement/payload".into(), &value.statement.payload),
-                reference(DefinitionContentKind::Plan, "batch_plan/payload".into(), &value.batch_plan.payload),
-            ],
-            Self::ExecutionGrant(value) => value
-                .request
-                .as_ref()
-                .map(|r| reference(DefinitionContentKind::Sql, "request/statement".into(), &r.statement))
-                .into_iter()
-                .collect(),
-            Self::ReadableSecondaryRecovery(value) => vec![reference(
-                DefinitionContentKind::Sql,
-                "focus/original/statement".into(),
-                &value.focus.original.statement,
-            )],
-            Self::CurrentRequestWork(value) => {
-                let mut fields = vec![reference(DefinitionContentKind::Sql, "statement".into(), &value.statement)];
-                if let MssqlCurrentRequestPlan::Observed { plan, .. } = &value.work.current_plan {
-                    fields.push(reference(DefinitionContentKind::Plan, "work/current_plan/plan".into(), plan));
-                }
-                fields
-            }
-            Self::MssqlTuningRecommendation(value) => {
-                vec![reference(DefinitionContentKind::Script, "script".into(), &value.script)]
-            }
-            Self::MssqlTuningQueryHint(value) => {
-                vec![reference(DefinitionContentKind::Hint, "hint".into(), &value.hint)]
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<crate::Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<Self> {
-        match self {
-            Self::MssqlAgentJobsScope { .. } => {
-                let snapshot = MssqlAgentJobsSnapshot::from_source(source, observations)?;
-                if !snapshot.is_valid_read(read_complete) {
-                    return Err(CollectionStop::InvalidPage.error());
-                }
-                Ok(Self::AgentJobs { snapshot: Box::new(snapshot), read_complete })
-            }
-            _ => Err(CollectionStop::InvalidPage.error()),
-        }
-    }
-
-    fn is_valid_jobs_read(&self) -> bool {
-        match self {
-            Self::AgentJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
-            _ => false,
-        }
-    }
-
-    fn jobs_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            Self::AgentJobs { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
-    fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
-        use crate::source_id;
-        use culprit_model::MeasurementScope;
-        match self {
-            Self::IndexedViews(_) => Some((culprit_model::coverage::sources::INDEXES, MeasurementScope::Database)),
-            Self::ManagedInstanceResources(_) => {
-                Some((MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MeasurementScope::Server))
-            }
-            Self::PoolSettings(_) => Some((MSSQL_POOL_SETTINGS_SOURCE, MeasurementScope::Server)),
-            Self::CachedRuntime(_) => Some((CACHED_RUNTIME_READ_SOURCE, MeasurementScope::Database)),
-            Self::MemoryClerks(_) => Some((source_id::MEMORY_CLERKS, MeasurementScope::Server)),
-            Self::ChangeCapture(_) => Some((MSSQL_CDC_STATUS_SOURCE, MeasurementScope::Database)),
-            Self::TempdbMetadataMemory(_) => Some((source_id::TEMPDB_METADATA_MEMORY, MeasurementScope::Server)),
-            Self::HyperscaleLogComponents(_) => Some((HYPERSCALE_LOG_COMPONENTS_SOURCE, MeasurementScope::Database)),
-            Self::QueryCompilation(_) => Some((source_id::QUERY_COMPILATION, MeasurementScope::Database)),
-            Self::AgentJobs { .. } => Some((MSSQL_AGENT_JOBS_SOURCE, MeasurementScope::Server)),
-            Self::ExtendedEvents(v) => Some((v.source.as_str(), MeasurementScope::Server)),
-            Self::MemoryFailures(v) => Some((v.source.as_str(), v.scope)),
-            Self::Storage(_) => Some((source_id::FILE_CAPACITY, MeasurementScope::Database)),
-            Self::DatabasePropertiesRead(_) => Some((DATABASE_PROPERTIES_SOURCE, MeasurementScope::Database)),
-            Self::PageWaits(_) => Some((source_id::PAGE_WAIT_TARGETS, MeasurementScope::Database)),
-            Self::TaskSpaceRead(_) => Some((source_id::TASK_SPACE, MeasurementScope::Server)),
-            Self::CompilerAdmission(_) => Some((source_id::COMPILATION_GATEWAYS, MeasurementScope::Server)),
-            Self::DatabasePerformanceCounters(_) => Some((source_id::PERFORMANCE_COUNTERS, MeasurementScope::Database)),
-            Self::RuntimeFragments(_) => Some((source_id::QUERY_STORE, MeasurementScope::Database)),
-            Self::QueryWaitFragments(_) => {
-                Some((culprit_model::coverage::sources::QUERY_WAITS, MeasurementScope::Database))
-            }
             _ => None,
         }
     }

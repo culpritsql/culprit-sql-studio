@@ -103,7 +103,7 @@ impl SourceReadStages {
     fn continuation_is_valid(&self, stage: &SourceReadStage) -> bool {
         match &stage.focus.prerequisite {
             SourceReadPrerequisite::Postgres(proof) => {
-                proof.continuation().is_none_or(|continuation| continuation.first_answer(self).is_some())
+                proof.continuation().is_none_or(|continuation| continuation.follows_first(self))
             }
             _ => true,
         }

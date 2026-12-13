@@ -9,6 +9,7 @@ use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
+use culprit_protocol::secondary_recovery::{RecoveryReaderEvidence, RecoveryReaderRole};
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, FleetCollectionEvent, OutboxLimits, SourceShutdown, TelemetryStream,
 };
@@ -404,7 +405,7 @@ async fn ended_source(
         else {
             return Err(CollectionStop::InvalidPage.error());
         };
-        assert!(culprit_core::telemetry::postgres_recovery_fits_source(point, &description));
+        assert!(description.matches_recovery(&point.verified_window().unwrap()));
         assert_eq!(source.finish().await?, SourceCompletion::Verified);
         Ok::<_, culprit_model::error::Error>(point.as_ref().clone())
     }

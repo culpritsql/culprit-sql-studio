@@ -2,6 +2,7 @@ use super::*;
 use crate::collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
 use crate::{NewConnection, ProviderRegistration};
 use culprit_auth::{AuthenticationInput, DatabaseAuthentication, DatabaseCredential};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::{LiveState, Provider};
 use culprit_model::Secret;
 use culprit_model::{
@@ -334,7 +335,9 @@ async fn standalone_raw_page_targets_reach_normal_route_validation_without_a_par
     let state = Arc::new(Boundaries::default());
     let workspace = configured(&directory.path().join("workspace"), &state);
     let request = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PageWaitTargets,
+        ))),
         ..baseline_request()
     };
     request.validate().unwrap();

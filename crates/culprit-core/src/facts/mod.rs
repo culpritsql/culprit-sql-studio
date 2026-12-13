@@ -241,7 +241,7 @@ impl EngineFact {
     pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
         let grammar = profile.grammar();
         match self {
-            Self::Mssql(fact) => fact.redact_sample(grammar, |point| point.redact_for_grammar(grammar)),
+            Self::Mssql(fact) => fact.redact_sample(grammar),
             Self::Postgres(fact) => fact.redact_sample(
                 |actor| actor.redact_for_grammar(grammar),
                 |request| request.original.redact_for_grammar(grammar),
@@ -254,14 +254,15 @@ impl EngineFact {
     }
 
     pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
+        let mut fields = culprit_protocol::DefinitionFields::new(prefix);
         match self {
-            Self::Mssql(fact) => fact.definition_fields(prefix),
-            Self::Postgres(fact) => fact.definition_fields(prefix),
-            Self::Mysql(fact) => fact.definition_fields(prefix),
-            Self::Yugabyte(_) => Vec::new(),
-            Self::Clickhouse(fact) => fact.definition_fields(prefix),
-            Self::Sqlite(_) => Vec::new(),
+            Self::Mssql(fact) => fact.record_definitions(&mut fields),
+            Self::Postgres(fact) => fact.record_definitions(&mut fields),
+            Self::Mysql(fact) => fact.record_definitions(&mut fields),
+            Self::Clickhouse(fact) => fact.record_definitions(&mut fields),
+            Self::Yugabyte(_) | Self::Sqlite(_) => {}
         }
+        fields.into_references()
     }
 
     pub(crate) fn default_sample_scope(&self) -> culprit_model::MeasurementScope {
@@ -275,43 +276,12 @@ impl EngineFact {
         }
     }
 
-    pub fn recovery_reader(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-    ) -> Option<(culprit_model::identity::FocusedRequestMembership, &crate::telemetry::ActivityObservation)> {
-        match self {
-            Self::Postgres(fact) => fact.recovery_reader(source),
-            Self::Mssql(fact) => fact.recovery_reader(source),
-            Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) | Self::Yugabyte(_) => None,
-        }
-    }
-
     pub fn is_jobs_scope(&self) -> bool {
         match self {
             Self::Postgres(fact) => fact.is_jobs_scope(),
             Self::Mysql(fact) => fact.is_jobs_scope(),
             Self::Mssql(fact) => fact.is_jobs_scope(),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub fn jobs_from_source(
-        source: &crate::telemetry::CollectionDescription,
-        observations: Vec<crate::Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<Self> {
-        use crate::telemetry::SourceObservation;
-        use culprit_model::error_detail::CollectionStop;
-        let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &source.observation else {
-            return Err(CollectionStop::InvalidPage.error());
-        };
-        match scope {
-            Self::Mssql(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Mssql),
-            Self::Postgres(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Postgres),
-            Self::Mysql(fact) => fact.jobs_from_source(source, observations, read_complete).map(Self::Mysql),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-            }
         }
     }
 
@@ -496,7 +466,7 @@ impl EngineFact {
             Self::Mssql(fact) => fact.singleton_envelope(),
             Self::Postgres(fact) => fact.singleton_envelope(),
             Self::Mysql(fact) => fact.singleton_envelope(),
-            Self::Yugabyte(fact) => fact.singleton_envelope(),
+            Self::Yugabyte(fact) => fact.singleton_envelope(|read| &read.source),
             Self::Clickhouse(_) => None,
             Self::Sqlite(fact) => Some(fact.singleton_envelope()),
         }
@@ -807,29 +777,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn fits_readable_secondary_recovery_request(
-        &self,
-        request: &crate::telemetry::ActivityRequestFocus,
-        source: &crate::telemetry::CollectionDescription,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.fits_readable_secondary_recovery_request(request, source),
-            Self::Postgres(fact) => fact.fits_readable_secondary_recovery_request(request, source),
-            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn matches_readable_secondary_recovery_answer(
-        &self,
-        answer: &crate::telemetry::ReadableSecondaryRecoveryAnswer,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.matches_readable_secondary_recovery_answer(answer),
-            Self::Postgres(fact) => fact.matches_readable_secondary_recovery_answer(answer),
-            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
     pub(crate) fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> FactShareDisposition {
         match self {
             Self::Mssql(fact) => {
@@ -1078,24 +1025,38 @@ impl Snapshot {
         self.observations.iter().find_map(|obs| obs.body.engine_fact()?.maintenance_progress())
     }
 
-    /// Borrow whichever scheduler/agent/event jobs fact this snapshot carries.
-    pub fn jobs_fact(&self) -> Option<&EngineFact> {
-        self.observations.iter().find_map(|obs| obs.body.engine_fact().filter(|fact| fact.is_jobs_fact()))
+    /// A scheduler capture occupies exactly one unkeyed slot. Its envelope must
+    /// agree with its native owner before any caller can rely on the payload.
+    pub fn jobs_fact(&self) -> culprit_model::Result<Option<&EngineFact>> {
+        let mut jobs = self.observations.iter().filter_map(|row| {
+            let fact = row.body.engine_fact().filter(|fact| fact.is_jobs_fact())?;
+            Some((row, fact))
+        });
+        let Some((row, fact)) = jobs.next() else { return Ok(None) };
+        if jobs.next().is_some() || !row.is_snapshot_envelope(fact) {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        Ok(Some(fact))
     }
 
     pub fn jobs_fact_mut(&mut self) -> Option<&mut EngineFact> {
+        self.jobs_fact().ok()??;
         self.observations.iter_mut().find_map(|obs| obs.body.engine_fact_mut().filter(|fact| fact.is_jobs_fact()))
     }
 
-    pub fn set_jobs_fact(&mut self, value: Option<EngineFact>) {
-        self.observations.retain(|obs| !matches!(&obs.body, ObservationBody::Engine(fact) if fact.is_jobs_fact()));
-        if let Some(fact) = value
-            && fact.is_jobs_fact()
+    /// A snapshot holds at most one entry for the selected slot. Its native owner
+    /// provides the source and scope for both initial capture and replay.
+    fn replace_singleton(&mut self, matches: fn(&EngineFact) -> bool, value: Option<impl Into<EngineFact>>) {
+        self.observations.retain(|row| !row.body.engine_fact().is_some_and(matches));
+        if let Some(fact) = value.map(Into::into).filter(matches)
             && let Some((source, scope)) = fact.singleton_envelope()
         {
-            let source = source.to_owned();
-            self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact)));
+            self.observations.push(Observation::new(source.to_owned(), scope, ObservationBody::Engine(fact)));
         }
+    }
+
+    pub fn set_jobs_fact(&mut self, value: Option<EngineFact>) {
+        self.replace_singleton(EngineFact::is_jobs_fact, value);
     }
 
     /// Borrow whichever retained native-failures fact this snapshot carries.
@@ -1104,15 +1065,7 @@ impl Snapshot {
     }
 
     pub fn set_native_failures_fact(&mut self, value: Option<EngineFact>) {
-        self.observations
-            .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(fact) if fact.is_native_failures_fact()));
-        if let Some(fact) = value
-            && fact.is_native_failures_fact()
-            && let Some((source, scope)) = fact.singleton_envelope()
-        {
-            let source = source.to_owned();
-            self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact)));
-        }
+        self.replace_singleton(EngineFact::is_native_failures_fact, value);
     }
 
     pub fn maintenance_progress_mut(&mut self) -> Option<&mut crate::telemetry::MaintenanceProgressSnapshot> {

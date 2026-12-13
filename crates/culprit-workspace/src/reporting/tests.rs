@@ -729,6 +729,52 @@ fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
 }
 
 #[test]
+fn timeline_replay_requires_one_untampered_scheduler_envelope() {
+    use culprit_core::analysis::jobs::{execution_events_snapshot, recorded_executions_match};
+    let (snapshot, event) = timescale_replay_event();
+    let position = snapshot
+        .observations
+        .iter()
+        .position(|row| row.body.engine_fact().is_some_and(|fact| fact.is_jobs_fact()))
+        .unwrap();
+    let rejects = |scan: &Snapshot| {
+        assert!(execution_events_snapshot(scan).is_err());
+        assert!(!recorded_executions_match(scan, &[&event]).unwrap());
+    };
+    let mut duplicated = snapshot.clone();
+    duplicated.observations.push(snapshot.observations[position].clone());
+    rejects(&duplicated);
+    let mut misplaced = snapshot.clone();
+    misplaced.observations[position].scope = culprit_model::MeasurementScope::Server;
+    rejects(&misplaced);
+    let mut renamed = snapshot.clone();
+    renamed.observations[position].source = "different-capture".to_owned().into();
+    rejects(&renamed);
+    let mut keyed = snapshot;
+    keyed.observations[position].key = event.id.clone();
+    rejects(&keyed);
+}
+
+#[test]
+fn an_exact_job_reference_cannot_authorize_an_unrelated_timeline_claim() {
+    use culprit_core::analysis::jobs::recorded_executions_match;
+
+    let (snapshot, event) = timescale_replay_event();
+    assert!(recorded_executions_match(&snapshot, &[&event]).unwrap());
+    for field in ["table", "object", "after"] {
+        let mut changed = event.clone();
+        match field {
+            "table" => changed.table = Some("unrelated_table".into()),
+            "object" => changed.object = Some("unrelated_object".into()),
+            "after" => changed.after = Some(snapshot.taken_at.clone()),
+            _ => unreachable!(),
+        }
+        assert!(!changed.job_execution_is_valid());
+        assert!(!recorded_executions_match(&snapshot, &[&changed]).unwrap(), "{field}");
+    }
+}
+
+#[test]
 fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     use culprit_core::JobExecutionIdentity;
     use culprit_model::JobExecutionStatus;
@@ -774,7 +820,10 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
             "namespace" => reference.acquisition.namespace = value,
             "clock" => reference.acquisition.observed_from = value,
             "native" => {
-                let JobExecutionIdentity::TimescaleHistory { run_id, .. } = &mut reference.native else {
+                let JobExecutionIdentity::TimescaleHistory(
+                    culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity { run_id, .. },
+                ) = &mut reference.native
+                else {
                     panic!("expected Timescale history");
                 };
                 *run_id = value;
@@ -783,7 +832,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
             "at" | "precision" => wrong.at = value,
             _ => unreachable!(),
         }
-        assert!(reference.is_valid());
+        assert!(reference.verified().is_ok());
         assert_ne!(wrong, event, "{field}");
         report.evidence.as_mut().unwrap().recorded_changes = vec![wrong];
         reports::save(&directory, &report).unwrap();

@@ -2,6 +2,7 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use crate::capture_fixtures::statement_grants::{StatementGrantCase, statement_grant_evidence};
 use culprit_core::source_id;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::ErrorCode;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -131,7 +132,7 @@ pub fn cache_entry_memory_evidence(case: CacheEntryMemoryCase) -> (CollectionDes
     source.source = source_id::CACHE_ENTRY_MEMORY.into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CacheEntryMemory)),
             observed_from: "2020-01-01T06:00:02Z".into(),
             observed_until: "2020-01-01T06:00:03Z".into(),
             records: records.len() as u32,
@@ -314,7 +315,7 @@ pub fn assert_cache_entry_memory_capture(
     else {
         panic!()
     };
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory));
+    assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CacheEntryMemory)));
     assert!(focus.is_valid());
     assert_eq!(source.observation.range().unwrap(), TelemetryRange::Focused { key: focus.key().unwrap() });
     for row in capture.records() {

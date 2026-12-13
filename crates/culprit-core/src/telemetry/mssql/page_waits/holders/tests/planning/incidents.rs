@@ -1,5 +1,6 @@
 use super::{CollectionDescription, Result, Scenario, SnapshotDataset, WaitResourceKind, fixture};
 use crate::telemetry::MssqlPageTaskHolder;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate,
     DiagnosticPageTaskHolderRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord,
@@ -326,7 +327,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageTaskHolders)),
                     observed_from: context.observed_from.clone(),
                     observed_until: context.observed_until.clone(),
                     records: 1,

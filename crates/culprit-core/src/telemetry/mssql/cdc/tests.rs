@@ -1,4 +1,5 @@
 use super::{CollectionDescription, SourceContinuity, StateSnapshotDescription};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{ExportedRecord, SnapshotDataset, SourceObservation, TelemetryRecord};
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 use culprit_mssql::operations::cdc::{
@@ -32,7 +33,7 @@ fn description(point: &MssqlCdcObservation) -> CollectionDescription {
         source: "mssql-cdc".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::Cdc),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc)),
             observed_from: point.context.observed_from.clone(),
             observed_until: point.context.observed_until.clone(),
             records: 1,

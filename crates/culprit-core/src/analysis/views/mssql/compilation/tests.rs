@@ -1,4 +1,4 @@
-use super::{CompilationEvidence, CompilationReport, MssqlQueryCompilation, Result, SourceOutcome};
+use super::{CompilationEvidence, CompilationReport, Result, SourceOutcome};
 use culprit_model::t;
 use culprit_model::{coverage::SourceState, resources::CompilationMemory, time::ResetMarker};
 use culprit_model::{
@@ -6,6 +6,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
 
 pub(crate) fn explain_native(
     observations: &[&crate::Observation],

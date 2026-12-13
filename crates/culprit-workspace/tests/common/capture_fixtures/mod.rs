@@ -1,5 +1,6 @@
 //! Offline captures exercised by Workspace unit tests, integration tests and sample exporters.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::query_store::compilation::{MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
@@ -146,11 +147,11 @@ pub fn assert_memory_participants_capture(
     let dataset = source.observation.snapshot().expect("native memory snapshot").dataset;
     match &source.target {
         CollectionTarget::Database(_) => {
-            assert_eq!(dataset, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))
+            assert_eq!(dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)))
         }
         CollectionTarget::ConfiguredConnection(_) => panic!("native memory fixture cannot represent collector control"),
         CollectionTarget::Shared(resource) => {
-            assert_eq!(dataset, SnapshotDataset::Mysql(MysqlDataset::SessionMemory));
+            assert_eq!(dataset, SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::SessionMemory)));
             assert_eq!(resource.kind, SharedResourceKind::Instance);
         }
     }
@@ -290,7 +291,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
     let source = culprit_core::source_id::QUERY_COMPILATION;
     manifest.source.source = "query-compilation-fixture".into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
         records: 1,

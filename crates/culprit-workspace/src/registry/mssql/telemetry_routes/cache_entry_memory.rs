@@ -1,5 +1,6 @@
 //! Composed SQL Server cache-entry-memory tests driven through the installed SQL Server binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
@@ -150,7 +151,9 @@ fn replies(final_rows: Vec<NativeRow>, final_owner: NativeRow) -> Replies {
 async fn focus() -> CacheEntryMemoryFocus {
     let grants_request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::StatementGrants)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::StatementGrants,
+        ))),
         budget: CollectionBudget { page_rows: 2, max_snapshot_rows: 100, ..Default::default() },
     };
     let script = StreamScript {
@@ -178,7 +181,7 @@ async fn focus() -> CacheEntryMemoryFocus {
     let SourceCompletion::Snapshot { snapshot, .. } = &completion else {
         panic!("expected streamed StatementGrants snapshot completion");
     };
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::StatementGrants));
+    assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)));
     assert_eq!(snapshot.records, 2);
     assert_eq!(src.close().await, SourceShutdown::Quiescent);
     let completed = description.completed(completion).unwrap().unwrap();
@@ -221,7 +224,9 @@ async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_
     focus.statements.clear();
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested)).is_err());
-    requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory));
+    requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+        MssqlDataset::CacheEntryMemory,
+    )));
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
     assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested)).is_err());
 }

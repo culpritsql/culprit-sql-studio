@@ -5,6 +5,7 @@ use crate::collector::delivery::file_store::FileOwnership;
 use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::{CommittedRange, RangeManifest};
+use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::DeliveryProblem, plan::digest, time::SourceContinuity,
@@ -105,7 +106,7 @@ impl CapturedInvestigation {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     observed_from: result.observed_from.clone(),
                     observed_until: result.observed_until.clone(),
                     records: 1,
@@ -124,7 +125,7 @@ impl CapturedInvestigation {
             CollectionRequest {
                 subject: CollectionSubject::Database,
                 selection: CollectionSelection::focused_wait_snapshot(
-                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     Box::new(intent.focus.page_wait().unwrap().clone()),
                 ),
                 budget: intent.budget.clone(),

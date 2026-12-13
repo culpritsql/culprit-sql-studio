@@ -6,6 +6,8 @@ use culprit_model::{
 };
 use std::collections::BTreeMap;
 
+pub mod binding;
+
 pub struct StoredQuery {
     pub identity: NativeQueryIdentity,
     pub origin: StatementOrigin,

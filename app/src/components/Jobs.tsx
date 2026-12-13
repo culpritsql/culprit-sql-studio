@@ -1,5 +1,5 @@
 import type { EngineFact } from "../gen/EngineFact";
-import type { JobExecution } from "../gen/JobExecution";
+import type { JobExecution } from "../lib/report-events";
 import type { JobsReport } from "../gen/JobsReport";
 import { findingMetric } from "../lib/format";
 import { t } from "../lib/i18n";

@@ -2,6 +2,7 @@ use super::TelemetryRecord;
 use culprit_model::NativeQueryIdentity;
 use culprit_mssql::operations::transactions::MssqlCleanupTransaction;
 
+mod current_work;
 mod execution_profile;
 mod output_grant;
 mod query_compilation;
@@ -10,25 +11,6 @@ mod temporary;
 mod workers;
 
 pub use execution_profile::CurrentExecutionPrerequisite;
-
-/// Validate both the canonical native record and the envelope actually supplied for this receipt.
-fn original_point<'a>(
-    source: &crate::telemetry::CollectionDescription,
-    receipt: &culprit_protocol::DiagnosticEvidenceRef,
-    row: &'a crate::telemetry::ExportedRecord,
-) -> culprit_model::error::Result<&'a crate::Observation> {
-    receipt.validate_canonical_record(source, &row.record)?;
-    if receipt.capture != row.capture
-        || receipt.batch_id != row.batch_id
-        || receipt.payload_sha256 != row.payload_sha256()?
-    {
-        return Err(culprit_model::locate_error!(super::invalid()));
-    }
-    let TelemetryRecord::Operational(point) = &row.record else {
-        return Err(culprit_model::locate_error!(super::invalid()));
-    };
-    Ok(point)
-}
 
 pub(in crate::telemetry::source_read) fn retains_query_compilation_record(
     record: &TelemetryRecord,

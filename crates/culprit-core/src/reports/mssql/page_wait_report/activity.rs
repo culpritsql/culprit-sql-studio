@@ -1,5 +1,6 @@
 //! Original Activity bodies qualify recorded request context independently from later task rechecks.
 
+use crate::telemetry::NativeDataset;
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds};
@@ -113,7 +114,7 @@ fn validate_tasks(source: &CollectionDescription, frame: &ActivityFrameEvidence<
     };
     let context = source.snapshot_read_context()?;
     if !original.is_valid()
-        || snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
+        || snapshot.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
         || source.target.engine() != culprit_portable_roster::engine_ids::MSSQL
         || source.target.database().is_none()
         || !source.observation.covers_request()
@@ -132,7 +133,7 @@ fn validate_focused(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<()> {
     let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
-    if snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)
+    if snapshot.dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))
         || original.original.scope != ActivityScopeBasis::RequestDatabase
         || !source.observation.covers_request()
         || !original.matches_capture_scope(source)

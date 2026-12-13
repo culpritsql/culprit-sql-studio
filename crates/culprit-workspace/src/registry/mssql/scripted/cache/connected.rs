@@ -1,5 +1,6 @@
 use super::*;
 use CacheRead::{Definitions as CachedDefinitions, RetainedPlans, Runtime as CachedRuntime};
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
 #[derive(Clone, Copy)]
@@ -58,16 +59,18 @@ fn source(
     replies.push(Ok(vec![before]));
     replies.push(Ok(vec![if edition == 5 { native::pressure() } else { instance_pressure() }]));
     match cache_dataset(recipe) {
-        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => replies.push(Ok(native::spill_columns())),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) => {
+            replies.push(Ok(native::spill_columns()))
+        }
         SnapshotDataset::RetainedPlans => {
             replies.push(Ok(vec![native::feature(1, 1)]));
             replies.push(Ok(vec![NativeRow::of(&[("value", Val::Int(1))])]));
         }
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) => {}
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)) => {}
         _ => panic!("only the three local cache recipes"),
     }
     replies.push(Ok(vec![if edition == 5 { native::pressure() } else { instance_pressure() }]));
-    if cache_dataset(recipe) != SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) {
+    if cache_dataset(recipe) != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) {
         replies.push(Ok(vec![native::binding_row(native_row(recipe))]));
     }
     if edition != 5 {
@@ -160,16 +163,16 @@ async fn unknown_updateability_member_or_native_process_cannot_authorize_a_reada
         }
     }
     for recipe in [
-        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
         SnapshotDataset::RetainedPlans,
     ] {
         let native = authority(3, Some(false));
         match recipe {
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) => {
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) => {
                 refuses_unknown_owner(CachedRuntime, 3, Owner::Hidden, native).await
             }
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) => {
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)) => {
                 refuses_unknown_owner(CachedDefinitions, 3, Owner::Hidden, native).await
             }
             _ => refuses_unknown_owner(RetainedPlans, 3, Owner::Hidden, native).await,

@@ -213,14 +213,15 @@ impl NativeEngineSpec for Mssql {
     fn prepared_owner_checks<'a>(
         &self,
         source: crate::ResolvedSnapshot<'a>,
-        base: &'a culprit_model::SnapshotBase,
+        catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::mssql::{
             compilation_policy, compile_pressure, compile_queue, heap_table, hot_rows, last_page_insert,
             lock_escalations, log_reuse_blocked, memory_grant, memory_queue, optimizer_checks, storage_capacity,
             sync_stats_refresh, tier_limit,
         };
-        let mut checks: Vec<_> = optimizer_checks(source, base)?.into();
+        let base = catalog.base();
+        let mut checks: Vec<_> = optimizer_checks(source, catalog)?.into();
         checks.extend([
             Box::new(heap_table::bind(source, base)) as Box<dyn culprit_check_kit::Check>,
             Box::new(compile_pressure::bind()),

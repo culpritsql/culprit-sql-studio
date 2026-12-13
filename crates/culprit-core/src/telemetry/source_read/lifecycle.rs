@@ -154,6 +154,15 @@ impl DiagnosticEpisode {
         }
         Ok(next)
     }
+    /// Completion is allowed only for a matching, still-owed question on a valid episode.
+    pub(super) fn accepts_source_read_result(
+        &self,
+        intent: &DiagnosticInvestigationIntent,
+        source: &CollectionDescription,
+    ) -> bool {
+        intent.matches_episode(self) && self.needs_question(&intent.focus) && intent.matches_result_source(source)
+    }
+
     /// Authentication of the completed, settled capture stays with the canonical result owner.
     pub fn complete_source_read(
         &self,
@@ -164,10 +173,7 @@ impl DiagnosticEpisode {
         let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
+        if !self.accepts_source_read_result(intent, source)
             || !matches!(
                 source.observation,
                 SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }

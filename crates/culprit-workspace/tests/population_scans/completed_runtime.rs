@@ -3,6 +3,7 @@
 use super::*;
 use crate::capture_fixtures::cached_runtime::cached_runtime_evidence_cases;
 use culprit_admission::SourceGate;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::SourceState, identity::DatabaseLocation};
 use culprit_model::{
@@ -483,7 +484,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
         .delivery()
         .completed_snapshot(
             &captured.attempt,
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
             CompletedCaptureBudget::default(),
             &CollectionCancellation::default(),
         )

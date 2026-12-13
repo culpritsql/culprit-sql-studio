@@ -1117,6 +1117,7 @@ dependencies = [
  "culprit-check-kit",
  "culprit-model",
  "culprit-plans",
+ "culprit-protocol",
  "serde",
 ]
 

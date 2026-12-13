@@ -5,6 +5,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, memory::request_memory_investigation_fixture,
     observe_diagnostic_activity,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     ActivityCompilationAdmissionFocusResult, CollectionRequest, CompilationAdmissionMembership,
     CompilerWaiterObservation, DiagnosticFocusPlan, DiagnosticSignal, FocusSourceState,
@@ -150,7 +151,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 observed_from: at.into(),
                 observed_until: at.into(),
                 records: records.len() as u32,

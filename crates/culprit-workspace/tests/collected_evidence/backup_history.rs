@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::backup_history::BackupHistoryCase;
 use crate::capture_fixtures::backup_history::assert_backup_history_capture;
 use crate::capture_fixtures::backup_history::backup_history_evidence;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::CaptureIdentity;
 use culprit_model::coverage::SourceState;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -95,7 +96,7 @@ async fn backups_refuse_coherent_foreign_vendor_or_altered_original_scope_before
                     unreachable!()
                 };
                 match change {
-                    "dataset" => snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::Cdc),
+                    "dataset" => snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc)),
                     "scope" => scope.database_id = 8,
                     _ => snapshot.observed_until = "2020-01-01T00:00:02Z".into(),
                 }

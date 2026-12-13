@@ -1,5 +1,6 @@
 use super::focus::{admitted_intent, focus, page_activity, page_episode};
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, identity::NativeIdentity,
     plan::digest, time::SourceContinuity,
@@ -59,7 +60,7 @@ impl Harness {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 self.intent.focus.page_wait().unwrap().clone(),
             ),
             budget: self.intent.budget.clone(),
@@ -94,7 +95,7 @@ impl Harness {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 self.intent.focus.page_wait().unwrap().clone(),
             ),
             budget: self.intent.budget.clone(),
@@ -110,7 +111,7 @@ impl Harness {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::engine_snapshot(
                 StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     observed_from: "2026-11-14T08:00:02Z".into(),
                     observed_until: "2026-11-14T08:00:03Z".into(),
                     records: 0,
@@ -306,6 +307,13 @@ fn full_event_original_is_authenticated_even_when_its_compact_native_relation_is
             event.intent.focus.activity_participant_mut().unwrap().original.elapsed_ms = Some("90001".into());
         } else {
             event.intent.focus.activity_participant_mut().unwrap().parent.row_ordinal += 1;
+            assert!(event.matches_episode(&before));
+            // The same record at two positions is already inconsistent without a storage read.
+            assert!(
+                DiagnosticRevision::with_investigation(&before, before.clone(), event.clone(), ANALYZED_AT).is_err()
+            );
+            // A distinct, plausible receipt must still be checked against the original capture.
+            event.intent.focus.activity_participant_mut().unwrap().parent.record_id = digest(b"another activity row");
         }
         assert!(event.matches_episode(&before));
         let revision =
@@ -434,7 +442,7 @@ fn allocation_only_attempts_still_require_the_exact_native_focus_and_admitted_bu
         let mut request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 harness.intent.focus.page_wait().unwrap().clone(),
             ),
             budget: harness.intent.budget.clone(),
@@ -445,7 +453,7 @@ fn allocation_only_attempts_still_require_the_exact_native_focus_and_admitted_bu
             let other = baseline(&mut harness.files, vec![row], true, 10);
             let input = harness.files.diagnostic_input(&other.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
             request.selection = CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 focus(&input),
             );
         } else {

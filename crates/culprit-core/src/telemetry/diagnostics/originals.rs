@@ -6,6 +6,7 @@ use super::{
     ObservationBounds, Result, Serialize, SourcePartition, TS, TelemetryRecord, diagnostic_baseline_can_resolve,
     digest_value, invalid,
 };
+use crate::telemetry::NativeDataset;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -63,8 +64,12 @@ impl DiagnosticSourceKind {
     /// Eligible collection families only; native original headers/rows still establish actual applicability.
     pub fn supports_collection(collection: TelemetryCollection) -> bool {
         match collection {
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(dataset)) => dataset.admits_incident_original(),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mysql(dataset)) => dataset.admits_incident_original(),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(dataset))) => {
+                dataset.admits_incident_original()
+            }
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(dataset))) => {
+                dataset.admits_incident_original()
+            }
             _ => matches!(
                 collection,
                 TelemetryCollection::QueryHistory

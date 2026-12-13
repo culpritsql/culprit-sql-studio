@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ChangeEvent } from "../gen/ChangeEvent";
+import type { ChangeEvent } from "./report-events";
 import type { Changes } from "../gen/Changes";
 import { AroundThen, PeriodStrip, chartEvents } from "../components/ChangeTimeline";
 import { partial } from "../test/fixtures";

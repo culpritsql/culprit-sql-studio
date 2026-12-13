@@ -17,6 +17,7 @@ use crate::capture_fixtures::{
     investigations::investigation_fixture,
     query_compilation_evidence,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -127,7 +128,7 @@ pub fn query_compilation_followup_result(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::source_read(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::QueryCompilation),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
                 records: rows.len() as u32,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),

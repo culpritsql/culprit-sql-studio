@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{SourceWorkState, collector_fleet::ActivityPolicy};
 
@@ -90,9 +91,9 @@ fn only_the_named_stable_catalogs_receive_half_period_grace_capped_at_five_minut
     }
     for dataset in [
         SnapshotDataset::Operational,
-        SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
         SnapshotDataset::Statistics,
-        SnapshotDataset::Mssql(MssqlDataset::MissingIndexes),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)),
         SnapshotDataset::CurrentRequestWork,
         SnapshotDataset::RetainedPlans,
     ] {
@@ -109,7 +110,9 @@ fn due_activity_history_and_live_snapshots_remain_hard_even_beside_a_stable_cata
         ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 },
         ScheduledCollection::DeadlockHistory { window_seconds: 300, overlap_seconds: 30 },
         ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational },
-        ScheduledCollection::Snapshot { dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters) },
+        ScheduledCollection::Snapshot {
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
+        },
     ] {
         let mut inventory = catalog_inventory();
         let hard = &mut inventory.targets[0].schedules[0];

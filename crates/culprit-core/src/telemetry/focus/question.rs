@@ -1,4 +1,5 @@
 //! Implemented questions retain an exact original receipt; only request questions carry an Activity participant.
+use crate::telemetry::NativeDataset;
 #[cfg(test)]
 export_bindings!(DiagnosticFocus,);
 
@@ -106,7 +107,7 @@ impl DiagnosticFocus {
             CollectionSelection::SourceRead { focus, .. } => Some(Self::SourceRead { focus: focus.clone() }),
             CollectionSelection::Activity { focus: Some(focus) } => Some(Self::Blocking { focus: focus.clone() }),
             CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::Mssql(dataset),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
                 source: None,
                 target: None,
                 focus: Some(focus),

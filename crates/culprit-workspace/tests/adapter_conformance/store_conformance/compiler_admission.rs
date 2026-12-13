@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryStream;
@@ -30,7 +31,7 @@ pub async fn compiler_admission_round_trip_preserves_the_exact_waiter_and_indepe
     };
     let observations = decoded_observations(&capture);
     assert!(result.matches_observations(observations.iter().copied()));
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission));
+    assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)));
     assert_eq!(observations.len(), 3);
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::CompilerWaiter(waiter),

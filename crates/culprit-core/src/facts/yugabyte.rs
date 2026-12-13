@@ -7,8 +7,7 @@ use culprit_protocol::NativeReadContext;
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
-use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
-use culprit_model::MeasurementScope;
+use crate::{ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::waits::ActivityHistory;
 use culprit_yugabyte_portable::reports::{NodeResources, TerminationHistory};
 
@@ -23,9 +22,6 @@ impl ObservationBody {
 
 // The shared host owns the authenticated description and retained row population.
 pub(super) trait YugabyteEnvelope {
-    fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot>;
-    fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot>;
-    fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)>;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
     fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool;
     fn matches_maintenance_progress_snapshot(&self, context: &NativeReadContext, result: &FocusedRequestResult)
@@ -36,30 +32,6 @@ pub(super) trait YugabyteEnvelope {
 }
 
 impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
-    fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot> {
-        match self {
-            Self::MaintenanceProgressRead(v) => Some(v.as_ref()),
-            _ => None,
-        }
-    }
-
-    fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
-        match self {
-            Self::MaintenanceProgressRead(v) => Some(v.as_mut()),
-            _ => None,
-        }
-    }
-
-    fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
-        match self {
-            Self::ActivityHistory(_) => Some((source_id::DOCDB_ACTIVITY_HISTORY, MeasurementScope::Database)),
-            Self::TerminationHistory(_) => Some((source_id::DOCDB_TERMINATIONS, MeasurementScope::Server)),
-            Self::NodeResources(_) => Some((source_id::DOCDB_NODE_RESOURCES, MeasurementScope::Server)),
-            Self::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
-            Self::Termination(_) | Self::MaintenanceProgress(_) => None,
-        }
-    }
-
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
         match self {
             Self::Termination(point) => point.fits_capture(
@@ -130,25 +102,6 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
     }
 }
 
-fn set_singleton(
-    snapshot: &mut Snapshot,
-    source: &str,
-    scope: MeasurementScope,
-    matches_variant: impl Fn(&YugabyteFact<MaintenanceProgressSnapshot>) -> bool,
-    fact: Option<YugabyteFact<MaintenanceProgressSnapshot>>,
-) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Yugabyte(f)) if matches_variant(f)));
-    if let Some(fact) = fact {
-        snapshot.observations.push(Observation::new(
-            source,
-            scope,
-            ObservationBody::Engine(EngineFact::Yugabyte(fact)),
-        ));
-    }
-}
-
 pub fn activity_history(snapshot: &Snapshot) -> Option<&ActivityHistory> {
     snapshot.activity_history()
 }
@@ -170,11 +123,8 @@ pub fn activity_history_mut(snapshot: &mut Snapshot) -> Option<&mut ActivityHist
 }
 
 pub fn set_activity_history(snapshot: &mut Snapshot, value: Option<ActivityHistory>) {
-    set_singleton(
-        snapshot,
-        source_id::DOCDB_ACTIVITY_HISTORY,
-        MeasurementScope::Database,
-        |f| matches!(f, YugabyteFact::ActivityHistory(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Yugabyte(YugabyteFact::ActivityHistory(_))),
         value.map(|v| YugabyteFact::ActivityHistory(Box::new(v))),
     );
 }
@@ -200,11 +150,8 @@ pub fn termination_history_mut(snapshot: &mut Snapshot) -> Option<&mut Terminati
 }
 
 pub fn set_termination_history(snapshot: &mut Snapshot, value: Option<TerminationHistory>) {
-    set_singleton(
-        snapshot,
-        source_id::DOCDB_TERMINATIONS,
-        MeasurementScope::Server,
-        |f| matches!(f, YugabyteFact::TerminationHistory(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Yugabyte(YugabyteFact::TerminationHistory(_))),
         value.map(|v| YugabyteFact::TerminationHistory(Box::new(v))),
     );
 }
@@ -230,11 +177,8 @@ pub fn node_resources_mut(snapshot: &mut Snapshot) -> Option<&mut NodeResources>
 }
 
 pub fn set_node_resources(snapshot: &mut Snapshot, value: Option<NodeResources>) {
-    set_singleton(
-        snapshot,
-        source_id::DOCDB_NODE_RESOURCES,
-        MeasurementScope::Server,
-        |f| matches!(f, YugabyteFact::NodeResources(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Yugabyte(YugabyteFact::NodeResources(_))),
         value.map(|v| YugabyteFact::NodeResources(Box::new(v))),
     );
 }

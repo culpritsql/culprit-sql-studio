@@ -12,6 +12,7 @@ use crate::collector::fleet::investigations::tests::support::Harness;
 use crate::collector::fleet::investigations::tests::support::capture_frame;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::fleet::scheduler::Work;
+use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::{
@@ -396,7 +397,7 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,

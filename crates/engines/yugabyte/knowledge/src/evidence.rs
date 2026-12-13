@@ -194,6 +194,38 @@ pub enum YugabyteFact<Read> {
 }
 
 impl<Read> YugabyteFact<Read> {
+    pub fn singleton_envelope(
+        &self,
+        maintenance_source: impl FnOnce(&Read) -> &str,
+    ) -> Option<(&str, culprit_model::MeasurementScope)> {
+        use culprit_model::MeasurementScope;
+        match self {
+            Self::ActivityHistory(_) => {
+                Some((crate::DocdbRead::ActivityHistory.source().name, MeasurementScope::Database))
+            }
+            Self::TerminationHistory(_) => {
+                Some((crate::DocdbRead::Terminations.source().name, MeasurementScope::Server))
+            }
+            Self::NodeResources(_) => Some((crate::DocdbRead::NodeResources.source().name, MeasurementScope::Server)),
+            Self::MaintenanceProgressRead(v) => Some((maintenance_source(v), MeasurementScope::Database)),
+            Self::Termination(_) | Self::MaintenanceProgress(_) => None,
+        }
+    }
+
+    pub fn maintenance_progress(&self) -> Option<&Read> {
+        match self {
+            Self::MaintenanceProgressRead(v) => Some(v.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub fn maintenance_progress_mut(&mut self) -> Option<&mut Read> {
+        match self {
+            Self::MaintenanceProgressRead(v) => Some(v.as_mut()),
+            _ => None,
+        }
+    }
+
     pub fn snapshot_disposition(&self) -> FactShareDisposition {
         match self {
             Self::Termination(_) | Self::MaintenanceProgress(_) => FactShareDisposition::OutsideSnapshot,

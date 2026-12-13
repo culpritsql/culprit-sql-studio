@@ -1,6 +1,7 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
+use crate::telemetry::NativeDataset;
 use culprit_model::{
     i18n::{Message, MessageValue, ReportText},
     message,
@@ -474,7 +475,9 @@ fn qualify_original_observation(original: &dyn OriginalProjection<NativeProjecti
             SnapshotDataset::Operational => {
                 declared_meaning(source)?.is_none_or(|meaning| meaning.accepts_original(source, record))
             }
-            dataset @ SnapshotDataset::Mssql(_) => dataset.accepts_retained_observation(fact),
+            SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
+                mssql::accepts_retained_observation(dataset, fact)
+            }
             _ => true,
         };
         if !valid {
@@ -494,7 +497,9 @@ fn original_observation_impl(
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
     match header.dataset {
-        dataset @ SnapshotDataset::Mssql(_) => dataset.explain_retained_observation(original, position, engine),
+        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => {
+            mssql::explain_retained_observation(dataset, original, position, engine)
+        }
         SnapshotDataset::Cleanup => match original
             .records()
             .get(position)

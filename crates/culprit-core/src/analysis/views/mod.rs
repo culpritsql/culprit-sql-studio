@@ -8,7 +8,6 @@ pub mod cleanup;
 pub mod commit_pipeline;
 pub mod configured_log_rates;
 pub mod connection_outcomes;
-pub mod counter_ratios;
 pub mod current_request_work;
 pub mod dashboard;
 pub(crate) mod digest;
@@ -48,3 +47,17 @@ pub use mssql::{
 };
 pub use mysql::{galera, group_replication};
 pub use postgres::transaction_metadata;
+
+fn activity_read<'frame, 'source>(
+    frame: &'frame crate::telemetry::ActivityFrameEvidence<'source>,
+) -> culprit_checks::views::activity::ActivityRead<'frame, 'source, crate::telemetry::ActivityObservation> {
+    culprit_checks::views::activity::ActivityRead {
+        source: &frame.source().source,
+        context: frame.context(),
+        native: frame.native(),
+        read_complete: frame.read_complete(),
+        qualified: frame.is_qualified(),
+        index: frame.index(),
+        references: frame.references(),
+    }
+}

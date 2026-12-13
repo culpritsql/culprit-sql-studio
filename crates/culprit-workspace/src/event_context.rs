@@ -247,7 +247,7 @@ impl Timeline<'_> {
                 Err(error) => notes.push(cloud::unavailable(&error).render()),
             }
         }
-        Ok(culprit_core::events::in_range(events, start, end))
+        Ok(culprit_model::events::in_range(events, start, end))
     }
 
     /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,
@@ -502,11 +502,12 @@ mod tests {
             assert!(event.job_execution_is_valid());
             event
         };
-        let foreign = job(JobExecutionIdentity::MssqlAgentActive {
-            job_id: "orders".into(),
-            agent_session_id: "1".into(),
-            started_without_offset: "2026-01-01T10:01:00".into(),
-        });
+        let foreign =
+            job(JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+                job_id: "orders".into(),
+                agent_session_id: "1".into(),
+                started_without_offset: "2026-01-01T10:01:00".into(),
+            }));
         let events = workspace.timeline();
         let route = workspace.connections().saved_route(&info.name).unwrap();
         let error = events.add_context(&route, &mut output, Some(false), vec![foreign], engine).await.unwrap_err();
@@ -514,11 +515,13 @@ mod tests {
         assert_eq!(error.message, t!("collection.invalid_source"));
         assert!(output.events.is_empty());
 
-        let own = job(JobExecutionIdentity::TimescaleHistory {
-            job_id: "orders".into(),
-            run_id: "1".into(),
-            started_at: times[1].into(),
-        });
+        let own = job(JobExecutionIdentity::TimescaleHistory(
+            culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
+                job_id: "orders".into(),
+                run_id: "1".into(),
+                started_at: times[1].into(),
+            },
+        ));
         events.add_context(&route, &mut output, Some(false), vec![own.clone()], engine).await.unwrap();
         assert_eq!(output.events, vec![own]);
     }

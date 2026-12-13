@@ -4,6 +4,7 @@ use super::{
     DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof,
     DiagnosticSignal, TelemetryRecord, WaitResourceKind, observe_diagnostic_activity,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityWait, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, DiagnosticCheckpoint, DiagnosticFocus,
     DiagnosticPopulation, DiagnosticSourceKind, ExportedRecord, FocusSourceState, PageWaitObservation, SnapshotDataset,
@@ -503,7 +504,7 @@ fn focus_frame(
     source.source = "page-wait-targets".into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             observed_from: "2020-01-01T00:02:00Z".into(),
             observed_until: "2020-01-01T00:02:02Z".into(),
             records: pages.len() as u32,

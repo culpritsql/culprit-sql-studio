@@ -1,5 +1,6 @@
 //! Bind the native worker point to its original read and the admitted generation authority.
 use super::{CollectionDescription, SnapshotDataset};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityObservation, DiagnosticOriginalCondition, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
     TelemetryRecord,
@@ -44,7 +45,7 @@ pub fn worker_point_fits_source(point: &MssqlWorkerStarvationPoint, source: &Col
     point.is_valid()
         && source.observation.source_read_question() == Some(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
         && header.execution.as_ref() == &point.context
-        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::WorkerStarvation)
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation))
         && snapshot.records == 1
         && source.source == crate::source_id::WORKER_QUEUE
 }

@@ -1,6 +1,5 @@
 use super::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TimescaleJobsSnapshot,
-    timescale_jobs_from_source,
 };
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, DiagnosticSignal, ExportedRecord,
@@ -22,6 +21,19 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
 use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 mod continuous_aggregates;
+
+fn timescale_jobs_from_source(
+    source: &CollectionDescription,
+    observations: Vec<crate::Observation>,
+) -> culprit_model::Result<TimescaleJobsSnapshot> {
+    use crate::facts::{EngineFact, PostgresFact};
+    let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete: false }) =
+        EngineFact::jobs_from_source(source, observations, false)?
+    else {
+        panic!("partial Timescale inventory")
+    };
+    Ok(*snapshot)
+}
 
 fn metadata() -> TimescaleJobsMetadata {
     let extension = NativeIdentity::new("17000").qualified("database_oid", "16384").qualified("version", "2.31.0");
@@ -233,6 +245,7 @@ fn missing_recovered_rows_stay_partial_and_duplicate_job_ids_are_not_merged() {
     let source = source(&[first.clone(), second.clone()]);
     let complete = timescale_jobs_from_source(&source, vec![first.clone(), second]).unwrap();
     assert!(complete.is_valid());
+    assert!(crate::facts::EngineFact::jobs_from_source(&source, vec![first.clone()], true).is_err());
     let partial = timescale_jobs_from_source(&source, vec![first.clone()]).unwrap();
     assert!(partial.is_valid_read(false));
     assert!(!partial.is_valid());

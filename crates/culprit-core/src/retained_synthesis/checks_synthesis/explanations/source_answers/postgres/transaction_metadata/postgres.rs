@@ -1,6 +1,7 @@
 use super::{OriginalProjection, Result};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::invalid;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     PostgresTransactionMetadata, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryRecord,
 };
@@ -20,7 +21,7 @@ pub(super) fn slru_inputs<'a>(
                 snapshot,
                 header: Some(SnapshotCaptureHeader::SourceRead(_)),
                 scope: Some(_),
-            } if snapshot.dataset == SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata)
+            } if snapshot.dataset == SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata))
         )
     }) {
         for (position, row) in original.records().iter().enumerate() {

@@ -1,4 +1,5 @@
 //! Original per-entry cache observations stay separate from query-hash workload aggregates.
+use crate::telemetry::NativeDataset;
 #[cfg(test)]
 export_bindings!(CachedRuntimeRead,);
 
@@ -108,7 +109,7 @@ impl CachedRuntimeRead {
 fn runtime_snapshot(description: &CollectionDescription) -> Option<&StateSnapshotDescription> {
     match &description.observation {
         SourceObservation::Snapshot { snapshot, header: None, scope: None }
-            if snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) =>
+            if snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)) =>
         {
             Some(snapshot)
         }
@@ -131,8 +132,8 @@ pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescript
     if !valid_digest(read_id)
         || !matches!(
             snapshot.dataset,
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
-                | SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))
+                | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
                 | SnapshotDataset::RetainedPlans
         )
         || !description.target.is_valid()

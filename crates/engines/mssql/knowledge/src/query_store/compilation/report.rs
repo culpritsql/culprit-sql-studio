@@ -21,6 +21,7 @@ use super::{
         repeated_recompile_with_statement, timing_metrics,
     },
 };
+use crate::query_store::definitions::binding::{DefinitionBinding, DefinitionIndex};
 use crate::query_store::statement_report::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
     QueryStoreStatementExplanation, StatementEvidence,
@@ -42,21 +43,10 @@ pub use culprit_mssql_portable::reports::compilation::{
 pub type CompilationExplanation =
     culprit_mssql_portable::reports::compilation::CompilationExplanation<culprit_protocol::DiagnosticEvidenceRef>;
 
-pub enum BoundStatement<'a> {
-    Matched {
-        sql: &'a DefinitionPayload,
-        origin: StatementOrigin,
-        monitoring_template_id: Option<&'a str>,
-        reference: &'a DiagnosticEvidenceRef,
-    },
-    Unmatched(QueryStoreStatementBinding),
-}
-
 pub struct CompilationRow<'a> {
     pub source: &'a str,
     pub key: &'a str,
     pub native: &'a MssqlQueryCompilation,
-    pub binding: Option<BoundStatement<'a>>,
 }
 
 pub fn check_row_limit(row_count: usize) -> Result<()> {
@@ -68,6 +58,7 @@ pub fn check_row_limit(row_count: usize) -> Result<()> {
 
 pub fn bind_cases<'a>(
     rows: Vec<CompilationRow<'a>>,
+    definitions: Option<&DefinitionIndex<'a>>,
     source: Option<&SourceOutcome>,
 ) -> Result<Vec<BoundCompilationCase<'a>>> {
     check_row_limit(rows.len())?;
@@ -80,12 +71,16 @@ pub fn bind_cases<'a>(
             if !keys.insert(row.key) {
                 return Err(locate_error!(invalid()));
             }
+            let binding = definitions.map(|index| index.resolve(Some(&row.native.identity), None)).transpose()?;
+            if let Some(definition) = binding.as_ref().and_then(DefinitionBinding::definition) {
+                validate_bound_definition(row.native, definition.sql, definition.origin)?;
+            }
             Ok(BoundCompilationCase {
                 observation_key: row.key,
                 native: row.native,
                 count: row.native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
                 first_compile_at: row.native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
-                binding: row.binding,
+                binding,
             })
         })
         .collect()
@@ -96,7 +91,7 @@ pub struct BoundCompilationCase<'a> {
     pub native: &'a MssqlQueryCompilation,
     pub count: u64,
     pub first_compile_at: String,
-    pub binding: Option<BoundStatement<'a>>,
+    binding: Option<DefinitionBinding<'a>>,
 }
 
 struct InterpretedStatement<'a> {
@@ -126,7 +121,7 @@ pub fn validate_context(context: Option<&NativeReadContext>) -> Result<()> {
     Ok(())
 }
 
-pub fn validate_bound_definition(
+fn validate_bound_definition(
     native: &MssqlQueryCompilation,
     sql: &DefinitionPayload,
     origin: StatementOrigin,
@@ -358,34 +353,21 @@ pub fn compare_cases(
     Ok(report)
 }
 
-fn interpret_statement<'a>(native: &'a MssqlQueryCompilation, binding: BoundStatement<'a>) -> InterpretedStatement<'a> {
-    match binding {
-        BoundStatement::Matched { sql, origin, monitoring_template_id, reference } => {
-            if native.statement.is_available() {
-                return captured_statement(native);
-            }
-            InterpretedStatement {
-                payload: sql,
-                origin,
-                report: Some(Box::new(statement_report(
-                    QueryStoreStatementBinding::Matched,
-                    sql,
-                    origin,
-                    monitoring_template_id.map(str::to_owned),
-                    Some(reference.clone()),
-                ))),
-            }
-        }
-        BoundStatement::Unmatched(state) => {
-            if native.statement.is_available() {
-                return captured_statement(native);
-            }
-            InterpretedStatement {
-                payload: &native.statement,
-                origin: native.origin,
-                report: Some(Box::new(statement_report(state, &native.statement, native.origin, None, None))),
-            }
-        }
+fn interpret_statement<'a>(
+    native: &'a MssqlQueryCompilation,
+    binding: DefinitionBinding<'a>,
+) -> InterpretedStatement<'a> {
+    if native.statement.is_available() {
+        return captured_statement(native);
+    }
+    let (payload, origin, template, reference) = match binding.definition() {
+        Some(row) => (row.sql, row.origin, row.monitoring_template_id.map(str::to_owned), Some(row.reference.clone())),
+        None => (&native.statement, native.origin, None, None),
+    };
+    InterpretedStatement {
+        payload,
+        origin,
+        report: Some(Box::new(statement_report(binding.state(), payload, origin, template, reference))),
     }
 }
 

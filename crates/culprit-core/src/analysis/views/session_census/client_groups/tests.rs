@@ -1,7 +1,7 @@
-use super::{
-    ActivityCensusRead, ActivityObservation, MAX_PRESENTED_CLIENT_GROUPS, SessionNativeContext, SourceObservation, t,
-};
+use crate::telemetry::{ActivityCensusRead, ActivityObservation, SessionNativeContext, SourceObservation};
+use culprit_checks::views::session_census::client_groups::MAX_PRESENTED_CLIENT_GROUPS;
 use culprit_model::coverage::SourceState;
+use culprit_model::t;
 use culprit_model::{ActivityScopeBasis, NativeActivityIdentity, identity::SessionLifecycle};
 use culprit_mssql::activity::session_context::MssqlSessionContext;
 use culprit_protocol::activity::ActivityCounters;

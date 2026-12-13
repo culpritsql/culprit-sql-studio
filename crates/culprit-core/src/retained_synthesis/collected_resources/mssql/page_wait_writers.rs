@@ -4,6 +4,7 @@ use super::super::{
 };
 use crate::collected_resource_analysis::CollectedPageWaitWriterAnalysis;
 use crate::retained_synthesis::remap_integrity;
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -11,7 +12,8 @@ pub fn page_wait_writers(
     capture: &EvidenceCapture,
     roster: &culprit_model::Roster,
 ) -> Result<CollectedPageWaitWriterAnalysis> {
-    let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters))?;
+    let input =
+        CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)))?;
     let SourceObservation::Snapshot {
         header: None,
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. })),

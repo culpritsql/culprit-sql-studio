@@ -234,3 +234,35 @@ pub struct DefinitionReference<'a> {
     pub pointer: std::borrow::Cow<'static, str>,
     pub payload: &'a DefinitionPayload,
 }
+
+/// A statement carried by a generic activity, focus or recovery record.
+/// The owning engine identifies its location in the serialized evidence.
+pub trait StatementPayload {
+    fn recorded_statement(&self) -> &DefinitionPayload;
+}
+
+/// Native owners supply paths relative to their fact. The caller supplies the
+/// enclosing record path so the same fields work in every export envelope.
+pub struct DefinitionFields<'record, 'path> {
+    prefix: &'path str,
+    entries: Vec<DefinitionReference<'record>>,
+}
+
+impl<'record, 'path> DefinitionFields<'record, 'path> {
+    pub fn new(prefix: &'path str) -> Self {
+        Self { prefix, entries: Vec::new() }
+    }
+
+    pub fn add(
+        &mut self,
+        kind: DefinitionContentKind,
+        path: impl std::fmt::Display,
+        payload: &'record DefinitionPayload,
+    ) {
+        self.entries.push(DefinitionReference { kind, pointer: format!("{}/{path}", self.prefix).into(), payload });
+    }
+
+    pub fn into_references(self) -> Vec<DefinitionReference<'record>> {
+        self.entries
+    }
+}

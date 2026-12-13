@@ -304,7 +304,7 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
     else {
         panic!("one native recovery point")
     };
-    assert!(postgres_recovery_fits_source(point, &description));
+    assert!(description.matches_recovery(&point.verified_window().unwrap()));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let mut forged = policy.as_ref().clone();

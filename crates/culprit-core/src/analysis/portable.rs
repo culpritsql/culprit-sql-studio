@@ -137,13 +137,14 @@ fn analyze_with_native_signals(
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
     use checks::{index_health, indexes, maintenance};
-    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
+    let catalog = indexes::diagnosis::admitted_catalog(source, scan)?;
+    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(&catalog);
     let snapshot = source.wire();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
         Box::new(indexes::bind_filtered(source, scan.base())),
-        Box::new(indexes::bind_unused(source, scan.base())?),
+        Box::new(indexes::bind_unused(source, catalog.clone())?),
         Box::new(duplicate),
-        Box::new(indexes::bind_foreign_keys(source, scan.base())?),
+        Box::new(indexes::bind_foreign_keys(source, catalog.clone())),
         Box::new(overlap),
         Box::new(over_indexed),
         Box::new(index_health::bind(source, scan.base())?),
@@ -172,7 +173,7 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
         Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
     ];
     result.extend(checks::posture::portable(snapshot, inputs.base()));
-    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan.base())?);
+    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, catalog)?);
     Ok(result)
 }
 

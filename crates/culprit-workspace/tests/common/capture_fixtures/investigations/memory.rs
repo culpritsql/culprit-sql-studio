@@ -5,6 +5,7 @@ use super::{
     StateSnapshotDescription, TelemetryRecord, investigation_fixture, observe_diagnostic_activity,
 };
 use crate::capture_fixtures::observations::request_memory_evidence;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     ActivityRequestMemoryFocusResult, CollectionRequest, DiagnosticFocusPlan, DiagnosticSignal,
     ExecutionGrantObservation, FocusSourceState, RequestMemoryMembership,
@@ -165,7 +166,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::focused_request_memory(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 observed_from: at.clone(),
                 observed_until: at.clone(),
                 records: 1,

@@ -1,5 +1,6 @@
 //! Profile-backed SQL Server readers installed by Workspace.
 use super::super::MssqlBinding;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     CollectionRequest, RecipeSelector, SnapshotDataset, SourceProfileAdmission, TelemetryCollection, TelemetrySource,
 };
@@ -22,13 +23,13 @@ const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
     (TelemetryCollection::DeadlockHistory, ProfileRead::Deadlock),
     (TelemetryCollection::Snapshot(SnapshotDataset::Cleanup), ProfileRead::Cleanup),
     (
-        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
+        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures))),
         ProfileRead::Counters(CounterRead::MemoryFailures),
     ),
     (TelemetryCollection::Snapshot(SnapshotDataset::Operational), ProfileRead::Operational),
     (TelemetryCollection::Snapshot(SnapshotDataset::Settings), ProfileRead::Settings),
     (
-        TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
         ProfileRead::Counters(CounterRead::Waits),
     ),
 ];

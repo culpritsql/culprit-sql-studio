@@ -20,6 +20,12 @@ mod evidence;
 pub mod report;
 pub use evidence::{WorkerBlockingContribution, WorkerContribution, WorkerContributionKind, WorkerStarvationEvidence};
 
+pub(crate) fn worker_point_key(context: &NativeReadContext, observed_at: &str) -> Result<String> {
+    serde_json::to_vec(&("mssql-worker-starvation-point-v1", context, observed_at))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+}
+
 pub enum WorkerReadScope {
     Local(culprit_protocol::LocalResourceReadScope),
     Shared(crate::source_read::SharedResourceReadScope),
@@ -361,9 +367,7 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        serde_json::to_vec(&("mssql-worker-starvation-point-v1", &self.context, &self.observed_at))
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        worker_point_key(&self.context, &self.observed_at)
     }
     pub fn qualified_request(&self, key: &ActivityKey) -> Option<&Request> {
         self.requests.iter().find(|row| row.observation.key() == key && row.is_qualified()).map(|row| &row.observation)

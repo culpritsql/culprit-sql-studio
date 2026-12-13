@@ -1,6 +1,7 @@
 //! Host wire bindings for settled MySQL captures.
 
 use super::FrozenObservation;
+use crate::telemetry::NativeDataset;
 use crate::{
     Observation,
     facts::{EngineFact, MysqlFact},
@@ -101,9 +102,10 @@ fn mysql_capture_selection(
             request.subject.require_database()?;
             let (dataset, capture) = match kind {
                 ReadKind::Jobs => (SnapshotDataset::Jobs, CaptureSelection::Jobs),
-                _ => {
-                    (SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions), CaptureSelection::RuntimeDistributions)
-                }
+                _ => (
+                    SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+                    CaptureSelection::RuntimeDistributions,
+                ),
             };
             if request.selection != CollectionSelection::plain_snapshot(dataset) {
                 return Err(invalid());
@@ -203,7 +205,9 @@ pub fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
         MetadataLocks => SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
         DeadlockHistory => RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
         CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-        RuntimeDistributions => snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+        RuntimeDistributions => {
+            snapshot(SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)))
+        }
         Instance(read) => snapshot(mysql_instance_dataset(read)),
         Jobs => snapshot(SnapshotDataset::Jobs),
         Snapshot(recipe) => snapshot(mysql_snapshot_dataset(recipe.snapshot_kind())),
@@ -331,9 +335,9 @@ pub fn mysql_instance_discovery_budget(
 fn mysql_instance_dataset(read: InstanceRead) -> SnapshotDataset {
     match read {
         InstanceRead::NativeFailures => SnapshotDataset::NativeFailures,
-        InstanceRead::SessionMemory => SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
-        InstanceRead::GroupReplication => SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
-        InstanceRead::Galera => SnapshotDataset::Mysql(MysqlDataset::Galera),
+        InstanceRead::SessionMemory => SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::SessionMemory)),
+        InstanceRead::GroupReplication => SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication)),
+        InstanceRead::Galera => SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera)),
         InstanceRead::ThreadPool => SnapshotDataset::Operational,
     }
 }
@@ -741,7 +745,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                 source: "mysql-session-memory".into(),
                 continuity: SourceContinuity::Unverified,
                 observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mysql(MysqlDataset::SessionMemory),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::SessionMemory)),
                     observed_from: snapshot.observed_from,
                     observed_until: snapshot.observed_until,
                     records: snapshot.observations.len() as u32,
@@ -870,7 +874,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                 source: "mysql-runtime-distributions".into(),
                 continuity: SourceContinuity::Unverified,
                 observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
                     observed_from,
                     observed_until,
                     records: records.len() as u32,
@@ -939,7 +943,7 @@ fn instance_snapshot(
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(dataset),
+                dataset: SnapshotDataset::Native(NativeDataset::Mysql(dataset)),
                 observed_from: owner.observed_from,
                 observed_until: owner.observed_until,
                 records,

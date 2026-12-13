@@ -1,3 +1,4 @@
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -101,7 +102,7 @@ fn focused_source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,

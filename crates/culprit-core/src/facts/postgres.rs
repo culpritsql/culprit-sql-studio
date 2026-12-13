@@ -1,8 +1,8 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use crate::telemetry::NativeDataset;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
-    timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE,
 };
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
@@ -17,12 +17,11 @@ use culprit_model::{
     replication::NativeReplicationSample,
     time::ObservationBounds,
 };
-use culprit_protocol::{ActivitySnapshotDescription, DefinitionContentKind, DefinitionReference, NativeReadContext};
+use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
-use culprit_model::MeasurementScope;
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 
@@ -73,14 +72,8 @@ pub(super) trait PostgresRecords {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
     fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload>;
-    fn definition_fields<'a>(&'a self, prefix: &str) -> Vec<DefinitionReference<'a>>;
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool;
-    fn fits_readable_secondary_recovery_request(
-        &self,
-        request: &ActivityRequestFocus,
-        source: &CollectionDescription,
-    ) -> bool;
     fn fits_restricted_source_read(
         &self,
         source: &CollectionDescription,
@@ -93,13 +86,6 @@ pub(super) trait PostgresRecords {
         snapshot: &ActivitySnapshotDescription,
         result: &ActivityBlockingFocusResult,
     ) -> bool;
-    fn jobs_context(&self) -> Option<&NativeReadContext>;
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<PostgresFact>;
     fn maintenance_point(&self) -> Option<&PostgresMaintenanceProgressObservation>;
     fn maintenance_progress_entry(&self) -> culprit_model::Result<crate::MaintenanceProgressEntry>;
     fn matches_current_request_work_snapshot(
@@ -110,8 +96,6 @@ pub(super) trait PostgresRecords {
     ) -> bool;
     fn matches_maintenance_progress_snapshot(&self, context: &NativeReadContext, result: &FocusedRequestResult)
     -> bool;
-    fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool;
-    fn matches_sample_key(&self, key: &str) -> bool;
     fn matches_selection_scope(
         &self,
         source: &CollectionDescription,
@@ -121,10 +105,6 @@ pub(super) trait PostgresRecords {
     fn native_failure_descriptor(&self)
     -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
-    fn recovery_reader<'a>(
-        &'a self,
-        source: &CollectionDescription,
-    ) -> Option<(FocusedRequestMembership, &'a ActivityObservation)>;
     fn request_work_entry(
         &self,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
@@ -139,7 +119,6 @@ pub(super) trait PostgresRecords {
         answer: &ReadableSecondaryRecoveryAnswer,
         report: &mut ReadableSecondaryRecoveryReport,
     ) -> culprit_model::Result<BlockingRequestState>;
-    fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
 }
@@ -198,37 +177,6 @@ impl PostgresRecords for PostgresFact {
         if let PostgresFact::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
     }
 
-    fn definition_fields<'a>(&'a self, prefix: &str) -> Vec<DefinitionReference<'a>> {
-        match self {
-            PostgresFact::PostgresTransactionMetadata(value) => value
-                .caches
-                .iter()
-                .enumerate()
-                .map(|(index, cache)| DefinitionReference {
-                    kind: DefinitionContentKind::Sql,
-                    pointer: format!("{prefix}/caches/{index}/actor/statement").into(),
-                    payload: &cache.actor.statement,
-                })
-                .collect(),
-            PostgresFact::PostgresLog(value) => vec![DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: format!("{prefix}/statement").into(),
-                payload: &value.statement,
-            }],
-            PostgresFact::ReadableSecondaryRecovery(value) => vec![DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: format!("{prefix}/focus/original/statement").into(),
-                payload: &value.focus.original.statement,
-            }],
-            PostgresFact::CurrentRequestWork(value) => vec![DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: format!("{prefix}/statement").into(),
-                payload: &value.statement,
-            }],
-            _ => Vec::new(),
-        }
-    }
-
     fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
         match self {
             PostgresFact::CurrentRequestWork(point) => postgres_copy_fits_source(point, source),
@@ -245,19 +193,6 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn fits_readable_secondary_recovery_request(
-        &self,
-        request: &ActivityRequestFocus,
-        source: &CollectionDescription,
-    ) -> bool {
-        match self {
-            PostgresFact::ReadableSecondaryRecovery(point) => {
-                point.focus.as_ref() == request && postgres_recovery_fits_source(point, source)
-            }
-            _ => false,
-        }
-    }
-
     fn fits_restricted_source_read(
         &self,
         source: &CollectionDescription,
@@ -266,10 +201,10 @@ impl PostgresRecords for PostgresFact {
     ) -> bool {
         match (dataset, self) {
             (SnapshotDataset::ReadableSecondaryRecovery, PostgresFact::ReadableSecondaryRecovery(point)) => {
-                postgres_recovery_fits_source(point, source)
+                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
             }
             (
-                SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata),
+                SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata)),
                 PostgresFact::PostgresTransactionMetadata(point),
             ) => transaction_metadata_fits_source(point, source),
             _ => false,
@@ -283,7 +218,9 @@ impl PostgresRecords for PostgresFact {
             | PostgresFact::TimescaleContinuousAggregate(_)
             | PostgresFact::CurrentRequestWork(_)
             | PostgresFact::MaintenanceProgress(_) => false,
-            PostgresFact::ReadableSecondaryRecovery(point) => postgres_recovery_fits_source(point, source),
+            PostgresFact::ReadableSecondaryRecovery(point) => {
+                point.verified_window().is_some_and(|window| source.matches_recovery(&window))
+            }
             PostgresFact::PostgresTransactionMetadata(point) => transaction_metadata_fits_source(point, source),
             _ => true,
         }
@@ -304,31 +241,6 @@ impl PostgresRecords for PostgresFact {
                         .is_some_and(|bounds| bounds.contains(&point.observed_at))
             }
             _ => false,
-        }
-    }
-
-    fn jobs_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            PostgresFact::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
-            _ => None,
-        }
-    }
-
-    fn jobs_from_source(
-        &self,
-        source: &CollectionDescription,
-        observations: Vec<Observation>,
-        read_complete: bool,
-    ) -> culprit_model::error::Result<PostgresFact> {
-        match self {
-            PostgresFact::TimescaleJobsScope { .. } => {
-                let snapshot = timescale_jobs_from_source(source, observations)?;
-                if !snapshot.is_valid_read(read_complete) {
-                    return Err(CollectionStop::InvalidPage.error());
-                }
-                Ok(PostgresFact::TimescaleJobs { snapshot: Box::new(snapshot), read_complete })
-            }
-            _ => Err(CollectionStop::InvalidPage.error()),
         }
     }
 
@@ -370,30 +282,6 @@ impl PostgresRecords for PostgresFact {
             PostgresFact::MaintenanceProgress(point) => postgres_maintenance_matches(point, context, result),
             _ => false,
         }
-    }
-
-    fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
-        match self {
-            PostgresFact::ReadableSecondaryRecovery(point) => postgres_recovery_matches_answer(point, answer),
-            _ => false,
-        }
-    }
-
-    fn matches_sample_key(&self, key: &str) -> bool {
-        let expected = match self {
-            PostgresFact::PostgresTransactionMetadata(obs) => obs.key(),
-            PostgresFact::PostgresLog(obs) => obs.key(),
-            PostgresFact::TimescaleJobState(point) => point.key(),
-            PostgresFact::TimescaleJobRun(point) => point.key(),
-            PostgresFact::TimescaleContinuousAggregate(point) => point.key(),
-            PostgresFact::Retention(retainer) => retainer.key(),
-            PostgresFact::RetentionCoverage(coverage) => coverage.key(),
-            PostgresFact::ReadableSecondaryRecovery(point) => postgres_recovery_key(point),
-            PostgresFact::CurrentRequestWork(point) => point.key(),
-            PostgresFact::MaintenanceProgress(point) => point.key(),
-            _ => return false,
-        };
-        expected.is_ok_and(|expected| expected == key)
     }
 
     fn matches_selection_scope(
@@ -454,18 +342,6 @@ impl PostgresRecords for PostgresFact {
         }
     }
 
-    fn recovery_reader<'a>(
-        &'a self,
-        source: &CollectionDescription,
-    ) -> Option<(FocusedRequestMembership, &'a ActivityObservation)> {
-        match self {
-            PostgresFact::ReadableSecondaryRecovery(point) if postgres_recovery_fits_source(point, source) => {
-                Some((point.membership, &point.focus.original))
-            }
-            _ => None,
-        }
-    }
-
     fn request_work_entry(
         &self,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
@@ -518,10 +394,10 @@ impl PostgresRecords for PostgresFact {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
 
-        if !postgres_recovery_matches_answer(point, answer) {
+        if !point.verified_window().is_some_and(|window| answer.matches_window(&window)) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        report.readers = postgres_recovery_readers(point);
+        report.readers = point.native_blocking_readers();
         report.conflict_changes = point.conflict_changes()?;
         if point.before.is_some() && point.after.is_some() {
             use culprit_postgres_knowledge::secondary_recovery as view;
@@ -531,18 +407,6 @@ impl PostgresRecords for PostgresFact {
         }
 
         Ok(point.request_end)
-    }
-
-    fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
-        match self {
-            PostgresFact::SettingsRead(_) => {
-                Some((culprit_model::coverage::sources::SETTINGS, MeasurementScope::Database))
-            }
-            PostgresFact::TimescaleJobs { .. } => Some((TIMESCALE_JOBS_SOURCE, MeasurementScope::Database)),
-            PostgresFact::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Server)),
-            PostgresFact::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
-            _ => None,
-        }
     }
 
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
@@ -557,26 +421,6 @@ impl PostgresRecords for PostgresFact {
             PostgresFact::TimescaleJobsScope { metadata } => timescale_metadata_matches_snapshot(metadata, snapshot),
             _ => false,
         }
-    }
-}
-
-#[cfg(test)]
-fn set_singleton(
-    snapshot: &mut Snapshot,
-    source: &str,
-    scope: MeasurementScope,
-    matches_variant: impl Fn(&PostgresFact) -> bool,
-    fact: Option<PostgresFact>,
-) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(f)) if matches_variant(f)));
-    if let Some(fact) = fact {
-        snapshot.observations.push(Observation::new(
-            source,
-            scope,
-            ObservationBody::Engine(EngineFact::Postgres(fact)),
-        ));
     }
 }
 
@@ -606,11 +450,8 @@ pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSetting
 
 #[cfg(test)]
 pub fn set_settings_read(snapshot: &mut Snapshot, value: Option<Box<PostgresSettingsRead>>) {
-    set_singleton(
-        snapshot,
-        culprit_model::coverage::sources::SETTINGS,
-        MeasurementScope::Database,
-        |f| matches!(f, PostgresFact::SettingsRead(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::SettingsRead(_))),
         value.map(PostgresFact::SettingsRead),
     );
 }
@@ -651,11 +492,8 @@ pub fn timescale_jobs(snapshot: &Snapshot) -> Option<(&TimescaleJobsSnapshot, bo
 
 #[cfg(test)]
 pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJobsSnapshot>, bool)>) {
-    set_singleton(
-        snapshot,
-        TIMESCALE_JOBS_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, PostgresFact::TimescaleJobs { .. }),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::TimescaleJobs { .. })),
         value.map(|(snapshot, read_complete)| PostgresFact::TimescaleJobs { snapshot, read_complete }),
     );
 }
@@ -676,12 +514,8 @@ pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProg
 
 #[cfg(test)]
 pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<MaintenanceProgressSnapshot>) {
-    let source = value.as_ref().map_or("maintenance_progress", |v| v.source.as_str()).to_owned();
-    set_singleton(
-        snapshot,
-        &source,
-        MeasurementScope::Database,
-        |f| matches!(f, PostgresFact::MaintenanceProgressRead(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(_))),
         value.map(|v| PostgresFact::MaintenanceProgressRead(Box::new(v))),
     );
 }

@@ -112,8 +112,8 @@ pub use locks::{PostgresRelationLockMode, PostgresRelationLockTag};
 mod point;
 pub use point::{
     ConflictCounter, MAX_RECOVERY_PROCESSES, MAX_RECOVERY_RELATION_EDGES, PostgresReadableSecondaryRecoveryPoint,
-    PostgresRecoveryEndpoint, PostgresRecoveryProcess, PostgresRecoveryReader, PostgresRecoveryRelationEdge,
-    RecoveryConflicts, RecoveryFocus, RecoveryPointScope, RecoveryReplay, ReplayFacts,
+    PostgresRecoveryEndpoint, PostgresRecoveryProcess, PostgresRecoveryRelationEdge, RecoveryConflicts, RecoveryReplay,
+    ReplayFacts,
 };
 
 fn oid(value: &str, positive: bool) -> bool {

@@ -5,6 +5,7 @@ use super::{
     PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord, invalid_page, require_rule, unscoped_operational_row_fits,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::RuntimeMeasurementExt;
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
@@ -385,7 +386,8 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
         }
         (
             SourceObservation::Snapshot {
-                snapshot: StateSnapshotDescription { dataset: dataset @ SnapshotDataset::Mssql(_), .. },
+                snapshot:
+                    StateSnapshotDescription { dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)), .. },
                 header: None,
                 scope: None,
             },
@@ -394,7 +396,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             require_rule(!source.requires_operational_scope(), || {
                 locate_error!(invalid_page(), "telemetry.export.mssql_operational_excludes_pool")
             })?;
-            require_rule(dataset.accepts_unscoped_row(row, source)?, || {
+            require_rule(super::state::mssql::accepts_unscoped_row(*dataset, row, source)?, || {
                 locate_error!(invalid_page(), "telemetry.export.mssql_operational_row_matches_dataset")
             })?;
         }

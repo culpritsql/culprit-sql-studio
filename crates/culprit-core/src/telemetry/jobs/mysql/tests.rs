@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, MysqlEventsSnapshot, SnapshotDataset, SourceContinuity, SourceObservation,
-    StateSnapshotDescription, StateSourceCoverage, reopen_mysql_events,
+    StateSnapshotDescription, StateSourceCoverage,
 };
 use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
@@ -141,7 +141,13 @@ fn original_native_owner_context_and_null_last_start_roundtrip_without_a_result_
     let read = read();
     assert!(read.is_valid_read(true));
     let source = source(&read);
-    let recovered = reopen_mysql_events(&source, read.observations.clone()).unwrap();
+    use crate::facts::{EngineFact, MysqlFact};
+    let EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete: true }) =
+        EngineFact::jobs_from_source(&source, read.observations.clone(), true).unwrap()
+    else {
+        panic!("complete event inventory")
+    };
+    let recovered = *snapshot;
     assert_eq!(read, recovered);
     let encoded = serde_json::to_string(&recovered).unwrap();
     let decoded: MysqlEventsSnapshot = serde_json::from_str(&encoded).unwrap();

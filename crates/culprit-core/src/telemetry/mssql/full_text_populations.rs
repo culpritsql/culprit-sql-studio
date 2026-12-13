@@ -1,5 +1,6 @@
 use super::{CollectionDescription, NativeReadContext, Result, SnapshotDataset};
 use crate::telemetry::CapturedOperationalRead;
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use crate::{
     Observation, ObservationBody,
@@ -19,7 +20,7 @@ pub fn full_text_population_header_is_valid(
 ) -> bool {
     snapshot.is_valid()
         && metadata.is_valid()
-        && snapshot.dataset == SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations)
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations))
         && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
             .is_some_and(|bounds| bounds.contains(&metadata.observed_at))
         && snapshot.records <= MAX_FULL_TEXT_POPULATIONS

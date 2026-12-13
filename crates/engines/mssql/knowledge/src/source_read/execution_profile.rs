@@ -1,7 +1,9 @@
 //! The saved execution profile is valid only for the original request, current-work receipt and observed point.
+use super::current_work::valid_work_receipt;
+use crate::plan_cache::runtime::CachedStatementContext;
 use crate::request_work::execution_profile::{
     CURRENT_EXECUTION_PROFILE_SOURCE, CurrentExecutionProfileEvidence, ExecutionFocus, ExecutionProfileAvailability,
-    MssqlCurrentExecutionProfilePoint, ParallelOperatorContext,
+    MssqlCurrentExecutionProfilePoint, ParallelOperatorContext, profile_point_key,
 };
 use culprit_model::{
     ObservationBounds, Result,
@@ -55,9 +57,8 @@ impl CurrentExecutionProfileAnswer {
     pub fn is_valid(&self) -> bool {
         self.basis.is_valid()
             && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.current_work.is_valid()
+            && valid_work_receipt(&self.current_work)
             && self.current_work.capture != self.basis.capture
-            && matches!(&self.current_work.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id)
             && self.result.is_valid()
             && self.result.capture != self.basis.capture
             && self.result.capture != self.current_work.capture
@@ -86,6 +87,27 @@ impl CurrentExecutionProfileAnswer {
                 || self.membership == FocusedRequestMembership::Observed
                     && self.binding == FocusedRequestBinding::Matched)
     }
+    /// Recompute the native point from the selected request. Equal execution times and row counts
+    /// alone cannot identify its session, statement and activity capture.
+    pub fn matches_request(&self, focus: &impl ExecutionFocus) -> bool {
+        focus.parent() == &self.basis
+            && focus.fits_original_source(&self.result_context)
+            && matches!(&self.observation.native_key, NativeRecordIdentity::Operational { source, key }
+                if source == CURRENT_EXECUTION_PROFILE_SOURCE
+                    && profile_point_key(&self.result_context, focus, &self.observed_at).is_ok_and(|expected| key == &expected))
+    }
+
+    /// A valid sibling can supply only the identical cache context from this request and work point.
+    pub fn relational_input_reference(
+        &self,
+        basis: &DiagnosticEvidenceRef,
+        work: &DiagnosticEvidenceRef,
+        cache: &CachedStatementContext,
+    ) -> Option<&DiagnosticEvidenceRef> {
+        let inputs = self.evidence.relational_inputs.as_deref()?;
+        (basis == &self.basis && work == &self.current_work && inputs.is_valid_for(cache)).then_some(&self.observation)
+    }
+
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         [&self.basis, &self.current_work, &self.observation].into_iter()
     }
@@ -108,6 +130,7 @@ impl CurrentExecutionProfileAnswer {
         point: &MssqlCurrentExecutionProfilePoint<Focus>,
     ) -> Result<(CurrentExecutionProfileReport, Message)> {
         if !self.is_valid()
+            || !self.matches_request(point.focus.as_ref())
             || point.context != self.result_context
             || point.observed_at != self.observed_at
             || point.checked_until != self.checked_until

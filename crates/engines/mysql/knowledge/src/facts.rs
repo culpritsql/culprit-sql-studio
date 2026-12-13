@@ -150,6 +150,12 @@ impl<Row, Receipt, Focus> MysqlFact<Row, Receipt, Focus> {
         }
     }
 
+    pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
+        if let Some(statement) = self.current_request_statement() {
+            fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", statement);
+        }
+    }
+
     pub fn current_request_statement(&self) -> Option<&DefinitionPayload> {
         if let Self::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
     }

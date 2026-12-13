@@ -1,6 +1,7 @@
 //! The native mapping control must not record a wait or a healthy complete population.
 
 use super::{OwnedCaptures, require_readable_capture};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{
     coverage::SourceState,
@@ -29,7 +30,9 @@ async fn prove(fixture: &mut PageFixture<'_>) -> Result<()> {
     let mut outbox = OwnedCaptures::new(fixture.provider()?)?;
     let quiet = outbox
         .capture(
-            CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::PageWaitTargets,
+            ))),
             &CollectionCancellation::default(),
         )
         .await?;

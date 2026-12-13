@@ -2,7 +2,7 @@
 use super::{Explanation, OriginalProjection, Result, TelemetryRecord, invalid, resolve};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::checks_synthesis::queries;
-use crate::telemetry::{ReadableSecondaryRecoveryAnswer, RecoveryReaderRole};
+use crate::telemetry::ReadableSecondaryRecoveryAnswer;
 use crate::{DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::DerivedCausalRole;
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
@@ -12,6 +12,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::ActivityWaitOwner;
+use culprit_protocol::secondary_recovery::RecoveryReaderRole;
 pub fn append(
     originals: &[&dyn OriginalProjection<NativeProjection>],
     answer: &ReadableSecondaryRecoveryAnswer,

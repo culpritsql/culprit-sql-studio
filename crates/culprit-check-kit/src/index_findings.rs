@@ -6,6 +6,7 @@ use crate::{
     Decision, Evidence, ImpactEvidence, MetricEvidence, MetricValue, ScoreBasis, Tense, Verdict, Words,
     evidence::RateBasis,
 };
+use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey};
 use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, Online};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::{FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, i18n::Message};
@@ -119,6 +120,12 @@ pub fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
 /// one giant query flatten everything else.
 pub fn score_for_share(share: f64) -> f64 {
     crate::share_score(share).min(100.0)
+}
+
+/// Compare borrowed key names without allocating sorted copies of both sets.
+pub fn same_key_set<'a>(left: impl Iterator<Item = &'a str> + Clone, right: &[String]) -> bool {
+    left.clone().all(|l| right.iter().any(|r| r.eq_ignore_ascii_case(l)))
+        && right.iter().all(|r| left.clone().any(|l| l.eq_ignore_ascii_case(r)))
 }
 
 pub fn lower_set(items: &[impl AsRef<str>]) -> Vec<String> {
@@ -255,16 +262,30 @@ pub fn table_writes_per_day(total: f64, days: f64) -> Option<f64> {
     crate::settings::per_day_is_measured(days).then(|| total / days)
 }
 
+/// Preserve catalog order. A key that still checks new writes is enforced even
+/// when existing rows have never been validated.
+pub fn enforced_foreign_keys<'a>(
+    keys: &'a [ForeignKey],
+    constraints: &'a [ConstraintIssue],
+) -> impl Iterator<Item = &'a ForeignKey> {
+    keys.iter().filter(move |key| {
+        !key.columns.is_empty()
+            && !constraints.iter().any(|issue| {
+                issue.kind == ConstraintKind::ForeignKey
+                    && issue.disabled
+                    && issue.name.eq_ignore_ascii_case(&key.name)
+                    && issue.schema.eq_ignore_ascii_case(&key.schema)
+                    && issue.table.eq_ignore_ascii_case(&key.table)
+            })
+    })
+}
+
 /// Whether a statement on the child table goes through the foreign key: it names a key column, deletes from or
 /// updates the parent (the database checks the key then), or joins the two tables (a column of one compared with a
 /// column of the other). Naming the parent alone isn't enough: `SELECT (SELECT count(*) FROM orders), (SELECT count(*)
 /// FROM order_items)` uses no key. Utility statements (DDL, EXPLAIN, maintenance) never count, even when they mention
 /// them.
-pub fn uses_foreign_key_in(
-    grammar: &culprit_model::dialect::GrammarProfile,
-    text: &str,
-    fk: &culprit_model::catalog::ForeignKey,
-) -> bool {
+pub fn uses_foreign_key_in(grammar: &culprit_model::dialect::GrammarProfile, text: &str, fk: &ForeignKey) -> bool {
     let lower = text.to_lowercase();
     let first = lower.trim_start().split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
     if matches!(first, "create" | "alter" | "drop" | "explain" | "vacuum" | "analyze" | "copy" | "truncate" | "reindex")
@@ -326,4 +347,47 @@ fn has_word(text: &str, word: &str) -> bool {
         let after = text[at + word.len()..].chars().next();
         !before.is_some_and(ident) && !after.is_some_and(ident)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enforced_keys_preserve_order_and_distinguish_disabled_from_unvalidated() {
+        let key = |schema: &str, table: &str| ForeignKey {
+            schema: schema.into(),
+            table: table.into(),
+            name: "order_fk".into(),
+            columns: vec!["order_id".into()],
+            ref_schema: schema.into(),
+            ref_table: "orders".into(),
+            ref_columns: vec!["id".into()],
+            delete_rule: None,
+        };
+        let mut keys = [
+            key("sales", "items"),
+            key("legacy", "items"),
+            key("sales", "invoices"),
+            key("sales", "discounts"),
+            key("sales", "drafts"),
+        ];
+        keys[4].columns.clear();
+        let issue = |table: &str, kind, disabled| ConstraintIssue {
+            schema: "SALES".into(),
+            table: table.into(),
+            name: "ORDER_FK".into(),
+            kind,
+            disabled,
+            inheritance_child: false,
+        };
+        let constraints = [
+            issue("ITEMS", ConstraintKind::ForeignKey, true),
+            issue("invoices", ConstraintKind::ForeignKey, false),
+            issue("discounts", ConstraintKind::Check, true),
+        ];
+        let held: Vec<_> =
+            enforced_foreign_keys(&keys, &constraints).map(|key| (key.schema.as_str(), key.table.as_str())).collect();
+        assert_eq!(held, [("legacy", "items"), ("sales", "invoices"), ("sales", "discounts")]);
+    }
 }

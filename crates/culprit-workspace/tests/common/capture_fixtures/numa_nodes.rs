@@ -3,6 +3,7 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, TelemetryRecord, numa_node_header_is_valid};
 use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
 pub use crate::fixture_admission::cases::NumaNodeCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -106,7 +107,7 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
         ));
     }
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
-    header.dataset = SnapshotDataset::Mssql(MssqlDataset::NumaNodes);
+    header.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes));
     header.sources = sources;
     header.records = rows.len() as u32;
     assert!(numa_node_header_is_valid(&source));

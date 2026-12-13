@@ -42,14 +42,10 @@ impl TransactionMetadataAnswer {
             && execution.matches_original_context(&self.basis_context)
             && self.result_context.target.engine() == crate::ID
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
-            && self.observation.as_ref().is_none_or(|reference| {
-                reference.is_valid()
-                    && reference.stream == TelemetryStream::OperationalSamples
-                    && reference.row_ordinal == 0
-                    && matches!(&reference.native_key, NativeRecordIdentity::Operational { source, .. }
-                        if source == POSTGRES_TRANSACTION_METADATA_SOURCE)
-                    && reference.capture_ref() == self.result
-            })
+            && self
+                .observation
+                .as_ref()
+                .is_none_or(|reference| metadata_observation(reference) && reference.capture_ref() == self.result)
             && self.observation.is_some() == self.request_end.is_some()
             && self.request_end.is_none_or(|end| {
                 matches!(
@@ -71,4 +67,13 @@ impl TransactionMetadataAnswer {
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(self.observation.iter())
     }
+}
+
+/// One result capture carries at most one operational metadata point.
+pub(super) fn metadata_observation(reference: &DiagnosticEvidenceRef) -> bool {
+    reference.is_valid()
+        && reference.stream == TelemetryStream::OperationalSamples
+        && reference.row_ordinal == 0
+        && matches!(&reference.native_key, NativeRecordIdentity::Operational { source, .. }
+            if source == POSTGRES_TRANSACTION_METADATA_SOURCE)
 }

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, plan::digest};
 use culprit_mssql::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
@@ -13,7 +14,9 @@ use culprit_protocol::{
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PageWaitTargets,
+        ))),
         budget: CollectionBudget { page_rows: 1, ..Default::default() },
     }
 }
@@ -22,7 +25,7 @@ async fn focused_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(wait_focus().await),
         ),
         budget: CollectionBudget::default(),
@@ -166,7 +169,7 @@ async fn explicit_page_dataset_exports_the_same_waiters_targets_and_redacted_sql
     let (mut source, _) = source(replies, &request(), None);
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
-    assert_eq!(snapshot.dataset, SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets));
+    assert_eq!(snapshot.dataset, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)));
     assert_eq!(snapshot.records, 2);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert!(!snapshot.sources[0].complete_scope);

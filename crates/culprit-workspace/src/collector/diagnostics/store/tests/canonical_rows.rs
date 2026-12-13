@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::OutboxProblem, plan::digest,
     runtime_measurement::MeasurementValue, time::SourceContinuity,
@@ -205,7 +206,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: rows.len() as u32,
@@ -221,7 +222,7 @@ fn focused(files: &mut Files, request_state: PageWaitRequestState, with_row: boo
         CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 focus,
             ),
             budget: Default::default(),
@@ -379,7 +380,9 @@ fn unconfirmed_native_work_cannot_publish_a_buffer_and_generic_cached_runtime_ca
         &mut unrelated,
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::CachedRuntime,
+            ))),
             budget: Default::default(),
         },
         source,

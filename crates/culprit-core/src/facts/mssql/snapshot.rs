@@ -1,20 +1,10 @@
 //! Typed SQL Server snapshot accessors over [`crate::SnapshotDraft::observations`].
 
 use culprit_mssql::{
-    agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE,
-    catalog::{
-        database_properties::{DATABASE_PROPERTIES_SOURCE, DatabasePropertiesRead},
-        indexes::MssqlIndexedViewCatalog,
-    },
-    operations::{
-        cdc::MSSQL_CDC_STATUS_SOURCE, full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-        table_memory::MSSQL_TABLE_MEMORY_SOURCE,
-    },
+    catalog::{database_properties::DatabasePropertiesRead, indexes::MssqlIndexedViewCatalog},
+    operations::{full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE, table_memory::MSSQL_TABLE_MEMORY_SOURCE},
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
-    resources::{
-        hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE, instance::INSTANCE_RESOURCES_SOURCE,
-        numa_nodes::MSSQL_CPU_NODES_SOURCE, pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
-    },
+    resources::{instance::INSTANCE_RESOURCES_SOURCE, numa_nodes::MSSQL_CPU_NODES_SOURCE},
 };
 
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
@@ -28,7 +18,7 @@ use crate::facts::{
 };
 use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
-use culprit_model::{MeasurementScope, error::Result};
+use culprit_model::error::Result;
 use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 
 fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
@@ -43,21 +33,6 @@ fn mssql_facts_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut MssqlFa
         ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
         _ => None,
     })
-}
-
-fn set_singleton(
-    snapshot: &mut Snapshot,
-    source: &str,
-    scope: MeasurementScope,
-    matches_variant: impl Fn(&MssqlFact) -> bool,
-    fact: Option<MssqlFact>,
-) {
-    snapshot
-        .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(f)) if matches_variant(f)));
-    if let Some(fact) = fact {
-        snapshot.observations.push(Observation::new(source, scope, ObservationBody::Engine(EngineFact::Mssql(fact))));
-    }
 }
 
 fn take_singleton<T>(
@@ -90,11 +65,8 @@ pub fn indexed_views_mut(snapshot: &mut Snapshot) -> Option<&mut MssqlIndexedVie
 }
 
 pub fn set_indexed_views(snapshot: &mut Snapshot, value: Option<Box<MssqlIndexedViewCatalog>>) {
-    set_singleton(
-        snapshot,
-        culprit_model::coverage::sources::INDEXES,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::IndexedViews(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::IndexedViews(_))),
         value.map(MssqlFact::IndexedViews),
     );
 }
@@ -116,11 +88,8 @@ pub fn set_managed_instance_resources(
     snapshot: &mut Snapshot,
     value: Option<Box<RecordedManagedInstanceResourceRead>>,
 ) {
-    set_singleton(
-        snapshot,
-        MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::ManagedInstanceResources(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::ManagedInstanceResources(_))),
         value.map(MssqlFact::ManagedInstanceResources),
     );
 }
@@ -133,11 +102,8 @@ pub fn pool_settings(snapshot: &Snapshot) -> Option<&RecordedPoolSettingsRead> {
 }
 
 pub fn set_pool_settings(snapshot: &mut Snapshot, value: Option<Box<RecordedPoolSettingsRead>>) {
-    set_singleton(
-        snapshot,
-        MSSQL_POOL_SETTINGS_SOURCE,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::PoolSettings(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::PoolSettings(_))),
         value.map(MssqlFact::PoolSettings),
     );
 }
@@ -173,11 +139,8 @@ pub fn take_cached_runtime(snapshot: &mut Snapshot) -> Option<Box<CachedRuntimeR
 }
 
 pub fn set_cached_runtime(snapshot: &mut Snapshot, value: Option<Box<CachedRuntimeRead>>) {
-    set_singleton(
-        snapshot,
-        CACHED_RUNTIME_READ_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::CachedRuntime(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::CachedRuntime(_))),
         value.map(MssqlFact::CachedRuntime),
     );
 }
@@ -223,11 +186,8 @@ pub fn take_memory_clerks(snapshot: &mut Snapshot) -> Option<Box<CapturedOperati
 }
 
 pub fn set_memory_clerks(snapshot: &mut Snapshot, value: Option<Box<CapturedOperationalRead>>) {
-    set_singleton(
-        snapshot,
-        source_id::MEMORY_CLERKS,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::MemoryClerks(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::MemoryClerks(_))),
         value.map(MssqlFact::MemoryClerks),
     );
 }
@@ -252,11 +212,8 @@ pub fn change_capture_originals(snapshot: &Snapshot, family: MssqlChangeCaptureF
 pub fn set_change_capture(snapshot: &mut Snapshot, value: RecordedChangeCaptureHistories) {
     let non_empty = !value.originals(MssqlChangeCaptureFamily::Cdc).is_empty()
         || !value.originals(MssqlChangeCaptureFamily::ChangeFeed).is_empty();
-    set_singleton(
-        snapshot,
-        MSSQL_CDC_STATUS_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::ChangeCapture(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::ChangeCapture(_))),
         non_empty.then(|| MssqlFact::ChangeCapture(Box::new(value))),
     );
 }
@@ -306,11 +263,8 @@ pub fn take_tempdb_metadata_memory(snapshot: &mut Snapshot) -> Option<Box<Captur
 }
 
 pub fn set_tempdb_metadata_memory(snapshot: &mut Snapshot, value: Option<Box<CapturedOperationalRead>>) {
-    set_singleton(
-        snapshot,
-        source_id::TEMPDB_METADATA_MEMORY,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::TempdbMetadataMemory(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::TempdbMetadataMemory(_))),
         value.map(MssqlFact::TempdbMetadataMemory),
     );
 }
@@ -341,11 +295,8 @@ pub fn take_hyperscale_log_components(snapshot: &mut Snapshot) -> Option<Box<Cap
 }
 
 pub fn set_hyperscale_log_components(snapshot: &mut Snapshot, value: Option<Box<CapturedOperationalRead>>) {
-    set_singleton(
-        snapshot,
-        HYPERSCALE_LOG_COMPONENTS_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::HyperscaleLogComponents(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::HyperscaleLogComponents(_))),
         value.map(MssqlFact::HyperscaleLogComponents),
     );
 }
@@ -365,11 +316,8 @@ pub fn query_compilation_mut(snapshot: &mut Snapshot) -> Option<&mut Compilation
 }
 
 pub fn set_query_compilation(snapshot: &mut Snapshot, value: Option<CompilationSnapshot>) {
-    set_singleton(
-        snapshot,
-        source_id::QUERY_COMPILATION,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::QueryCompilation(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::QueryCompilation(_))),
         value.map(|v| MssqlFact::QueryCompilation(Box::new(v))),
     );
 }
@@ -382,11 +330,8 @@ pub fn agent_jobs(snapshot: &Snapshot) -> Option<(&MssqlAgentJobsSnapshot, bool)
 }
 
 pub fn set_agent_jobs(snapshot: &mut Snapshot, value: Option<(Box<MssqlAgentJobsSnapshot>, bool)>) {
-    set_singleton(
-        snapshot,
-        MSSQL_AGENT_JOBS_SOURCE,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::AgentJobs { .. }),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::AgentJobs { .. })),
         value.map(|(snapshot, read_complete)| MssqlFact::AgentJobs { snapshot, read_complete }),
     );
 }
@@ -417,12 +362,8 @@ pub fn extended_events_mut(snapshot: &mut Snapshot) -> Option<&mut MssqlExtended
 }
 
 pub fn set_extended_events(snapshot: &mut Snapshot, value: Option<MssqlExtendedEventsSnapshot>) {
-    let source = value.as_ref().map_or(source_id::NATIVE_FAILURES, |v| v.source.as_str()).to_owned();
-    set_singleton(
-        snapshot,
-        &source,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::ExtendedEvents(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::ExtendedEvents(_))),
         value.map(|v| MssqlFact::ExtendedEvents(Box::new(v))),
     );
 }
@@ -442,13 +383,8 @@ pub fn memory_failures_mut(snapshot: &mut Snapshot) -> Option<&mut MemoryFailure
 }
 
 pub fn set_memory_failures(snapshot: &mut Snapshot, value: Option<MemoryFailureSnapshot>) {
-    let scope = value.as_ref().map_or(MeasurementScope::Server, |v| v.scope);
-    let source = value.as_ref().map_or(source_id::MEMORY_FAILURES, |v| v.source.as_str()).to_owned();
-    set_singleton(
-        snapshot,
-        &source,
-        scope,
-        |f| matches!(f, MssqlFact::MemoryFailures(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::MemoryFailures(_))),
         value.map(|v| MssqlFact::MemoryFailures(Box::new(v))),
     );
 }
@@ -507,11 +443,8 @@ pub fn take_storage_read(snapshot: &mut Snapshot) -> Option<Box<StorageRead>> {
 }
 
 pub fn set_storage_read(snapshot: &mut Snapshot, value: Option<Box<StorageRead>>) {
-    set_singleton(
-        snapshot,
-        source_id::FILE_CAPACITY,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::Storage(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::Storage(_))),
         value.map(MssqlFact::Storage),
     );
 }
@@ -535,11 +468,8 @@ pub fn take_database_properties(snapshot: &mut Snapshot) -> Option<Box<DatabaseP
 }
 
 pub fn set_database_properties(snapshot: &mut Snapshot, value: Option<Box<DatabasePropertiesRead>>) {
-    set_singleton(
-        snapshot,
-        DATABASE_PROPERTIES_SOURCE,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::DatabasePropertiesRead(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::DatabasePropertiesRead(_))),
         value.map(MssqlFact::DatabasePropertiesRead),
     );
 }
@@ -559,11 +489,8 @@ pub fn page_waits_mut(snapshot: &mut Snapshot) -> Option<&mut PageWaitSnapshot> 
 }
 
 pub fn set_page_waits(snapshot: &mut Snapshot, value: Option<PageWaitSnapshot>) {
-    set_singleton(
-        snapshot,
-        source_id::PAGE_WAIT_TARGETS,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::PageWaits(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::PageWaits(_))),
         value.map(|v| MssqlFact::PageWaits(Box::new(v))),
     );
 }
@@ -583,11 +510,8 @@ pub fn task_space_mut(snapshot: &mut Snapshot) -> Option<&mut TaskSpaceSnapshot>
 }
 
 pub fn set_task_space(snapshot: &mut Snapshot, value: Option<TaskSpaceSnapshot>) {
-    set_singleton(
-        snapshot,
-        source_id::TASK_SPACE,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::TaskSpaceRead(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::TaskSpaceRead(_))),
         value.map(|v| MssqlFact::TaskSpaceRead(Box::new(v))),
     );
 }
@@ -607,11 +531,8 @@ pub fn compiler_admission_mut(snapshot: &mut Snapshot) -> Option<&mut CompilerAd
 }
 
 pub fn set_compiler_admission(snapshot: &mut Snapshot, value: Option<CompilerAdmissionSnapshot>) {
-    set_singleton(
-        snapshot,
-        source_id::COMPILATION_GATEWAYS,
-        MeasurementScope::Server,
-        |f| matches!(f, MssqlFact::CompilerAdmission(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::CompilerAdmission(_))),
         value.map(|v| MssqlFact::CompilerAdmission(Box::new(v))),
     );
 }
@@ -631,11 +552,8 @@ pub fn database_performance_counters_mut(snapshot: &mut Snapshot) -> Option<&mut
 }
 
 pub fn set_database_performance_counters(snapshot: &mut Snapshot, value: Option<RecordedPerformanceCounters>) {
-    set_singleton(
-        snapshot,
-        source_id::PERFORMANCE_COUNTERS,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::DatabasePerformanceCounters(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::DatabasePerformanceCounters(_))),
         value.map(|v| MssqlFact::DatabasePerformanceCounters(Box::new(v))),
     );
 }
@@ -648,11 +566,8 @@ pub fn runtime_fragments(snapshot: &Snapshot) -> Option<&RecordedQueryHistoryRea
 }
 
 pub fn set_runtime_fragments(snapshot: &mut Snapshot, value: Option<Box<RecordedQueryHistoryRead>>) {
-    set_singleton(
-        snapshot,
-        source_id::QUERY_STORE,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::RuntimeFragments(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::RuntimeFragments(_))),
         value.map(MssqlFact::RuntimeFragments),
     );
 }
@@ -665,11 +580,8 @@ pub fn query_wait_fragments(snapshot: &Snapshot) -> Option<&RecordedQueryHistory
 }
 
 pub fn set_query_wait_fragments(snapshot: &mut Snapshot, value: Option<Box<RecordedQueryHistoryRead>>) {
-    set_singleton(
-        snapshot,
-        culprit_model::coverage::sources::QUERY_WAITS,
-        MeasurementScope::Database,
-        |f| matches!(f, MssqlFact::QueryWaitFragments(_)),
+    snapshot.replace_singleton(
+        |fact| matches!(fact, EngineFact::Mssql(MssqlFact::QueryWaitFragments(_))),
         value.map(MssqlFact::QueryWaitFragments),
     );
 }

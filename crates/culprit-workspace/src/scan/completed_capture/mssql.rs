@@ -1,6 +1,7 @@
 use super::*;
 use crate::scan::captured::mssql as reads;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::error::Result;
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -20,11 +21,13 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
     }
     let dataset = dataset.ok_or_else(unsupported)?;
     let decode: fn(CompletedSnapshot, culprit_model::ResolvedEngine) -> Result<CapturedScanEvidence> = match kind {
-        Analysis::InstanceResources if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) => {
+        Analysis::InstanceResources
+            if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) =>
+        {
             |capture, owner| reads::PROCESS_CPU.completed(capture, owner)
         }
         Analysis::PerformanceCounters
-            if dataset == SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) =>
+            if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)) =>
         {
             |capture, owner| reads::DATABASE_PERFORMANCE_COUNTERS.completed(capture, owner)
         }

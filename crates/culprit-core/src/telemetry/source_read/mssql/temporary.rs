@@ -1,21 +1,15 @@
 //! Authenticate the cleanup receipt, source question and full task roster before native interpretation.
-use super::{MssqlAnswer, TelemetryRecord};
+use super::TelemetryRecord;
 use crate::telemetry::source_read::invalid;
-use crate::telemetry::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, ExportedRecord,
-    SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadQuestion, SourceReadStageState,
-};
+use crate::telemetry::{CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadQuestion};
 use culprit_model::error::Result;
 use culprit_mssql::source_read::temporary::MAX_TEMPORARY_ANSWER_TASKS;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::SourceReadHeader;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl SourceReadFocus {
     /// Bind one SQL Server task-space read to the original cleanup observation.
-    /// Call `focus.temporary_resource_answer(...)` in place of `TemporaryResourceAnswer::from_originals(focus, ...)`.
     pub fn temporary_resource_answer(
         &self,
         original_source: &CollectionDescription,
@@ -25,35 +19,14 @@ impl SourceReadFocus {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<TemporaryResourceAnswer> {
         let basis_context = self.original_context(original_source)?;
-        let execution = SourceReadExecutionScope::from_context(
-            self.question,
-            source.observation.execution_context().ok_or_else(|| culprit_model::locate_error!(invalid()))?,
+        let result = self.snapshot_result(
+            SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
+            original_source,
+            original,
+            source,
+            capture,
         )?;
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution: result_context })),
-            scope: Some(_),
-        } = &source.observation
-        else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if source.observation.source_read_question()
-            != Some(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if self.question != SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)
-            || !self.matches_basis(original_source, original, &execution)
-            || !source.partition_is_consistent()
-            || !source.observation.covers_request()
-            || self.key()? != *focus_key
-            || !execution.matches_context(result_context)
-            || !capture.is_valid()
-            || capture.capture == self.basis.capture
-            || source.captured_range()?.scope_id != capture.source_scope_id
-            || snapshot.records as usize != rows.len()
-            || rows.len() > MAX_TEMPORARY_ANSWER_TASKS
-        {
+        if result.snapshot.records as usize != rows.len() || rows.len() > MAX_TEMPORARY_ANSWER_TASKS {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let TelemetryRecord::Operational(row) = &original.record else {
@@ -63,7 +36,7 @@ impl SourceReadFocus {
         let tasks = rows
             .iter()
             .map(|(receipt, row)| {
-                let point = super::original_point(source, receipt, row)?;
+                let point = result.point(receipt, row)?;
                 let task = point.body.task_allocation().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
                 Ok((*receipt, task))
             })
@@ -73,39 +46,9 @@ impl SourceReadFocus {
             basis_context,
             boundary,
             capture,
-            result_context,
-            snapshot.coverage_state()?,
+            result.context,
+            result.snapshot.coverage_state()?,
             &tasks,
-        )
-    }
-}
-
-impl DiagnosticEpisode {
-    pub fn complete_temporary_resource_read(
-        &self,
-        intent: &DiagnosticInvestigationIntent,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        if !self.is_valid()
-            || !self.needs_question(&intent.focus)
-            || !intent.matches_episode(self)
-            || !intent.matches_result_source(source)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let answer = focus.temporary_resource_answer(original_source, original, source, capture, rows)?;
-        self.transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(Box::new(answer)))),
-            },
         )
     }
 }

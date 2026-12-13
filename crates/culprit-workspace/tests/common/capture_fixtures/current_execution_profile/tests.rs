@@ -50,6 +50,35 @@ fn exact_adverse_original_and_matched_current_work_nominate_distinct_question_an
     assert_eq!(restored, episode);
 }
 #[test]
+fn execution_profile_replay_rechecks_both_current_work_and_activity_receipts() {
+    let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+    let TelemetryRecord::Operational(point) = &fixture.work.record else { panic!() };
+    let matches = |focus: &SourceReadFocus, basis: &ExportedRecord, work: &culprit_protocol::DiagnosticEvidenceRef| {
+        focus.matches_prerequisite_input(&fixture.basis_source, basis, &fixture.work_source, [(work, point)])
+    };
+    assert!(matches(&fixture.focus, &fixture.basis, &fixture.work_ref));
+    let mut basis = fixture.basis.clone();
+    basis.batch_id = digest(b"other-activity-batch");
+    assert!(!matches(&fixture.focus, &basis, &fixture.work_ref));
+
+    let mut focus = fixture.focus.clone();
+    let mut foreign = fixture.work_ref.clone();
+    foreign.payload_sha256 = digest(b"other-work-body");
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(proof)) =
+        &mut focus.prerequisite
+    else {
+        panic!()
+    };
+    *proof.observation = foreign.clone();
+    assert!(focus.is_valid());
+    assert!(!matches(&focus, &fixture.basis, &foreign));
+
+    let mut answer = fixture.answer;
+    answer.current_work.row_ordinal = 1;
+    assert!(!answer.is_valid());
+}
+
+#[test]
 fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cannot_enroll() {
     for defect in ["adverse", "report", "scope", "role", "participant", "partial"] {
         let mut fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
@@ -101,7 +130,7 @@ fn a_native_parallel_wait_without_an_adverse_original_or_exact_current_work_cann
 #[test]
 fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_clocks() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-    for defect in ["scope", "clock", "ordinal", "body", "missing"] {
+    for defect in ["scope", "clock", "ordinal", "batch", "record", "body", "missing"] {
         let mut source = fixture.source.clone();
         let mut reference = fixture.reference.clone();
         let mut row = fixture.row.clone();
@@ -130,6 +159,8 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
                 snapshot.observed_from = "2020-01-01T11:59:59Z".into();
             }
             "ordinal" => reference.row_ordinal = 1,
+            "batch" => row.batch_id = digest(b"other-activity-batch"),
+            "record" => row.record_id = None,
             "body" => {
                 let TelemetryRecord::Operational(culprit_core::Observation {
                     body:
@@ -176,6 +207,31 @@ fn adverse_serial_or_unknown_exchange_context_uses_same_profile_without_needing_
     assert_eq!(fixture.answer.result, fixture.capture);
     assert!(fixture.answer.is_valid());
 }
+#[test]
+fn execution_profile_explanation_and_reuse_require_the_original_native_point_key() {
+    let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
+            )),
+        ..
+    }) = &fixture.row.record
+    else {
+        panic!()
+    };
+    let mut answer = fixture.answer;
+    assert!(answer.explain(point).is_ok());
+    let culprit_protocol::NativeRecordIdentity::Operational { key, .. } = &mut answer.observation.native_key else {
+        panic!()
+    };
+    *key = digest(b"distinct-profile-point");
+    assert!(answer.observation.is_valid());
+    assert!(answer.explain(point).is_err());
+    let saved = SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)));
+    assert!(!saved.matches_focus(&fixture.focus));
+}
+
 #[test]
 fn curated_profile_keeps_exact_counters_and_payload_locations_without_exposing_native_focus_authority() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);

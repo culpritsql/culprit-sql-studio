@@ -97,7 +97,7 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
             statement_timeout_ms: 1000,
             total_timeout_ms: 5000,
         },
-        dataset: || DatasetFields::Native(SuspectPagesDataset::SuspectPages),
+        dataset: || DatasetFields::declared(SuspectPagesDataset::SuspectPages),
     },
     selected: SelectedRead {
         source: CAPTURE_SOURCE,

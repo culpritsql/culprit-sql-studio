@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::capture_budgets as budgets;
 use culprit_protocol::RecipePurpose;
@@ -200,9 +201,9 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
     assert_eq!(selected[0].native.id, "mssql.focused-page-wait");
     assert_eq!(selected[0].purpose, RecipePurpose::Investigation);
     assert!(
-        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+        !RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::PageWaitTargets
-        )))
+        ))))
         .matches(&request)
     );
     let budget = selected[0].descriptor().budget;
@@ -214,10 +215,13 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
 #[test]
 fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connection() {
     for (dataset, kind) in [
-        (SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions), RecipeSubject::Database),
+        (SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)), RecipeSubject::Database),
         (SnapshotDataset::StatementCounters, RecipeSubject::Database),
-        (SnapshotDataset::Mssql(MssqlDataset::MemoryFailures), RecipeSubject::Database),
-        (SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets), RecipeSubject::Shared(SharedResourceKind::Pool)),
+        (SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures)), RecipeSubject::Database),
+        (
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
+            RecipeSubject::Shared(SharedResourceKind::Pool),
+        ),
     ] {
         let request = CollectionRequest {
             subject: subject(kind),
@@ -234,7 +238,9 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
     // Pool Operational does not authorize native process CPU collection: its request is itself invalid.
     let invalid_pool_cpu = CollectionRequest {
         subject: subject(RecipeSubject::Shared(SharedResourceKind::Pool)),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::ProcessCpu,
+        ))),
         budget: CollectionBudget::default(),
     };
     assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&invalid_pool_cpu)));
@@ -261,7 +267,9 @@ fn configured_system_health_declares_bounded_shared_baseline_safety_with_finite_
 fn an_ordinary_writer_snapshot_without_original_selectors_is_rejected_before_a_factory_can_open() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitWriters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PageWaitWriters,
+        ))),
         budget: CollectionBudget::default(),
     };
     assert_eq!(CollectionStop::from_error(&request.validate().unwrap_err()), CollectionStop::InvalidPage);
@@ -351,19 +359,26 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
             TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))),
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
         ];
         if edition != culprit_mssql::platform::ENGINE_EDITION_MANAGED_INSTANCE {
-            expected.insert(4, TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)));
+            expected.insert(
+                4,
+                TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))),
+            );
         }
         if edition == culprit_mssql::platform::ENGINE_EDITION_MANAGED_INSTANCE {
             expected.insert(1, TelemetryCollection::ResourceHistory);
-            expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)));
+            expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::MemoryFailures,
+            ))));
         }
         expected.push(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures));
-        expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)));
+        expected.push(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))));
         assert_eq!(collections, expected, "native edition {edition}");
         for collection in collections {
             let request = CollectionRequest {
@@ -401,8 +416,8 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
         vec![
             TelemetryCollection::ResourceHistory,
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
             TelemetryCollection::Snapshot(SnapshotDataset::Settings)
         ]
     );
@@ -417,9 +432,9 @@ fn hyperscale_component_source_is_independent_and_does_not_grant_automatic_produ
     assert_eq!(recipe.budget.max_queries, 11, "ten reader queries and one possible session SET batch");
     assert_eq!(
         recipe.selector,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::HyperscaleLogComponents
-        )))
+        ))))
     );
 }
 
@@ -451,7 +466,9 @@ fn cdc_recipe_is_manual_unqualified_and_keeps_its_own_paid_native_roster() {
     assert_eq!(cdc.subjects, vec![RecipeSubject::Database]);
     assert_eq!(
         cdc.selector,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::Cdc)))
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::Cdc
+        ))))
     );
     assert_eq!(cdc.budget.max_queries, 13, "twelve reader queries and one possible session SET batch");
     assert_eq!(cdc.budget.max_snapshot_rows, 98);
@@ -472,7 +489,9 @@ fn backup_history_is_an_explicit_manual_profile_with_no_baseline_or_cost_approva
     assert_eq!(recipe.subjects, vec![RecipeSubject::Database]);
     assert_eq!(
         recipe.selector,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)))
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::BackupHistory
+        ))))
     );
     assert_eq!(recipe.budget.max_queries, 13, "twelve reader queries and one possible session SET batch");
     assert_eq!(recipe.budget.max_snapshot_rows, 64);
@@ -509,7 +528,9 @@ fn selected_columnstore_rowgroups_recipe_requires_native_target_and_stays_manual
         .unwrap();
     assert_eq!(source.query_count(), 0);
     let broad = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::ColumnstoreRowgroups)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::ColumnstoreRowgroups,
+        ))),
         ..request
     };
     assert!(
@@ -534,16 +555,16 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
     assert_eq!(
         recipe.selector,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::DatabasePerformanceCounters
-        )))
+        ))))
     );
     assert_eq!(recipe.budget, budgets::local_point(&CollectionBudget::upper_limits()));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::DatabasePerformanceCounters,
-        )),
+        ))),
         budget: CollectionBudget::default(),
     };
     assert!(matches!(
@@ -563,7 +584,9 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
 fn shared_memory_failures_select_the_native_counter_reader() {
     let request = CollectionRequest {
         subject: subject(RecipeSubject::Shared(SharedResourceKind::Pool)),
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::MemoryFailures,
+        ))),
         budget: CollectionBudget::default(),
     };
     assert!(matches!(
@@ -584,7 +607,9 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
     assert_eq!(
         recipe.selector,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)))
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::SuspectPages
+        ))))
     );
     assert_eq!(recipe.budget, budgets::local_point(&CollectionBudget::upper_limits()));
     let shared = CollectionRequest {
@@ -598,7 +623,9 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
     );
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::SuspectPages,
+        ))),
         budget: CollectionBudget::default(),
     };
     let source = unused_provider("original.invalid")
@@ -637,7 +664,9 @@ fn selected_table_memory_recipe_uses_actual_bounded_factory_and_remains_manual_u
         .unwrap();
     assert_eq!(source.query_count(), 0);
     let broad = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TableMemory)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::TableMemory,
+        ))),
         ..request
     };
     assert!(
@@ -691,7 +720,9 @@ fn change_feed_recipe_is_independent_manual_unqualified_and_pays_one_setup_insid
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
     assert_eq!(
         recipe.selector,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ChangeFeed)))
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::ChangeFeed
+        ))))
     );
     assert_eq!(recipe.budget.max_queries, 13);
     assert_eq!(recipe.budget.max_snapshot_rows, 98);
@@ -703,8 +734,9 @@ fn change_feed_recipe_is_independent_manual_unqualified_and_pays_one_setup_insid
 
 #[test]
 fn numa_node_recipe_is_one_explicit_shared_instance_profile_with_setup_inside_its_manual_unqualified_total() {
-    let selector =
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)));
+    let selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(
+        NativeDataset::Mssql(MssqlDataset::NumaNodes),
+    )));
     let recipes = declarations();
     let selected = recipes.iter().filter(|recipe| recipe.selector == selector).collect::<Vec<_>>();
     assert_eq!(selected.len(), 1);
@@ -746,8 +778,9 @@ fn pool_current_wait_recipe_is_closed_bounded_unqualified_and_distinct_from_data
 
 #[test]
 fn boxed_cpu_recipe_is_explicit_shared_instance_only_and_reserves_setup_inside_ten() {
-    let selector =
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)));
+    let selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(
+        NativeDataset::Mssql(MssqlDataset::ProcessCpu),
+    )));
     let descriptors = declarations();
     let descriptor = descriptors.iter().find(|recipe| recipe.selector == selector).unwrap();
     assert_eq!(descriptor.purpose, RecipePurpose::Investigation);
@@ -761,7 +794,9 @@ fn boxed_cpu_recipe_is_explicit_shared_instance_only_and_reserves_setup_inside_t
                 },
                 edition
             )
-            .contains(&TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)))
+            .contains(&TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::ProcessCpu
+            ))))
         );
     }
     let caller = CollectionBudget::upper_limits();
@@ -850,7 +885,7 @@ fn durable_catalogs_share_one_truthful_setup_inclusive_envelope_without_cost_app
         .iter()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
-            if dataset.is_mssql_database_catalog())
+            if culprit_core::telemetry::is_mssql_database_catalog(dataset))
         })
         .collect::<Vec<_>>();
     assert_eq!(catalogs.len(), 11);
@@ -942,7 +977,9 @@ fn instance_waits_are_explicit_unqualified_and_share_the_original_pool_envelope_
     ] {
         let request = CollectionRequest {
             subject: subject(kind),
-            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::WaitCounters,
+            ))),
             budget: CollectionBudget::default(),
         };
         assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);

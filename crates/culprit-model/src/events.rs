@@ -1,5 +1,8 @@
 //! Timeline event classification, links, correlation, and formatting helpers.
 
+mod record;
+pub use record::{ChangeEvent, in_range, reconcile_records};
+
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};

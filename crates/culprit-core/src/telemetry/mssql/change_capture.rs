@@ -1,6 +1,7 @@
 //! Attach SQL Server's typed change-capture interpreter to the original host receipt.
 
 use crate::facts::{EngineFact, MssqlFact};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CapturedOperationalRead, CollectionDescription, SnapshotDataset, StateSnapshotDescription};
 use crate::{Observation, ObservationBody};
 use culprit_model::{Result, SourceContinuity, locate_error};
@@ -18,7 +19,7 @@ use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 pub use history::RecordedChangeCaptureHistories;
 
 pub fn valid_change_capture_header(family: MssqlChangeCaptureFamily, header: &StateSnapshotDescription) -> bool {
-    header.dataset == SnapshotDataset::Mssql(family.dataset())
+    header.dataset == SnapshotDataset::Native(NativeDataset::Mssql(family.dataset()))
         && header.is_valid()
         && family.has_valid_coverage(&header.sources)
 }

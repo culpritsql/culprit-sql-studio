@@ -1,12 +1,13 @@
 use culprit_model::events::{around_then, link};
 
-use super::{ChangeEvent, LocalizedText, in_range};
+use super::ChangeEvent;
 use crate::{JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
 use culprit_model::changes::{ChangeStatus, QueryChange};
 use culprit_model::events::{EventKind, EventSource};
 use culprit_model::plan::digest;
 use culprit_model::t;
 use culprit_model::{JobExecutionStatus, reports::jobs::JobAcquisitionReference};
+use culprit_model::{LocalizedText, events::in_range};
 fn event(status: JobExecutionStatus, observed_until: &str) -> ChangeEvent {
     let reference = JobExecutionReference {
         acquisition: JobAcquisitionReference {
@@ -19,11 +20,13 @@ fn event(status: JobExecutionStatus, observed_until: &str) -> ChangeEvent {
         },
         source: "timescale-job-runs".into(),
         observation_key: digest(b"original row"),
-        native: JobExecutionIdentity::TimescaleHistory {
-            job_id: "1001".into(),
-            run_id: "123".into(),
-            started_at: "2026-10-11T12:00:00Z".into(),
-        },
+        native: JobExecutionIdentity::TimescaleHistory(
+            culprit_postgres_knowledge::timescale::jobs::recorded::TimescaleHistoryIdentity {
+                job_id: "1001".into(),
+                run_id: "123".into(),
+                started_at: "2026-10-11T12:00:00Z".into(),
+            },
+        ),
     };
     let mut event = ChangeEvent::new(
         EventKind::JobExecution,
@@ -37,6 +40,31 @@ fn event(status: JobExecutionStatus, observed_until: &str) -> ChangeEvent {
     assert!(event.job_execution_is_valid());
     event
 }
+#[test]
+fn the_original_job_clock_survives_an_equivalent_offset_but_no_change_of_instant_or_precision() {
+    let mut event = event(JobExecutionStatus::Succeeded, "2026-10-11T14:00:01Z");
+    let key = event.job_execution.as_ref().unwrap().reference.key().unwrap();
+    event.id = format!("job-execution:{key}:2026-10-11T12:00:00.000000000Z");
+    event.at = "2026-10-11T14:00:00+02:00".into();
+    assert!(event.job_execution_is_valid());
+    event.at = "2026-10-11T14:00:00.000000001+02:00".into();
+    assert!(!event.job_execution_is_valid());
+    event.at = "2026-10-11T14:00:00.0000000001+02:00".into();
+    assert!(!event.job_execution_is_valid());
+}
+
+#[test]
+fn native_run_tags_and_reference_bytes_survive_the_owner_binding() {
+    let reference = event(JobExecutionStatus::Succeeded, "2026-10-11T14:00:01Z").job_execution.unwrap().reference;
+    let original = r#"{"kind":"timescale-history","job_id":"1001","run_id":"123","started_at":"2026-10-11T12:00:00Z"}"#;
+    let decoded: JobExecutionIdentity = serde_json::from_str(original).unwrap();
+    assert_eq!(decoded, reference.native);
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), original);
+    let mut value = serde_json::to_value(&decoded).unwrap();
+    value["position"] = serde_json::json!(42);
+    assert!(serde_json::from_value::<JobExecutionIdentity>(value).is_err());
+}
+
 #[test]
 fn reobserving_a_native_slot_selects_only_a_later_recorded_verdict_and_withholds_equal_clock_conflicts() {
     let first = event(JobExecutionStatus::Unknown, "2026-10-11T14:00:01Z");
@@ -75,13 +103,14 @@ fn a_later_original_observation_supersedes_an_older_conflict_independently_of_re
 fn local_history_cannot_impersonate_a_utc_event_or_acquire_current_table_authority() {
     let original = event(JobExecutionStatus::Failed, "2026-10-11T14:00:01Z");
     let mut local = original.clone();
-    local.job_execution.as_mut().unwrap().reference.native = JobExecutionIdentity::MssqlAgentHistory {
-        job_id: "a".into(),
-        history_id: "1".into(),
-        step_id: "1".into(),
-        run_date: "20261025".into(),
-        run_time: "33000".into(),
-    };
+    local.job_execution.as_mut().unwrap().reference.native =
+        JobExecutionIdentity::MssqlAgentHistory(culprit_mssql::agent_jobs::recorded::AgentHistoryIdentity {
+            job_id: "a".into(),
+            history_id: "1".into(),
+            step_id: "1".into(),
+            run_date: "20261025".into(),
+            run_time: "33000".into(),
+        });
     assert!(!local.job_execution_is_valid());
     assert!(in_range(vec![local], 0.0, f64::MAX).is_empty());
     let mut named = original.clone();
@@ -95,11 +124,12 @@ fn local_history_cannot_impersonate_a_utc_event_or_acquire_current_table_authori
     active.until = Some("2026-10-11T14:00:01Z".into());
     active.job_execution.as_mut().unwrap().status = JobExecutionStatus::InProgress;
     active.job_execution.as_mut().unwrap().reference.source = "mssql-agent-jobs".into();
-    active.job_execution.as_mut().unwrap().reference.native = JobExecutionIdentity::MssqlAgentActive {
-        job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
-        agent_session_id: "2147483647".into(),
-        started_without_offset: "2026-10-11T16:59:00.000".into(),
-    };
+    active.job_execution.as_mut().unwrap().reference.native =
+        JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+            job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
+            agent_session_id: "2147483647".into(),
+            started_without_offset: "2026-10-11T16:59:00.000".into(),
+        });
     active.id =
         format!("job-execution:{}:{}", active.job_execution.as_ref().unwrap().reference.key().unwrap(), active.at);
     assert!(active.job_execution_is_valid());
@@ -107,11 +137,12 @@ fn local_history_cannot_impersonate_a_utc_event_or_acquire_current_table_authori
     missing_until.until = None;
     assert!(!missing_until.job_execution_is_valid());
     let mut fake_utc_start = active;
-    fake_utc_start.job_execution.as_mut().unwrap().reference.native = JobExecutionIdentity::MssqlAgentActive {
-        job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
-        agent_session_id: "2147483647".into(),
-        started_without_offset: "2026-10-11T16:59:00.000Z".into(),
-    };
+    fake_utc_start.job_execution.as_mut().unwrap().reference.native =
+        JobExecutionIdentity::MssqlAgentActive(culprit_mssql::agent_jobs::recorded::AgentActiveIdentity {
+            job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
+            agent_session_id: "2147483647".into(),
+            started_without_offset: "2026-10-11T16:59:00.000Z".into(),
+        });
     assert!(!fake_utc_start.job_execution_is_valid());
 }
 #[test]

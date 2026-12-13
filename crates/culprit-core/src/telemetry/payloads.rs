@@ -1,13 +1,22 @@
 //! One inventory of definition payloads and their locations in the native export contract.
-use culprit_protocol::DefinitionContentKind;
+use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementPayload};
 
 use super::{ObjectDefinitionFact, TelemetryRecord, TuningFact};
 use culprit_model::plan::DefinitionPayload;
 use std::borrow::Cow;
-#[cfg(test)]
-use {super::ObjectDefinitionRecord, culprit_mssql::catalog::columns::MssqlColumnDefinition};
 
-use culprit_protocol::DefinitionReference;
+impl StatementPayload for super::ActivityObservation {
+    fn recorded_statement(&self) -> &DefinitionPayload {
+        &self.statement
+    }
+}
+
+impl StatementPayload for super::ActivityRequestFocus {
+    fn recorded_statement(&self) -> &DefinitionPayload {
+        self.original.recorded_statement()
+    }
+}
+
 fn reference<'a>(
     kind: DefinitionContentKind,
     pointer: impl Into<Cow<'static, str>>,
@@ -100,7 +109,9 @@ impl TuningFact {
 
 #[cfg(test)]
 mod tests {
-    use super::{MssqlColumnDefinition, ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord};
+    use super::{ObjectDefinitionFact, TelemetryRecord};
+    use crate::telemetry::ObjectDefinitionRecord;
+    use culprit_mssql::catalog::columns::MssqlColumnDefinition;
     use culprit_protocol::DefinitionContentKind;
 
     #[test]

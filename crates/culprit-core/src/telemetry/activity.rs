@@ -179,7 +179,7 @@ impl ActivityObservation {
         }
         source.target.database().is_none_or(|database| self.database_context_is_consistent(&database.database))
     }
-    pub fn is_valid(&self) -> bool {
+    pub(crate) fn activity_identity(&self) -> culprit_protocol::activity::ActivityIdentity<'_> {
         culprit_protocol::activity::ActivityIdentity {
             key: &self.key,
             idle: self.idle,
@@ -196,7 +196,10 @@ impl ActivityObservation {
             client: self.client.as_ref(),
             statement: &self.statement,
         }
-        .is_valid()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.activity_identity().is_valid()
             && self.session_context.as_deref().is_none_or(|context| context.is_valid_for(&self.key, self.idle))
             && self.wait.as_ref().is_none_or(|wait| wait.is_valid_for(&self.key))
     }

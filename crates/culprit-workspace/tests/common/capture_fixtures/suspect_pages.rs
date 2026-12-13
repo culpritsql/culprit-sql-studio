@@ -8,6 +8,7 @@ use crate::capture_fixtures::{
     performance_counters::database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
 };
 use culprit_core::evidence::{CommittedRange, EvidenceCapture, VerifiedOriginal};
+use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::{
     analytical::evidence::EvidenceFamily,
     original_projection::{OriginalProjection, admit_records_in, validate_native_records},
@@ -113,7 +114,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
     } else {
         Vec::new()
     };
-    snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::SuspectPages);
+    snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages));
     snapshot.records = rows.len() as u32;
     snapshot.sources = vec![if unavailable {
         StateSourceCoverage::unavailable(

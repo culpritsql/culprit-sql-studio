@@ -1,5 +1,6 @@
 //! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
 
 use culprit_core::telemetry::*;
@@ -30,15 +31,15 @@ pub(super) fn policy(
         ) => GuardedRead::Operational,
         (
             "mssql.memory-failures",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::MemoryFailures,
-            ))),
+            )))),
         ) => GuardedRead::MemoryFailures,
         (
             "mssql.wait-counters",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::WaitCounters,
-            ))),
+            )))),
         ) => GuardedRead::WaitCounters,
         ("mssql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking)) => GuardedRead::Blocking,
         (
@@ -47,9 +48,9 @@ pub(super) fn policy(
         ) => GuardedRead::CacheEntryMemory,
         (
             "mssql.current-execution-profile",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::CurrentExecutionProfile,
-            ))),
+            )))),
         ) => GuardedRead::CurrentExecutionProfile,
         (
             "mssql.readable-secondary-recovery",
@@ -69,9 +70,9 @@ pub(super) fn policy(
         ) => GuardedRead::FocusedRequestMemory,
         (
             "mssql.current-request-memory",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::CurrentRequestMemory,
-            ))),
+            )))),
         ) => GuardedRead::CurrentRequestMemory,
         (
             "mssql.focused-page-wait",
@@ -95,9 +96,9 @@ pub(super) fn policy(
         ) => GuardedRead::PageWaitTasks,
         (
             "mssql.hyperscale-log-components",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::HyperscaleLogComponents,
-            ))),
+            )))),
         ) => GuardedRead::HyperscaleLogComponents,
         ("mssql.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)) => {
             GuardedRead::CurrentRequestWork
@@ -108,13 +109,15 @@ pub(super) fn policy(
         ) => GuardedRead::RetainedPlans,
         (
             "mssql.task-space",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace))),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::TaskSpace,
+            )))),
         ) => GuardedRead::TaskSpace,
         (
             "mssql.query-compilation",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::QueryCompilation,
-            ))),
+            )))),
         ) => GuardedRead::QueryCompilation,
         ("mssql.worker-starvation", selector)
             if selector == &SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() =>
@@ -130,9 +133,9 @@ pub(super) fn policy(
         ) => GuardedRead::SharedOperational,
         (
             "mssql.instance-wait-counters",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Mssql(
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
                 MssqlDataset::WaitCounters,
-            ))),
+            )))),
         ) => GuardedRead::InstanceWaitCounters,
         _ => return None,
     };

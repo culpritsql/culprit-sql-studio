@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, CaptureRevision, coverage::SourceState, plan::digest};
 use culprit_mssql::request_work::page_waits::writers::PageWriterRelation;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -54,7 +55,7 @@ async fn writer_request() -> CollectionRequest {
     let page_request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(waiter.clone()),
         ),
         budget: CollectionBudget::default(),

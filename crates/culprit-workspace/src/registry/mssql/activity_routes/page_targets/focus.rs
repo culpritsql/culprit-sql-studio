@@ -1,5 +1,6 @@
 //! Composed focus admission and bound page-wait snapshot redaction through `MssqlBinding`.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{capture_page_waits, wait_focus_from};
@@ -46,7 +47,7 @@ async fn foreign_source_or_non_native_statement_token_is_rejected_by_binding_bef
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 Box::new(focus),
             ),
             budget: CollectionBudget::default(),
@@ -73,7 +74,7 @@ async fn focused_wait_capture_binds_original_focus_scope_through_installed_bindi
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(focus.clone()),
         ),
         budget: CollectionBudget::default(),

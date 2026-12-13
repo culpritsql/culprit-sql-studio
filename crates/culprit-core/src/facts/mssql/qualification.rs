@@ -1,5 +1,6 @@
 //! Project the original sealed capture into the SQL Server qualification policy.
 
+use crate::telemetry::NativeDataset;
 use crate::{RecipeQualificationAssessment, telemetry::*};
 use culprit_model::error::Result;
 use culprit_mssql::resources::session_read::NativeSessionIntervalSummary;
@@ -10,7 +11,7 @@ pub fn assess_recipe_qualification(
     source: &CollectionDescription,
 ) -> Result<RecipeQualificationAssessment> {
     let dataset = source.observation.snapshot().and_then(|snapshot| match snapshot.dataset {
-        SnapshotDataset::Mssql(dataset) => Some(dataset),
+        SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => Some(dataset),
         _ => None,
     });
     let measured = captured_measurement(manifest, source);

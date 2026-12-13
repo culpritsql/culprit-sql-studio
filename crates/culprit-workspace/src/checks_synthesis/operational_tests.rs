@@ -1,5 +1,6 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, Cleanup, and enriched FocusedBlocking causes.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::{
     activity::locks::{MssqlObjectLockAvailability, MssqlObjectLockMode},
     backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE},
@@ -160,7 +161,7 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
         ("plan-cache-adhoc-lookup-one-bytes", "adhoc_lookup_one_bytes", 3_221_225_472_u64, CounterUnit::Bytes),
     ];
     let source = mssql_database_base(
-        SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)),
         vec![StateSourceCoverage::collected(source_id::PLAN_CACHE_USE.into(), entries.len() as u32)],
         entries.len() as u32,
     );
@@ -202,7 +203,7 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
         ("plan-cache-adhoc-lookup-one-bytes", "adhoc_lookup_one_bytes", 104_857_u64, CounterUnit::Bytes),
     ];
     let healthy_source = mssql_database_base(
-        SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)),
         vec![StateSourceCoverage::collected(source_id::PLAN_CACHE_USE.into(), healthy_entries.len() as u32)],
         healthy_entries.len() as u32,
     );
@@ -743,7 +744,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
 #[tokio::test]
 async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold() {
     let source = mssql_database_base(
-        SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
         vec![StateSourceCoverage::collected(source_id::WAITS.into(), 2)],
         2,
     );
@@ -806,7 +807,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory)),
                 observed_from: "2026-03-25T12:00:00Z".into(),
                 observed_until: "2026-03-25T12:00:01Z".into(),
                 records: 1,
@@ -885,7 +886,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::BackupHistory),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory)),
                 observed_from: "2026-03-25T12:00:00Z".into(),
                 observed_until: "2026-03-25T12:00:01Z".into(),
                 records: 0,

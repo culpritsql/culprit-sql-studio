@@ -1,14 +1,16 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::{
-    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, CompilationAdmissionReport, Deserialize, Error,
-    ExportedRecord, Result, Serialize, SnapshotCaptureHeader, SourceObservation, TS, TelemetryRecord,
+    ActivityCaptureHeader, ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, Result,
+    Serialize, SnapshotCaptureHeader, SourceObservation, TS, TelemetryRecord,
 };
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, plan::digest, time::canonical_time};
+use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
 };
 
 mod question;
+mod receipts;
 #[macro_use]
 mod answer;
 pub use answer::SourceReadAnswer;
@@ -227,10 +229,7 @@ impl SourceReadFocus {
         self.is_valid()
             && source.target.telemetry_id().ok() == self.target.telemetry_id().ok()
             && self.original_condition_matches(source, &row.record)
-            && self.basis.validate_canonical_record(source, &row.record).is_ok()
-            && self.basis.capture == row.capture
-            && row.batch_id == self.basis.batch_id
-            && row.payload_sha256().is_ok_and(|digest| digest == self.basis.payload_sha256)
+            && receipts::verify_export(source, &self.basis, row).is_ok()
     }
 
     fn matches_original_with(

@@ -5,6 +5,7 @@ use super::{
     explain, observation, source, t,
 };
 use crate::PageWaitActivityEvidence;
+use crate::telemetry::NativeDataset;
 use culprit_model::error::Result;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeActivityIdentity,
@@ -150,7 +151,7 @@ impl OriginalFrame {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription {
-                    dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     observed_from: page.observed_from.clone(),
                     observed_until: page.observed_until.clone(),
                     records: 1,

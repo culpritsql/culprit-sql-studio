@@ -1,6 +1,7 @@
 use super::super::tests::open;
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::error::ErrorCode;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -65,9 +66,11 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
     };
     let mut activity = request(SnapshotDataset::Settings, CollectionBudget::default());
     activity.selection = CollectionSelection::plain_activity();
-    for request in
-        [shared, activity, request(SnapshotDataset::Mssql(MssqlDataset::TaskSpace), CollectionBudget::default())]
-    {
+    for request in [
+        shared,
+        activity,
+        request(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)), CollectionBudget::default()),
+    ] {
         assert!(select(&request).is_none());
         assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
         assert_eq!(

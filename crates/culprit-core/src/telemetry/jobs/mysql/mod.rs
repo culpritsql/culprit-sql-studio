@@ -71,23 +71,6 @@ pub fn event_fits_source(event: &MysqlScheduledEvent, source: &CollectionDescrip
     })
 }
 
-pub fn reopen_mysql_events(
-    source: &CollectionDescription,
-    observations: Vec<crate::Observation>,
-) -> Result<MysqlEventsSnapshot> {
-    let (snapshot, metadata) = event_scope(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    if !event_metadata_matches_source(metadata, source, snapshot) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let read = MysqlEventsSnapshot {
-        context: source.snapshot_read_context()?,
-        metadata: metadata.clone(),
-        sources: snapshot.sources.clone(),
-        observations,
-    };
-    read.is_valid_read(false).then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
-}
-
 /// Attach the native event row to the host observation tag shared by collection and scan publication.
 pub fn bind_event_acquisition(read: EventAcquisition) -> MysqlEventsSnapshot {
     let EventAcquisition { context, metadata, sources, observations } = read;

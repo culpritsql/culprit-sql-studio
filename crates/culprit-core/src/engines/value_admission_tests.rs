@@ -107,6 +107,7 @@ mod fixtures {
     use super::{
         EngineId, EngineOwners, EngineRefusal, OwnerVisitor, Roster, ValueAdmissionError, refused, sqlite_only,
     };
+    use crate::telemetry::NativeDataset;
     use crate::{PlanHistory, Report, ResolvedSnapshot, SnapshotDraft as Snapshot};
     use culprit_model::{
         identity::{BaselinePurpose, BaselineReference, ScanReference},
@@ -231,7 +232,7 @@ mod fixtures {
         use crate::telemetry::SnapshotDataset;
         use culprit_postgres_portable::capture::PostgresDataset;
 
-        let dataset = SnapshotDataset::Postgres(PostgresDataset::TransactionMetadata);
+        let dataset = SnapshotDataset::Native(NativeDataset::Postgres(PostgresDataset::TransactionMetadata));
         let roster = sqlite_only();
         assert_eq!(roster.admit_value(&dataset), Err(refused(&roster, culprit_portable_roster::engine_ids::POSTGRES)));
         assert_eq!(roster.admit_value(&SnapshotDataset::Tables), Ok(()));

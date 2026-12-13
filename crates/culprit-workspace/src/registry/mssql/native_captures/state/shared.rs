@@ -1,5 +1,6 @@
 //! Real shared-state capture uses the owned loopback fixture through the installed binding.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::{
     instance::INSTANCE_RESOURCES_SOURCE,
     memory_clerks::memory_clerk_candidate,
@@ -44,12 +45,12 @@ async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
             TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::NumaNodes)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))),
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
         ]
     );
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
@@ -338,7 +339,9 @@ async fn owned_instance_wait_counters_bind_valid_server_observations_with_unknow
     let identity = instance(&member).await;
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: identity.clone() },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::WaitCounters,
+        ))),
         budget: CollectionBudget::default(),
     };
     let mut source = member.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();

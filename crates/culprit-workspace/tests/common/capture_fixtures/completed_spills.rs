@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::CollectionStop,
@@ -291,7 +292,7 @@ fn definition(
     let source = CollectionDescription {
         source: "cached-definitions-state".into(),
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
             observed_from: "2020-01-01T12:00:02Z".into(),
             observed_until: "2020-01-01T12:00:03Z".into(),
             records: 1,

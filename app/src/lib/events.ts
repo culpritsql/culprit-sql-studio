@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { ChangeEvent } from "../gen/ChangeEvent";
+import type { ChangeEvent } from "./report-events";
 import type { CloudSignals } from "../gen/CloudSignals";
 import type { EventKind } from "../gen/EventKind";
 import type { EventLog } from "../gen/EventLog";

@@ -1,4 +1,4 @@
-use super::{QueryStoreDefinitionEvidence, Result};
+use super::super::{QueryStoreDefinitionEvidence, Result};
 use crate::analysis::views::compilation::tests::{native, observation};
 use crate::analysis::views::mssql::compilation::{CompilationEvidence, QueryStoreDefinitionRecord};
 use crate::telemetry::*;

@@ -37,14 +37,8 @@ pub(crate) fn agent_accepts_row(
 
 impl crate::ObservationBody {
     pub(crate) fn mssql_agent_row(&self) -> Option<AgentRowRef<'_>> {
-        use crate::facts::{EngineFact, MssqlFact};
+        use crate::facts::EngineFact;
         let Self::Engine(EngineFact::Mssql(fact)) = self else { return None };
-        match fact {
-            MssqlFact::MssqlAgentJob(point) => Some(AgentRowRef::Job(point)),
-            MssqlFact::MssqlAgentStep(point) => Some(AgentRowRef::Step(point)),
-            MssqlFact::MssqlAgentHistory(point) => Some(AgentRowRef::History(point)),
-            MssqlFact::MssqlAgentContext(point) => Some(AgentRowRef::Context(point)),
-            _ => None,
-        }
+        fact.agent_row()
     }
 }

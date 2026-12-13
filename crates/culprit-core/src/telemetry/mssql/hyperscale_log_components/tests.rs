@@ -1,4 +1,5 @@
 use super::{CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset, component_fits_source};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
@@ -26,7 +27,7 @@ fn source() -> CollectionDescription {
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents)),
             observed_from: "2026-11-18T12:00:00Z".into(),
             observed_until: "2026-11-18T12:00:01Z".into(),
             records: 1,

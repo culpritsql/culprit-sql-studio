@@ -17,11 +17,29 @@ pub struct ConnectionOutcomeRead<'a> {
     pub sources: &'a [StateSourceCoverage],
     pub observations: &'a [ConnectionOutcomeObservation],
 }
-impl ConnectionOutcomeRead<'_> {
+/// A validated population. A limit bounds retained detail only. Totals and rates cover every original row.
+pub struct ConnectionOutcomePopulation<'a> {
+    pub rows: Vec<(&'a ConnectionOutcomeObservation, ConnectionOutcomeProfile)>,
+    pub mapped_rows: usize,
+    pub has_unsupported: bool,
+    pub rates: BTreeMap<ConnectionOutcomeMetricKind, ConnectionOutcomeRate>,
+}
+
+impl<'a> ConnectionOutcomeRead<'a> {
     pub fn is_valid(
         &self,
         read_complete: bool,
         profile_for: impl Fn(&ConnectionOutcomeObservation) -> Option<ConnectionOutcomeProfile>,
+    ) -> bool {
+        self.validate(read_complete, profile_for, |_, _| {})
+    }
+
+    /// Keep observations private until every original row and source count has been checked.
+    fn validate(
+        &self,
+        read_complete: bool,
+        profile_for: impl Fn(&ConnectionOutcomeObservation) -> Option<ConnectionOutcomeProfile>,
+        mut observe: impl FnMut(&'a ConnectionOutcomeObservation, ConnectionOutcomeProfile),
     ) -> bool {
         if !self.target.is_valid()
             || !self.context.is_valid()
@@ -56,8 +74,8 @@ impl ConnectionOutcomeRead<'_> {
             {
                 return false;
             }
-            if let Some(profile) = profile_for(row)
-                && (profile.scope != row.counters.scope
+            if let Some(profile) = profile_for(row) {
+                if profile.scope != row.counters.scope
                     || (profile.scope == MeasurementScope::Database
                         && self.target.database().is_none_or(|database| {
                             row.counters.properties.get("datname").is_some_and(|name| name != &database.database)
@@ -82,9 +100,11 @@ impl ConnectionOutcomeRead<'_> {
                         }) || profile.metrics[..index]
                             .iter()
                             .any(|prior| prior.kind == metric.kind || prior.native_key == metric.native_key)
-                    }))
-            {
-                return false;
+                    })
+                {
+                    return false;
+                }
+                observe(row, profile);
             }
             *count += 1;
         }
@@ -97,24 +117,36 @@ impl ConnectionOutcomeRead<'_> {
         &self,
         profile_for: impl Fn(&ConnectionOutcomeObservation) -> Option<ConnectionOutcomeProfile>,
     ) -> BTreeMap<ConnectionOutcomeMetricKind, ConnectionOutcomeRate> {
-        if !self.is_valid(false, &profile_for) {
-            return BTreeMap::new();
-        }
+        self.population(false, profile_for, 0).map(|population| population.rates).unwrap_or_default()
+    }
+
+    pub fn population(
+        &self,
+        read_complete: bool,
+        profile_for: impl Fn(&ConnectionOutcomeObservation) -> Option<ConnectionOutcomeProfile>,
+        detail_limit: usize,
+    ) -> Option<ConnectionOutcomePopulation<'a>> {
+        let mut rows = Vec::new();
+        let mut mapped_rows = 0;
+        let mut has_unsupported = false;
         let mut rates = BTreeMap::new();
-        for row in self.observations {
-            let Some(profile) = profile_for(row) else { continue };
+        if !self.validate(read_complete, profile_for, |row, profile| {
+            mapped_rows += 1;
             for metric in &profile.metrics {
-                let rate = native_connection_rate(&profile, &row.counters, metric);
-                match rates.entry(metric.kind) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(rate);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.insert(None);
-                    }
-                }
+                has_unsupported |= metric.availability == ConnectionOutcomeAvailability::Unsupported;
+                // A metric shared by two populations cannot be attributed to either one.
+                rates
+                    .entry(metric.kind)
+                    .and_modify(|rate| *rate = None)
+                    .or_insert_with(|| native_connection_rate(&profile, &row.counters, metric));
             }
+            if rows.len() < detail_limit {
+                rows.push((row, profile));
+            }
+        }) {
+            return None;
         }
-        rates.into_iter().filter_map(|(kind, rate)| rate.map(|rate| (kind, rate))).collect()
+        let rates = rates.into_iter().filter_map(|(kind, rate)| rate.map(|rate| (kind, rate))).collect();
+        Some(ConnectionOutcomePopulation { rows, mapped_rows, has_unsupported, rates })
     }
 }

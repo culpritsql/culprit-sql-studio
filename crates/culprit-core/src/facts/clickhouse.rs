@@ -2,7 +2,7 @@
 
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
 
-use culprit_protocol::{CollectionSubject, DefinitionContentKind, DefinitionReference, NativeReadContext};
+use culprit_protocol::{CollectionSubject, NativeReadContext};
 
 use crate::facts::EngineFact;
 use crate::telemetry::*;
@@ -17,7 +17,6 @@ use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 
 /// Bind the engine's payload to Core's authenticated capture and selection envelopes.
 pub(super) trait CaptureEnvelope {
-    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn scope_focus_key(&self) -> culprit_model::error::Result<Option<String>>;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
@@ -50,17 +49,6 @@ pub(super) trait CaptureEnvelope {
 }
 
 impl CaptureEnvelope for ClickhouseFact {
-    fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
-        self.sample_definition()
-            .map(|(suffix, payload)| DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: format!("{prefix}{suffix}").into(),
-                payload,
-            })
-            .into_iter()
-            .collect()
-    }
-
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
         let dataset = if self.investigation().is_some() { SnapshotDataset::Operational } else { snapshot.dataset };
         TelemetryCollection::Snapshot(dataset)

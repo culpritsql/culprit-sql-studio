@@ -1,10 +1,12 @@
-use super::{CollectionDescription, MAX_WAIT_COUNTER_OBSERVATIONS, SnapshotDataset, WaitCounterSnapshot};
+use super::{CollectionDescription, SnapshotDataset, WaitCounterSnapshot};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_model::{error::ErrorCode, identity::DatabaseIdentity};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
+use culprit_protocol::wait_semantics::counters::MAX_WAIT_COUNTER_OBSERVATIONS;
 use culprit_protocol::{ObservationReadContext, SourcePartition};
 use std::time::{Duration, SystemTime};
 
@@ -41,7 +43,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
             observed_from: "2020-01-01T00:00:00.000000001Z".into(),
             observed_until: "2020-01-01T00:00:00.000000002Z".into(),
             records: 1,

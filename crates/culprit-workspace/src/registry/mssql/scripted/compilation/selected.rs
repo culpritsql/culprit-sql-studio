@@ -1,5 +1,6 @@
 //! The actual streamed owner consumes controlled protocol rows; no durable parent/native cost is qualified.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
@@ -210,7 +211,9 @@ async fn general_snapshot_and_compiler_gateway_history_keep_all_query_statement_
     assert_eq!(source.query_count(), 8);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let snapshot_request = CollectionRequest {
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::QueryCompilation,
+        ))),
         ..request.clone()
     };
     let (mut snapshot, snapshot_trace) = bind(Script::default(), &snapshot_request);

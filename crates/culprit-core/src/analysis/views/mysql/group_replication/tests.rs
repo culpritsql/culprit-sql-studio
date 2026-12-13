@@ -1,4 +1,5 @@
 use super::{GroupReplicationEvidence, explain};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, Result, SourceState, format, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
@@ -43,7 +44,7 @@ fn source_with_statistics() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(MysqlDataset::GroupReplication),
+                dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication)),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,

@@ -3,6 +3,7 @@ use super::{
     CollectionDescription, InstanceResourceCase, SourceObservation, TelemetryRecord, instance_resource_evidence,
 };
 pub use crate::fixture_admission::cases::ProcessCpuIntervalCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     CapturedOperationalRead, CapturedSnapshotPosition, ExportedRecord, SnapshotDataset, cpu_profile_observation_fits,
 };
@@ -141,7 +142,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
         ));
     }
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
-    header.dataset = SnapshotDataset::Mssql(MssqlDataset::ProcessCpu);
+    header.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu));
     header.observed_from = from.into();
     header.observed_until = until.into();
     header.records = rows.len() as u32;

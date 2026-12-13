@@ -1,6 +1,6 @@
 use super::{
-    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadOriginals,
-    SourceReadPrerequisite, SourceReadQuestion,
+    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadPrerequisite,
+    SourceReadQuestion,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -18,7 +18,6 @@ pub use prerequisite::PostgresPrerequisite;
 
 /// Connects the native question to the checked diagnostic originals and stage transitions.
 pub(super) trait PostgresQuestionReceipts {
-    fn complete(self, episode: &DiagnosticEpisode, originals: &SourceReadOriginals<'_>) -> Result<DiagnosticEpisode>;
     fn nominate(self, episode: &DiagnosticEpisode) -> Option<SourceReadFocus>;
     fn nominate_followup(
         self,
@@ -29,19 +28,6 @@ pub(super) trait PostgresQuestionReceipts {
     ) -> Result<Option<SourceReadFocus>>;
 }
 impl PostgresQuestionReceipts for PostgresQuestion {
-    fn complete(self, episode: &DiagnosticEpisode, originals: &SourceReadOriginals<'_>) -> Result<DiagnosticEpisode> {
-        match self {
-            Self::TransactionMetadata => episode.complete_transaction_metadata_read(
-                originals.intent,
-                originals.original_source,
-                originals.original,
-                originals.source,
-                originals.capture,
-                originals.rows,
-            ),
-        }
-    }
-
     fn nominate(self, episode: &DiagnosticEpisode) -> Option<SourceReadFocus> {
         match self {
             Self::TransactionMetadata => {

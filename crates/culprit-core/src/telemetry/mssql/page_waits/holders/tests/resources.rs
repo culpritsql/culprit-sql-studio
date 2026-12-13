@@ -1,4 +1,5 @@
 use super::{WaitResourceKind, fixture};
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::{SourceContinuity, StateSourceCoverage};
@@ -124,7 +125,7 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 observed_from: original.observed_from.clone(),
                 observed_until: original.observed_until.clone(),
                 records: 1,

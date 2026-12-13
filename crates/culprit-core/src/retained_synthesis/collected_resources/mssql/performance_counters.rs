@@ -2,6 +2,7 @@
 use super::super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid};
 use crate::collected_resource_analysis::CollectedPerformanceCounterAnalysis;
 use crate::retained_synthesis::remap_integrity;
+use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -19,7 +20,8 @@ fn performance_counters_with(
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     if !matches!(
         dataset,
-        SnapshotDataset::Operational | SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
+        SnapshotDataset::Operational
+            | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
     ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

@@ -75,6 +75,7 @@ fn export_engine_declarations() {
     crate::request_work::workers::WorkerBlockingContribution::<()>::export(&config).unwrap();
     crate::request_work::workers::WorkerStarvationEvidence::<()>::export(&config).unwrap();
     crate::request_work::workers::report::WorkerStarvationReport::export(&config).unwrap();
+    crate::operations::compiler_receipts::CompilationAdmissionReport::export(&config).unwrap();
     crate::request_work::compiler::CompilerWaiterObservation::<()>::export(&config).unwrap();
     crate::request_work::page_waits::MssqlPageTaskWait::export(&config).unwrap();
     crate::request_work::page_waits::PageIndexOperationRelation::export(&config).unwrap();
@@ -151,6 +152,12 @@ fn export_engine_declarations() {
     crate::agent_jobs::MssqlAgentVisibility::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentMetadataRecheck::export(&config).unwrap();
     crate::agent_jobs::MssqlAgentJobsMetadata::export(&config).unwrap();
+    crate::agent_jobs::MssqlAgentJobsSnapshot::<()>::export(&config).unwrap();
+    crate::agent_jobs::recorded::AgentHistoryIdentity::export(&config).unwrap();
+    crate::agent_jobs::recorded::AgentActiveIdentity::export(&config).unwrap();
+    crate::agent_jobs::recorded::AgentActiveTime::export(&config).unwrap();
+    crate::agent_jobs::recorded::AgentHistoryTime::export(&config).unwrap();
+    crate::agent_jobs::recorded::AgentExecutionDiagnostics::export(&config).unwrap();
     crate::query_store::compilation::CompileHistory::export(&config).unwrap();
     crate::query_store::compilation::MssqlCompilationStage::export(&config).unwrap();
     crate::query_store::compilation::MssqlCompilationTimings::export(&config).unwrap();
@@ -200,7 +207,6 @@ fn export_engine_declarations() {
     crate::resources::instance::MssqlIoWaitPoint::export(&config).unwrap();
     crate::resources::instance::InstanceResourceRead::export(&config).unwrap();
     crate::facts::MssqlFact::<
-        (),
         (),
         (),
         (),
@@ -305,6 +311,7 @@ fn export_engine_declarations() {
     AvailabilityGroupContext::export(&config).unwrap();
     AvailabilityReplicaContext::export(&config).unwrap();
     AvailabilityReplicaSample::export(&config).unwrap();
+    crate::replication::recovery::MssqlReadableSecondaryRecoveryPoint::<()>::export(&config).unwrap();
     MssqlRecoveryEndpoint::export(&config).unwrap();
     MssqlRedoRequest::export(&config).unwrap();
     GeoReplicationSample::export(&config).unwrap();

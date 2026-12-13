@@ -1,4 +1,5 @@
 //! Original MySQL Group Replication points. A group view is not a counter-reset epoch.
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::error::Result;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
@@ -15,7 +16,7 @@ pub fn group_point_fits_source(point: &MysqlGroupReplicationPoint, source: &Coll
 
 pub fn group_replication_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
     snapshot.is_valid()
-        && snapshot.dataset == SnapshotDataset::Mysql(MysqlDataset::GroupReplication)
+        && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication))
         && culprit_mysql_knowledge::group_replication::describes_population(snapshot.records, &snapshot.sources)
 }
 pub fn group_replication_context(source: &CollectionDescription) -> Result<NativeReadContext> {

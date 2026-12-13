@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     identity::DatabaseLocation,
@@ -165,7 +166,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .delivery()
         .completed_snapshot(
             &captured.attempt,
-            SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::HyperscaleLogComponents)),
             CompletedCaptureBudget::default(),
             &CollectionCancellation::default(),
         )

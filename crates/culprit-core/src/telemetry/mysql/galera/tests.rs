@@ -1,6 +1,7 @@
 use super::{
     CollectionDescription, SnapshotDataset, StateSnapshotDescription, galera_context, galera_point_fits_source,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ProviderIncident,
@@ -50,7 +51,7 @@ fn source() -> CollectionDescription {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(MysqlDataset::Galera),
+                dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera)),
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 observed_until: "2020-01-01T00:00:01Z".into(),
                 records: 1,
@@ -114,7 +115,7 @@ fn the_shared_binding_checks_the_dataset_and_capture_scope_as_a_pair() {
     assert!(galera_context(&capture).is_ok());
     assert!(crate::telemetry::group_replication_context(&capture).is_err());
     let SourceObservation::Snapshot { snapshot, .. } = &mut capture.observation else { panic!() };
-    snapshot.dataset = SnapshotDataset::Mysql(MysqlDataset::GroupReplication);
+    snapshot.dataset = SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication));
     assert!(capture.replication_original().is_none());
     assert!(!galera_point_fits_source(&point(), &capture));
 }
@@ -226,7 +227,9 @@ fn galera_requires_explicit_shared_instance_selection_and_stays_an_unverified_sn
     let CollectionTarget::Shared(resource) = description.target else { panic!() };
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+            MysqlDataset::Galera,
+        ))),
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());

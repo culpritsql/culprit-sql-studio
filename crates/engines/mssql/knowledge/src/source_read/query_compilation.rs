@@ -2,8 +2,11 @@
 //! The present observation is independent of the failed historical execution population.
 use crate::{
     query_store::{
-        compilation::{MssqlQueryCompilation, baseline::CompilationCounterPoint},
-        identity::query_store_query_identity_is_complete,
+        compilation::{
+            MssqlQueryCompilation,
+            baseline::{CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS},
+        },
+        failure::QueryHistoryFailure,
     },
     read_sources::query_store::QUERY_COMPILATION,
 };
@@ -13,7 +16,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    NativeSourceReadScope, TelemetryStream,
+    NativeSourceReadScope,
 };
 mod report;
 use serde::{Deserialize, Serialize};
@@ -80,8 +83,7 @@ impl QueryCompilationAnswer {
     pub fn is_valid(&self) -> bool {
         let scope = NativeSourceReadScope::from_context(&self.result_context);
         self.basis.is_valid()
-            && self.basis.stream == TelemetryStream::QueryRuntime
-            && matches!(self.basis.native_key, NativeRecordIdentity::Runtime(_))
+            && self.matches_runtime_population()
             && self.result.is_valid()
             && self.result.capture != self.basis.capture
             && scope.is_ok_and(|scope| scope.matches_context(&self.basis_context))
@@ -89,15 +91,6 @@ impl QueryCompilationAnswer {
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && valid_key(&self.original_interval.native_id)
             && ObservationBounds::new(&self.original_interval.from, &self.original_interval.until).is_some()
-            && query_store_query_identity_is_complete(&self.query)
-            && self.plan.is_valid()
-            && self.plan.query == self.query
-            && self.original_references.is_resolved()
-            && self.original_references.query.as_ref().is_some_and(|reference| reference.native == self.query.native())
-            && self.original_references.plan.as_ref().is_some_and(|reference| reference.native == self.plan.native())
-            && self.cohort.is_valid()
-            && matches!(self.execution_type, 3 | 4)
-            && self.cohort.qualifiers.get("execution_type") == Some(&self.execution_type.to_string())
             && self.unresolved == QueryCompilationGap::ALL
             && match &self.selection {
                 QueryCompilationSelection::Observed { observation, counters } => {
@@ -111,6 +104,26 @@ impl QueryCompilationAnswer {
                     matches!(self.source_state, SourceState::Collected | SourceState::Partial)
                 }
             }
+    }
+
+    fn matches_runtime_population(&self) -> bool {
+        let NativeRecordIdentity::Runtime(native) = &self.basis.native_key else { return false };
+        let (Some(query), Some(plan)) = (&self.original_references.query, &self.original_references.plan) else {
+            return false;
+        };
+        let failure = QueryHistoryFailure {
+            execution_type: self.execution_type,
+            query: &query.native,
+            plan: &plan.native,
+            cohort: &self.cohort,
+        };
+        self.original_references.is_valid()
+            && self.original_references.is_resolved()
+            && self.plan.query == self.query
+            && query.native == self.query.native()
+            && plan.native == self.plan.native()
+            && failure.is_valid()
+            && failure.matches_record(native)
     }
 
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -131,6 +144,9 @@ impl QueryCompilationSelection {
         records: u32,
         candidates: impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>>,
     ) -> Result<Self> {
+        if !capture.is_valid() || records as usize > MAX_QUERY_COMPILATION_OBSERVATIONS {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
         let expected = MssqlQueryCompilation::identity_key(original)?;
         let mut keys = BTreeSet::new();
         let mut previous = None;
@@ -163,6 +179,7 @@ fn matches_receipt(
     counters: &CompilationCounterPoint,
 ) -> bool {
     receipt.is_valid()
+        && (receipt.row_ordinal as usize) < MAX_QUERY_COMPILATION_OBSERVATIONS
         && receipt.capture_ref() == *capture
         && counters.is_valid()
         && matches!(&receipt.native_key, NativeRecordIdentity::Operational { source, key }

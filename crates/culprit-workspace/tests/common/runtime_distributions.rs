@@ -1,3 +1,4 @@
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
@@ -123,7 +124,7 @@ fn frame(
             source: "runtime-populations".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-                dataset: SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions),
+                dataset: SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: rows.len() as u32,

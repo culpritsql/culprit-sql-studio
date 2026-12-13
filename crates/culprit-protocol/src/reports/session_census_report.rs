@@ -4,6 +4,15 @@ use culprit_model::{ActivityKey, ActivityScopeBasis, MeasurementScope, SourceOut
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// The source owner qualifies each original session against its completion clock and reported label policy.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecentClientDisposition {
+    Recent,
+    OutsideWindow,
+    Excluded,
+    Unknown,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct SessionCensusField {

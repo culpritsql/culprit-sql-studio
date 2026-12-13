@@ -1,4 +1,5 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
+use crate::telemetry::NativeDataset;
 #[cfg(test)]
 export_bindings!(SnapshotSelectionFocus, CollectionSelection, SourceObservation, CollectionDescription,);
 
@@ -197,8 +198,9 @@ impl CollectionSelection {
                             source: std::borrow::Cow::Owned(source.clone()),
                         })
                     }
-                    (dataset @ SnapshotDataset::Mssql(_), None, Some(focus), None, partition) => {
-                        dataset.focused_recipe(focus, partition.as_ref()).map(RecipeSelector::Focused)
+                    (SnapshotDataset::Native(NativeDataset::Mssql(dataset)), None, Some(focus), None, partition) => {
+                        super::state::mssql::focused_recipe(*dataset, focus, partition.as_ref())
+                            .map(RecipeSelector::Focused)
                     }
                     (
                         SnapshotDataset::MaintenanceProgress,

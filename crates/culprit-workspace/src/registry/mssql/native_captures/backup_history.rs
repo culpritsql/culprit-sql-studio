@@ -1,5 +1,6 @@
 //! Verify the original backup history through the installed SQL Server registration.
 
+use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{Captured, OwnedCaptures};
@@ -119,7 +120,12 @@ async fn owned_copy_only_backup_is_original_registered_history_and_empty_does_no
 }
 async fn capture(captures: &mut OwnedCaptures, cancellation: &CollectionCancellation) -> Result<Captured> {
     captures
-        .capture(CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)), cancellation)
+        .capture(
+            CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::BackupHistory,
+            ))),
+            cancellation,
+        )
         .await
 }
 fn native_header(capture: &Captured) -> Result<(&MssqlBackupHistoryScope, &StateSnapshotDescription)> {

@@ -16,7 +16,7 @@ CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSe
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
-ChangeEvent.ts Changes.ts
+Changes.ts
 CleanupHolder.ts
 CleanupSnapshot.ts
 CollectedBackupHistoryAnalysis.ts
@@ -50,7 +50,7 @@ CommitPipelineCounter.ts CommitPipelineCounterKind.ts CommitPipelineCoverage.ts 
 CommitPipelineIncrease.ts CommitPipelineInterval.ts CommitPipelineIntervalGap.ts CommitPipelineIntervalIssue.ts
 CommitPipelineIntervalMechanism.ts CommitPipelineIntervalScope.ts CommitPipelineIntervalValue.ts
 CommitPipelineOriginal.ts CommitPipelineProducerActor.ts CommitPipelineReport.ts CommitPipelineStage.ts
-CompilationAdmissionMembership.ts CompilationAdmissionReport.ts
+CompilationAdmissionMembership.ts
 CompilationSnapshot.ts
 CompilerAdmissionSnapshot.ts
 Confidence.ts
@@ -65,7 +65,7 @@ DerivedCaller.ts
 DerivedChange.ts
 DerivedDiagnosis.ts
 DerivedFinding.ts
-DerivedIncident.ts DerivedIncidentMessages.ts DerivedIncidentQuery.ts IncidentEvidenceMessages.ts
+DerivedIncident.ts DerivedIncidentQuery.ts
 DerivedQueryIdentity.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
@@ -92,22 +92,18 @@ IndexConfigurationReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 IndexUsageScope.ts
 JobEntry.ts JobEntryKind.ts
-JobExecution.ts JobExecutionDiagnostics.ts JobExecutionEvent.ts
-JobExecutionIdentity.ts
-JobExecutionProjection.ts JobExecutionReference.ts
+JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
 LogRateGovernanceReason.ts MaintenanceBlockingReport.ts
 MaintenanceProgressEntry.ts MaintenanceProgressReport.ts
-MetadataQueueCandidate.ts MetadataQueueCascade.ts
+MetadataQueueCascade.ts
 MetadataQueueEvidence.ts
 MetadataQueueReport.ts MetadataQueueResource.ts
-MssqlAgentJobsSnapshot.ts
 MssqlAnswer.ts
 MssqlCaptureAnalysis.ts
 MssqlDiagnosticFocus.ts
 MssqlPoolOperationalRead.ts
 MssqlPrerequisite.ts MssqlQualificationReadWork.ts
-MssqlReadableSecondaryRecoveryPoint.ts
 MysqlCaptureAnalysis.ts
 NativeLockEvidence.ts NativeLogAnalysis.ts
 NativeLogArtifact.ts NativeLogFormat.ts
@@ -155,8 +151,8 @@ RecipeQualificationSummary.ts RecipeSelector.ts RecipeSubject.ts RecommendedInde
 RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLookup.ts
 RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
 RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
-RecordedSourceAcquisition.ts RecoveryReaderEvidence.ts
-RecoveryReaderRole.ts ReferenceCoverage.ts
+RecordedSourceAcquisition.ts
+ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.ts ReplicationFieldGroup.ts
 ReplicationGauge.ts ReplicationIncident.ts
@@ -178,7 +174,7 @@ SessionActionRoute.ts
 SessionNativeContext.ts
 SettingDefaultSource.ts SettingNature.ts
 SettingObservation.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
-Snapshot.ts SnapshotDataset.ts
+Snapshot.ts NativeDataset.ts
 SnapshotSelectionFocus.ts SourceAcquisitionSeal.ts
 SourceObservation.ts SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadExecutionScope.ts SourceReadFocus.ts

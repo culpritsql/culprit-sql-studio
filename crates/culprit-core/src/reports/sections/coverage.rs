@@ -89,14 +89,17 @@ impl SharedDetail {
             }
             Self::WaitCounters(item) => {
                 let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::wait_counters::REPORT_TITLE, saved)?
+                    DetailCoverage::titled(&item.title, culprit_checks::views::wait_counters::REPORT_TITLE, saved)?
                         .measured(item.observed_rows);
                 coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }
             Self::CounterRatios(item) => {
-                let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::counter_ratios::REPORT_TITLE, saved)?;
+                let mut coverage = DetailCoverage::titled(
+                    &item.title,
+                    culprit_mssql::resources::performance::ratios::REPORT_TITLE,
+                    saved,
+                )?;
                 coverage.record(
                     saved,
                     source_id::PERFORMANCE_COUNTERS,
@@ -132,9 +135,12 @@ impl SharedDetail {
                 Ok(coverage)
             }
             Self::ConnectionOutcomes(item) => {
-                let mut coverage =
-                    DetailCoverage::titled(&item.title, crate::analysis::connection_outcomes::REPORT_TITLE, saved)?
-                        .measured(item.observed_rows);
+                let mut coverage = DetailCoverage::titled(
+                    &item.title,
+                    culprit_checks::views::connection_outcomes::REPORT_TITLE,
+                    saved,
+                )?
+                .measured(item.observed_rows);
                 coverage.outcomes(&item.sources)?;
                 Ok(coverage)
             }

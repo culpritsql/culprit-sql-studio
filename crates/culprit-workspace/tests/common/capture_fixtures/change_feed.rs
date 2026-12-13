@@ -4,6 +4,7 @@ use super::{
     valid_change_capture_header,
 };
 pub use crate::fixture_admission::cases::ChangeFeedCase;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::operations::change_feed::{
@@ -140,7 +141,7 @@ pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec
         source: "mssql-change-feed".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
-            dataset: SnapshotDataset::Mssql(MssqlDataset::ChangeFeed),
+            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ChangeFeed)),
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: rows.len() as u32,

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::identity::SharedResourceKind;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -26,8 +27,8 @@ async fn discovery_is_bounded_metadata_and_does_not_turn_a_nonpooled_database_in
         vec![
             TelemetryCollection::ResourceHistory,
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::MemoryFailures)),
-            TelemetryCollection::Snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
             TelemetryCollection::Snapshot(SnapshotDataset::Settings),
         ]
     );

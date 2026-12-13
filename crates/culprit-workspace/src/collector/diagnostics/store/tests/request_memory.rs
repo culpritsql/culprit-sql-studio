@@ -3,6 +3,7 @@
 use super::*;
 use crate::capture_fixtures::investigations::memory::focused_request_memory_evidence_with_peers;
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
+use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
@@ -77,7 +78,7 @@ impl MemoryInvestigation {
         };
         result.focus.parent = input.rows[0].reference.clone();
         let selection = CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             result.focus.clone(),
         );
         let captured = seal(&mut files, source, selection, records);
@@ -176,14 +177,12 @@ fn an_omitted_or_substituted_peer_cannot_be_committed_as_a_complete_analysis() {
         let revision = &mut update.revisions[0];
         let DiagnosticReport::RequestMemory { peers, .. } = revision.episode.report.as_mut().unwrap() else { panic!() };
         if substitution {
+            let input = revision.inputs.iter_mut().find(|input| **input == peers[0]).unwrap();
             peers[0].payload_sha256 = digest(b"substituted peer native payload");
+            // Keep the entire proposal consistent, including its compact input roster.
+            *input = peers[0].clone();
         } else {
             peers.pop();
-        }
-        for reference in revision.episode.report.as_ref().unwrap().references() {
-            if !revision.inputs.contains(reference) {
-                revision.inputs.push(reference.clone());
-            }
         }
         revision.id = revision.expected_id().unwrap();
         assert!(revision.is_valid(), "the forged proposal reaches the local authenticated-input guard");

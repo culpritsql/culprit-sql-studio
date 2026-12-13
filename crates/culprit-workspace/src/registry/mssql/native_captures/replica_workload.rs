@@ -1,5 +1,6 @@
 //! Reopen the original member's retained workload and reject the foreign compiling database.
 use super::{Captured, OwnedCaptures};
+use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_mssql::{dataset::MssqlDataset, plan_cache::runtime::CachedStatementContext};
 use culprit_mssql_provider::native_test_support::{
@@ -52,8 +53,8 @@ fn assert_original_cache(
     let snapshot = source.observation.snapshot().unwrap();
     assert!(matches!(
         snapshot.dataset,
-        SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
-            | SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)
+        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))
+            | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))
             | SnapshotDataset::RetainedPlans
     ));
     assert!(!capture.records.is_empty());
@@ -130,8 +131,8 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
         })?;
         let mut receipts = Vec::new();
         for dataset in [
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
-            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime)),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions)),
             SnapshotDataset::RetainedPlans,
         ] {
             let captured = captures.capture(CollectionSelection::plain_snapshot(dataset), &cancellation).await?;

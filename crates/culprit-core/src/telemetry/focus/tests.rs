@@ -5,6 +5,7 @@ use super::{
     ObservedWaitResource, PageWaitObservation, PageWaitRelation, PageWaitRequestState, SourcePartition,
     TelemetryStream, WaitResourceKind, digest,
 };
+use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
     SourceObservation, StateSnapshotDescription,
@@ -122,26 +123,26 @@ fn retained_request_selections_require_parent_authentication_independently_of_di
     for selection in [
         CollectionSelection::focused_blocking(Box::new(original.clone())),
         CollectionSelection::focused_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(wait.clone()),
         ),
         CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
             Box::new(original.clone()),
         ),
         CollectionSelection::focused_request_snapshot(SnapshotDataset::MaintenanceProgress, Box::new(original.clone())),
         CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, Box::new(original.clone())),
         CollectionSelection::focused_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
             Box::new(original.clone()),
         ),
         CollectionSelection::shared_request_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
             Box::new(original.clone()),
             original.partition.clone(),
         ),
         CollectionSelection::shared_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(wait.clone()),
             original.partition.clone(),
         ),
@@ -181,7 +182,9 @@ fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_a
 fn ordinary_raw_page_targets_do_not_require_a_retained_parent() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets)),
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+            MssqlDataset::PageWaitTargets,
+        ))),
         budget: CollectionBudget::default(),
     };
     request.validate().unwrap();
@@ -232,7 +235,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
             StateSnapshotDescription {
-                dataset: SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission),
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CompilerAdmission)),
                 observed_from: "2020-01-01T00:00:01Z".into(),
                 observed_until: "2020-01-01T00:00:02Z".into(),
                 records: 0,
@@ -298,7 +301,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: resource.clone() },
         selection: CollectionSelection::shared_wait_snapshot(
-            SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(original.clone()),
             SourcePartition::InstanceLocal {
                 member: Some(resource.clone()),
@@ -309,7 +312,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
     };
     request.validate().unwrap();
     let snapshot = StateSnapshotDescription {
-        dataset: SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+        dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
         observed_from: "2020-01-01T00:00:01Z".into(),
         observed_until: "2020-01-01T00:00:02Z".into(),
         records: 0,
