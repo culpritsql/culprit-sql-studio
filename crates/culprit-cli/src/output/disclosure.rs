@@ -41,14 +41,20 @@ pub(super) fn query_progress(source: &culprit_core::QueryProgress) -> Result<cul
     Ok(projected)
 }
 
-pub(super) fn index_advice(source: &culprit_core::IndexAdvice) -> Result<culprit_core::IndexAdvice> {
+pub(super) fn index_advice(source: &culprit_core::IndexAdvice, report: &Report) -> Result<culprit_core::IndexAdvice> {
     let roster = culprit_portable_roster::builtin_roster();
     let engine =
         source.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
     let policy = SqlDisclosure::redacted(roster.require(engine)?);
-    let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
+    let masker = culprit_workspace::presentation::mask::IdentityMasker::for_report(report);
     let mut projected = source.clone();
-    culprit_workspace::presentation::disclosure::index_advice(&mut projected, policy, &masker, None, &roster)?;
+    culprit_workspace::presentation::disclosure::index_advice(
+        &mut projected,
+        policy,
+        &masker,
+        &report.findings,
+        &roster,
+    )?;
     Ok(projected)
 }
 

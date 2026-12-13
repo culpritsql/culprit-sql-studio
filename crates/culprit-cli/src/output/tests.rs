@@ -2360,7 +2360,7 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
         notes: vec!["CANARY_ADVICE_NOTE".into()],
     };
 
-    let projected = views::index_advice_json(&advice).unwrap();
+    let projected = views::index_advice_json(&advice, &report()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
         "CANARY_COUNTERS_TEXT",
@@ -2395,5 +2395,5 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
 
     let mut missing_engine = advice;
     missing_engine.engine = None;
-    assert!(views::index_advice_json(&missing_engine).is_err(), "missing engine must fail closed");
+    assert!(views::index_advice_json(&missing_engine, &report()).is_err(), "missing engine must fail closed");
 }

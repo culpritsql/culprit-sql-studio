@@ -74,12 +74,6 @@ impl LocalSavedReport<'_> {
         self.workspace.execution().dashboard_on(&self.route, window_minutes, live).await
     }
 
-    pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
-        let report = self.report()?.ok_or_else(|| no_saved_report(&self.route.name))?;
-        let admitted = resolve_report(&report, self.workspace.roster())?;
-        crate::index_advice_in(&admitted)
-    }
-
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
         let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;

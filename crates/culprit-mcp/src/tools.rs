@@ -1284,20 +1284,18 @@ impl CulpritMcp {
             Some(ToolId::IndexAdvice) => {
                 let a: ConnectionArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let advice = source.index_advice();
+                let report = self.report_for(&source, &a.connection, None, None)?;
+                let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
+                let mut advice = culprit_workspace::index_advice_in(&admitted)?;
+                let masker = source.identity_masker()?.with_findings(&report.findings);
                 let policy = self.publication_sql(&source, &a.connection)?;
-                let mut advice = advice?;
-                let masker = source.identity_masker()?;
-                let findings = if policy.allows_original() {
-                    None
-                } else {
-                    let report = self
-                        .authorized_result(&source, &a.connection, source.report(None, None))
-                        .map_err(|error| saved_report_error(&a.connection, error))?;
-                    report.map(|report| report.findings)
-                };
-                let masker = masker.with_findings(findings.as_deref().unwrap_or_default());
-                crate::disclosure::index_advice(&mut advice, policy, &masker, findings.as_deref(), self.roster())?;
+                culprit_workspace::presentation::disclosure::index_advice(
+                    &mut advice,
+                    policy,
+                    &masker,
+                    &report.findings,
+                    self.roster(),
+                )?;
                 Ok(culprit_model::with_presentation(policy.advice_presentation(), || response::value(advice))?)
             }
             Some(ToolId::ExportFinding) => {

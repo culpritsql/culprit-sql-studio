@@ -161,16 +161,10 @@ pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Res
 }
 
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
-    let advice = match select_report_source(ws, &connection, None)? {
-        ReportSource::File(path) => {
-            let report = ws.reports().analyze_file(path)?;
-            let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-            culprit_workspace::index_advice_in(&admitted)?
-        }
-        ReportSource::Saved(source) => source.index_advice()?,
-        ReportSource::Alias => ws.reports().index_advice(&connection, Default::default())?,
-    };
-    out.index_advice(&advice)?;
+    let report = load(ws, &connection, None)?;
+    let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+    let advice = culprit_workspace::index_advice_in(&admitted)?;
+    out.index_advice(&advice, &report)?;
     Ok(0)
 }
 
