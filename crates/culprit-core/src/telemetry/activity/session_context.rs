@@ -12,7 +12,6 @@ pub type ActivitySessionContext = culprit_protocol::activity::ActivitySessionCon
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(validate = Self::validate_admission_context)]
 pub enum SessionNativeContext {
     Mssql(MssqlSessionContext),
     Postgres(BackendSample),
@@ -29,16 +28,6 @@ impl culprit_postgres_knowledge::backend_activity::CapturedBackend for SessionNa
 }
 
 impl SessionNativeContext {
-    fn validate_admission_context(
-        &self,
-        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
-    ) -> culprit_model::OwnerWalkResult {
-        if matches!(self, Self::Postgres(_)) {
-            visitor.check_context(crate::engines::admission_ids::pg_format_owner)?;
-        }
-        Ok(())
-    }
-
     pub fn client_database_oid(actor: &super::ActivityObservation) -> Option<&str> {
         use culprit_postgres_knowledge::backend_activity::CapturedBackend;
         actor.session_context.as_deref()?.native.as_deref()?.as_backend()?.client_database_oid()
@@ -67,7 +56,7 @@ impl NativeSessionDetails for SessionNativeContext {
     fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool {
         match self {
             Self::Mssql(_) => *engine == culprit_portable_roster::engine_ids::MSSQL,
-            Self::Postgres(_) => crate::engines::admission_ids::pg_format_owner(engine),
+            Self::Postgres(_) => BackendSample::fits_engine(engine),
             Self::Mysql(_) => *engine == culprit_portable_roster::engine_ids::MYSQL,
         }
     }
