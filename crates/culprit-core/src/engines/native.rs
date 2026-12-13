@@ -1,4 +1,4 @@
-use super::{ExistingIndexAdvice, ExistingIndexChange, OperationalDashboard};
+use super::OperationalDashboard;
 use culprit_model::Engine;
 use culprit_model::reports::dashboard::{Tile, TileStatus};
 use culprit_protocol::editor::EditorCatalogQueries;
@@ -359,9 +359,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// A safe edit of the recorded definition, or the reason a separate index is needed.
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice;
-
     /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
     fn compare_engine_observations(&self, _previous: &crate::SnapshotDraft, _current: &mut crate::SnapshotDraft) {}
 
@@ -483,12 +480,6 @@ impl NativeEngineSpec for UnregisteredNativeSpec {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_check_kit::wait_policy::WaitPolicy::UNAVAILABLE
-    }
-
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        change.separate_index(|| {
-            culprit_model::t!("common.widen_index.no_include", engine = change.server().engine.as_str())
-        })
     }
 }
 

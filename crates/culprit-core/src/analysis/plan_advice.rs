@@ -11,8 +11,9 @@ use culprit_model::engine_access::{CheckPlans, EngineAccess};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
-use crate::analysis::indexes::{IndexCatalogRows, Widening, catalog, widen_index_in};
+use crate::analysis::indexes::{IndexCatalogRows, catalog};
 use crate::analysis::support::{check_query_plan, drop_large_includes_in, index_work_is_material};
+use culprit_check_kit::index_remedy::ExistingIndexAdvice;
 
 pub fn annotate_admitted_plans(
     snapshot: &mut Snapshot,
@@ -205,14 +206,14 @@ fn catalog_advice<'a>(
     query: &'a QueryStat,
     input: PlanInput<'_>,
     access: Option<EngineAccess>,
-    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+    policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> CatalogAdvice<'a, IndexCatalogRows<'a>, PlanChanges<'a>> {
     CatalogAdvice {
         catalog: IndexCatalogRows::from_snapshot(snapshot),
         columns: &snapshot.columns,
         statement: (&query.id, &query.text),
         material: index_work_is_material(snapshot, &[query]),
-        changes: PlanChanges { snapshot, query },
+        changes: PlanChanges { snapshot, query, policies },
         access,
         policy: input.policy(),
         rules: policies.plan_for_policy(input.policy()),
@@ -222,6 +223,7 @@ fn catalog_advice<'a>(
 struct PlanChanges<'a> {
     snapshot: &'a Snapshot,
     query: &'a QueryStat,
+    policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
 }
 
 impl IndexChanges for PlanChanges<'_> {
@@ -238,13 +240,14 @@ impl IndexChanges for PlanChanges<'_> {
     }
 
     fn fix(&self, shape: IndexShape<'_>, access: EngineAccess) -> IndexFix {
-        catalog::fix(self.snapshot, shape, self.snapshot.workload.as_ref(), &[self.query], access)
+        catalog::fix(self.snapshot, shape, self.snapshot.workload.as_ref(), &[self.query], access, self.policies)
     }
 
     fn widen(&self, position: usize, include: &[String], access: EngineAccess) -> Option<Fix> {
-        match widen_index_in(self.snapshot, access, self.snapshot.indexes.get(position)?, include) {
-            Widening::Applicable(fix) => Some(fix),
-            Widening::Refused(_) => None,
+        let definition = &self.snapshot.indexes.get(position)?.base;
+        match self.policies.modify_existing_index(&self.snapshot.server, access.resolved(), definition, include) {
+            ExistingIndexAdvice::Applicable(fix) => Some(fix),
+            ExistingIndexAdvice::Refused(_) => None,
         }
     }
 }
@@ -717,6 +720,30 @@ mod tests {
     fn lookup_sql(snapshot: &Snapshot, plan: &super::Plan, mut insight: culprit_plans::insights::PlanInsight) -> bool {
         qualify_lookup(snapshot, plan, &mut insight);
         insight.fix_sql.is_some()
+    }
+
+    #[test]
+    fn existing_index_changes_require_the_admitted_server_and_registered_owner() {
+        use culprit_check_kit::engine_policy::AnalysisPolicies;
+        use culprit_check_kit::index_remedy::ExistingIndexAdvice;
+
+        let snapshot = indexed_with_payload();
+        let owner = crate::analysis::test_engine_access(&snapshot).resolved();
+        let index = &snapshot.indexes[0].base;
+        let requested = ["customer_id".to_owned()];
+        let builtin = crate::engines::builtin_analysis_policies();
+        assert!(builtin.modify_existing_index(&snapshot.server, owner, index, &requested).into_fix().sql.is_some());
+        assert!(matches!(
+            AnalysisPolicies::default().modify_existing_index(&snapshot.server, owner, index, &requested),
+            ExistingIndexAdvice::Refused(_)
+        ));
+
+        let mut unrelated = snapshot.server.clone();
+        unrelated.engine = culprit_portable_roster::engine_ids::POSTGRES;
+        assert!(matches!(
+            builtin.modify_existing_index(&unrelated, owner, index, &requested),
+            ExistingIndexAdvice::Refused(_)
+        ));
     }
 
     #[test]

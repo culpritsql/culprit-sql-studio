@@ -1,5 +1,6 @@
 //! Bind portable catalog decisions to the scan's exact rows and admitted SQL writer.
-use super::{NewIndexAdvice, Snapshot, Widening};
+use super::{NewIndexAdvice, Snapshot};
+use culprit_check_kit::index_remedy::ExistingIndexAdvice;
 use culprit_check_kit::index_remedy::{self, CatalogIndex, FilterEvidence, IndexFix, IndexShape};
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::workload::{QueryStat, Workload};
@@ -65,17 +66,19 @@ pub(crate) fn fix<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     linked: &[&QueryStat<P, C, V, W>],
     access: EngineAccess,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> IndexFix {
     let statements: Vec<_> = linked.iter().map(|q| (q.id.as_str(), q.text.as_str())).collect();
     let indexes = catalog(snapshot, shape, &statements, access);
+    let assess = |row: usize, include: &[String]| {
+        policies.modify_existing_index(&snapshot.server, access.resolved(), &snapshot.indexes[row].base, include)
+    };
     index_remedy::choose_fix(
         &indexes,
         shape,
         linked.len(),
-        |row, include| {
-            matches!(super::widen_index_in(snapshot, access, &snapshot.indexes[row], include), Widening::Applicable(_))
-        },
-        |row, include| super::widen_fix_in(snapshot, access, &snapshot.indexes[row], include),
+        |row, include| matches!(assess(row, include), ExistingIndexAdvice::Applicable(_)),
+        |row, include| assess(row, include).into_fix(),
         |keys, include, summary| {
             let gone = table_gone(snapshot, shape.table, workload, linked);
             NewIndexAdvice::for_catalog(snapshot, access, shape.schema, shape.table, gone)

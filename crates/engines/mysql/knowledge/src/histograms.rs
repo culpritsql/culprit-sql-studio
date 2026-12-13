@@ -1,7 +1,8 @@
 //! Match measured optimizer guesses to known histogram and index catalogs.
 
-use culprit_model::{AdviceIdentifierQuote, AdviceSql, SuggestedSql};
-use culprit_mysql_portable::{PROFILE, advice_fragments as sql};
+use crate::index_advice::table_statement;
+use culprit_model::{AdviceIdentifierQuote, SuggestedSql};
+use culprit_mysql_portable::advice_fragments as sql;
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use culprit_check_kit::{
@@ -21,44 +22,6 @@ use culprit_model::{
     t,
     workload::QueryStat,
 };
-
-/// This engine cannot add included columns to an existing index.
-pub fn cannot_include_columns(server: &culprit_model::ServerInfo) -> String {
-    t!("common.widen_index.no_include", engine = culprit_mysql_portable::PROFILE.server_name(server))
-}
-
-pub fn restore_index_visibility(server: &culprit_model::ServerInfo, schema: &str, table: &str, index: &str) -> Fix {
-    use culprit_model::IndexVisibility;
-    let profile = &culprit_mysql_portable::PROFILE;
-    let product = if server.engine == crate::ID {
-        profile.product(&server.product).unwrap_or(&culprit_mysql_portable::PRIMARY_PRODUCT)
-    } else {
-        &culprit_mysql_portable::PRIMARY_PRODUCT
-    };
-    let (visibility, summary) = match product.index_visibility.unwrap_or(IndexVisibility::Invisible) {
-        IndexVisibility::Ignored => (sql::INDEX_NOT_IGNORED, t!("common.bring_back.mariadb", index = index)),
-        IndexVisibility::Invisible => (sql::INDEX_VISIBLE, t!("common.bring_back.mysql", index = index)),
-    };
-    let mut statement = table_statement(sql::ALTER_TABLE, schema, table);
-    statement.fragment(sql::RESTORE_INDEX).schema_object(index, AdviceIdentifierQuote::Engine).fragment(visibility);
-    Fix { summary, sql: Some(SuggestedSql::advice(statement.build())), cost: None }
-}
-
-fn table_statement(
-    command: culprit_model::AdviceFragment,
-    schema: &str,
-    table: &str,
-) -> culprit_model::AdviceSqlBuilder {
-    let mut statement = AdviceSql::builder();
-    statement.fragment(command).qualified_relation(
-        &[schema, table],
-        &sql::ADVICE_SYNTAX,
-        PROFILE.grammar(),
-        PROFILE.plan.plan_ident_keep_parts,
-        AdviceIdentifierQuote::Engine,
-    );
-    statement
-}
 
 fn node_table(object: &str) -> &str {
     object.rsplit('.').next().unwrap_or(object).trim_matches(|character| matches!(character, '`' | '"' | '[' | ']'))

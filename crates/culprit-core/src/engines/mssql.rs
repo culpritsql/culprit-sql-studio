@@ -1,6 +1,6 @@
 //! SQL Server and Azure SQL.
 
-use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec, OperationalDashboard, key, t};
+use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_mssql_portable as portable;
 pub(super) use portable::PRIMARY_PRODUCT;
@@ -24,6 +24,7 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &portable::ID,
+        modify_existing_index: culprit_mssql::index_widening::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
         non_config_settings: &[culprit_mssql::query_store::settings::SIZE_MB],
@@ -359,53 +360,6 @@ impl NativeEngineSpec for Mssql {
     fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
         true
     }
-
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        match mssql_widening(change) {
-            Ok(advice) => advice,
-            Err(_) => change.separate_index(|| t!("view.plan_advice.index.definitions_unavailable")),
-        }
-    }
-}
-
-fn mssql_widening(change: &ExistingIndexChange<'_>) -> culprit_model::error::Result<ExistingIndexAdvice> {
-    use culprit_model::SqlIdent;
-    use culprit_mssql::index_widening::{
-        ExistingIndex, IndexFilter, IndexKey, IndexTarget, WideningDecision, assess_widening,
-    };
-
-    let index = change.index;
-    let schema = SqlIdent::new(&index.schema)?;
-    let table = SqlIdent::new(&index.table)?;
-    let name = SqlIdent::new(&index.name)?;
-    let target = IndexTarget { schema: &schema, table: &table, name: &name };
-    let keys = index
-        .columns
-        .iter()
-        .map(|key| {
-            let (column, descending) = key.strip_suffix(" DESC").map_or((key.as_str(), false), |column| (column, true));
-            Ok(IndexKey { column: SqlIdent::new(column)?, descending })
-        })
-        .collect::<culprit_model::error::Result<Vec<_>>>()?;
-    let identifiers =
-        |names: &[String]| names.iter().map(SqlIdent::new).collect::<culprit_model::error::Result<Vec<_>>>();
-    let includes = identifiers(&index.include)?;
-    let requested = identifiers(change.requested)?;
-    let existing = ExistingIndex {
-        target,
-        keys: &keys,
-        includes: &includes,
-        filter: index.filter.as_deref().map_or(IndexFilter::Unfiltered, IndexFilter::CatalogPredicate),
-        unique: index.is_unique,
-        clustered: index.is_clustered,
-        primary_key: index.is_primary_key,
-        disabled: index.is_disabled,
-        size_bytes: index.size_bytes,
-    };
-    Ok(match assess_widening(change.admitted_server(), &existing, &requested)? {
-        WideningDecision::Applicable(assessment) => ExistingIndexAdvice::Applicable(assessment.word()),
-        WideningDecision::Refused(refusal) => ExistingIndexAdvice::Refused(refusal.word(target, &requested)),
-    })
 }
 
 #[cfg(test)]

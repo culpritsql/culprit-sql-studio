@@ -313,19 +313,16 @@ mod tests {
 
     #[test]
     fn custom_analysis_policies_drive_brief_drift_and_history_diff_without_builtins() {
-        use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy};
+        use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy};
         use culprit_model::finding::BriefRules;
 
         static PG_ID: culprit_model::EngineId = culprit_portable_roster::engine_ids::POSTGRES;
         static CUSTOM_BRIEF: BriefRules =
             BriefRules { total_wait_metrics: &["custom.total.wait.metric"], ..BriefRules::EMPTY };
         static CUSTOM_PG_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
-            id: &PG_ID,
-            plan: &PlanAnalysisPolicy::DEFAULT,
             brief_rules: &CUSTOM_BRIEF,
             non_config_settings: &["custom_non_config_metric"],
-            short_plan_rule_labels: &[],
-            connection_detail_signals: &[],
+            ..EngineAnalysisPolicy::default_for(&PG_ID)
         };
         let policies = AnalysisPolicies::new([
             &CUSTOM_PG_POLICY as &'static dyn culprit_check_kit::engine_policy::EngineAnalysisPolicyProvider

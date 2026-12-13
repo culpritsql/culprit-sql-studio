@@ -1,5 +1,5 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
-use super::{ExistingIndexAdvice, ExistingIndexChange, NativeEngineSpec};
+use super::NativeEngineSpec;
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
@@ -29,6 +29,7 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
 pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
     culprit_check_kit::engine_policy::EngineAnalysisPolicy {
         id: &culprit_clickhouse_portable::ID,
+        modify_existing_index: culprit_clickhouse_knowledge::guidance::modify_existing_index,
         plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
         brief_rules: &culprit_clickhouse_portable::BRIEF_RULES,
         non_config_settings: &[],
@@ -89,10 +90,6 @@ impl NativeEngineSpec for ClickHouse {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_clickhouse_knowledge::wait_policy::WAITS
-    }
-
-    fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        ExistingIndexAdvice::Refused(culprit_model::i18n::t(guidance::EXISTING_INDEX_ADVICE, &[]))
     }
 
     fn table_ddl_source(&self, _table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
