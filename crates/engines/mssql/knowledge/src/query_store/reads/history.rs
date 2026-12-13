@@ -2,6 +2,7 @@
 mod cursor;
 mod definitions;
 mod description;
+pub mod discovery;
 use super::catalog_sql as sql;
 use super::replicas::Population;
 use crate::database_identity::acquisition::DatabaseAcquisition;

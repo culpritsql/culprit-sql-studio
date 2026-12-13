@@ -148,7 +148,7 @@ pub(crate) use state::open as open_operational;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use state::pool_operational_fixture;
 mod statistics;
-mod subject;
+use culprit_mssql_knowledge::subject;
 mod tables;
 
 mod query_history;

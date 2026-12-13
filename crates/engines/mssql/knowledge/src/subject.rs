@@ -1,17 +1,17 @@
 //! Native subject resolution is shared by current-state capture and its final consistency check.
-use crate::{
-    instance, local_source,
-    read::{NativeRead, invalid_data},
-    resources::pool,
-};
-use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind, time::ObservationBounds};
-use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
-use culprit_mssql_knowledge::database_identity::profile;
-use culprit_mssql_knowledge::resources::log_rates::ConfiguredLogRateLimits;
+use crate::database_identity::acquisition::DatabaseAcquisition;
+use crate::database_identity::profile;
+use crate::resources::log_rates::ConfiguredLogRateLimits;
+use crate::resources::reads::history::pool;
+use crate::row::invalid_data;
+use crate::session::SqlServerSession;
+use crate::{instance, local_source};
+use culprit_model::time::ObservationBounds;
+use culprit_model::{DatabaseIdentity, Error, ErrorCode, Result, SharedResourceKind};
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
 
 #[derive(Clone, PartialEq)]
-pub(super) enum Identity {
+pub enum Identity {
     Database { database: DatabaseIdentity, physical: String },
     LocalDatabase(Box<local_source::Context>),
     CatalogDatabase(Box<DatabaseAcquisition>),
@@ -61,17 +61,19 @@ impl Identity {
         };
         context.is_valid().then_some(context).ok_or_else(invalid_data)
     }
-    pub async fn admit<R: NativeRead>(&self, reader: &mut R) -> Result<()> {
+    pub async fn admit<R: SqlServerSession>(&self, reader: &mut R) -> Result<()> {
         match self {
             Self::CatalogDatabase(owner) => return owner.admit(reader).await,
-            Self::LocalDatabase(_) => crate::resources::admit_instance_resources(reader).await,
-            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) => {
-                crate::resources::admit_resources(reader).await
+            Self::LocalDatabase(_) => {
+                crate::resources::reads::instance_admission::admit_instance_resources(reader).await
             }
-            Self::PoolNative(_) => crate::resources::admit_pool_resources(reader).await,
+            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) => {
+                crate::resources::reads::admission::admit_resources(reader).await
+            }
+            Self::PoolNative(_) => crate::resources::reads::admission::admit_pool_resources(reader).await,
             Self::Instance(_) => return Ok(()),
         }
-        .map_err(crate::read::ReadError::into_error)
+        .map_err(crate::session::ReadError::into_error)
     }
     pub fn accepts_observation_bounds(&self, from: &str, until: &str) -> bool {
         match self {
@@ -114,7 +116,7 @@ impl Identity {
         }
     }
     /// Preserve the already-paid instance observation clock for profiles requiring a final UTC boundary.
-    pub async fn recheck_clock<R: NativeRead>(
+    pub async fn recheck_clock<R: SqlServerSession>(
         &self,
         reader: &mut R,
         host: &str,
@@ -126,7 +128,7 @@ impl Identity {
         }
         self.recheck(reader, host, port).await.map(|identity| (identity, None))
     }
-    pub async fn recheck<R: NativeRead>(&self, reader: &mut R, host: &str, port: u16) -> Result<Self> {
+    pub async fn recheck<R: SqlServerSession>(&self, reader: &mut R, host: &str, port: u16) -> Result<Self> {
         match self {
             Self::CatalogDatabase(original) => {
                 Ok(Self::CatalogDatabase(Box::new(original.recheck(reader, host, port).await?)))
@@ -149,25 +151,25 @@ impl Identity {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum DatabaseAuthority {
+pub enum DatabaseAuthority {
     AzureOnly,
     LocalDatabase,
     LocalFiles,
     Catalog,
 }
 impl DatabaseAuthority {
-    pub(super) async fn read<R: NativeRead>(
+    pub async fn read<R: SqlServerSession>(
         self,
         reader: &mut R,
         host: &str,
         port: u16,
-        detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
+        detail: crate::database_identity::GovernanceProjection,
     ) -> Result<SubjectRead> {
         let profile = match self {
             Self::AzureOnly => profile::supported_profile(reader, detail).await?,
             Self::LocalDatabase | Self::LocalFiles | Self::Catalog => profile::observed_profile(reader, detail).await?,
         };
-        if profile.edition != crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE {
+        if profile.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             if matches!(self, Self::Catalog) {
                 let owner = DatabaseAcquisition::read_catalog(reader, host, port, profile.edition).await?;
                 if owner.owner()?.database_writable != Some(true) {
@@ -197,7 +199,7 @@ impl DatabaseAuthority {
         let projection = if profile.configured_log_rates.as_ref().is_ok_and(|available| *available) {
             detail
         } else {
-            culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity
+            crate::database_identity::GovernanceProjection::Identity
         };
         let read = profile::identity_detail(reader, host, port, projection).await?;
         Ok(SubjectRead {
@@ -220,11 +222,11 @@ fn require_local_database(context: &local_source::Context) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn is_shared(subject: &CollectionSubject) -> Result<bool> {
+pub fn is_shared(subject: &CollectionSubject) -> Result<bool> {
     match subject {
         CollectionSubject::Database => Ok(false),
         CollectionSubject::Shared { resource }
-            if resource.engine == culprit_mssql_knowledge::ID
+            if resource.engine == crate::ID
                 && matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Pool) =>
         {
             Ok(true)
@@ -233,17 +235,17 @@ pub(super) fn is_shared(subject: &CollectionSubject) -> Result<bool> {
     }
 }
 
-pub(super) struct SubjectRead {
+pub struct SubjectRead {
     pub identity: Identity,
     pub configured_log_rates: Result<Option<ConfiguredLogRateLimits>>,
 }
 
-pub(super) async fn read_detail<R: NativeRead>(
+pub async fn read_detail<R: SqlServerSession>(
     reader: &mut R,
     subject: &CollectionSubject,
     host: &str,
     port: u16,
-    detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
+    detail: crate::database_identity::GovernanceProjection,
     database_authority: DatabaseAuthority,
 ) -> Result<SubjectRead> {
     is_shared(subject)?;

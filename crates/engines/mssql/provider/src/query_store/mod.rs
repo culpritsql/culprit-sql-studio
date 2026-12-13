@@ -3,6 +3,7 @@
 pub(crate) use culprit_mssql_knowledge::query_store::reads::catalog_sql;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod decode;
+#[cfg(test)]
 pub(crate) mod intervals;
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::reads::layout;
@@ -22,8 +23,6 @@ pub(crate) use culprit_mssql_knowledge::query_store::reads::definitions;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::payload;
 pub(crate) use reader::Reader;
 pub(crate) mod plan_transport;
-#[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::query_store::reads::variants_sql;
 #[cfg(test)]
 pub(crate) mod waits;
 pub(crate) mod window_sql;
