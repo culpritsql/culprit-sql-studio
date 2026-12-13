@@ -5,14 +5,12 @@ use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{IndexStat, TableStat, telemetry::*};
 use culprit_evidence::original_projection::catalog::provenance::CatalogProvenance;
-use culprit_evidence::original_projection::references::verified_range;
-use culprit_evidence::original_projection::state::complete_catalog;
+use culprit_evidence::original_projection::catalog::selection::{CatalogInputs, CatalogSelection};
 use culprit_model::catalog::{ColumnInfo, ConstraintIssue, ForeignKey, Setting, StatisticsInfo};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, synthesis_catalog::coverage::CatalogCoverage};
 mod bindings;
 mod mssql;
 mod projection;
-use mssql::relational;
 pub(crate) use mssql::relational::Relations as SqlServerRelations;
 pub use projection::CatalogProjection;
 pub(crate) use projection::{SettingsOnly, project_sqlite_catalog};
@@ -51,10 +49,8 @@ impl CatalogContext {
         originals: &[&dyn OriginalProjection<NativeProjection>],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
-        let selection = selection::heads(primary, originals, engine)?;
-        for (_, original) in &selection.originals {
-            validate_rows(*original)?;
-        }
+        let selection = CatalogInputs::<NativeRange>::companions(primary, originals)
+            .select(selection::policy(engine), engine.roster())?;
         let mut context = Self::project_selection(primary, selection, engine)?;
         if !context.inputs().is_empty() {
             context.coverage.issue(culprit_model::derived_diagnosis::DerivedContextIssue::AcquisitionCatalogOnly);
@@ -78,60 +74,27 @@ impl CatalogContext {
         originals: &[&dyn OriginalProjection<NativeProjection>],
         admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
     ) -> Result<(Self, RetainedAccess<'r>)> {
-        let (selection, engine) = selection::heads_including_primary(primary, originals, || {
-            for original in std::iter::once(primary)
-                .chain(originals.iter().skip(1).copied().filter(|original| original.capture() != primary.capture()))
-            {
-                if selection::dataset(original).is_some() {
-                    validate_rows(original)?;
-                }
-            }
-            let engine = admit()?;
-            engine.roster().admit_value(primary.source())?;
-            Ok(engine)
-        })?;
+        let inputs = CatalogInputs::<NativeRange>::standalone(primary, originals)?;
+        let engine = admit()?;
+        let selection = inputs.select(selection::policy(engine), engine.roster())?;
         let context = Self::project_selection(primary, selection, engine)?;
         Ok((context, engine))
     }
 
     fn project_selection(
         primary: &dyn OriginalProjection<NativeProjection>,
-        selection::CatalogSelection { originals: mut heads, mut issues }: selection::CatalogSelection<'_>,
+        mut selection: CatalogSelection<'_, TelemetryRecord>,
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
-        // Both admission paths have validated the native payloads. Require the exact
-        // corresponding receipts before a selected clock may supply context.
-        for (_, original) in &heads {
-            verified_range::<NativeRange>(*original)?;
-        }
-        for (_, original) in &heads {
-            culprit_evidence::original_projection::admit_records_in(
-                original.source(),
-                original.records().iter().map(|row| row.row()),
-                engine.roster(),
-            )?;
-        }
-        heads.retain(|(_, original)| {
-            let complete = complete_catalog(*original)
-                && (selection::dataset(*original) != Some(SnapshotDataset::Partitions)
-                    || Self::partition_scope_is_complete(*original));
-            if !complete && !issues.contains(&culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog) {
-                issues.push(culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog);
-            }
-            complete
-        });
-        if !Self::relational_subjects_are_coherent(&heads) {
-            heads.retain(|(_, original)| selection::dataset(*original) == Some(SnapshotDataset::Settings));
-            issues.push(culprit_model::derived_diagnosis::DerivedContextIssue::ChangedCatalogSubject);
-        }
-        heads.sort_by_key(|&(index, original)| (selection::dataset(original) == Some(SnapshotDataset::Indexes), index));
+        let mut projection = crate::native_spec(engine.owner()).retained_catalog();
+        projection.qualify(&mut selection);
+        let (heads, issues) = selection.into_parts();
         let mut context = Self {
             primary: Some((primary.original().clone(), primary.source().target.clone())),
             coverage: CatalogCoverage::with_issues(issues),
             ..Default::default()
         };
         let owner = engine.id();
-        let mut projection = crate::native_spec(engine.owner()).retained_catalog();
         for (index, original) in heads {
             context.project(index, original, &owner, projection.as_mut())?;
         }
@@ -185,11 +148,4 @@ impl CatalogContext {
         // lacks module bodies/UTC DDL times and full current server/schema prerequisites remain absent.
         // No TableStats capability or fresh executable advice is granted by these projections.
     }
-}
-
-fn validate_rows(original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {
-    culprit_evidence::original_projection::validate_native_records(
-        original.source(),
-        original.records().iter().map(|row| row.row()),
-    )
 }

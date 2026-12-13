@@ -1,6 +1,6 @@
 use super::{
     CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result, SnapshotDataset,
-    StateSnapshotDescription, TelemetryRecord, relational, settings,
+    StateSnapshotDescription, TelemetryRecord, settings,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::invalid;
@@ -9,6 +9,8 @@ use culprit_model::{EngineId, derived_diagnosis::DerivedContextIssue as Issue, l
 /// Native joins are scoped to one admitted catalog selection. The completed
 /// catalog only retains the material used by checks and its original provenance.
 pub trait CatalogProjection {
+    fn qualify(&self, _selection: &mut super::CatalogSelection<'_, TelemetryRecord>) {}
+
     fn project(
         &mut self,
         catalog: &mut CatalogContext,
@@ -32,26 +34,6 @@ impl CatalogProjection for SettingsOnly {
     ) -> Result<()> {
         catalog.coverage.issue(Issue::PartialCatalog);
         Ok(())
-    }
-}
-
-impl CatalogProjection for relational::Relations {
-    fn project(
-        &mut self,
-        catalog: &mut CatalogContext,
-        native: &StateSnapshotDescription,
-        input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
-    ) -> Result<()> {
-        let mut projected = true;
-        for (position, row) in original.records().iter().enumerate() {
-            projected &= catalog.project_mssql_record(native.dataset, &row.row().record, input, position, self);
-        }
-        catalog.coverage.record_native(native, input, projected)
-    }
-
-    fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        catalog.finish_relational_projection(*self);
     }
 }
 

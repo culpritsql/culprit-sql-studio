@@ -1,12 +1,19 @@
 //! A catalog is an acquisition-time observation. Its source must qualify for the
 //! primary database independently of clock order, completeness or input position.
 pub mod provenance;
+pub mod selection;
 
 use super::state::SnapshotEnvelope;
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionTarget, DatasetFields, NativeDatasetRules, NativeReadContext, SourcePartition, StateSnapshotDescription,
+};
 
-pub trait CatalogSource: SnapshotEnvelope {
-    const SETTINGS: Self::Dataset;
+pub trait CatalogSource: SnapshotEnvelope<Dataset = DatasetFields<Self::NativeDataset>> {
+    type NativeDataset: NativeDatasetRules + Eq;
+
+    fn catalog_snapshot(&self) -> Option<&StateSnapshotDescription<Self::Dataset>> {
+        self.snapshot().filter(|header| header.dataset.is_catalog())
+    }
 
     /// An inconsistent native partition cannot contribute a catalog or receive one.
     fn catalog_scope(&self) -> Option<CatalogScope<'_>>;
@@ -100,7 +107,7 @@ impl CatalogPolicy {
             source.compatible_roles(&catalog)
         } else {
             database.incarnation.is_some()
-                && self.cross_partition(&source, &catalog, candidate.target(), dataset == &S::SETTINGS)
+                && self.cross_partition(&source, &catalog, candidate.target(), dataset == &DatasetFields::Settings)
         };
         qualified.then_some(catalog)
     }
