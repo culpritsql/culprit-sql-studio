@@ -13,6 +13,7 @@ use culprit_protocol::{connection::ConnectionSpec, text_query::Row};
 use tokio_postgres::types::Type;
 
 use crate::{
+    QueryRead,
     connect::{AdmittedSession, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
     generic, results,
     rows::query,
@@ -184,15 +185,14 @@ impl SqlExecutor {
         let policy = &self.connector.policy().plan;
         let grammar = self.connector.owner().grammar();
         let statement = culprit_model::sql::single_statement_for_grammar(sql, grammar)?;
-        let namespace = (experiment.namespace)(&mut crate::BorrowedQuery(client)).await?;
+        let mut reader = crate::BorrowedQuery(client);
+        let namespace = (experiment.namespace)(&mut reader).await?;
         let (reset_sql, create_sql) = (experiment.statements)(namespace.as_deref(), self.connector.owner().dialect())?;
-        let mut cleanup_needed = false;
+        let elevated = trust::on_catalog(&mut reader, policy.elevated).await?;
+        trust::begin(&mut reader, elevated, policy).await?;
         let result = async {
-            let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
-            trust::begin(&mut crate::BorrowedQuery(client), elevated, policy).await?;
-            cleanup_needed = true;
             let registered: Result<Vec<String>> = async {
-                client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error)?;
+                reader.batch_execute(&reset_sql).await?;
                 let mut virtual_names = Vec::new();
                 for raw_idx in indexes {
                     let idx_stmt = culprit_model::sql::single_statement_for_grammar(raw_idx, grammar)?;
@@ -205,7 +205,7 @@ impl SqlExecutor {
                 Ok(virtual_names)
             }
             .await;
-            let virtual_names = trust::finish(&mut crate::BorrowedQuery(client), registered).await?;
+            let virtual_names = trust::finish(&mut reader, registered).await?;
             let parameterized = has_parameters(client, statement).await?;
             let mut plan = self.estimated(client, statement, parameterized, elevated, decoder).await?;
             if !virtual_names.is_empty() {
@@ -218,11 +218,7 @@ impl SqlExecutor {
             Ok(plan)
         }
         .await;
-        if !cleanup_needed {
-            return result;
-        }
-        let reset = client.batch_execute(&tagged(&reset_sql)).await.map_err(map_error);
-        result.and_then(|plan| reset.map(|()| plan))
+        trust::reset_experiment(&mut reader, &reset_sql, result).await
     }
 }
 
