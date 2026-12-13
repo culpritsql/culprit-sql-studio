@@ -132,8 +132,8 @@ enum PlanRead {
 impl PlanRead {
     async fn context<R: QueryRead>(self, reader: &mut R, connector: &Connector) -> Result<Context> {
         match self {
-            Self::None => Context::capture(reader, connector).await,
-            Self::Live { .. } => Context::capture_live(reader, connector).await,
+            Self::None => Context::capture(reader, connector.target()).await,
+            Self::Live { .. } => Context::capture_live(reader, connector.target()).await,
         }
     }
     fn is_live(self) -> bool {

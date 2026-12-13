@@ -250,7 +250,7 @@ pub async fn require_owned_settings(specification: &ConnectionSpec, owner: &str)
     use culprit_protocol::{CollectionBudget, SourceShutdown};
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
-    let context = metadata::connection_context(&mut reader, &connector).await;
+    let context = metadata::connection_context(&mut reader, connector.target()).await;
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     assert_eq!(reader.query_count(), 9);
     let context = context?;

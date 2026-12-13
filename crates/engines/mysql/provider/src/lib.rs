@@ -10,7 +10,7 @@ mod connect;
 mod deadlocks;
 pub mod fingerprint;
 mod jobs;
-mod native;
+use culprit_mysql_knowledge::reads::native;
 mod native_failures;
 #[cfg(feature = "native-test-support")]
 pub mod native_test_support;
@@ -36,7 +36,7 @@ mod signals;
 mod slowlog;
 pub mod sources;
 mod telemetry;
-mod vars;
+use culprit_mysql_knowledge::reads::variables as vars;
 mod workload;
 
 use std::sync::Arc;

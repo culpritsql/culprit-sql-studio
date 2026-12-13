@@ -1,0 +1,210 @@
+//! Current foreground metadata only. No SQL text, transaction scan or lock-manager walk precedes baseline persistence.
+use super::*;
+use crate::reads::session::Value;
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, Counter, Error, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
+    UtcInstant,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    time::canonical_time,
+};
+use crate::{activity::ActivityRow, session_context::MysqlSessionContext};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop,
+    activity::{ActivityBlockingStatus, ActivityCounters, ActivityFrameParticipant, ActivityIndex, ActivityWait},
+};
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support;
+#[cfg(test)]
+mod tests;
+
+pub mod payload;
+pub use crate::activity::{
+    MysqlActivityPoint, SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
+};
+
+pub struct Frame {
+    pub observations: Vec<MysqlActivityPoint>,
+    pub native_rows: u32,
+    pub at: String,
+    pub coverage: StateSourceCoverage,
+}
+pub async fn observe<R: QueryRead>(
+    reader: &mut R,
+    meta: &metadata::Metadata,
+    budget: &CollectionBudget,
+) -> Result<Frame> {
+    if !meta.connection.performance_schema {
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+    }
+    let instrumented = instrumentation_enabled(reader).await?;
+    let limit = budget.max_snapshot_rows as usize;
+    let rows = sessions(reader, &meta.connection.database_name, limit + 1).await?;
+    if rows.len() > limit + 1 {
+        return Err(invalid());
+    }
+    let at =
+        rows.first().map(|row| text(row, "observed_at")).transpose()?.unwrap_or_else(|| meta.connection.at.clone());
+    let at = canonical_time(&at)?;
+    let mut observations = Vec::new();
+    let mut fully_represented = true;
+    for row in rows.iter().take(limit) {
+        if row.native_text("db")?.as_deref() != Some(meta.connection.database_name.as_str())
+            || row.native_text("thread_type")?.as_deref() != Some("FOREGROUND")
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        if canonical_time(&text(row, "observed_at")?)? != at {
+            return Err(invalid());
+        }
+        if let Some(observation) = decode(row, &meta.connection.database_name, instrumented)? {
+            validate_census_row(row, &observation, &meta.connection.database_name, &at)?;
+            fully_represented &= observation.idle || observation.key.request.is_some();
+            observations.push(observation);
+        } else {
+            fully_represented = false;
+        }
+    }
+    ActivityIndex::new(&observations)?;
+    let limited = rows.len() > limit;
+    let complete = meta.process_wide && instrumented && fully_represented && !limited;
+    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, complete);
+    if !meta.process_wide {
+        coverage.error_code = Some(ErrorCode::PermissionDenied);
+    }
+    if limited {
+        coverage.stopped = Some(CollectionStop::RowLimit);
+    } else if !complete {
+        coverage.stopped = Some(CollectionStop::SourceUnavailable);
+    }
+    Ok(Frame { observations, native_rows: rows.len() as u32, at, coverage })
+}
+
+/// The census query has a database bind and thread generation. Selected participant reads use
+/// the same native projection but can observe an unknown or different default database.
+fn validate_census_row(row: &Rec, observation: &MysqlActivityPoint, database: &str, at: &str) -> Result<()> {
+    let count = |id: &str| id.parse::<u64>().map(Counter::new).map_err(|_| invalid());
+    let request = observation.key.request.as_ref();
+    let declared = ActivityRow {
+        database: text(row, "db")?,
+        session_id: count(&observation.key.session.id)?,
+        native_thread_id: Some(count(&observation.key.session.generation)?),
+        event_id: request.map(|value| count(&value.id)).transpose()?,
+        timer_start: request.map(|value| count(&value.generation)).transpose()?,
+        observed_at: UtcInstant::parse(at)?,
+        actor: observation.client.as_ref().and_then(|client| client.user.clone()),
+        client: observation.client.as_ref().and_then(|client| client.host.clone()),
+        command: observation.command.clone().ok_or_else(invalid)?,
+        state: Some(observation.state.clone()),
+        elapsed_seconds: row.unsigned("seconds")?.map(Counter::new),
+        transaction_ms: None,
+        statement: None,
+    };
+    declared.valid_for(database, true).then_some(()).ok_or_else(invalid)
+}
+
+pub async fn instrumentation_enabled<R: QueryRead>(reader: &mut R) -> Result<bool> {
+    Ok(consumers(reader, false).await?.statements)
+}
+
+pub use crate::activity::ActivityConsumers as Consumers;
+
+pub async fn consumers<R: QueryRead>(reader: &mut R, stages: bool) -> Result<Consumers> {
+    let limit = if stages { 5 } else { 4 };
+    let rows = reader.read(crate::activity::consumers_query(stages), vec![], limit).await?;
+    crate::activity::decode_consumers(&rows, stages)
+}
+
+pub fn target_query() -> String {
+    selected_request_query("t.PROCESSLIST_INFO AS info", 1)
+}
+
+async fn sessions<R: QueryRead>(reader: &mut R, database: &str, limit: usize) -> Result<Vec<Rec>> {
+    let limit_for_sql = u32::try_from(limit).map_err(|_| invalid())?;
+    let sql = crate::activity::instrumented_query(limit_for_sql);
+    reader.read(&sql, vec![Value::from(database)], limit).await
+}
+pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Result<Option<MysqlActivityPoint>> {
+    let Some(command) = row.native_text("command")?.filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(session_id) = row.unsigned("id")? else {
+        return Ok(None);
+    };
+    let Some(thread_id) = row.unsigned("thread_id")? else {
+        return Ok(None);
+    };
+    if session_id == 0 || thread_id == 0 {
+        return Ok(None);
+    }
+    let idle = command == "Sleep";
+    let elapsed = row.unsigned("elapsed_ps")?;
+    let event = row.unsigned("event_id")?;
+    let started = row.unsigned("timer_start")?;
+    let request = if !idle
+        && instrumentation_enabled
+        && row.native_text("instrumented")?.as_deref() == Some("YES")
+        && row.unsigned("end_event_id")?.is_none()
+    {
+        event
+            .zip(started)
+            .map(|(id, generation)| NativeActivityIdentity { id: id.to_string(), generation: generation.to_string() })
+    } else {
+        None
+    };
+    let session = NativeActivityIdentity { id: session_id.to_string(), generation: thread_id.to_string() };
+    let statement_identity = request
+        .as_ref()
+        .and_then(|request| crate::activity::activity_statement_identity(&session, request));
+    let state = row.native_text("state")?.filter(|value| !value.is_empty()).unwrap_or_else(|| command.clone());
+    let lock_wait = waiting_on_lock(Some(&state), false);
+    let wait_elapsed = if lock_wait.is_some() {
+        row.unsigned("seconds")?.and_then(|seconds| seconds.checked_mul(1000)).map(|age| age.to_string())
+    } else {
+        None
+    };
+    let native_context = MysqlSessionContext::from_native(row, request.is_some())?;
+    let request_db = native_context.request_schema.clone();
+    let default_database = native_context.default_database.clone();
+    let observation = MysqlActivityPoint {
+        session: native_context,
+        blocking_status: ActivityBlockingStatus::Unknown,
+        last_request_age_ms: None,
+        transaction_age_ms: None,
+        open_transactions: None,
+        session_counters: ActivityCounters::default(),
+        request_counters: request.as_ref().map(|_| ActivityCounters::default()),
+        waiting_on_lock: request.as_ref().and(lock_wait),
+        key: ActivityKey { session, request: request.clone(), transaction: None },
+        idle,
+        scope: if request.is_some() && request_db.as_deref() == Some(database) {
+            ActivityScopeBasis::RequestDatabase
+        } else {
+            ActivityScopeBasis::SessionDatabase
+        },
+        state: state.clone(),
+        database: if request.is_some() { request_db.or(default_database) } else { default_database },
+        command: Some(command),
+        elapsed_ms: if request.is_some() { elapsed.map(|value| (value / 1_000_000_000).to_string()) } else { None },
+        wait: lock_wait.map(|_| ActivityWait {
+            native_type: Some(state),
+            elapsed_ms: wait_elapsed,
+            class: None,
+            identified_resources: vec![],
+            owners: vec![],
+            resources: None,
+        }),
+        query_hash: row.native_text("query_hash")?,
+        statement_identity,
+        client: Some(ActivityClient {
+            application: None,
+            user: row.native_text("user_name")?,
+            host: row.native_text("host")?,
+        }),
+        statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        statement_maintenance: None,
+    };
+    if !observation.is_valid() {
+        return Err(invalid());
+    }
+    Ok(Some(observation))
+}

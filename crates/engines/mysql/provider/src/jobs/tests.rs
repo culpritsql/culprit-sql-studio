@@ -3,6 +3,21 @@ use crate::{native::scheduled_events::test_support::*, read::test_support::Read}
 use culprit_protocol::{CollectionReadFields, CollectionStop, TelemetryStream};
 use culprit_read::FrozenStream;
 
+use culprit_protocol::connection::ConnectionSpec;
+pub(crate) fn connector() -> std::sync::Arc<Connector> {
+    std::sync::Arc::new(
+        Connector::new(&ConnectionSpec {
+            engine: Some(culprit_mysql_knowledge::ID),
+            host: "127.0.0.1".into(),
+            port: Some(1),
+            database: Some("shop".into()),
+            user: Some("unused".into()),
+            password: Some("unused".into()),
+            ..Default::default()
+        })
+        .unwrap(),
+    )
+}
 fn budget() -> CollectionBudget {
     bounded_budget(&CollectionBudget { page_rows: 1, ..Default::default() })
 }

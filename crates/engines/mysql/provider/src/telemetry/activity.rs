@@ -77,7 +77,7 @@ async fn capture<R: crate::read::QueryRead>(
 ) -> Result<ActivityFrame<native::activity::MysqlActivityPoint>> {
     connector.check_profile()?;
     let opening = reader.connection_generation();
-    let before = metadata::activity(reader, connector).await?;
+    let before = metadata::activity(reader, connector.target()).await?;
     let generation =
         reader.connection_generation().filter(|id| *id > 0).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
     if opening.is_some_and(|old| old != generation) {
@@ -93,7 +93,7 @@ async fn capture<R: crate::read::QueryRead>(
         profile.guard.bind_native(&before.activity_context(&before)?, reader.connection_generation())?;
     }
     let frame = native::activity::observe(reader, &before, budget).await?;
-    let after = metadata::activity(reader, connector).await?;
+    let after = metadata::activity(reader, connector.target()).await?;
     let context = before.activity_context(&after)?;
     if let Some(profile) = connector.profile() {
         profile.guard.verify_final(&context, reader.connection_generation())?;

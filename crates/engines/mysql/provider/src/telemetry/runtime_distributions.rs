@@ -59,7 +59,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     type Work = ClientReadMetrics;
 
     async fn observe(&mut self) -> Result<FrozenCapture> {
-        let before = metadata::connection_context(&mut self.io, &self.connector).await?;
+        let before = metadata::connection_context(&mut self.io, self.connector.target()).await?;
         if !before.performance_schema {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::message!("collection.unsupported")));
         }
@@ -131,7 +131,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
         }
         let output_truncated = points.len() > self.budget.max_snapshot_rows as usize;
         points.truncate(self.budget.max_snapshot_rows as usize);
-        let after = metadata::connection_context(&mut self.io, &self.connector).await?;
+        let after = metadata::connection_context(&mut self.io, self.connector.target()).await?;
         if !before.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -171,7 +171,7 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
 
     async fn verify(&mut self) -> Result<bool> {
         let (before, columns) = self.context.as_ref().ok_or_else(native::invalid)?;
-        let after = metadata::connection_context(&mut self.io, &self.connector).await?;
+        let after = metadata::connection_context(&mut self.io, self.connector.target()).await?;
         let after_columns = statements::columns(&mut self.io).await?;
         Ok(before.same_source(&after) && *columns == after_columns)
     }

@@ -3,7 +3,9 @@ use crate::{progress::test_support::*, read::test_support::Read};
 use culprit_model::time::canonical_time;
 
 async fn context() -> Context {
-    Context::capture_live(&mut Read::with(without_performance_schema(BEFORE, "8.4.0")), &connector()).await.unwrap()
+    Context::capture_live(&mut Read::with(without_performance_schema(BEFORE, "8.4.0")), connector().target())
+        .await
+        .unwrap()
 }
 fn bounds(context: &Context) -> NativeReadContext {
     NativeReadContext { observed_until: canonical_time(AFTER).unwrap(), ..context.current_context().unwrap() }

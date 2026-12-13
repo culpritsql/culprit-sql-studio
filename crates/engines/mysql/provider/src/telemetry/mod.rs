@@ -233,22 +233,22 @@ impl<R: snapshot_io::SnapshotIo> MysqlSnapshotReader<R> {
     }
     async fn read_snapshot_metadata(&mut self) -> Result<Metadata> {
         if self.connector.profile().is_some() {
-            metadata::settings(&mut self.io, &self.connector).await
+            metadata::settings(&mut self.io, self.connector.target()).await
         } else if self
             .declared
             .iter()
             .any(|recipe| matches!(recipe, Recipe::Operational(native::operational::Kind::Status)))
         {
-            metadata::operational(&mut self.io, &self.connector).await
+            metadata::operational(&mut self.io, self.connector.target()).await
         } else if self.binds_instance_owner() && self.metadata.as_ref().is_none_or(|before| before.member.is_some()) {
             metadata::instance_snapshot(
                 &mut self.io,
-                &self.connector,
+                self.connector.target(),
                 self.metadata.as_ref().and_then(|before| before.started_second),
             )
             .await
         } else {
-            metadata::read(&mut self.io, &self.connector).await
+            metadata::read(&mut self.io, self.connector.target()).await
         }
     }
     fn check_held_profile(&self) -> Result<()> {
