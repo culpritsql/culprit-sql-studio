@@ -9,15 +9,14 @@ pub fn connection_outcomes(
     capture: &EvidenceCapture,
 ) -> Result<CollectedResourceAnalysis<Box<ConnectionOutcomeReport>>> {
     let inputs = CapturedState::sources(capture, SnapshotDataset::Operational)?;
-    let mut rows = Vec::new();
-    for input in inputs {
-        for row in input.into_rows() {
-            if !matches!(row.body, crate::ObservationBody::CounterSet(_)) {
-                return Err(DeliveryProblem::UnsupportedSchema.error());
-            }
-            rows.push(row.clone());
-        }
+    if inputs
+        .iter()
+        .flat_map(|input| input.rows())
+        .any(|row| !matches!(row.body, crate::ObservationBody::CounterSet(_)))
+    {
+        return Err(DeliveryProblem::UnsupportedSchema.error());
     }
+    let rows = inputs.into_iter().flat_map(CapturedState::into_rows);
     let native = ConnectionOutcomeSnapshot::from_source(capture.source(), rows)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let report = culprit_core::analysis::connection_outcomes::explain(&native, capture.is_read_complete())

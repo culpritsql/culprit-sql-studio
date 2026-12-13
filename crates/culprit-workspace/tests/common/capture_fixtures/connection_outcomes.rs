@@ -269,13 +269,10 @@ fn capture(
         }),
     };
     assert!(source.partition_is_consistent());
-    let rows = records
-        .iter()
-        .map(|record| {
-            let TelemetryRecord::Operational(row) = record else { unreachable!() };
-            row.clone()
-        })
-        .collect();
+    let rows = records.iter().map(|record| {
+        let TelemetryRecord::Operational(row) = record else { unreachable!() };
+        row
+    });
     assert!(ConnectionOutcomeSnapshot::from_source(&source, rows).unwrap().is_valid());
     (source, records)
 }
@@ -286,16 +283,10 @@ pub fn assert_connection_outcome_capture(
     records: &[TelemetryRecord],
 ) {
     assert_operational_capture(capture, source, records);
-    let rows = capture
-        .records()
-        .iter()
-        .map(|record| {
-            let TelemetryRecord::Operational(row) = &record.row().record else {
-                panic!("original native counter point")
-            };
-            row.clone()
-        })
-        .collect();
+    let rows = capture.records().iter().map(|record| {
+        let TelemetryRecord::Operational(row) = &record.row().record else { panic!("original native counter point") };
+        row
+    });
     let restored = ConnectionOutcomeSnapshot::from_source(capture.source(), rows).unwrap();
     assert!(restored.is_valid());
     assert_eq!(restored.target, source.target);

@@ -52,7 +52,7 @@ pub fn explain_in(
     }
     match kind {
         LocalCaptureAnalysisKind::ConnectionOutcomes => {
-            let native = ConnectionOutcomeSnapshot::from_source(source, read.observations.clone())?;
+            let native = ConnectionOutcomeSnapshot::from_source(source, &read.observations)?;
             Ok(LocalSnapshotReport::ConnectionOutcomes(Box::new(culprit_core::analysis::connection_outcomes::explain(
                 &native,
                 read.read_complete,

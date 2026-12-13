@@ -23,9 +23,11 @@ pub fn explain_snapshot(snapshot: &crate::SnapshotDraft) -> Result<Option<Connec
 }
 
 pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Result<ConnectionOutcomeReport> {
-    culprit_checks::views::connection_outcomes::explain(snapshot.originals(), read_complete, |row| {
-        snapshot.profile(row)
-    })
+    culprit_checks::views::connection_outcomes::explain(
+        snapshot.originals(),
+        read_complete,
+        crate::connection_outcomes::profiles(snapshot.target.engine()),
+    )
 }
 
 #[cfg(test)]
