@@ -102,7 +102,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
             .native
             .public_evidence_issues(source)
             .iter()
-            .any(|declared| culprit_model::i18n::catalog_key_text(*declared) == key)
+            .any(|declared| culprit_model::i18n::catalog_key_text(declared) == key)
     }
 
     pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
