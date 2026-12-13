@@ -95,7 +95,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: Re
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &[F],
 ) -> Option<Decision> {
-    let w = cx.snapshot.workload?;
+    cx.snapshot.workload?;
     // Timeline evidence joins the engine's recommendation before that recommendation joins a sensitivity finding.
     if matches!(policy, Policy::PlanStory) {
         if !cx.inputs.matched_tuning_population {
@@ -105,7 +105,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: Re
             let facts = f.facts();
             facts.refine_role == Some(FindingRole::TuningAdvice) && facts.recommended_plan.is_some()
         }) {
-            let Some(id) = single(rec).filter(|id| w.query(id).is_some()) else { continue };
+            let Some(id) = single(rec).filter(|id| cx.snapshot.query(id).is_some()) else { continue };
             if let Some(from) = findings.iter().position(|f| {
                 matches!(f.facts().refine_role, Some(FindingRole::Regression | FindingRole::PlanRegression))
                     && single(f) == Some(id)
@@ -117,7 +117,7 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb: Re
     }
     for (from, f_entry) in findings.iter().enumerate() {
         let f_facts = f_entry.facts();
-        let Some(q) = single(f_entry).and_then(|id| w.query(id)) else { continue };
+        let Some(q) = single(f_entry).and_then(|id| cx.snapshot.query(id)) else { continue };
         match policy {
             Policy::ScanRegression
                 if matches!(f_facts.refine_role, Some(FindingRole::Regression | FindingRole::PlanRegression)) =>
@@ -232,12 +232,12 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V: RefinePlanVariant, W, Tb:
                 }
             }
             Action::Scan(reads) => {
-                let Some(q) = source.finding().queries.first().and_then(|r| s.workload?.query(&r.id)) else {
+                let Some(q) = source.finding().queries.first().and_then(|r| s.query(&r.id)) else {
                     continue;
                 };
                 let named = findings[d.into].finding().queries.len() > 1;
                 let sentence = timeline_message(cx, &source, named);
-                let history = query_is_history(s.workload, q, !s.workload_absence_problem);
+                let history = query_is_history(s.workload, q, s.workload_complete);
                 let mut added = Vec::new();
                 if let Some(sentence) = sentence {
                     added.push(sentence);
