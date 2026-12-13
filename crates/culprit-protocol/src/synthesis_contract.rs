@@ -61,20 +61,6 @@ pub fn assemble_report<'a, Parts: ReportParts, Contributions: EngineOwners<culpr
     Ok(report)
 }
 
-/// Borrowed original rows. Resolve a receipt only for a row selected by the native projection.
-pub trait OperationalRows<Row> {
-    fn rows(&self) -> Box<dyn Iterator<Item = &Row> + '_>;
-    fn reference(&self, position: usize) -> Result<crate::DiagnosticEvidenceRef>;
-}
-
-/// The verified original passed to a native window projection.
-pub struct OperationalWindow<'a, Description, Row> {
-    pub source: &'a Description,
-    pub original: crate::DiagnosticCaptureRef,
-    pub rows: Box<dyn Iterator<Item = &'a Row> + 'a>,
-    pub read_complete: bool,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeaningKey {
     pub owner: culprit_model::EngineId,
@@ -104,31 +90,6 @@ impl<Description, Record, Meaning> RetainedRead<Description, Record, Meaning> {
         }
         Ok(None)
     }
-}
-
-pub trait OperationalDomain {
-    type Read;
-    type Snapshot;
-    type Row;
-    type Finding;
-    type Query;
-    type Window;
-    type Description;
-}
-
-pub trait OperationalMeaning<Domain: OperationalDomain>: Send + Sync {
-    fn populate(&self, read: &Domain::Read, snapshot: &mut Domain::Snapshot) -> Result<()>;
-    fn includes(&self, row: &Domain::Row, finding: &Domain::Finding) -> bool;
-    fn representative(
-        &self,
-        original: &dyn OperationalRows<Domain::Row>,
-        finding: &Domain::Finding,
-    ) -> Result<Option<Domain::Query>>;
-    fn append_window(
-        &self,
-        capture: OperationalWindow<'_, Domain::Description, Domain::Row>,
-        window: &mut Domain::Window,
-    ) -> Result<()>;
 }
 
 pub const MAX_SYNTHESIS_CAPTURES: usize = 256;

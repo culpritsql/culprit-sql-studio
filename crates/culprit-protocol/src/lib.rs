@@ -179,8 +179,8 @@ pub use subject::{READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};
 pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow};
 pub use synthesis_contract::{
     AssessedChecks, CollectedAnalysisRecord, CollectedEvidenceContext, EvaluationSink, MAX_SYNTHESIS_CAPTURES,
-    MeaningKey, OperationalDomain, OperationalMeaning, OperationalRows, OperationalWindow, ProjectedEvidence,
-    ReplayOrigin, ReplaySource, ReportInput, ReportParts, RetainedRead, SynthesisProjection, assemble_report,
+    MeaningKey, ProjectedEvidence, ReplayOrigin, ReplaySource, ReportInput, ReportParts, RetainedRead,
+    SynthesisProjection, assemble_report,
 };
 pub use warehouse_artifact::*;
 pub use warehouse_fleet::*;
