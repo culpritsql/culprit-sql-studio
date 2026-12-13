@@ -22,8 +22,7 @@ pub async fn plan_json(
         crate::GenericPlan::Native => query(client, &(policy.native_generic)(statement)).await.and_then(first_plan),
         crate::GenericPlan::PreparedFallback => via_prepared(client, statement, &policy.prepared).await,
     };
-    crate::trust::end(client).await;
-    planned
+    crate::trust::finish(client, planned).await
 }
 
 /// Inside [`plan_json`]'s transaction: the setting goes with it. A prepared statement outlives a rollback, so it is
@@ -45,8 +44,8 @@ async fn via_prepared(client: &mut impl QueryRead, statement: &str, prepared: &c
     if explained.is_err() {
         let _ = client.batch_execute(&format!("ROLLBACK TO SAVEPOINT {name}")).await;
     }
-    let _ = client.batch_execute(&format!("DEALLOCATE {name}")).await;
-    explained
+    let released = client.batch_execute(&format!("DEALLOCATE {name}")).await;
+    explained.and_then(|json| released.map(|()| json))
 }
 
 pub(crate) fn first_plan(rows: Vec<culprit_pgwire::rows::Row>) -> Result<String> {

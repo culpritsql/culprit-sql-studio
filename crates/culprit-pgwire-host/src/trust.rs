@@ -36,20 +36,26 @@ pub async fn begin(client: &mut impl QueryRead, elevated: bool, policy: &PlanPol
             Err(e) => Some(e),
         };
         if let Some(e) = refused {
-            end(client).await;
-            return Err(e);
+            return finish(client, Err(e)).await;
         }
     }
     if let Err(e) = client.batch_execute("SET LOCAL search_path TO DEFAULT").await {
-        end(client).await;
-        return Err(e);
+        return finish(client, Err(e)).await;
     }
     Ok(())
 }
 
-pub async fn end(client: &mut impl QueryRead) {
-    let _ = client.batch_execute("ROLLBACK").await;
-    let _ = client.batch_execute("SELECT pg_catalog.pg_advisory_unlock_all()").await;
+/// Always attempt both operations, even when a failed transaction could not be rolled back.
+pub async fn end(client: &mut impl QueryRead) -> Result<()> {
+    let rollback = client.batch_execute("ROLLBACK").await;
+    let unlock = client.batch_execute("SELECT pg_catalog.pg_advisory_unlock_all()").await;
+    rollback.and(unlock)
+}
+
+/// A successful plan is only usable after the associated transaction and locks are released.
+pub(crate) async fn finish<T>(client: &mut impl QueryRead, result: Result<T>) -> Result<T> {
+    let released = end(client).await;
+    result.and_then(|out| released.map(|()| out))
 }
 
 #[cfg(test)]
@@ -71,7 +77,7 @@ mod tests {
         }
         let mut reader = Reader::default();
         begin(&mut reader, false, &crate::policy::fixture(crate::fixture::POSTGRES).plan).await.unwrap();
-        end(&mut reader).await;
+        end(&mut reader).await.unwrap();
         assert_eq!(
             reader.calls,
             [
