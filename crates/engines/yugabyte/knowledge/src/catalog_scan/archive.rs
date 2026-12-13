@@ -129,6 +129,54 @@ mod tests {
     }
 
     #[test]
+    fn a_table_requires_its_own_primary_key_flag() {
+        for missing in [None, Some(""), Some("unknown")] {
+            let mut table = relation("docdb-table", &[("name", "invoices"), ("schema_name", "sales")]);
+            if let Some(value) = missing {
+                table.catalog.properties.insert("has_pk".into(), value.into());
+            }
+            assert!(super::project_archived_table(&table.catalog.properties, None).is_none());
+        }
+    }
+
+    fn recorded_index(schema: &str) -> NativeCatalogCounters {
+        relation(
+            "docdb-index",
+            &[
+                ("relation_oid", "17"),
+                ("table_name", "invoices"),
+                ("schema_name", schema),
+                ("name", "pk"),
+                ("primary", "true"),
+                ("unique", "true"),
+                ("ready", "true"),
+                ("valid", "true"),
+                ("key_numbers", "0"),
+                ("key_count", "1"),
+                ("attribute_count", "1"),
+                ("options", "0"),
+                ("expression_md5", "recorded"),
+            ],
+        )
+    }
+
+    #[test]
+    fn archived_indexes_require_their_recorded_key_shape_and_flags() {
+        let mut archive = Archive::default();
+        for field in ["options", "key_count", "attribute_count", "primary", "unique", "ready", "valid"] {
+            let mut row = recorded_index("sales");
+            let projected = archive.indexes([Some(&row)]);
+            assert!(projected.complete && projected.rows.len() == 1);
+            assert!(row.catalog.properties.remove(field).is_some());
+            let rejected = archive.indexes([Some(&row)]);
+            assert!(!rejected.complete && rejected.rows.is_empty(), "{field}");
+            row.catalog.properties.insert(field.into(), "invalid".into());
+            let invalid = archive.indexes([Some(&row)]);
+            assert!(!invalid.complete && invalid.rows.is_empty(), "{field}");
+        }
+    }
+
+    #[test]
     fn legacy_tables_require_complete_index_evidence_and_never_override_a_recorded_flag() {
         let old = relation("docdb-table", &[("name", "invoices"), ("schema_name", "sales")]);
         let current = relation("docdb-table", &[("name", "invoices"), ("schema_name", "other"), ("has_pk", "false")]);

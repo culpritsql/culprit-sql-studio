@@ -85,9 +85,8 @@ mod tests {
         assert_eq!(stats.modifications, None);
     }
 
-    #[test]
-    fn a_known_but_unavailable_predicate_never_becomes_an_unfiltered_index() {
-        let mut sample = NativeCatalogCounters {
+    fn recorded_index() -> NativeCatalogCounters {
+        NativeCatalogCounters {
             catalog: NativeCatalogDefinition {
                 identity: sample().identity,
                 object_type: "pg_index".into(),
@@ -97,6 +96,11 @@ mod tests {
                     ("index_name".into(), "by_total".into()),
                     ("native_keys".into(), "0".into()),
                     ("native_key_count".into(), "1".into()),
+                    ("native_options".into(), "1".into()),
+                    ("native_valid".into(), "t".into()),
+                    ("indisready".into(), "t".into()),
+                    ("indisprimary".into(), "f".into()),
+                    ("indisunique".into(), "f".into()),
                     ("expressions_md5".into(), "recorded".into()),
                 ]
                 .into(),
@@ -104,7 +108,30 @@ mod tests {
                 predicate: None,
             },
             counters: sample(),
-        };
+        }
+    }
+
+    #[test]
+    fn archived_indexes_require_their_recorded_key_shape_and_flags() {
+        let archive = Archive::default();
+        for field in ["native_options", "native_key_count", "indisprimary", "indisunique", "indisready", "native_valid"]
+        {
+            let mut row = recorded_index();
+            let projected = archive.indexes([Some(&row)]);
+            let [(_, Row::Index(index))] = &projected.rows[..] else { panic!("complete index") };
+            assert!(projected.complete && index.columns[0].ends_with(" DESC"));
+            assert!(row.catalog.properties.remove(field).is_some());
+            let rejected = archive.indexes([Some(&row)]);
+            assert!(!rejected.complete && rejected.rows.is_empty(), "{field}");
+            row.catalog.properties.insert(field.into(), "invalid".into());
+            let invalid = archive.indexes([Some(&row)]);
+            assert!(!invalid.complete && invalid.rows.is_empty(), "{field}");
+        }
+    }
+
+    #[test]
+    fn a_known_but_unavailable_predicate_never_becomes_an_unfiltered_index() {
+        let mut sample = recorded_index();
         let archive = Archive::default();
         let projected = archive.indexes([Some(&sample)]);
         assert!(projected.complete && projected.rows.len() == 1);
