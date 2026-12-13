@@ -1,12 +1,11 @@
-use super::{
-    CleanupEvidence, CleanupReport, SourceOutcome, SourceState, explain, native_reference, native_source_is_consistent,
-    t,
-};
+use super::{CleanupEvidence, CleanupReport, SourceOutcome, explain, native_reference, native_row};
+use culprit_checks::views::cleanup::consistent_native_source;
 use culprit_model::{
     NativeActivityIdentity,
     identity::NativeIdentity,
     native_counters::{CounterUnit, NativeCounterSample},
 };
+use culprit_model::{SourceState, t};
 use culprit_mssql::operations::{
     persistent_versions::MssqlPersistentVersionStore,
     transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
@@ -176,8 +175,8 @@ fn empty_qualifying_horizon_accepts_both_native_semantic_and_warehouse_row_cover
     };
     native.oldest_unattributed_versioning = Some(Box::new(transaction(false)));
     assert!(row.is_valid());
-    assert!(!native_source_is_consistent(Some(&source(&row.source, SourceState::Empty)), &[&row]));
-    assert!(!native_source_is_consistent(Some(&source(&row.source, SourceState::Unavailable)), &[&row]));
+    assert!(!consistent_native_source(Some(&source(&row.source, SourceState::Empty)), &[native_row(&row)]));
+    assert!(!consistent_native_source(Some(&source(&row.source, SourceState::Unavailable)), &[native_row(&row)]));
     let report = native_report(&[&row], &[source(&row.source, SourceState::Partial)]);
     assert_eq!(report.entries[0].mechanisms, [CleanupMechanism::UnattributedVersioning]);
 }
@@ -353,7 +352,7 @@ fn duplicates_incompatible_sources_and_unsupported_native_facts_fail_without_hid
     pvs(&mut wrong).off_row_kibibytes = Some("-1".into());
     assert!(explain(CleanupEvidence { retention: None, native: &[&wrong] }, &[]).is_err());
     let empty = horizon();
-    assert!(!native_source_is_consistent(Some(&source("different source", SourceState::Empty)), &[&empty]));
+    assert!(!consistent_native_source(Some(&source("different source", SourceState::Empty)), &[native_row(&empty)]));
     let counter = NativeCounterSample::gauge(
         "not-a-cleanup-mechanism",
         10,

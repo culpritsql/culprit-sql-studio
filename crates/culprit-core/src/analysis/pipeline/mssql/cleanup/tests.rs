@@ -1,8 +1,9 @@
-use super::{CleanupEvidence, RetentionCoverage, RetentionSnapshot, SourceOutcome, SourceState, cleanup};
+use super::{CleanupEvidence, RetentionSnapshot, SourceOutcome, cleanup};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{source_id, telemetry::*};
 use culprit_model::MeasurementScope;
+use culprit_model::SourceState;
 use culprit_model::{
     NativeActivityIdentity,
     identity::NativeIdentity,
@@ -16,6 +17,7 @@ use culprit_mssql::operations::{
     persistent_versions::MssqlPersistentVersionStore,
     transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
 };
+use culprit_postgres_knowledge::retention::RetentionCoverage;
 use culprit_postgres_knowledge::retention::{
     CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionQueryContext, RetentionQueryRelationship,
     RetentionSourceCoverage,
