@@ -108,7 +108,7 @@ impl ProviderIncident {
                 .cleanup_capture()
                 .zip(row.cleanup_row())
                 .is_some_and(|(capture, input)| capture.matches_pin(input, pin)),
-            Self::ReplicationPressure { trigger } => source.replication_pressure_persists(trigger, row),
+            Self::ReplicationPressure { trigger } => trigger.persists(source, row),
             _ => Self::from_record(self.source(), source, row).as_ref() == Some(self),
         }
     }

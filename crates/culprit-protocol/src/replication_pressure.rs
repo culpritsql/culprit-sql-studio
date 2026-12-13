@@ -4,11 +4,65 @@ use culprit_model::{Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod history;
+mod readings;
+pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history};
+pub use readings::{
+    ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationPressureConfirmation,
+    ReplicationReadings,
+};
+
+/// The observation namespace is available even when native coverage or the current owner is missing.
+pub struct ReplicationHeader<'a, Dataset> {
+    pub source: &'a str,
+    pub target: &'a crate::CollectionTarget,
+    pub partition: &'a crate::SourcePartition,
+    pub snapshot: &'a crate::StateSnapshotDescription<Dataset>,
+}
+
+impl<Dataset> ReplicationHeader<'_, Dataset> {
+    fn same_series(&self, other: &Self) -> bool {
+        self.source == other.source && self.target == other.target && self.partition == other.partition
+    }
+}
+
+/// Native bindings qualify the owner and extract typed readings from a record in that scope.
+pub trait ReplicationSource {
+    type Dataset;
+    type Record;
+    type Gauge: ReplicationMeasurement + Ord;
+
+    fn replication_header(&self) -> Option<ReplicationHeader<'_, Self::Dataset>>;
+    fn replication_trend_context(&self) -> Option<crate::NativeReadContext>;
+    fn replication_samples(&self, record: &Self::Record) -> Vec<ReplicationGaugeSample<Self::Gauge>>;
+}
+
+pub fn replication_scope_complete(source: &impl ReplicationSource) -> bool {
+    source.replication_header().is_some_and(|header| {
+        !header.snapshot.sources.is_empty()
+            && header.snapshot.sources.iter().all(|coverage| {
+                coverage.complete_scope
+                    && coverage.error_code.is_none()
+                    && coverage.stopped.is_none()
+                    && matches!(
+                        coverage.state,
+                        culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Empty
+                    )
+            })
+    })
+}
+
+pub fn qualified_context(source: &impl ReplicationSource) -> Option<crate::NativeReadContext> {
+    source.replication_trend_context().filter(|_| replication_scope_complete(source))
+}
+
 /// Only the recording source decides which rows and units qualify.
-pub trait ReplicationMeasurement: Copy {
+pub trait ReplicationMeasurement: Copy + Serialize {
     fn accepts_identity(self, identity: &NativeRecordIdentity) -> bool;
     fn accepts_empty_subject(self) -> bool;
     fn minimum_growth(self) -> u64;
+    fn change(self, subject: &str, before: u64, after: u64) -> culprit_model::i18n::Message;
+    fn verification(self) -> culprit_model::i18n::Message;
 
     fn observed_growth(self, earlier: u64, later: u64) -> bool {
         later.checked_sub(earlier).is_some_and(|increase| increase >= self.minimum_growth())
@@ -73,5 +127,18 @@ impl<Gauge: ReplicationMeasurement> ReplicationPressureTrigger<Gauge> {
             && point.reference.source_scope_id == self.baseline.reference.source_scope_id
             && self.points().iter().all(|prior| prior.reference.capture != point.reference.capture)
             && self.returned_to_baseline(point.value.get())
+    }
+}
+
+impl<Gauge: ReplicationMeasurement + Ord> ReplicationPressureTrigger<Gauge> {
+    /// Reopened evidence must carry a single exact gauge on the original role.
+    pub fn persists<Source: ReplicationSource<Gauge = Gauge>>(&self, source: &Source, record: &Source::Record) -> bool {
+        if !qualified_context(source).is_some_and(|context| context.database_writable == self.database_writable) {
+            return false;
+        }
+        let mut matches = source.replication_samples(record).into_iter().filter(|sample| {
+            sample.gauge == self.gauge && sample.binding == self.binding && sample.subject == self.subject
+        });
+        matches.next().is_some_and(|sample| self.elevated(sample.value)) && matches.next().is_none()
     }
 }

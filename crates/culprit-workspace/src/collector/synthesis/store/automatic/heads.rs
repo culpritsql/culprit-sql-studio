@@ -7,6 +7,7 @@ use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
 use culprit_model::locate_error;
 use culprit_model::{time::ObservationBounds, valid_digest};
 use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::replication_pressure::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationSource};
 
 pub(super) struct Hint {
     pub capture: DiagnosticCaptureRef,
@@ -40,7 +41,7 @@ pub(super) fn retain(
     {
         return Err(locate_error!(integrity()));
     }
-    let family_limit = if replication_trend_context(source).is_some() {
+    let family_limit = if source.replication_trend_context().is_some() {
         REPLICATION_PRESSURE_CAPTURE_COUNT
     } else if points::is_statement_counter(source) {
         points::STATEMENT_COMPARISON_CAPTURES

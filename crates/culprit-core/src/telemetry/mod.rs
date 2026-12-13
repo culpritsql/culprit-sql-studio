@@ -267,10 +267,7 @@ pub use recipes::{
 pub use replication::{ReplicationFact, ReplicationObservation, mysql_channel_observation};
 pub use replication_snapshot::{ReplicationReadContext, ReplicationSnapshot};
 pub use replication_trends::{
-    MysqlReplicationGauge, PostgresReplicationGauge, REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge,
-    ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationHistory,
-    ReplicationHistoryBoundary, ReplicationPressureConfirmation, ReplicationPressurePoint, ReplicationPressureTrigger,
-    ReplicationReadings, replication_scope_complete, replication_trend_context,
+    MysqlReplicationGauge, PostgresReplicationGauge, ReplicationGauge, ReplicationPressureTrigger,
 };
 pub use resources::{
     CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, NativeResourceReplicaRole,

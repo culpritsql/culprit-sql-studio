@@ -1,20 +1,20 @@
 //! An authenticated complete replication capture can open, sustain, or positively clear a subject's incident.
 use super::{CollectionDescription, DiagnosticCaptureRef, DiagnosticOriginalRow, Result, invalid};
 use crate::telemetry::replication_trends::member_reading_in_capture;
-use crate::telemetry::{
-    ProviderIncident, ReplicationGaugeReading, ReplicationHistory, ReplicationPressurePoint,
-    ReplicationPressureTrigger, ReplicationReadings, replication_scope_complete, replication_trend_context,
-};
+use crate::telemetry::{ProviderIncident, ReplicationGauge, ReplicationPressureTrigger};
 use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
 use culprit_mysql_knowledge::member_history::{
     ReplicationMemberCondition, ReplicationMemberInterval, ReplicationMemberReading,
 };
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::replication_pressure::{
+    ReplicationGaugeReading, ReplicationPressurePoint, ReplicationReadings, qualified_context, replication_history,
+};
 
 #[derive(Clone, Debug)]
 pub struct ReplicationHistoryFrame {
     source: CollectionDescription,
-    readings: ReplicationReadings,
+    readings: ReplicationReadings<ReplicationGauge>,
     local_counters: Option<Box<ReplicationMemberReading>>,
     references: Vec<DiagnosticEvidenceRef>,
     database_writable: Option<bool>,
@@ -26,7 +26,7 @@ impl ReplicationHistoryFrame {
         parent: &DiagnosticCaptureRef,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Option<Self>> {
-        if replication_trend_context(source).is_none() || !replication_scope_complete(source) {
+        if qualified_context(source).is_none() {
             return Ok(None);
         }
         if source.captured_range()?.scope_id != parent.source_scope_id
@@ -44,7 +44,7 @@ impl ReplicationHistoryFrame {
         source: &CollectionDescription,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Option<Self>> {
-        let Some(context) = replication_trend_context(source).filter(|_| replication_scope_complete(source)) else {
+        let Some(context) = qualified_context(source) else {
             return Ok(None);
         };
         let readings = ReplicationReadings::from_records(source, rows.iter().map(|row| row.record))?;
@@ -69,8 +69,7 @@ impl ReplicationHistoryFrame {
     }
 
     pub(super) fn preceding<'a>(&self, candidates: &'a [Self]) -> Result<Vec<&'a Self>> {
-        let history =
-            ReplicationHistory::select(&self.source, candidates.iter().enumerate().map(|(i, p)| (i, &p.source)))?;
+        let history = replication_history(&self.source, candidates.iter().enumerate().map(|(i, p)| (i, &p.source)))?;
         Ok(history.preceding.into_iter().map(|i| &candidates[i]).collect())
     }
 
@@ -108,7 +107,7 @@ impl ReplicationHistoryFrame {
         before: &Self,
         interval: &ReplicationMemberInterval,
     ) -> Result<bool> {
-        let selection = ReplicationHistory::select(&self.source, [(0, &before.source)])?;
+        let selection = replication_history(&self.source, [(0, &before.source)])?;
         Ok(selection.preceding == [0] && self.interval_since(before, interval.condition).as_ref() == Some(interval))
     }
 
@@ -147,7 +146,7 @@ impl ReplicationHistoryFrame {
         increase: &Self,
         trigger: &ReplicationPressureTrigger,
     ) -> Result<bool> {
-        let history = ReplicationHistory::select(&self.source, [(0, &baseline.source), (1, &increase.source)])?;
+        let history = replication_history(&self.source, [(0, &baseline.source), (1, &increase.source)])?;
         Ok(history.preceding == [1, 0]
             && trigger.is_valid()
             && [baseline, increase, self]

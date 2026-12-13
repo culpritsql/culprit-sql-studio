@@ -1,7 +1,7 @@
 use super::{
     CollectionDescription, CollectionStop, CounterHistorySource, Result, counter_history_depth, counter_history_source,
 };
-use crate::telemetry::identity;
+use culprit_protocol::counter_history::{CounterHistory, HistoryBoundary, HistoryWindow};
 
 /// The latest non-overlapping observation is the only eligible endpoint for a one-window comparison.
 pub fn counter_history_predecessor<'a>(
@@ -29,7 +29,6 @@ fn predecessors<'a>(
         .observation
         .snapshot()
         .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-    let mut boundary = identity::parse_utc_instant(&header.observed_from)?;
     let mut times = Vec::new();
     for (index, source) in candidates {
         if current.target != source.target || current.source != source.source || !family.same_series(current, source) {
@@ -39,27 +38,9 @@ fn predecessors<'a>(
             .observation
             .snapshot()
             .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-        times.push((
-            identity::parse_utc_instant(&prior.observed_until)?,
-            identity::parse_utc_instant(&prior.observed_from)?,
-            index,
-            source,
-        ));
+        let interruption = (current.partition != source.partition || !counter_history_source(source))
+            .then_some(HistoryBoundary::UnqualifiedCapture);
+        times.push(HistoryWindow::snapshot(index, prior, interruption)?);
     }
-    times.sort_unstable_by_key(|&(until, from, index, _)| (until, from, index));
-    let mut selected = Vec::new();
-    while selected.len() < limit as usize {
-        let Some((end, from, index, source)) = times.pop() else { break };
-        if end >= boundary
-            || (boundary - end).to_std().is_ok_and(|age| age > culprit_protocol::MAX_COUNTER_HISTORY_SPAN)
-            || times.last().is_some_and(|(older, ..)| *older >= from)
-            || !counter_history_source(source)
-            || current.partition != source.partition
-        {
-            break;
-        }
-        selected.push(index);
-        boundary = from;
-    }
-    Ok(selected)
+    Ok(CounterHistory::before(&header.observed_from, times, limit)?.preceding)
 }

@@ -4,7 +4,7 @@ use super::{
 };
 use culprit_model::{i18n::Message, message};
 use culprit_mysql_knowledge::incidents as mysql_incidents;
-use culprit_protocol::DiagnosticLifecycle;
+use culprit_protocol::{DiagnosticLifecycle, replication_pressure::ReplicationMeasurement};
 /// Additional operator guidance warranted by a verified original row.
 pub struct OriginalIncidentDetail {
     pub explanation: Message,
