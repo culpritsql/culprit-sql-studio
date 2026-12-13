@@ -152,6 +152,34 @@ async fn detached_metadata_lock_candidates_require_the_same_native_tickets_as_li
 }
 
 #[tokio::test]
+async fn metadata_ticket_candidates_belong_to_one_capture_and_its_retained_participants() {
+    let (_, _, _, answer) = scenario(Case::Mysql, 983_040).await;
+    assert!(answer.is_valid());
+    let mut changed = answer.clone();
+    changed.evidence.candidates[0].key = "d".repeat(64);
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    changed.evidence.candidates[0].resource.name.push('x');
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    changed.evidence.candidates.push(answer.evidence.candidates[0].clone());
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    let actor = &mut changed.evidence.candidates[0].granted_holders[0].actor;
+    actor.session.id = "99999".into();
+    assert!(actor.is_valid());
+    assert!(!changed.is_valid());
+    let mut changed = answer.clone();
+    changed.observations.clear();
+    assert!(!changed.is_valid());
+    let mut changed = answer;
+    let culprit_protocol::NativeRecordIdentity::Activity(subject) = &mut changed.basis.native_key else { panic!() };
+    subject.session.id = "99999".into();
+    assert!(changed.basis.is_valid());
+    assert!(!changed.is_valid());
+}
+
+#[tokio::test]
 async fn detached_metadata_lock_answers_preserve_native_owner_and_row_order() {
     let (_, _, _, answer) = scenario(Case::Mysql, 983_020).await;
     let detached: MetadataLockContextAnswer = serde_json::from_slice(&serde_json::to_vec(&answer).unwrap()).unwrap();
