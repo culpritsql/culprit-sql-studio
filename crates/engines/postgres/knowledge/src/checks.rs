@@ -10,9 +10,7 @@ pub use configuration::{
     CheckpointPressure, DisabledSetting, EvictionDelta, Evictions, checkpoint_pressure, disabled_settings, evictions,
     inherits_expensive_autovacuum_scale, shared_buffers, wal_buffers,
 };
-pub use partitions::{
-    BrinCandidate, DefaultPartition, ExpiringPartition, brin_candidate, default_partition, partition_tail,
-};
+pub use partitions::{DefaultPartition, ExpiringPartition, default_partition, partition_tail};
 pub use relations::{
     BacklogCause, Bloat, ColdUpdates, DeadRows, DisabledAutovacuum, FreezeRisk, VacuumClock, VacuumScale, bloat,
     cold_updates, dead_rows, disabled_autovacuum, multixact_age, stale_table, vacuum_scale, xid_age,

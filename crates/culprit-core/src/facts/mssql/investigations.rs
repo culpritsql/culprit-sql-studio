@@ -52,7 +52,7 @@ impl CollectionDescription {
     pub fn focused_page_wait(&self) -> Option<&ActivityWaitFocusResult> {
         let fact = self.investigation_snapshot()?;
         let MssqlFact::FocusedPageWaitScope { result } = fact else { return None };
-        fact.snapshot_scope_covers_request(self.snapshot()?).then_some(result)
+        fact.snapshot_scope_covers_request(self.observation.snapshot()?).then_some(result)
     }
 
     pub fn page_wait_writer_focus(&self) -> Option<&PageWaitWriterFocus> {
