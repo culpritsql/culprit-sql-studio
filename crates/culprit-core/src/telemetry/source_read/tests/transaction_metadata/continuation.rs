@@ -62,6 +62,24 @@ fn a_continuation_can_only_name_the_single_metadata_point() {
 }
 
 #[test]
+fn failed_continuation_enrollment_cannot_leave_an_orphan() {
+    let trial = trial();
+    let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
+    let focus = continuation(&episode, &source, &row, &reference);
+    let pending = crate::telemetry::SourceReadStage { focus, state: SourceReadStageState::Pending };
+    assert!(pending.is_valid());
+    let mut empty = SourceReadStages::new();
+    assert!(empty.enroll(pending.clone()).is_err());
+    assert!(empty.is_empty());
+    assert!(empty.is_valid());
+
+    let mut with_first = episode.source_reads;
+    with_first.enroll(pending).unwrap();
+    assert!(with_first.is_valid());
+    assert_eq!(with_first.len(), 2);
+}
+
+#[test]
 fn a_partial_first_read_requires_its_exact_point_and_a_cancelled_read_cannot_continue() {
     let trial = trial();
     let (mut episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
