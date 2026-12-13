@@ -6,6 +6,7 @@ use crate::agent_jobs::{
 };
 use crate::row::{boolean, optional_counter, optional_signed_integer, signed_integer};
 use culprit_model::time::canonical_time;
+use culprit_protocol::CollectionStop;
 
 pub(super) fn job(row: &NativeRow) -> Result<AgentRow> {
     let session = optional_counter(row, "activity_session_id")?;

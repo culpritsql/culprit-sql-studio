@@ -3,7 +3,9 @@ mod fields;
 use super::{cdc, change_feed};
 use crate::local_source::Context;
 use crate::operations::cdc::{MAX_MSSQL_CDC_ERROR_ROWS, MAX_MSSQL_CDC_SCAN_ROWS, MssqlCdcData, MssqlCdcStatus};
-use crate::operations::change_capture::{ChangeCaptureFrame, ChangeCaptureRecord, MssqlChangeCaptureFamily};
+use crate::operations::change_capture::{
+    ChangeCaptureFrame, ChangeCaptureRecord, ChangeCaptureSource, MssqlChangeCaptureFamily,
+};
 use crate::operations::change_feed::{MssqlChangeFeedAvailability, MssqlChangeFeedData};
 use crate::row::invalid_data;
 use crate::session::{ReadError, SqlServerSession, clock as native_clock};
