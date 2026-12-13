@@ -11,6 +11,7 @@ pub mod operational;
 pub mod paged;
 pub mod probe;
 pub mod progress;
+pub mod recipes;
 pub mod resources;
 pub mod sessions;
 pub mod terminations;

@@ -239,6 +239,7 @@ impl YugabyteProvider {
 }
 
 pub use culprit_yugabyte_knowledge::paged_capture::{PageRead, SchemaRead};
+pub use culprit_yugabyte_knowledge::reads::recipes;
 pub use paged::PageReader;
 pub use progress::{ProgressReader, bounded_budget as progress_budget};
 pub use telemetry::activity::{ActivityReader, bounded_budget as activity_budget};

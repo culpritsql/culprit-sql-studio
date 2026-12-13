@@ -9,6 +9,7 @@ use culprit_model::{
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
+use culprit_yugabyte_provider::{activity_budget, progress_budget};
 
 fn driver() -> YugabyteProvider {
     YugabyteProvider::new(&ConnectionSpec {
@@ -27,7 +28,7 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
                 SnapshotDataset::MaintenanceProgress,
                 Box::new(super::super::focus_fixture::original_focus()),
             ),
-            _ => match registration.route.collection() {
+            _ => match collection(registration.route) {
                 TelemetryCollection::Activity => CollectionSelection::plain_activity(),
                 TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
                 _ => panic!("the catalog contains only implemented current sources"),
@@ -45,7 +46,7 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
     let driver = driver();
     for (registration, descriptor) in REGISTRATIONS.iter().zip(declarations) {
         let request = request(registration, CollectionBudget::default());
-        assert_eq!(descriptor, registration.descriptor());
+        assert_eq!(descriptor, bind_descriptor(registration));
         assert_eq!(descriptor.admission, RecipeAdmission::Unqualified);
         assert_eq!(
             descriptor.version,
@@ -55,7 +56,7 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
             }
         );
         assert!(descriptor.accepts(&request));
-        assert_eq!(REGISTRATIONS.iter().filter(|route| route.accepts(&request)).count(), 1);
+        assert_eq!(REGISTRATIONS.iter().filter(|route| accepts(route, &request)).count(), 1);
         let source = open(&driver, &request).unwrap();
         assert_eq!(source.query_count(), 0, "{}", descriptor.id);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
@@ -81,7 +82,7 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget::default(),
         };
-        assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
+        assert!(REGISTRATIONS.iter().all(|route| !accepts(route, &request)));
         assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
         assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
     }
@@ -96,7 +97,7 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
     for registration in REGISTRATIONS {
         let mut request = request(registration, CollectionBudget::default());
         request.subject = shared.clone();
-        assert!(!registration.accepts(&request));
+        assert!(!accepts(registration, &request));
         assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
     }
     assert!(declarations().iter().all(|recipe| recipe.selector
@@ -111,7 +112,7 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
     maximum.validate().unwrap();
     for registration in REGISTRATIONS {
         let request = request(registration, maximum.clone());
-        let bounded = registration.bounded_request(&request);
+        let bounded = bounded_request(registration, &request);
         bounded.validate().unwrap();
         if matches!(registration.route, Route::Activity) {
             assert_eq!(bounded.budget, activity_budget(&maximum));
@@ -130,7 +131,7 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
             assert_eq!(bounded.budget, maximum, "{}", registration.id);
             assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
         }
-        assert_eq!(registration.descriptor().budget, bounded.budget);
+        assert_eq!(bind_descriptor(registration).budget, bounded.budget);
         assert_eq!(open(&driver(), &request).unwrap().query_count(), 0);
     }
 }
@@ -152,7 +153,7 @@ fn every_stricter_caller_dimension_survives_catalog_and_source_construction() {
     strict.validate().unwrap();
     for registration in REGISTRATIONS {
         let request = request(registration, strict.clone());
-        assert_eq!(registration.bounded_request(&request).budget, strict, "{}", registration.id);
+        assert_eq!(bounded_request(registration, &request).budget, strict, "{}", registration.id);
         assert_eq!(open(&driver(), &request).unwrap().query_count(), 0);
     }
 }
@@ -165,7 +166,7 @@ fn maintenance_progress_requires_an_original_focus_before_any_native_constructor
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::MaintenanceProgress),
         budget: CollectionBudget::default(),
     };
-    assert!(REGISTRATIONS.iter().all(|route| !route.accepts(&request)));
+    assert!(REGISTRATIONS.iter().all(|route| !accepts(route, &request)));
     let error = open(&driver, &request).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
     assert_eq!(driver.source_shutdown(), SourceShutdown::Quiescent);
