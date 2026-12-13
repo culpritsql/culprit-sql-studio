@@ -221,8 +221,7 @@ mod tests {
         assert_eq!(bound.observations[0].key, expected_key);
         let ObservationBody::StatementCounters(point) = &bound.observations[0].body else { panic!("native outcome") };
         assert_eq!(point.reset, ResetMarker::Unknown);
-        use crate::telemetry::StatementCounterEvidence as _;
-        let counts = point.outcomes().unwrap();
+        let counts = point.outcomes(None::<()>).unwrap();
         assert_eq!(counts.errors.as_deref(), Some("9007199254740993"));
         assert_eq!(counts.warnings, None);
     }

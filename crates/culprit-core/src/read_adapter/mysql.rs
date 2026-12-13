@@ -312,15 +312,12 @@ where
 
     fn record(
         &self,
-        row: &SnapshotRecord<MysqlSnapshotRow>,
+        row: SnapshotRecord<MysqlSnapshotRow>,
         _: &MysqlPagedHeader,
         description: &CollectionDescription,
     ) -> Result<super::SnapshotRecord> {
-        Ok(super::SnapshotRecord {
-            source: row.source.clone(),
-            record: bind_mysql_snapshot_row(row.record.clone(), &row.source, description)?,
-            complete_scope: row.complete_scope,
-        })
+        let record = bind_mysql_snapshot_row(row.record, &row.source, description)?;
+        Ok(super::SnapshotRecord { source: row.source, record, complete_scope: row.complete_scope })
     }
 
     fn settings(&self, settings: MysqlSettingsFrame) -> Result<crate::telemetry::NativeSettingsContext> {

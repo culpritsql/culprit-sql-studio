@@ -400,6 +400,23 @@ async fn retained_cleanup_cites_the_exact_horizon_and_only_a_version_gauge_used_
     }
 }
 
+#[test]
+fn blocking_explanations_require_distinct_original_positions_for_the_waiter_and_owner() {
+    let (source, rows) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::IdleOwner);
+    let capture = DeadlockCaptureBuffer::new(source, "blocking-positions", rows);
+    let mut original = capture.projection();
+    let roster = crate::fixture_admission::fixture_roster();
+    let admitted = explanations::blocking_in(&original, roster).unwrap();
+    assert!(admitted.victim_summary.is_some());
+    let owner = &original.rows[1];
+    original.rows[1] = culprit_core::evidence::OriginalProjectionRecord::new(
+        owner.row(),
+        original.rows[0].row_ordinal(),
+        owner.native_payload_sha256().into(),
+    );
+    assert!(explanations::blocking_in(&original, roster).is_err());
+}
+
 #[tokio::test]
 async fn retained_idle_transaction_uses_postgres_prevention_and_requires_verified_scope() {
     let (idle_source, idle_records) = crate::capture_fixtures::blocking::blocking_evidence(BlockingCase::IdleOwner);

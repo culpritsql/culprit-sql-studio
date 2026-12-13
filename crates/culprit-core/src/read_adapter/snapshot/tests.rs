@@ -93,7 +93,7 @@ impl SnapshotReader for Reader {
         self.called("next");
         self.batches.pop_front().expect("the script must declare every native batch")
     }
-    fn decode(&self, row: &Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
+    fn decode(&self, row: Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
         let counters = NativeCounterSet {
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
@@ -325,14 +325,14 @@ async fn materialized_native_rows_honor_page_rows_and_single_record_byte_limits(
     let mut reader = Reader::new([]);
     let request = request();
     let description = reader.describe(&request).await.unwrap();
-    let records = (0..3).map(|n| reader.decode(&row(n), &description).unwrap()).collect();
+    let records = (0..3).map(|n| reader.decode(row(n), &description).unwrap()).collect();
     let mut buffer = SnapshotBuffer::new(records, &CollectionBudget { page_rows: 1, ..Default::default() }).unwrap();
     for index in 0..3 {
         let batch = buffer.next_batch().unwrap();
         assert_eq!(batch.rows.len(), 1);
         assert_eq!(batch.complete, index == 2);
     }
-    let record = reader.decode(&row(1), &description).unwrap();
+    let record = reader.decode(row(1), &description).unwrap();
     let mut buffer =
         SnapshotBuffer::new(vec![record], &CollectionBudget { page_bytes: 1024, ..Default::default() }).unwrap();
     assert_eq!(CollectionStop::from_error(&buffer.next_batch().err().unwrap()), CollectionStop::ByteLimit);

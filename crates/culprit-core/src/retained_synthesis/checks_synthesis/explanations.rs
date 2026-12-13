@@ -10,7 +10,7 @@ use mssql::agent_steps;
 mod job_history;
 use super::IncidentReferences;
 use super::{
-    ActivityFrameRow, BlockingReport, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
+    BlockingReport, CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode,
     DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result,
     RetainedAccess, Roster, SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
 };
@@ -72,7 +72,7 @@ impl<'a> IncidentExplanations<'a> {
                 match report {
                     DiagnosticReport::Blocking { .. } => culprit_core::analysis::focused_blocking::validate(
                         original.source(),
-                        &blocking_rows(original),
+                        &super::queries::activity_rows(original)?,
                         original.is_read_complete(),
                     )?,
                     DiagnosticReport::OriginalObservation { .. }
@@ -214,22 +214,11 @@ pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: 
     blocking_impl(original, RetainedAccess::resolve(roster, source.target.engine())?)
 }
 
-fn blocking_rows(original: &dyn OriginalProjection<NativeProjection>) -> Vec<ActivityFrameRow<'_>> {
-    original
-        .records()
-        .iter()
-        .filter_map(|row| match &row.row().record {
-            TelemetryRecord::Activity(point) => Some(ActivityFrameRow { observation: point, reference: None }),
-            _ => None,
-        })
-        .collect()
-}
-
 fn blocking_impl(
     original: &dyn OriginalProjection<NativeProjection>,
     engine: RetainedAccess<'_>,
 ) -> Result<Explanation> {
-    let rows = blocking_rows(original);
+    let rows = super::queries::activity_rows(original)?;
     let source = original.source();
     let complete = original.is_read_complete();
     let report = culprit_core::analysis::focused_blocking::explain_in_roster(source, &rows, complete, engine.roster())?;

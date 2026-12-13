@@ -4,7 +4,7 @@ use super::query_store_definitions::QueryStoreDefinitionEvidence;
 use crate::{
     Workload,
     page_server_read_report::PageServerReadReport,
-    telemetry::{CollectionDescription, RuntimeMeasurement, TelemetryRecord},
+    telemetry::{CapturedQueryHistoryRead, CollectionDescription, RuntimeMeasurement, TelemetryRecord},
 };
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
@@ -32,10 +32,15 @@ pub struct PageServerReadEvidence<'a> {
 pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerReadReport> {
     let PageServerReadEvidence { source, read, reference_coverage, rows, selected_rows, read_complete, definitions } =
         input;
-    let selected =
-        read.validate_history(source, TelemetryStream::QueryRuntime, reference_coverage, read_complete, rows, |row| {
-            (&row.reference, TelemetryRecord::QueryRuntime(row.runtime.clone()))
-        })?;
+    let selected = CapturedQueryHistoryRead::validate_rows(
+        read,
+        source,
+        TelemetryStream::QueryRuntime,
+        reference_coverage,
+        read_complete,
+        rows,
+        |row| (&row.reference, TelemetryRecord::QueryRuntime(row.runtime.clone())),
+    )?;
     if selected != selected_rows {
         return Err(locate_error!(invalid()));
     }

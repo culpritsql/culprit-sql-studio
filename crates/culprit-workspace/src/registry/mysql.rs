@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_scope() {
-        use culprit_core::{read_adapter::bind_mysql_digest_counters, telemetry::StatementCounterEvidence as _};
+        use culprit_core::read_adapter::bind_mysql_digest_counters;
         use culprit_model::{
             MeasurementScope, NativeQueryIdentity, ResetMarker,
             runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(bound.member, None);
         assert_eq!(bound.scope, MeasurementScope::Database);
         assert_eq!(bound.reset, ResetMarker::Unknown);
-        let outcomes = bound.outcomes().unwrap();
+        let outcomes = bound.outcomes(None::<()>).unwrap();
         assert_eq!(outcomes.errors.as_deref(), Some("9007199254740993"));
         assert_eq!(outcomes.warnings.as_deref(), Some("0"));
     }

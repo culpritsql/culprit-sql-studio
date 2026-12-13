@@ -1,5 +1,6 @@
-use super::{Result, SourceState, StatementCounterSnapshot, StatementWorkReport, t};
+use super::{Result, StatementCounterSnapshot, StatementWorkReport, t};
 use culprit_model::MeasurementScope;
+use culprit_model::SourceState;
 use culprit_model::{coverage::SourceOutcome, time::ResetMarker};
 use culprit_model::{
     coverage::StateSourceCoverage,

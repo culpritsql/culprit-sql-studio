@@ -134,8 +134,7 @@ impl<S: ActivitySession, L: OutputLock> BlockingFrame<'_, ActivityPoint<S, L>> {
         }
         let actor = owner.actor.as_ref().ok_or_else(invalid_output)?;
         // A session-only or idle participant cannot confirm the active point from the wait edge.
-        let known = self.index.by_session().get(&actor.session);
-        if !matches!(known.map(Vec::as_slice), Some([row]) if owner.matches_row(*row, self.index)) {
+        if !self.index.sole_session_member(&actor.session).is_some_and(|row| owner.matches_row(row, self.index)) {
             issues.insert(OutputBlockingIssue::PointChanged);
             return Ok(None);
         }

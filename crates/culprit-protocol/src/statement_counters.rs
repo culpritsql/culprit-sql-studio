@@ -3,7 +3,8 @@ use super::{NativeReadContext, SourcePartition};
 use chrono::DateTime;
 use culprit_model::{
     MeasurementScope, NativeQueryIdentity, ResetMarker, Result, SharedResourceIdentity, SharedResourceKind,
-    runtime_measurement::{MAX_STATEMENT_METRICS, RuntimeMetric},
+    reports::statement_outcomes::StatementOutcomeCounts,
+    runtime_measurement::{MAX_STATEMENT_METRICS, MeasurementValue, RuntimeMetric, RuntimeMetricKey},
     time::valid_reset,
 };
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,9 @@ use ts_rs::TS;
 
 mod query_metrics;
 pub use query_metrics::StatementQueryMetrics;
+mod read;
 mod temporary_work;
+pub use read::{StatementCounterRead, StatementPoint};
 
 pub use culprit_model::runtime_measurement::StatementCounter;
 
@@ -58,6 +61,23 @@ impl StatementCounterSample {
                     if owner_qualified && self.member.as_ref() == Some(member)),
             _ => false,
         }
+    }
+
+    /// Only source-declared semantic keys identify errors and warnings. The native owner supplies any retry counts.
+    pub fn outcomes<Retries>(&self, retries: Option<Retries>) -> Result<StatementOutcomeCounts<Retries>> {
+        if !self.is_valid() {
+            return Err(crate::invalid_page());
+        }
+        let total = |key| match self.totals.iter().find(|counter| counter.key == key).map(|counter| &counter.total) {
+            None => Ok(None),
+            Some(MeasurementValue::Integer(value)) => Ok(Some(value.clone())),
+            Some(MeasurementValue::Real(_)) => Err(crate::invalid_page()),
+        };
+        Ok(StatementOutcomeCounts {
+            errors: total(RuntimeMetricKey::Errors)?,
+            warnings: total(RuntimeMetricKey::Warnings)?,
+            retries,
+        })
     }
 
     pub fn key(&self) -> Result<String> {

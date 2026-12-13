@@ -143,12 +143,11 @@ StatementCounterSnapshot.ts StatementEvidence.ts
 StatementGrantSnapshot.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
-StatementWorkBaseline.ts StatementWorkEntry.ts StatementWorkReport.ts
+StatementWorkBaseline.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts
 TelemetryRange.ts TelemetryRecord.ts
-TemporaryWorkExplanation.ts
 TimescaleContinuousAggregate.ts
 TimescaleInvalidation.ts TimescaleJobLastRun.ts TimescaleJobProcedure.ts TimescaleJobProcedureOrigin.ts
 TimescaleJobRun.ts TimescaleJobRunVisibility.ts TimescaleJobRunWindow.ts TimescaleJobState.ts

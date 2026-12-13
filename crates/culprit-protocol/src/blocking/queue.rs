@@ -209,10 +209,7 @@ impl<S: ActivitySession, L: QueueLock> BlockingFrame<'_, ActivityPoint<S, L>> {
         holders
     }
     fn qualified_row(&self, key: &ActivityKey) -> Option<&ActivityPoint<S, L>> {
-        let row = self.index.by_key().get(key)?;
-        (self.index.has_session_generation_authority(&key.session)
-            && self.index.by_session().get(&key.session)?.len() == 1)
-            .then_some(*row)
+        self.index.sole_session_member(&key.session).filter(|row| row.key == *key)
     }
 }
 
