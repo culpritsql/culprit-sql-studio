@@ -107,11 +107,34 @@ impl Layout {
         {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        Ok(Self {
+        Ok(Self::from_inventory(available, shared_scope, workload_group_scope))
+    }
+
+    fn from_inventory(available: BTreeSet<String>, shared_scope: bool, workload_group_scope: bool) -> Self {
+        Self {
             resource: resource::Layout::from_inventory(&available, shared_scope),
             workload_group: workload_group::Layout::from_inventory(&available, workload_group_scope),
             available,
-        })
+        }
+    }
+
+    /// The base layout uses the required columns. Adding the optional joins in inventory order
+    /// covers both their native expressions and the unavailable projections used by older servers.
+    pub(crate) fn declared_layouts() -> [Self; 4] {
+        let required = FIELDS
+            .iter()
+            .filter(|field| !field.optional)
+            .map(|field| field.name)
+            .chain(PROPERTIES.iter().map(|property| property.name))
+            .map(str::to_owned)
+            .collect();
+        let mut available: BTreeSet<_> =
+            names().map(str::to_owned).chain(resource::names().map(resource::inventory_name)).collect();
+        let resources = Self::from_inventory(available.clone(), true, false);
+        available.extend(workload_group::names().map(workload_group::inventory_name));
+        let groups = Self::from_inventory(available.clone(), true, true);
+        available.extend(workload_group::limit_names().map(workload_group::limit_inventory_name));
+        [Self::from_inventory(required, false, false), resources, groups, Self::from_inventory(available, true, true)]
     }
     pub fn projection(&self) -> String {
         let counters = names()
@@ -190,9 +213,5 @@ pub fn observed_layout(columns: &[String]) -> Layout {
                 .cloned(),
         )
         .collect();
-    Layout {
-        resource: resource::Layout::from_inventory(&available, true),
-        workload_group: workload_group::Layout::from_inventory(&available, true),
-        available,
-    }
+    Layout::from_inventory(available, true, true)
 }

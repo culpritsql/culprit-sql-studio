@@ -51,14 +51,7 @@ pub(super) async fn observed_profile<R: NativeRead>(
     session: &mut R,
     detail: culprit_mssql_knowledge::database_identity::GovernanceProjection,
 ) -> Result<DatabaseProfile> {
-    let query = match detail {
-        culprit_mssql_knowledge::database_identity::GovernanceProjection::Identity => sql::EDITION.to_owned(),
-        culprit_mssql_knowledge::database_identity::GovernanceProjection::ConfiguredLogRates => format!(
-            "SELECT /* culprit */ native.edition,{} AS configured_log_rate_capability FROM ({}) native",
-            culprit_mssql_knowledge::resources::log_rates::CAPABILITY,
-            sql::EDITION
-        ),
-    };
+    let query = sql::edition(detail);
     let rows = session.query(&query, vec![], 1).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else {
         return Err(malformed());

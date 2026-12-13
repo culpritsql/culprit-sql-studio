@@ -13,14 +13,20 @@ pub fn query(
     identity: super::super::IdentityDetail,
     availability: super::super::page_server_reads::Availability,
 ) -> Result<(String, String)> {
-    let cohort = cohort(focus)?;
+    Ok((statement(identity, availability), cohort(focus)?))
+}
+
+pub(crate) fn statement(
+    identity: super::super::IdentityDetail,
+    availability: super::super::page_server_reads::Availability,
+) -> String {
     use crate::activity::{BLOCKING_OUTPUT_COLUMNS, BLOCKING_OUTPUT_RELATION};
     let rows = super::super::sql::metadata_rows(
         availability,
         &format!(",{BLOCKING_OUTPUT_COLUMNS}"),
         BLOCKING_OUTPUT_RELATION,
     );
-    let sql = format!(
+    format!(
         "{}DECLARE /* culprit */ @output_cohort xml=CONVERT(xml,@P3), @output_population_visible bit=CASE WHEN HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1 THEN 1 ELSE 0 END;\n{}",
         super::super::sql::FRAME_CLOCK,
         super::super::sql::request_frame_select_with_context(
@@ -29,8 +35,7 @@ pub fn query(
             super::super::sql::QueryPolicy::Activity,
             ""
         )
-    );
-    Ok((sql, cohort))
+    )
 }
 pub fn cohort(focus: &BlockingLookup) -> Result<String> {
     let mut sessions = BTreeSet::from([focus.origin.as_origin().actor.session.clone()]);

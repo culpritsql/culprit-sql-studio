@@ -226,7 +226,7 @@ pub const CHECK_COLUMNS: &str = r#"a.ordinal,CONVERT(varchar(40),@at,126)+'Z' AS
  CONVERT(varchar(128),r.plan_handle,2) AS checked_plan_handle,CONVERT(varchar(16),r.query_hash,2) AS checked_query_hash,
  CONVERT(varchar(16),r.query_plan_hash,2) AS checked_plan_hash"#;
 
-fn participants_sql() -> String {
+pub(crate) fn participants_sql() -> String {
     participant_query("", "")
 }
 
@@ -297,14 +297,17 @@ pub fn matches_owner(
     Ok(())
 }
 
+pub(crate) fn selected_sql() -> String {
+    participant_query(",CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability", "")
+}
+
 /// Selected request check uses the same parameterization, native key decoder and role guard as enrichment.
 pub async fn selected_check<R: SqlServerSession>(
     reader: &mut R,
     key: &ActivityKey,
     role: Option<bool>,
 ) -> Result<Check> {
-    let sql =
-        participant_query(",CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability", "");
+    let sql = selected_sql();
     let rows = reader
         .query(&sql, vec![SqlParameter::Text(selector_keys(&[(0, key)])?)], 2)
         .await

@@ -148,7 +148,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let cache_before = self.current_execution_cache(origin, &plan, owner.activity.writable).await?;
-        let limit = (self.options.budget.max_snapshot_rows as usize / 2).min(MAX_EXECUTION_PROFILE_ROWS);
+        let limit = profile_limit(&self.options.budget);
         if limit == 0 {
             return Err(CollectionStop::RowLimit.error());
         }
@@ -232,6 +232,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         })
     }
 }
+pub(crate) fn profile_limit(budget: &culprit_protocol::CollectionBudget) -> usize {
+    (budget.max_snapshot_rows as usize / 2).min(MAX_EXECUTION_PROFILE_ROWS)
+}
+
 fn unavailable(check: &Check, state: RequestState) -> SelectedDetail {
     let (binding, membership, reason) = match state {
         RequestState::Missing => (

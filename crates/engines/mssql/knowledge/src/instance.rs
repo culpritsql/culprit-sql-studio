@@ -12,14 +12,14 @@ pub use crate::platform::INSTANCE_RESOURCE_EDITIONS as SUPPORTED_EDITIONS;
 pub fn supports_profile(edition: i64, major: u32) -> bool {
     SUPPORTED_EDITIONS.contains(&edition) && major >= MIN_SUPPORTED_MAJOR
 }
-const IDENTITY: &str = r#"SELECT /* culprit */
+pub(crate) const IDENTITY: &str = r#"SELECT /* culprit */
  CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,
  CAST(SERVERPROPERTY('ProductMajorVersion') AS nvarchar(16)) AS major,
  CAST(SERVERPROPERTY('ServerName') AS nvarchar(128)) AS server_name,
  CAST(SERVERPROPERTY('MachineName') AS nvarchar(128)) AS machine_name,
  CAST(SERVERPROPERTY('ProcessID') AS int) AS process_id,
  CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS observed_at"#;
-const EPOCH: &str = "SELECT /* culprit */ sqlserver_start_time_ms_ticks AS started_at_ticks,ms_ticks FROM sys.dm_os_sys_info OPTION(MAXDOP 1)";
+pub(crate) const EPOCH: &str = "SELECT /* culprit */ sqlserver_start_time_ms_ticks AS started_at_ticks,ms_ticks FROM sys.dm_os_sys_info OPTION(MAXDOP 1)";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Context {

@@ -62,7 +62,7 @@ const MAX_IDLE: usize = 4;
 
 /// Bound lock waits and prefer this session as a deadlock victim. Read-uncommitted avoids shared data locks;
 /// schema and catalog locks are still possible, and these settings do not limit CPU or logical reads.
-const STATS_SESSION_SETUP: &str =
+pub(crate) const STATS_SESSION_SETUP: &str =
     "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;";
 /// Applied to sessions that run user statements: same protections, default isolation.
 const USER_SESSION_SETUP: &str = "SET LOCK_TIMEOUT 2000; SET DEADLOCK_PRIORITY LOW;";

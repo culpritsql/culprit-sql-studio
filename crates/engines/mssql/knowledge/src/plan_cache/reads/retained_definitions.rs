@@ -19,7 +19,7 @@ pub struct Layout {
     pub maximum_statement_bytes: usize,
     pub database_setting: Option<bool>,
 }
-pub async fn layout(reader: &mut impl SqlServerSession, budget: &CollectionBudget) -> Result<Option<Layout>> {
+fn payload_limits(budget: &CollectionBudget) -> Result<(usize, usize)> {
     let allowance = (budget.page_bytes as usize)
         .checked_sub(RECORD_METADATA_BYTES)
         .ok_or_else(|| CollectionStop::ByteLimit.error())?
@@ -31,6 +31,18 @@ pub async fn layout(reader: &mut impl SqlServerSession, budget: &CollectionBudge
     if maximum_bytes == 0 {
         return Err(CollectionStop::ByteLimit.error());
     }
+    Ok((maximum_bytes, maximum_statement_bytes))
+}
+
+#[cfg(feature = "plan-codecs")]
+pub(crate) fn templates(budget: &CollectionBudget) -> Result<[String; 2]> {
+    let (maximum_bytes, maximum_statement_bytes) = payload_limits(budget)?;
+    let layout = Layout { maximum_bytes, maximum_statement_bytes, database_setting: None };
+    Ok([false, true].map(|selected| acquisition_sql_for(&layout, selected)))
+}
+
+pub async fn layout(reader: &mut impl SqlServerSession, budget: &CollectionBudget) -> Result<Option<Layout>> {
+    let (maximum_bytes, maximum_statement_bytes) = payload_limits(budget)?;
     match actual::Layout::read(reader).await?.last_actual {
         Availability::Absent => return Ok(None),
         Availability::Hidden => return Err(crate::catalog::visibility::unavailable()),
