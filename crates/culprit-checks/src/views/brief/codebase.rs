@@ -25,15 +25,15 @@ use crate::refine::PortableFacts;
 /// a finding about what the database holds now (a setting, an index, statistics) does it say the next scan should no
 /// longer have it: a count kept since a reset, a forced plan that helps or a statistic no query reads stays on the list
 /// after the right change, so the check is the finding's own "How to verify", or what a later scan can show.
-pub(super) fn codebase<'a, P, C, V, W, T, Facts: PortableFacts>(
-    input: &BriefInput<'a, P, C, V, W, T>,
+pub(super) fn codebase<'a, P, C, V, W, Facts: PortableFacts>(
+    input: &BriefInput<'a, P, C, V, W>,
     finding: &Finding<Facts>,
     fix_sql: Option<&str>,
 ) -> String {
-    let statements: Vec<&'a QueryStat<P, C, V, W, T>> =
+    let statements: Vec<&'a QueryStat<P, C, V, W>> =
         finding.queries.iter().filter_map(|r| input.workload?.query(&r.id)).collect();
     // What a driver or a pool sends isn't in the application's code (`is_session_statement`).
-    let app: Vec<&'a QueryStat<P, C, V, W, T>> =
+    let app: Vec<&'a QueryStat<P, C, V, W>> =
         statements.iter().copied().filter(|q| !culprit_model::sql::is_session_statement(&q.text)).collect();
     let reads_only =
         |statement: &str| input.owner.is_some_and(|owner| culprit_model::sql::reads_only_for_grammar(statement, owner));
@@ -63,23 +63,23 @@ pub fn word_codebase_for_finding<Facts: PortableFacts>(
     owner_rules: &BriefRules,
 ) -> String {
     let mut said = Vec::new();
-    let empty: [&QueryStat<(), (), (), (), ()>; 0] = [];
+    let empty: [&QueryStat<(), (), (), ()>; 0] = [];
     where_the_change_is(None, finding, sql, &empty, &empty, &mut said, profile, owner_rules);
     said.join(" ")
 }
 
-struct CodebaseInputs<'a, P, C, V, W, T> {
+struct CodebaseInputs<'a, P, C, V, W> {
     connection: &'a str,
-    workload: Option<&'a Workload<P, C, V, W, T>>,
-    statements: Vec<&'a QueryStat<P, C, V, W, T>>,
-    app: Vec<&'a QueryStat<P, C, V, W, T>>,
+    workload: Option<&'a Workload<P, C, V, W>>,
+    statements: Vec<&'a QueryStat<P, C, V, W>>,
+    app: Vec<&'a QueryStat<P, C, V, W>>,
     sql: FixSql,
     waited: Option<Waited>,
     owner_rules: &'a BriefRules,
 }
 
-fn word_codebase<P, C, V, W, T, Facts: PortableFacts>(
-    input: CodebaseInputs<'_, P, C, V, W, T>,
+fn word_codebase<P, C, V, W, Facts: PortableFacts>(
+    input: CodebaseInputs<'_, P, C, V, W>,
     finding: &Finding<Facts>,
     profile: &Profile,
 ) -> String {
@@ -138,12 +138,12 @@ fn word_codebase<P, C, V, W, T, Facts: PortableFacts>(
 
 /// The sentences for a finding whose statements still run: where its fix is made.
 #[allow(clippy::too_many_arguments)]
-fn where_the_change_is<P, C, V, W, T, Facts: PortableFacts>(
+fn where_the_change_is<P, C, V, W, Facts: PortableFacts>(
     waited: Option<&Waited>,
     finding: &Finding<Facts>,
     sql: &FixSql,
-    statements: &[&QueryStat<P, C, V, W, T>],
-    app: &[&QueryStat<P, C, V, W, T>],
+    statements: &[&QueryStat<P, C, V, W>],
+    app: &[&QueryStat<P, C, V, W>],
     said: &mut Vec<String>,
     profile: &Profile,
     owner_rules: &BriefRules,
@@ -458,12 +458,12 @@ fn schema_shipping(sql: &FixSql, profile: &Profile, owner_rules: &BriefRules) ->
 /// beside this scan's. Where the source keeps totals since a reset, the runs from before the change stay in what any of
 /// them reads, whatever the finding says to look at; a statement that stopped running has nothing to check until it
 /// runs again.
-fn verify_line<P, C, V, W, T, Facts: PortableFacts>(
+fn verify_line<P, C, V, W, Facts: PortableFacts>(
     connection: &str,
-    workload: Option<&Workload<P, C, V, W, T>>,
+    workload: Option<&Workload<P, C, V, W>>,
     finding: &Finding<Facts>,
     sql: &FixSql,
-    statements: &[&QueryStat<P, C, V, W, T>],
+    statements: &[&QueryStat<P, C, V, W>],
     once: bool,
     declines: bool,
 ) -> String {
@@ -773,10 +773,10 @@ enum Waited {
 }
 
 /// Route recorded or candidate waits to evidence gathering before proposing an application edit.
-fn wait_investigation<'a, P, C, V, W, T, Facts: PortableFacts>(
-    input: &BriefInput<'a, P, C, V, W, T>,
+fn wait_investigation<'a, P, C, V, W, Facts: PortableFacts>(
+    input: &BriefInput<'a, P, C, V, W>,
     finding: &Finding<Facts>,
-    app: &[&'a QueryStat<P, C, V, W, T>],
+    app: &[&'a QueryStat<P, C, V, W>],
     sql: &FixSql,
 ) -> Option<Waited> {
     finding.fix.as_ref()?;
@@ -863,11 +863,11 @@ fn quotes_its_statement<Facts: PortableFacts>(finding: &Finding<Facts>) -> bool 
 }
 
 /// "`public.apps`": the tables an insert's foreign keys reference, whose rows it checks and share-locks.
-fn referenced_tables<'a, P, C, V, W, T>(
+fn referenced_tables<'a, P, C, V, W>(
     foreign_keys: &[ForeignKey],
-    app: &[&'a QueryStat<P, C, V, W, T>],
+    app: &[&'a QueryStat<P, C, V, W>],
     profile: &Profile,
-    plan_for_query: &dyn Fn(&'a QueryStat<P, C, V, W, T>) -> Option<PlanInput<'a>>,
+    plan_for_query: &dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<PlanInput<'a>>,
 ) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for q in app.iter().filter(|q| first_verb(main_statement(&q.text)).is_some_and(|(_, v)| v == "insert")) {
@@ -885,10 +885,10 @@ fn referenced_tables<'a, P, C, V, W, T>(
 
 /// "`public.app_salts`": the tables the statements write (`write_targets`: their plans' modifications, else their
 /// text's target), else the tables their plans read; "the same tables" when nothing names one.
-fn written_tables<'a, P, C, V, W, T>(
-    app: &[&'a QueryStat<P, C, V, W, T>],
+fn written_tables<'a, P, C, V, W>(
+    app: &[&'a QueryStat<P, C, V, W>],
     profile: &Profile,
-    plan_for_query: &dyn Fn(&'a QueryStat<P, C, V, W, T>) -> Option<PlanInput<'a>>,
+    plan_for_query: &dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<PlanInput<'a>>,
 ) -> Vec<String> {
     let mut found: Vec<String> = app
         .iter()

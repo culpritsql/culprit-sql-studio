@@ -9,7 +9,7 @@ use culprit_model::{
     workload::{PlanHistoryKind, Spread},
 };
 use culprit_model::{
-    derived_diagnosis::runtime::{CapturedTotals, RuntimeSummary},
+    derived_diagnosis::runtime::{CapturedTotals, RuntimeSummary, runtime_temporary_space},
     native_counters::exact_count,
 };
 use culprit_model::{

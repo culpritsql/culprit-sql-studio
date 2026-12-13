@@ -192,9 +192,9 @@ fn unique_subject_table<'a>(
     matches.all(|table| table == first).then_some(first)
 }
 
-pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
+pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut Vec<F>,
 ) -> Vec<RefinementDecision> {
     let dialect = cx.profile.dialect();

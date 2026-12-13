@@ -37,7 +37,6 @@ pub use acquisition::SnapshotAcquisition;
 mod catalog_rows;
 mod target;
 mod workload_rows;
-pub(crate) use workload_rows::portable_temporary;
 
 /// Native facts as received from one snapshot owner. Indexed companions address original row positions.
 #[derive(Clone, Debug, culprit_model::EngineOwners)]

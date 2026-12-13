@@ -9,9 +9,9 @@ fn counter_generation(value: &impl serde::Serialize) -> Option<String> {
 
 impl MeasurementContext {
     /// Build a context from the original workload clocks, source and counter generations.
-    pub fn workload<P, C, V, W, T>(
+    pub fn workload<P, C, V, W>(
         identity: DatabaseIdentity,
-        workload: &Workload<P, C, V, W, T>,
+        workload: &Workload<P, C, V, W>,
         taken_at: &str,
         requested_minutes: Option<u32>,
     ) -> Self {

@@ -34,7 +34,7 @@ use culprit_model::sql::{
     scanner::{RawSpan, ScanOptions, scan_spans},
 };
 use culprit_model::waits::WaitStat;
-use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, StatementTemporaryWork, Workload};
+use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 
 use crate::regression::PlanVariantTiming;
@@ -274,15 +274,15 @@ impl<F: NativePlanFacts> RefinePlan for PlanWire<F> {
     }
 }
 
-pub(crate) fn admitted_query_plan<'a, P: RefinePlan, C, V, W, T>(
-    q: &'a QueryStat<P, C, V, W, T>,
+pub(crate) fn admitted_query_plan<'a, P: RefinePlan, C, V, W>(
+    q: &'a QueryStat<P, C, V, W>,
     plans: Option<CheckPlans<'_>>,
 ) -> Option<&'a PortablePlan> {
     q.plan.as_ref()?.admitted_portable(plans)
 }
 
-pub(crate) fn write_targets_portable<'g, P, C, V, W, T>(
-    q: &QueryStat<P, C, V, W, T>,
+pub(crate) fn write_targets_portable<'g, P, C, V, W>(
+    q: &QueryStat<P, C, V, W>,
     plan: Option<&PortablePlan>,
     grammar: impl FnOnce() -> &'g GrammarProfile,
 ) -> Vec<String> {
@@ -416,8 +416,8 @@ pub(crate) fn names_table_for_grammar(object: &str, schema: &str, table: &str, g
     }
 }
 
-pub(crate) fn writes_table_portable<P: RefinePlan, C, V, W, T>(
-    q: &QueryStat<P, C, V, W, T>,
+pub(crate) fn writes_table_portable<P: RefinePlan, C, V, W>(
+    q: &QueryStat<P, C, V, W>,
     plans: Option<CheckPlans<'_>>,
     grammar: &GrammarProfile,
     schema: &str,
@@ -543,7 +543,6 @@ pub struct RefineSnapshot<
     C = QueryCosts,
     V = PlanVariant,
     W = WaitStat,
-    T = StatementTemporaryWork,
     Tb: RefineTable = TableStat,
 > {
     pub server: &'a ServerInfo,
@@ -551,7 +550,7 @@ pub struct RefineSnapshot<
     pub columns: &'a [ColumnInfo],
     pub sizes_before: Option<&'a SizeBaseline>,
     pub taken_at: &'a str,
-    pub workload: Option<&'a Workload<P, C, V, W, T>>,
+    pub workload: Option<&'a Workload<P, C, V, W>>,
     pub workload_absence_problem: bool,
 }
 
@@ -571,8 +570,8 @@ impl<'a> RefineSnapshot<'a> {
     }
 }
 
-impl<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W, T, Tb> {
-    pub fn queries(&self) -> &'a [QueryStat<P, C, V, W, T>] {
+impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W, Tb> {
+    pub fn queries(&self) -> &'a [QueryStat<P, C, V, W>] {
         self.workload.map_or(&[], |workload| workload.queries.as_slice())
     }
 }
@@ -619,10 +618,9 @@ pub struct RefineContext<
     C = QueryCosts,
     V = PlanVariant,
     W = WaitStat,
-    T = StatementTemporaryWork,
     Tb: RefineTable = TableStat,
 > {
-    pub snapshot: RefineSnapshot<'a, P, C, V, W, T, Tb>,
+    pub snapshot: RefineSnapshot<'a, P, C, V, W, Tb>,
     pub profile: &'static Profile,
     pub plans: Option<CheckPlans<'a>>,
     pub inputs: &'a RefinementInputs,
@@ -640,12 +638,12 @@ impl<'a, F> RefineContext<'a, F> {
     }
 }
 
-impl<F, P: RefinePlan, C, V, W, T, Tb: RefineTable> RefineContext<'_, F, P, C, V, W, T, Tb> {
-    pub(crate) fn query_handle_of(&self, q: &QueryStat<P, C, V, W, T>) -> Handle {
+impl<F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'_, F, P, C, V, W, Tb> {
+    pub(crate) fn query_handle_of(&self, q: &QueryStat<P, C, V, W>) -> Handle {
         (self.host.statement_handle)(&q.text)
     }
 
-    pub(crate) fn query_handle(&self, q: &QueryStat<P, C, V, W, T>) -> String {
+    pub(crate) fn query_handle(&self, q: &QueryStat<P, C, V, W>) -> String {
         self.query_handle_of(q).words()
     }
 }
@@ -708,9 +706,9 @@ impl RefinePolicy {
         }
     }
 
-    pub fn apply<F, P, C, V, W, T, Tb>(
+    pub fn apply<F, P, C, V, W, Tb>(
         self,
-        cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+        cx: &RefineContext<'_, F, P, C, V, W, Tb>,
         findings: &mut Vec<F>,
     ) -> Vec<RefinementDecision>
     where
@@ -733,8 +731,8 @@ impl RefinePolicy {
 }
 
 /// Run every built-in refinement policy in canonical order and return the full trace.
-pub fn refine_all<F, P, C, V, W, T, Tb>(
-    cx: &RefineContext<'_, F, P, C, V, W, T, Tb>,
+pub fn refine_all<F, P, C, V, W, Tb>(
+    cx: &RefineContext<'_, F, P, C, V, W, Tb>,
     findings: &mut Vec<F>,
 ) -> Vec<RefinementDecision>
 where
@@ -811,10 +809,10 @@ pub(crate) fn table_leaf_for_grammar(name: &str, grammar: &GrammarProfile) -> St
 }
 
 /// A query that stopped running long before the window ended was most likely changed or fixed by a deploy.
-pub fn query_stopped<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
+pub fn query_stopped<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
     workload_absence_problem: bool,
-    q: &QueryStat<P, C, V, W, T>,
+    q: &QueryStat<P, C, V, W>,
 ) -> Option<(f64, String)> {
     let workload = workload?;
     culprit_check_kit::evidence::query_stopped(workload, q, !workload_absence_problem)
@@ -822,19 +820,19 @@ pub fn query_stopped<P, C, V, W, T>(
 }
 
 /// Whether every statement in `queries` stopped running.
-pub fn all_stopped<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
+pub fn all_stopped<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
     workload_absence_problem: bool,
-    queries: &[&QueryStat<P, C, V, W, T>],
+    queries: &[&QueryStat<P, C, V, W>],
 ) -> bool {
     !queries.is_empty() && queries.iter().all(|q| query_stopped(workload, workload_absence_problem, q).is_some())
 }
 
 /// Silence of 20 typical intervals (at least an hour) before the window ends, out of the query's own rhythm.
-pub fn query_quiet<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
+pub fn query_quiet<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
     workload_absence_problem: bool,
-    q: &QueryStat<P, C, V, W, T>,
+    q: &QueryStat<P, C, V, W>,
 ) -> Option<(f64, String)> {
     const QUIET_INTERVALS: f64 = 20.0;
     const MIN_QUIET_SECONDS: f64 = 3600.0;
@@ -926,9 +924,9 @@ pub(crate) struct WriteSuccessorIndex<'a, Query> {
     by_leaf: WriteCandidates<'a, (&'static str, String), Query>,
 }
 
-impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, QueryStat<P, C, V, W, T>> {
+impl<'a, P: RefinePlan, C, V, W> WriteSuccessorIndex<'a, QueryStat<P, C, V, W>> {
     pub(crate) fn build<Tb: RefineTable>(
-        snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
+        snapshot: &RefineSnapshot<'a, P, C, V, W, Tb>,
         profile: &Profile,
         plans: Option<CheckPlans<'_>>,
         is_monitoring_text: fn(&str) -> bool,
@@ -985,12 +983,12 @@ impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, QueryStat<P, C, V, W
 
     pub(crate) fn find_for<Tb: RefineTable>(
         &self,
-        snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
+        snapshot: &RefineSnapshot<'a, P, C, V, W, Tb>,
         table_index: &TableCatalogIndex,
-        q: &QueryStat<P, C, V, W, T>,
+        q: &QueryStat<P, C, V, W>,
         grammar: &GrammarProfile,
         plans: Option<CheckPlans<'_>>,
-    ) -> SuccessorResult<'a, QueryStat<P, C, V, W, T>> {
+    ) -> SuccessorResult<'a, QueryStat<P, C, V, W>> {
         if q.text.len() > MAX_REFINE_SQL_BYTES {
             return Err(RefineLimitation::SqlTooLarge { bytes: q.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
         }
@@ -1027,24 +1025,24 @@ impl<'a, P: RefinePlan, C, V, W, T> WriteSuccessorIndex<'a, QueryStat<P, C, V, W
 
 /// Once `q` stopped, the statement still running that writes the same table with the same verb and did not begin
 /// earlier than `q`; the one that runs most.
-pub fn query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
-    q: &QueryStat<P, C, V, W, T>,
+pub fn query_successor_in<'a, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'a, P, C, V, W, Tb>,
+    q: &QueryStat<P, C, V, W>,
     profile: &Profile,
     plans: Option<CheckPlans<'_>>,
     is_monitoring_text: fn(&str) -> bool,
-) -> Option<&'a QueryStat<P, C, V, W, T>> {
+) -> Option<&'a QueryStat<P, C, V, W>> {
     try_query_successor_in(snapshot, q, profile, plans, is_monitoring_text).ok().flatten()
 }
 
 /// Like [`query_successor_in`], surfacing a typed limitation when `q.text` exceeds [`MAX_REFINE_SQL_BYTES`].
-pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'a, P, C, V, W, T, Tb>,
-    q: &QueryStat<P, C, V, W, T>,
+pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'a, P, C, V, W, Tb>,
+    q: &QueryStat<P, C, V, W>,
     profile: &Profile,
     plans: Option<CheckPlans<'_>>,
     is_monitoring_text: fn(&str) -> bool,
-) -> SuccessorResult<'a, QueryStat<P, C, V, W, T>> {
+) -> SuccessorResult<'a, QueryStat<P, C, V, W>> {
     if q.text.len() > MAX_REFINE_SQL_BYTES {
         return Err(RefineLimitation::SqlTooLarge { bytes: q.text.len(), max_bytes: MAX_REFINE_SQL_BYTES });
     }
@@ -1079,22 +1077,22 @@ pub fn try_query_successor_in<'a, P: RefinePlan, C, V, W, T, Tb: RefineTable>(
 }
 
 /// A statement seen once in the window.
-pub fn ran_once<P, C, V, W, T>(query: &QueryStat<P, C, V, W, T>) -> bool {
+pub fn ran_once<P, C, V, W>(query: &QueryStat<P, C, V, W>) -> bool {
     kit_ran_once(query)
 }
 
 /// Whether a statement's cost is behind it: it stopped running, or it ran once.
-pub fn query_is_history<P, C, V, W, T>(
-    workload: Option<&Workload<P, C, V, W, T>>,
+pub fn query_is_history<P, C, V, W>(
+    workload: Option<&Workload<P, C, V, W>>,
     workload_absence_problem: bool,
-    q: &QueryStat<P, C, V, W, T>,
+    q: &QueryStat<P, C, V, W>,
 ) -> bool {
     ran_once(q) || query_stopped(workload, workload_absence_problem, q).is_some()
 }
 
 /// The longest stretch of empty timeline buckets the query came back after, widened by the two partial buckets around
 /// it. `None` when it never paused for a whole bucket.
-pub fn longest_return<P, C, V, W, T>(q: &QueryStat<P, C, V, W, T>, workload: &Workload<P, C, V, W, T>) -> Option<f64> {
+pub fn longest_return<P, C, V, W>(q: &QueryStat<P, C, V, W>, workload: &Workload<P, C, V, W>) -> Option<f64> {
     let trend = q.trend.as_ref()?;
     let timeline = workload.timeline.as_ref()?;
     let at = |i: usize| timeline.starts.get(i).and_then(|s| parse_epoch_seconds(s));
@@ -1198,7 +1196,7 @@ pub fn try_creates_something(sql: &str, grammar: &GrammarProfile) -> std::result
 }
 
 /// Whether a statement's last run is only the oldest of Culprit's scans that tracked it.
-pub fn last_ran_by_first_scan<P, C, V, W, T>(workload: &Workload<P, C, V, W, T>, last: &str) -> bool {
+pub fn last_ran_by_first_scan<P, C, V, W>(workload: &Workload<P, C, V, W>, last: &str) -> bool {
     let first = workload.timeline.as_ref().and_then(|t| t.starts.first()).and_then(|s| parse_epoch_seconds(s));
     !workload.is_windowed()
         && first.zip(parse_epoch_seconds(last)).is_some_and(|(first, last)| (first - last).abs() < 1.0)
@@ -1216,15 +1214,14 @@ pub(crate) fn finding_table<F: RefinableFinding>(f: &F) -> String {
 }
 
 /// A finding's share of database time when it matches the share of the statements it lists.
-pub(crate) fn share_of_listed<F, P, C, V, W, T>(workload: Option<&Workload<P, C, V, W, T>>, f: &F) -> Option<f64>
+pub(crate) fn share_of_listed<F, P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, f: &F) -> Option<f64>
 where
     F: RefinableFinding,
 {
     let f = f.finding();
     let workload = workload?;
     let share = f.impact.db_time_share?;
-    let listed: Vec<&QueryStat<P, C, V, W, T>> =
-        f.queries.iter().map(|r| workload.query(&r.id)).collect::<Option<_>>()?;
+    let listed: Vec<&QueryStat<P, C, V, W>> = f.queries.iter().map(|r| workload.query(&r.id)).collect::<Option<_>>()?;
     let theirs = query_impact(workload, &listed)?.share;
     ((theirs - share).abs() <= 0.0005).then_some(share)
 }
@@ -1240,12 +1237,12 @@ pub(crate) fn leaf(table: &str) -> &str {
 
 /// Whether a table the statements behind a finding read is absent from the catalog and every linked statement is history.
 /// Schema-qualified targets match `(schema, table)` directly; unparseable targets fail cautiously (`false`).
-pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, T, Tb: RefineTable>(
-    snapshot: &RefineSnapshot<'_, P, C, V, W, T, Tb>,
+pub(crate) fn try_table_gone_indexed<P: RefinePlan, C, V, W, Tb: RefineTable>(
+    snapshot: &RefineSnapshot<'_, P, C, V, W, Tb>,
     table_index: &TableCatalogIndex,
     table: &str,
     grammar: &GrammarProfile,
-    statements: &[&QueryStat<P, C, V, W, T>],
+    statements: &[&QueryStat<P, C, V, W>],
 ) -> std::result::Result<bool, RefineLimitation> {
     if table.len() > MAX_REFINE_TABLE_NAME_BYTES {
         return Err(RefineLimitation::TableNameTooLarge { bytes: table.len(), max_bytes: MAX_REFINE_TABLE_NAME_BYTES });
@@ -1585,7 +1582,7 @@ mod tests {
             capabilities: Vec::new(),
             missing: Vec::new(),
         };
-        let empty: RefineSnapshot<'_, PortablePlan, (), (), (), (), TableStat> = RefineSnapshot {
+        let empty: RefineSnapshot<'_, PortablePlan, (), (), (), TableStat> = RefineSnapshot {
             server: &server,
             tables: &[],
             columns: &[],

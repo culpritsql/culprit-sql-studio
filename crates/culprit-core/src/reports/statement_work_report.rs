@@ -1,5 +1,4 @@
 //! A native statement counter point retains its exact identity and reset qualification without copying raw rows.
-use crate::TemporaryWorkExplanation;
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::NativeQueryIdentity, time::ResetMarker};
 use culprit_yugabyte_portable::reports::StatementRetryCounts;
 use serde::{Deserialize, Serialize};
@@ -36,4 +35,16 @@ pub struct StatementWorkEntry {
     pub work: Vec<TemporaryWorkExplanation>,
     pub outcomes: StatementOutcomeCounts,
     pub outcome_metrics: Vec<culprit_model::Metric>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(export)]
+#[derive(culprit_model::EngineOwners)]
+pub struct TemporaryWorkExplanation {
+    pub title: String,
+    pub summary: String,
+    pub metrics: Vec<culprit_model::Metric>,
+    pub limitations: Vec<String>,
+    pub investigation: String,
+    pub verify: String,
 }

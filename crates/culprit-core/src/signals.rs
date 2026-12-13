@@ -32,7 +32,7 @@ mod telemetry_signals {
         pub until: String,
         pub executions: f64,
         pub mean_time_ms: f64,
-        pub temporary_work: Option<crate::StatementTemporaryWork>,
+        pub temporary_work: Option<culprit_model::workload::StatementTemporaryWork>,
         pub parallel_workers: Option<culprit_postgres_knowledge::parallel_workers::ParallelWorkerCounts>,
     }
 
@@ -643,3 +643,5 @@ pub use telemetry_signals::{
 
 #[cfg(test)]
 mod contention_tests;
+#[cfg(test)]
+mod temporary_work_tests;

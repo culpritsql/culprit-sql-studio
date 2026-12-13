@@ -424,9 +424,9 @@ pub fn returns_every_kept_row(text: &str, grammar: &culprit_model::dialect::Gram
 }
 
 /// Whether a statement whose engine reports rows examined and rows returned filtered down to a small share.
-pub fn measured_keeps_few_in<P, C, V, W, T>(
+pub fn measured_keeps_few_in<P, C, V, W>(
     profile: &culprit_model::Profile,
-    q: &culprit_model::workload::QueryStat<P, C, V, W, T>,
+    q: &culprit_model::workload::QueryStat<P, C, V, W>,
     table_rows: f64,
 ) -> Option<bool> {
     let grammar = profile.grammar();
@@ -474,8 +474,8 @@ pub fn scan_rows_in(
     node.table_rows.or_else(table_rows)
 }
 
-pub fn mark_measured_kept_plans<F: culprit_model::plan::NativePlanFacts, C, V, W, T>(
-    queries: &mut [culprit_model::workload::QueryStat<culprit_model::plan::PlanWire<F>, C, V, W, T>],
+pub fn mark_measured_kept_plans<F: culprit_model::plan::NativePlanFacts, C, V, W>(
+    queries: &mut [culprit_model::workload::QueryStat<culprit_model::plan::PlanWire<F>, C, V, W>],
     database: &str,
     profile: &culprit_model::Profile,
     scan_rows_for: impl Fn(&culprit_model::plan::PlanNode, &str, &str) -> Option<f64>,

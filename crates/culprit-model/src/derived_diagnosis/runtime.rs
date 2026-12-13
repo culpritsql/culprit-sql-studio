@@ -360,7 +360,7 @@ pub fn runtime_temporary_space<'a, P: RuntimePageStatistics + 'a>(
     rows: impl IntoIterator<Item = &'a RuntimeMeasurement<P>>,
     source: &str,
 ) -> Option<StatementTemporaryWork> {
-    if !crate::ids::valid_evidence_key(source) || source.trim().is_empty() {
+    if !StatementTemporaryWork::valid_source(source) {
         return None;
     }
     let mut executions = 0u64;
@@ -391,5 +391,7 @@ pub fn runtime_temporary_space<'a, P: RuntimePageStatistics + 'a>(
     work.is_valid().then_some(work)
 }
 
+#[cfg(test)]
+mod temporary_work_tests;
 #[cfg(test)]
 mod tests;

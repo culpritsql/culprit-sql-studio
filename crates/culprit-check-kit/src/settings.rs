@@ -64,9 +64,9 @@ pub fn counter_days(uptime_hours: Option<f64>) -> Option<f64> {
 }
 
 /// Statement digests and table counters may have restarted together after server startup.
-pub fn statement_counters_may_have_reset<Plan, Cost, Variant, Wait, TemporaryWork>(
+pub fn statement_counters_may_have_reset<Plan, Cost, Variant, Wait>(
     server: &ServerInfo,
-    workload: Option<&Workload<Plan, Cost, Variant, Wait, TemporaryWork>>,
+    workload: Option<&Workload<Plan, Cost, Variant, Wait>>,
     profile: &Profile,
 ) -> bool {
     const DIGEST_START_TOLERANCE_SECONDS: f64 = 10.0 * 60.0;
@@ -89,9 +89,9 @@ pub enum CounterClock {
 }
 
 impl CounterClock {
-    pub fn observed<Plan, Cost, Variant, Wait, TemporaryWork>(
+    pub fn observed<Plan, Cost, Variant, Wait>(
         server: &ServerInfo,
-        workload: Option<&Workload<Plan, Cost, Variant, Wait, TemporaryWork>>,
+        workload: Option<&Workload<Plan, Cost, Variant, Wait>>,
         uptime_hours: Option<f64>,
         taken_at: &str,
         profile: &Profile,
@@ -180,18 +180,18 @@ pub fn counted(noun: &str, n: f64) -> String {
 
 /// [`per_day_is_measured`] for counters of a snapshot: also never on counters that may have been reset since the
 /// server started ([`statement_counters_may_have_reset`]), whose length is unknown.
-pub fn counters_measure_a_day<P, C, V, W, T>(
+pub fn counters_measure_a_day<P, C, V, W>(
     server: &ServerInfo,
-    workload: Option<&Workload<P, C, V, W, T>>,
+    workload: Option<&Workload<P, C, V, W>>,
     days: f64,
     profile: &Profile,
 ) -> bool {
     per_day_is_measured(days) && !statement_counters_may_have_reset(server, workload, profile)
 }
 
-pub fn since_phrase<P, C, V, W, T>(
+pub fn since_phrase<P, C, V, W>(
     server: &ServerInfo,
-    workload: Option<&Workload<P, C, V, W, T>>,
+    workload: Option<&Workload<P, C, V, W>>,
     uptime_hours: Option<f64>,
     taken_at: &str,
     profile: &Profile,
@@ -235,9 +235,9 @@ pub fn counter_rate_per_day_since(total: f64, reset: &ResetMarker, taken_at: &st
 /// Days the usage counters have surely counted, for a claim of absence (an index never read, a table never deleted
 /// from).
 #[allow(clippy::too_many_arguments)]
-pub fn watched_days<'a, P, C, V, W, T>(
+pub fn watched_days<'a, P, C, V, W>(
     server: &ServerInfo,
-    workload: Option<&Workload<P, C, V, W, T>>,
+    workload: Option<&Workload<P, C, V, W>>,
     uptime_hours: Option<f64>,
     taken_at: &str,
     sources: &[SourceOutcome],
@@ -269,9 +269,9 @@ pub fn watched_days<'a, P, C, V, W, T>(
 
 /// Whether usage counters have watched for at least a week (`MIN_ABSENCE_HOURS / 24.0`).
 #[allow(clippy::too_many_arguments)]
-pub fn watched_long_enough<'a, P, C, V, W, T>(
+pub fn watched_long_enough<'a, P, C, V, W>(
     server: &ServerInfo,
-    workload: Option<&Workload<P, C, V, W, T>>,
+    workload: Option<&Workload<P, C, V, W>>,
     uptime_hours: Option<f64>,
     taken_at: &str,
     sources: &[SourceOutcome],
