@@ -7,6 +7,9 @@ use culprit_protocol::CollectionStop;
 use super::MssqlIndexConfiguration;
 use crate::catalog::MssqlCatalogAvailability;
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.index_configuration.title");
+
 pub const MAX_ENTRIES: usize = 64;
 pub const MAX_PARTITIONS: usize = 16;
 
@@ -32,7 +35,7 @@ pub struct IndexConfigurationPresentation {
 
 pub fn unavailable_presentation(reason: &i18n::Message) -> IndexConfigurationPresentation {
     IndexConfigurationPresentation {
-        title: culprit_model::message!("view.index_configuration.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: reason.render(),
         qualification: t!("view.index_configuration.qualification"),
         source_state: Some(SourceState::Unavailable),
@@ -77,7 +80,7 @@ pub fn render(
         limitations.push(t!("view.index_configuration.limit.original"));
     }
     Ok(IndexConfigurationPresentation {
-        title: culprit_model::message!("view.index_configuration.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: if source
             .is_some_and(|source| matches!(source.state, SourceState::Unavailable | SourceState::NotApplicable))
         {

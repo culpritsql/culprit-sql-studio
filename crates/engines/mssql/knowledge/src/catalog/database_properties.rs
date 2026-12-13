@@ -4,6 +4,9 @@ use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, Obse
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.database_properties.title");
+
 pub const DATABASE_PROPERTIES_SOURCE: &str = "database-properties";
 const MAX_NATIVE_TEXT_BYTES: usize = 512;
 mod replica_role;

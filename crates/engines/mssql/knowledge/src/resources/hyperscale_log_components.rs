@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.hyperscale_log_components.title");
+
 const SOURCE_READ_QUERIES: u32 = 10;
 const MAX_ENTRIES: usize = 256;
 
@@ -302,7 +305,7 @@ pub fn explain(read: &ComponentRead<'_>) -> Result<HyperscaleLogComponentReport>
         observed_rows: read.points.len() as u32,
         presented_rows: entries.len() as u32,
         entries_limited: limited,
-        title: culprit_model::message!("view.hyperscale_log_components.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: if !readable {
             t!("view.hyperscale_log_components.summary.unavailable")
         } else if partial {

@@ -5,6 +5,9 @@ use crate::{StatementWorkEntry, StatementWorkReport, telemetry::StatementCounter
 use culprit_model::coverage::SourceState;
 use culprit_model::{Error, Metric, Result, format, key, locate_error, t};
 
+pub(crate) const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.statement_work.title");
+
 pub fn explain_in(
     snapshot: &StatementCounterSnapshot,
     read_complete: bool,
@@ -104,7 +107,7 @@ fn explain_with(
             .coverage
             .error_code
             .map(|_| culprit_model::message!("view.statement_work.source_error").into()),
-        title: culprit_model::message!("view.statement_work.title").into(),
+        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
         summary: if entries.is_empty() {
             t!("view.statement_work.summary.empty")
         } else {

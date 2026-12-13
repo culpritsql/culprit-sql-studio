@@ -16,6 +16,9 @@ use super::{
 };
 use crate::request_work::participant::RequestObservation;
 
+pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
+    culprit_model::catalog_key!("view.request_memory.title");
+
 pub struct RequestMemoryPresentation {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<ReportText>,
@@ -67,7 +70,7 @@ pub fn render_participants<Request: RequestObservation>(
     RequestMemoryPresentation {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: culprit_model::message!("view.request_memory.title").into(),
+        title: ReportText::title(REPORT_TITLE),
         summary: crate::request_work::participant_summary(observations.len(), waiting),
         limitations,
         entries: cases.into_iter().map(|participant| render(participant, &resources, &is_index_rebuild)).collect(),
