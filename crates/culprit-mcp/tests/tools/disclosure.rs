@@ -3218,7 +3218,7 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
             }
             if let Some(q) = snap.workload.as_mut().and_then(|w| w.queries.first_mut()) {
                 q.text =
-                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret'"
+                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret' /* canary_lint_comment_secret */"
                         .into();
             }
         }
@@ -3242,26 +3242,32 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
     let s_clean = server(&clean, Options::default());
     let s_canary = server(&canary, Options::default());
 
-    // Probing a column named after the planted 3-part DB qualifier must NOT change lint output on Stats.
-    let probe_sql = "ALTER TABLE public.orders DROP COLUMN canary_lint_db_qualifier;";
-    let (clean_failed, clean_probe) =
-        call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
-    let (canary_failed, canary_probe) =
-        call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
-    assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
-    assert_eq!(
-        clean_probe["findings"], canary_probe["findings"],
-        "lint_sql findings on Stats must not depend on masked snapshot properties"
-    );
-    assert_eq!(
-        clean_probe["error"], canary_probe["error"],
-        "lint_sql error text on Stats must not depend on masked snapshot properties"
-    );
-    let serialized = canary_probe.to_string();
-    for secret in
-        ["canary_lint_db_secret", "canary_lint_host_secret", "canary_lint_default_secret", "canary_lint_literal_secret"]
-    {
-        assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+    // Qualifiers, literal values and comments never establish a column reference.
+    for name in ["canary_lint_db_qualifier", "canary_lint_literal_secret", "canary_lint_comment_secret"] {
+        let probe_sql = format!("ALTER TABLE public.orders DROP COLUMN {name};");
+        let (clean_failed, clean_probe) =
+            call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+        let (canary_failed, canary_probe) =
+            call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+        assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
+        assert_eq!(
+            clean_probe["findings"], canary_probe["findings"],
+            "lint_sql findings on Stats must not depend on masked snapshot properties"
+        );
+        assert_eq!(
+            clean_probe["error"], canary_probe["error"],
+            "lint_sql error text on Stats must not depend on masked snapshot properties"
+        );
+        let serialized = canary_probe.to_string();
+        for secret in [
+            "canary_lint_db_secret",
+            "canary_lint_host_secret",
+            "canary_lint_default_secret",
+            "canary_lint_literal_secret",
+            "canary_lint_comment_secret",
+        ] {
+            assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+        }
     }
 
     // Ordinary schema/table/column/index lint findings match between Stats and Query on the demo snapshot.

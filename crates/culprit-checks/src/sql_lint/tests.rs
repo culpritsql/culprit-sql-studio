@@ -578,6 +578,30 @@ fn empty_unquoted_identifier_skips_with_limitation_instead_of_emitting_empty_sub
 }
 
 #[test]
+fn workload_column_references_require_an_unambiguous_name() {
+    let sql = r#"SELECT public.orders.id, nickname, "maybe_column", 'literal', /* comment */ total
+                 FROM public.orders WHERE note = 'canary' -- hidden"#;
+    for name in ["ID", "nickname", "total", "note"] {
+        assert!(contains_identifier(sql, name, &GRAMMAR), "{name}");
+    }
+    for name in ["public", "nick", "maybe_column", "literal", "comment", "canary", "hidden"] {
+        assert!(!contains_identifier(sql, name, &GRAMMAR), "{name}");
+    }
+    let grammar = make_grammar(
+        &[SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier }],
+        true,
+        false,
+        DollarQuote::Disabled,
+        HashLineComment::Disabled,
+    );
+    let quoted = r#"SELECT [db].[records]."actual column" FROM records"#;
+    assert!(contains_identifier(quoted, "actual column", &grammar));
+    for name in ["db", "actual", "column"] {
+        assert!(!contains_identifier(quoted, name, &grammar), "{name}");
+    }
+}
+
+#[test]
 fn input_byte_bound_refuses_before_lexing() {
     let oversized = "SELECT 1;\n".repeat((MAX_LINT_SQL_BYTES / 10) + 2);
     assert!(oversized.len() > MAX_LINT_SQL_BYTES);
