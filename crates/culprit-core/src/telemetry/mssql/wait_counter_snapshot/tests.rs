@@ -55,10 +55,13 @@ fn source() -> CollectionDescription {
 #[test]
 fn exact_counts_and_checked_resource_time_survive_roundtrip_without_a_native_clock_or_lifetime() {
     let original = read();
-    assert!(original.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    assert!(crate::telemetry::checked_wait_counters(&original, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert!(original.context.as_ref().unwrap().native().is_none());
     let decoded: WaitCounterSnapshot = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(original, decoded);
+    let mut missing = serde_json::to_value(&original).unwrap();
+    assert!(missing.as_object_mut().unwrap().remove("pool_current").unwrap().is_null());
+    assert!(serde_json::from_value::<WaitCounterSnapshot>(missing).is_err());
     assert_eq!(decoded.observations[0].waiting_tasks_count, "9007199254740993");
     assert_eq!(decoded.observations[0].resource_wait_time_ms().as_deref(), Some("18437736874454810622"));
     assert_eq!(decoded.observations[0].reset, ResetMarker::Unknown);
@@ -99,7 +102,7 @@ fn duplicate_canonical_source_and_wait_type_cannot_gain_identity_from_changed_sc
 #[test]
 fn native_declared_population_body_gaps_and_unavailable_empty_sources_remain_independent() {
     let source = source();
-    let mut read = WaitCounterSnapshot::from_source(&source, vec![], false).unwrap();
+    let mut read = source.wait_counter_snapshot(vec![], false).unwrap();
     assert_eq!(read.sources[0].records, 1);
     assert_eq!(read.context.as_ref().unwrap().native().unwrap().target, source.target);
     read.read_complete = true;
@@ -123,18 +126,18 @@ fn foreign_headers_sources_and_native_mechanisms_fail_without_repair() {
         panic!()
     };
     frame.dataset = SnapshotDataset::Operational;
-    assert!(WaitCounterSnapshot::from_source(&source, vec![row()], true).is_err());
+    assert!(source.wait_counter_snapshot(vec![row()], true).is_err());
     let mut read = read();
     read.observations[0].source = "foreign".into();
     assert!(!read.is_valid());
     read.observations[0] = row();
     read.observations[0].wait_type = "RBIO_RG_STORAGE".into();
-    assert!(!read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
+    assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_none());
     read.observations[0].mechanism = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MSSQL)
         .wait_rules()
         .mechanism("RBIO_RG_STORAGE");
-    assert!(read.is_valid_for(culprit_portable_roster::engine_ids::MSSQL));
-    assert!(!read.is_valid_for(culprit_portable_roster::engine_ids::POSTGRES));
+    assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
+    assert!(crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::POSTGRES).is_none());
     read.sources.push(read.sources[0].clone());
     assert!(!read.is_valid());
 }
@@ -163,14 +166,15 @@ fn named_population_and_source_bounds_fail_closed_without_discarding_a_declared_
 #[test]
 fn a_foreign_database_cannot_supply_a_sql_server_wait_counter_snapshot() {
     let mut source = source();
-    assert!(WaitCounterSnapshot::from_source(&source, vec![row()], true).is_ok());
+    assert!(source.wait_counter_snapshot(vec![row()], true).is_ok());
     source.target =
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "db", "owned.invalid", 5432, None)
             .into();
     assert!(source.partition.is_valid_for(&source.target));
-    assert!(WaitCounterSnapshot::from_source(&source, vec![row()], true).is_err());
+    assert!(!crate::telemetry::WaitCounterBinding::fits_source(&row(), &source));
+    assert!(source.wait_counter_snapshot(vec![row()], true).is_err());
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 0;
     snapshot.sources = vec![StateSourceCoverage::collected(crate::source_id::WAITS.into(), 0)];
-    assert!(WaitCounterSnapshot::from_source(&source, Vec::new(), true).is_err());
+    assert!(source.wait_counter_snapshot(Vec::new(), true).is_err());
 }

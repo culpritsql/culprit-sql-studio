@@ -814,7 +814,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
         assert!(row.mechanism.is_some(), "{name}");
     }
     assert_eq!(db_counters.iter().find(|row| row.wait_type == "LCK_M_S").unwrap().mechanism, None);
-    assert!(WaitCounterSnapshot::from_source(&description, db_counters, true).unwrap().is_valid());
+    assert!(description.wait_counter_snapshot(db_counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
@@ -884,7 +884,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     assert_eq!(inconsistent.wait_time_ms, "1");
     assert_eq!(inconsistent.signal_wait_time_ms, "2");
     assert_eq!(inconsistent.resource_wait_time_ms(), None);
-    assert!(WaitCounterSnapshot::from_source(&description, server_counters, true).unwrap().is_valid());
+    assert!(description.wait_counter_snapshot(server_counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
@@ -959,7 +959,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
     assert_eq!(pool_wait.scope, MeasurementScope::Pool);
     assert_eq!(pool_wait.reset, ResetMarker::Unknown);
     assert_eq!(pool_wait.wait_type, "LCK_M_S");
-    assert!(WaitCounterSnapshot::from_source(&description, vec![pool_wait], true).unwrap().is_valid());
+    assert!(description.wait_counter_snapshot(vec![pool_wait], true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

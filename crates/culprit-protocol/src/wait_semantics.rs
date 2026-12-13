@@ -7,6 +7,7 @@ use ts_rs::TS;
 
 pub mod counters;
 mod rules;
+pub mod snapshot;
 pub use rules::WaitRules;
 
 pub const MAX_NATIVE_WAIT_CATEGORIES: usize = 256;
@@ -30,6 +31,10 @@ pub struct WaitCounterObservation {
     pub max_wait_time_ms: String,
 }
 impl WaitCounterObservation {
+    pub fn matches_mechanism(&self, rules: &WaitRules) -> bool {
+        self.mechanism == rules.mechanism(&self.wait_type)
+    }
+
     /// Resource waiting is the checked difference of this original row's millisecond totals. A contradictory
     /// native point remains inspectable; neither input is clamped or replaced with a synthetic zero.
     pub fn resource_wait_time_ms(&self) -> Option<String> {

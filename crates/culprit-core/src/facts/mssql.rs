@@ -124,7 +124,7 @@ pub use resource_history::{bind_resource_discovery, bind_resource_header, bind_r
 mod scan;
 pub use scan::{
     bind_compiler_gateway, bind_database_property, bind_execution_grant, bind_performance_counters, bind_pressure,
-    bind_statement_grants, bind_wait_counters, database_resource_measurement,
+    bind_statement_grants, database_resource_measurement,
 };
 mod snapshot;
 mod storage;

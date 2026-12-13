@@ -37,7 +37,7 @@ pub(super) fn redact(
     sources: &mut super::SourceLabels<'_, '_>,
 ) -> Result<Box<WaitCounterSnapshot>> {
     let engine = owner.engine.clone();
-    if !read.is_valid_for(engine.clone()) {
+    if checked_wait_counters(&read, &engine).is_none() {
         return Err(CollectionStop::InvalidPage.error());
     }
     if read.pool_current.is_some() {
@@ -59,7 +59,8 @@ pub(super) fn redact(
             *generation = lookup.mask(SensitiveKind::ResetGeneration, generation);
         }
     }
-    read.is_valid_for(engine.clone()).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
+    checked_wait_counters(&read, &engine).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    Ok(read)
 }
 
 #[cfg(test)]

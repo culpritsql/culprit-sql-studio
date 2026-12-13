@@ -377,7 +377,7 @@ async fn owned_instance_wait_counters_bind_valid_server_observations_with_unknow
         }
     }
     assert!(!counters.is_empty());
-    assert!(WaitCounterSnapshot::from_source(&description, counters, true).unwrap().is_valid());
+    assert!(description.wait_counter_snapshot(counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(member.source_shutdown(), SourceShutdown::Quiescent);

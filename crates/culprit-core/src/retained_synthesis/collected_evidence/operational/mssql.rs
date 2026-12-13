@@ -1,6 +1,6 @@
 use super::{
-    CapturedOperationalRead, OriginalProjection, Pressure, Result, StorageRead, TelemetryRecord, WaitCounterSnapshot,
-    invalid, record_posture_collected, set_source_state, source_id,
+    CapturedOperationalRead, OriginalProjection, Pressure, Result, StorageRead, TelemetryRecord, invalid,
+    record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
@@ -100,8 +100,9 @@ fn populate_wait_counters(
         }
         rows.push(obs.clone());
     }
-    let read = WaitCounterSnapshot::from_source(original.source(), rows, original.is_read_complete())?;
-    let checked = read.checked_for(snapshot.server.engine.clone()).ok_or_else(|| locate_error!(invalid()))?;
+    let read = original.source().wait_counter_snapshot(rows, original.is_read_complete())?;
+    let checked = crate::telemetry::checked_wait_counters(&read, &snapshot.server.engine)
+        .ok_or_else(|| locate_error!(invalid()))?;
     snapshot.waits = culprit_mssql::activity::waits::database_waits(&checked)?;
     for coverage in &read.sources {
         set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
