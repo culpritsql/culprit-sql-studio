@@ -1,10 +1,9 @@
 //! Core adapter binding `SnapshotDraft` and engine wait notes/activity to `culprit_checks::views::waits`.
 
 use crate::SnapshotDraft as Snapshot;
-use culprit_check_kit::Scan;
 #[cfg(test)]
 use culprit_checks::views::waits::mean_recorded_ms;
-use culprit_checks::views::waits::{WaitBasis, WaitReading, WaitsInput};
+use culprit_checks::views::waits::{WaitReading, WaitsInput};
 use culprit_model::wait_categories::category_info_in;
 use culprit_model::waits::{ActivityReport, WaitsReport};
 use culprit_model::waits::{WaitClass, WaitMechanism};
@@ -92,7 +91,6 @@ fn explain_observations(
         workload: snapshot.workload.as_ref(),
         display_workload: display.workload.as_ref(),
         uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-        is_monitoring: &crate::analysis::support::is_monitoring_text,
         native_wait_mechanism: &|native_type| spec.wait_rules().mechanism(native_type),
         query_handle: &crate::analysis::support::query_handle,
         pending_memory_grants,
@@ -116,10 +114,6 @@ fn activity(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Option<Act
         snapshot.queries().iter().map(|query| (query.id.as_str(), query.text.as_str())),
         |class| category_info_in(class, profile).0,
     ))
-}
-
-pub fn basis_from_scan(scan: &Scan<'_>) -> Option<WaitBasis> {
-    culprit_checks::views::waits::basis_from_scan(scan, crate::analysis::support::is_monitoring_text)
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 use super::{
     QueryStat, Severity, Snapshot, amount_severity_of, counter_days, counter_days_for_rate, counter_rate_per_day,
-    counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, is_monitoring_query_in, is_monitoring_text,
-    log_next_waits, query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change,
+    counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, is_monitoring_query_in, log_next_waits,
+    query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change,
     severity_for_statement_share, severity_for_time_of, statement_handle, statement_handle_of, statement_runs,
     watched_days,
 };
@@ -427,6 +427,9 @@ fn counts_are_per_day_only_over_a_day_of_counters() {
 
 #[test]
 fn system_schema_reads_are_monitoring_on_every_engine() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
+    let is_monitoring_text = |text| owner.spec().is_monitoring_text(text);
     assert!(is_monitoring_text(
         "SELECT `EVENT_NAME` FROM `performance_schema` . `events_waits_summary_global_by_event_name`"
     ));
@@ -1190,6 +1193,14 @@ fn unqualified_catalog_reads_require_the_engine_and_relation_to_agree() {
     }
 }
 
+pub(crate) fn monitored_plan(query: &QueryStat) -> bool {
+    let Some(plan) = &query.plan else { return false };
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    crate::analysis::support::check_query_plan(query, Some(plans))
+        .is_some_and(|input| is_monitoring_query_in(query, input))
+}
+
 #[test]
 fn detached_plan_can_classify_an_unqualified_monitoring_relation() {
     let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
@@ -1199,17 +1210,6 @@ fn detached_plan_can_classify_an_unqualified_monitoring_relation() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let plans = crate::CheckEngines::Admitted(&roster).plans();
     let view = plans.plan_view(&plan).unwrap().unwrap();
-    assert!(!{
-        let query: &crate::QueryStat = &q;
-        let roster = query
-            .plan
-            .as_ref()
-            .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
-        let plans = roster.as_ref().map(|r| crate::CheckEngines::Admitted(r).plans());
-        crate::analysis::support::check_monitoring_query(
-            query,
-            crate::analysis::support::check_query_plan(query, plans),
-        )
-    });
+    assert!(!crate::analysis::support::tests::monitored_plan(&q));
     assert!(is_monitoring_query_in(&q, crate::analysis::plan_presentation::PlanInput::from_view(view)));
 }

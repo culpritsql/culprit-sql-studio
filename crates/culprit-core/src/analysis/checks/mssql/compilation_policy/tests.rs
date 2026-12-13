@@ -78,23 +78,8 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     workload.window_start = Some("2020-01-01T06:00:00Z".into());
     workload.window_end = Some("2020-01-01T12:00:00Z".into());
     workload.window_hours = Some(6.0);
-    let mut query = workload
-        .queries
-        .iter()
-        .find(|q| !{
-            let query: &crate::QueryStat = q;
-            let roster = query
-                .plan
-                .as_ref()
-                .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
-            let plans = roster.as_ref().map(|r| crate::CheckEngines::Admitted(r).plans());
-            crate::analysis::support::check_monitoring_query(
-                query,
-                crate::analysis::support::check_query_plan(query, plans),
-            )
-        })
-        .unwrap()
-        .clone();
+    let mut query =
+        workload.queries.iter().find(|q| !crate::analysis::support::tests::monitored_plan(q)).unwrap().clone();
     query.id = "42".into();
     query.native_identity = Some(identity);
     query.text = "SELECT id FROM dbo.orders OPTION (RECOMPILE)".into();

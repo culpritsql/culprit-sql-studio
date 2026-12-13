@@ -39,7 +39,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::Sn
         .filter(|(_, table)| table.lob_bytes.is_some())
         .map(|(position, table)| {
             let queries = check_queries_touching(snapshot, &table.schema, &table.name, grammar, Some(plans))
-                .filter(|row| !check_monitoring_query(row.query, row.plan))
+                .filter(|row| !check_monitoring_query(row.query, row.plan, source.engine().spec()))
                 .map(|row| StatementLink { position: row.position, writes: writes_rows(&row.query.text) })
                 .collect();
             (position, queries)

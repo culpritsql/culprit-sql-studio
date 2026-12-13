@@ -172,7 +172,6 @@ pub(super) fn with_context<R>(
         &inputs,
         RefineHost {
             dead_explains_bloat: culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT,
-            is_monitoring_text: support::is_monitoring_text,
             statement_handle: support::statement_handle_of,
             rebuild_plan_insights: Some(&rebuild),
             title_with_cost: Some(&title_with_cost),

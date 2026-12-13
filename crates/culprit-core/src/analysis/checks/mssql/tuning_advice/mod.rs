@@ -105,7 +105,7 @@ impl<'a> Measurements<'a> for PairedMeasurements<'a> {
         support::check_queries_touching(self.snapshot, schema, table, self.access.grammar(), Some(self.plans))
             .filter(|row| {
                 row.plan.is_none_or(|plan| plan.wire().engine == self.access.id())
-                    && !support::check_monitoring_query(row.query, row.plan)
+                    && !support::check_monitoring_query(row.query, row.plan, self.access.profile())
             })
             .filter_map(|row| {
                 Some(TableRead { query: queries.get(row.position)?, plan: row.plan.map(|plan| plan.wire().portable()) })

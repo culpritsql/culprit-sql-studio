@@ -109,12 +109,9 @@ pub(crate) fn indexable_scans_for<'a>(
     query: &'a QueryStat,
     input: crate::analysis::plan_presentation::PlanInput<'a>,
 ) -> Vec<u32> {
-    let admitted = culprit_check_kit::statement_handle::app_queries_with_profile(
-        std::slice::from_ref(query),
-        access.profile(),
-        crate::analysis::support::is_monitoring_text,
-    )
-    .map(|query| (position, query, input));
+    let admitted =
+        culprit_check_kit::statement_handle::app_queries_with_profile(std::slice::from_ref(query), access.profile())
+            .map(|query| (position, query, input));
     filtered_scan::select_scans(snapshot, access, admitted)
         .into_iter()
         .flat_map(|group| group.queries)

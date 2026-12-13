@@ -56,7 +56,7 @@ impl SqlLintWorkload for SnapshotWorkload<'_> {
         let mut active = Vec::new();
         for q in self.snapshot.queries() {
             let plan = crate::analysis::support::check_query_plan(q, self.plans);
-            if crate::analysis::support::check_monitoring_query(q, plan)
+            if crate::analysis::support::check_monitoring_query(q, plan, self.profile)
                 || crate::analysis::query_is_history(self.snapshot, q)
             {
                 continue;

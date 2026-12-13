@@ -331,10 +331,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_gist: TextSpec { key: FIXTURE_KEY, args: &[] },
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
-    monitoring_markers: &[],
-    monitoring_prefixes: &[],
-    monitoring_relation_prefix: None,
-    unqualified_monitoring_relations: &[],
+    monitoring: culprit_model::MonitoringProfile::EMPTY,
 };
 
 static GRAMMAR: GrammarProfile = make_grammar(

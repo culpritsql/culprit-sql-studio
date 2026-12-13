@@ -288,11 +288,16 @@ pub const SIDE_EFFECT_FUNCTIONS: &[&str] = &[
     "lo_put",
 ];
 
-pub const MONITORING_MARKERS: &[&str] = &["pg_catalog.", "pg_stat_"];
+pub const MONITORING: culprit_model::MonitoringProfile = culprit_model::MonitoringProfile {
+    schemas: &["information_schema", "pg_catalog"],
+    relation_prefixes: &["pg_stat_"],
+    relations: MONITORING_RELATIONS,
+    functions: &["pg_options_to_table"],
+    bookkeeping_tables: culprit_model::MonitoringProfile::PORTABLE.bookkeeping_tables,
+    statement_keywords: &[],
+};
 
-pub const MONITORING_RELATION_PREFIX: Option<&str> = Some("pg_");
-
-pub const MONITORING_RELATIONS: &[&str] = &[
+const MONITORING_RELATIONS: &[&str] = &[
     "pg_class",
     "pg_attribute",
     "pg_namespace",

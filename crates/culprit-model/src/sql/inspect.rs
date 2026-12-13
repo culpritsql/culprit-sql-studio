@@ -1,5 +1,7 @@
 //! Grammar-scoped relation inspection for plan codecs and SQL consumers.
 
+mod monitoring;
+
 use crate::GrammarProfile;
 
 use super::lexer::{Token, lex_for_grammar, readings_for_grammar};

@@ -446,10 +446,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.sqlite"), args: &[] },
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
-    monitoring_markers: PLAN_POLICY.monitoring_markers,
-    monitoring_prefixes: PLAN_POLICY.monitoring_prefixes,
-    monitoring_relation_prefix: PLAN_POLICY.monitoring_relation_prefix,
-    unqualified_monitoring_relations: PLAN_POLICY.monitoring_relations,
+    monitoring: PLAN_POLICY.monitoring,
 };
 
 pub static PROFILE: Profile = Profile {
@@ -477,10 +474,14 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: ReadUnit::Pages,
     read_per_run_key: key!("common.metric.pages_read_per_run"),
-    monitoring_markers: &["sqlite_master", "sqlite_schema", "sqlite_temp_master", "pragma_", "sqlite_version("],
-    monitoring_prefixes: &["pragma "],
-    monitoring_relation_prefix: None,
-    monitoring_relations: &[],
+    monitoring: culprit_model::MonitoringProfile {
+        schemas: &[],
+        relations: &["sqlite_master", "sqlite_schema", "sqlite_temp_master"],
+        relation_prefixes: &["pragma_"],
+        statement_keywords: &["pragma"],
+        functions: &["sqlite_version"],
+        bookkeeping_tables: culprit_model::MonitoringProfile::PORTABLE.bookkeeping_tables,
+    },
 };
 
 fn unused_index_advice(_server: ServerPolicyInput<'_>, _table_kind: Option<&str>) -> String {

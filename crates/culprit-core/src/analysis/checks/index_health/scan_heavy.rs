@@ -77,7 +77,7 @@ impl<'a> portable::Measurements<'a> for Measurements<'a> {
     fn touching(&self, table: &PortableTable) -> Vec<portable::QueryTouch<'a>> {
         let grammar = self.access.grammar();
         check_queries_touching(self.snapshot, &table.schema, &table.name, grammar, Some(self.plans))
-            .filter(|row| !check_monitoring_query(row.query, row.plan))
+            .filter(|row| !check_monitoring_query(row.query, row.plan, self.access.profile()))
             .filter_map(|row| {
                 Some(portable::QueryTouch {
                     position: row.position,
@@ -144,18 +144,7 @@ mod tests {
             plan.root.children.clear();
         });
         // Using the excluded engine's policy would classify this query as monitoring.
-        assert!({
-            let query: &crate::QueryStat = &query;
-            let roster = query
-                .plan
-                .as_ref()
-                .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
-            let plans = roster.as_ref().map(|r| crate::CheckEngines::Admitted(r).plans());
-            crate::analysis::support::check_monitoring_query(
-                query,
-                crate::analysis::support::check_query_plan(query, plans),
-            )
-        });
+        assert!(crate::analysis::support::tests::monitored_plan(&query));
         let mut unrelated = query.clone();
         unrelated.id = "unrelated".into();
         unrelated.text = "SELECT 1".into();

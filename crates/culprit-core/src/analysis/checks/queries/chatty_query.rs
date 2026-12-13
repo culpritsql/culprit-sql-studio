@@ -38,7 +38,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::Sn
         .iter()
         .enumerate()
         .filter(|(_, query)| {
-            !is_monitoring_query_for_check(query, plans) && !culprit_model::sql::is_session_statement(&query.text)
+            !is_monitoring_query_for_check(query, plans, source.engine().spec())
+                && !culprit_model::sql::is_session_statement(&query.text)
         })
         .map(|(position, query)| (position, write_kind(&query.text, grammar)))
         .collect();

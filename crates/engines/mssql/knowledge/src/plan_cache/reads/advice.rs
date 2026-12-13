@@ -68,25 +68,6 @@ ORDER BY variants DESC OPTION(MAXDOP 1)
     )
 }
 
-/// Statements that read the server's own catalog and statistics (monitoring tools, IDEs, audits): real load, but no
-/// application's literals to fix.
-pub fn is_monitoring_text(text: &str) -> bool {
-    let t = text.to_ascii_lowercase();
-    [
-        "sys.dm_",
-        "sys.query_store",
-        "sys.objects",
-        "sys.columns",
-        "sys.indexes",
-        "information_schema.",
-        "msdb.",
-        " sys.",
-        "(sys.",
-    ]
-    .iter()
-    .any(|marker| t.contains(marker))
-}
-
 pub struct QueryFamilies {
     pub families: Vec<QueryFamily>,
     pub cache_failure: Option<culprit_model::Error>,
@@ -112,7 +93,7 @@ pub async fn query_families<R: SqlServerSession>(
         .await?;
         for row in rows {
             let family = decode_family(&row, FamilySource::QueryStore)?;
-            if is_monitoring_text(&family.sample) {
+            if culprit_mssql_portable::PLAN_POLICY.is_monitoring_text(&family.sample) {
                 monitoring.insert(family.key);
                 continue;
             }
@@ -145,7 +126,7 @@ pub async fn query_families<R: SqlServerSession>(
         Err(error) => return Err(error),
     };
     for family in cached {
-        if monitoring.contains(&family.key) || is_monitoring_text(&family.sample) {
+        if monitoring.contains(&family.key) || culprit_mssql_portable::PLAN_POLICY.is_monitoring_text(&family.sample) {
             continue;
         }
         match families.iter_mut().find(|existing| existing.key == family.key) {

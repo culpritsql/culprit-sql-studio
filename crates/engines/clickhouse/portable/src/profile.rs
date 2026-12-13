@@ -571,10 +571,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     wait_log_category_gist: TextSpec { key: catalog_key!("core.engines.clickhouse.waits"), args: &[] },
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
-    monitoring_markers: PLAN_POLICY.monitoring_markers,
-    monitoring_prefixes: PLAN_POLICY.monitoring_prefixes,
-    monitoring_relation_prefix: PLAN_POLICY.monitoring_relation_prefix,
-    unqualified_monitoring_relations: PLAN_POLICY.monitoring_relations,
+    monitoring: PLAN_POLICY.monitoring,
 };
 
 pub static PROFILE: Profile = Profile {
@@ -603,10 +600,7 @@ pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
     products: PRODUCTS,
     read_unit: ReadUnit::RowsRead,
     read_per_run_key: key!("core.engines.clickhouse.reads"),
-    monitoring_markers: &[],
-    monitoring_prefixes: &[],
-    monitoring_relation_prefix: None,
-    monitoring_relations: &[],
+    monitoring: culprit_model::MonitoringProfile::PORTABLE,
 };
 
 fn unused_index_advice(_: ServerPolicyInput<'_>, _: Option<&str>) -> String {
