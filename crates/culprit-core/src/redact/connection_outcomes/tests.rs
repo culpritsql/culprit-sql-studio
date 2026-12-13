@@ -85,6 +85,104 @@ fn sharing_preserves_native_semantics_and_rates_without_physical_identity_or_pri
 }
 
 #[test]
+fn mysql_global_status_cannot_publish_database_statistics_metadata() {
+    let mut read = sample();
+    read.target =
+        DatabaseIdentity::server(culprit_portable_roster::engine_ids::MYSQL, "fixture", "fixture.invalid", 3306, None)
+            .into();
+    read.sources = vec![StateSourceCoverage::observed("global-status".into(), 1, false)];
+    let row = &mut read.observations[0];
+    row.source = "global-status".into();
+    row.counters.identity = NativeIdentity::new("Connections");
+    row.counters.scope = MeasurementScope::Server;
+    row.counters.properties = BTreeMap::from([
+        ("server_version_num".into(), "914726".into()),
+        ("has_Connections".into(), "true".into()),
+        ("counter_observed_at".into(), "2024-06-02T03:04:05Z".into()),
+        ("datname".into(), "fixture".into()),
+    ]);
+    let counter = &mut row.counters.counters[0];
+    counter.key = "Connections".into();
+    counter.native_name = "Connections".into();
+    counter.native_object = row.source.clone();
+    counter.scope = MeasurementScope::Server;
+    assert!(read.is_valid());
+    let stamps = stamp(&read);
+    let shared = redact(read.clone(), &stamps.lookup()).unwrap();
+    let point = &shared.observations[0];
+    assert!(shared.is_valid());
+    assert_eq!(point.counters.counters, read.observations[0].counters.counters);
+    assert_eq!(shared.profile(point).unwrap().metrics[0].kind, ConnectionOutcomeMetricKind::ConnectionAttempts);
+    assert!(shared.rate(ConnectionOutcomeMetricKind::ConnectionAttempts).is_none());
+    let fields = serde_json::to_string(&point.counters.properties).unwrap();
+    for (name, value) in &read.observations[0].counters.properties {
+        assert!(!fields.contains(name) && !fields.contains(value), "{name}");
+    }
+}
+
+#[test]
+fn database_statistics_publish_only_valid_native_metadata() {
+    let mut read = sample();
+    let properties = &mut read.observations[0].counters.properties;
+    properties.insert("server_version_num".into(), "48917268349172".into());
+    properties.insert("has_sessions".into(), "private-presence".into());
+    properties.remove("counter_observed_at");
+    properties.remove("datname");
+    assert!(read.is_valid());
+    let stamps = stamp(&read);
+    let shared = redact(read, &stamps.lookup()).unwrap();
+    assert!(shared.is_valid());
+    let point = &shared.observations[0];
+    assert!(shared.profile(point).is_some());
+    assert!(shared.rate(ConnectionOutcomeMetricKind::SessionsEstablished).is_none());
+    let fields = serde_json::to_string(&point.counters.properties).unwrap();
+    for invalid in
+        ["server_version_num", "48917268349172", "has_sessions", "private-presence", "datname", "counter_observed_at"]
+    {
+        assert!(!fields.contains(invalid), "{invalid}");
+    }
+}
+
+#[test]
+fn connection_ratio_gaps_keep_their_exact_measurements_without_private_labels() {
+    use culprit_model::native_counters::{CounterRatioGap, CounterRatioKind, CounterRatioSupport, NativeCounterRatio};
+    let mut read = sample();
+    let point = &mut read.observations[0].counters;
+    point.ratio_gaps.push(CounterRatioGap {
+        key: "private-rejected-key".into(),
+        raw_value: "-77".into(),
+        native_object: "private-ratio-object".into(),
+        native_name: "private-ratio-name".into(),
+        native_instance: Some("private-ratio-instance".into()),
+        native_type: "537003264".into(),
+    });
+    point.ratios.push(NativeCounterRatio {
+        kind: CounterRatioKind::BufferCacheHit,
+        numerator: Some(point.ratio_gaps[0].key.clone()),
+        base: None,
+        support: CounterRatioSupport::Unknown,
+        observed_at: None,
+    });
+    let flags = point.ratios[0].issues(point);
+    assert!(read.is_valid());
+    let original = read.clone();
+    let stamps = stamp(&read);
+    for lookup in [stamps.lookup(), StampLookup::shared()] {
+        let shared = redact(read.clone(), &lookup).unwrap();
+        assert!(shared.is_valid());
+        let point = &shared.observations[0].counters;
+        let gap = &point.ratio_gaps[0];
+        let ratio = &point.ratios[0];
+        assert_eq!(ratio.numerator.as_ref(), Some(&gap.key));
+        assert_eq!(gap.raw_value, "-77");
+        assert_eq!(ratio.issues(point), flags);
+        assert!(!serde_json::to_string(point).unwrap().contains("private-"));
+        assert_eq!(redact(shared.clone(), &StampLookup::shared()).unwrap(), shared);
+    }
+    assert_eq!(read, original);
+}
+
+#[test]
 fn invalid_original_identity_is_withheld_with_a_stable_visible_gap_when_sharing() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::SnapshotDraft =
