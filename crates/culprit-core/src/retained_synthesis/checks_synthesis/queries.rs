@@ -194,6 +194,9 @@ mod tests {
         let known = history.finding(&analysis.query_inputs, &finding.queries).unwrap();
         assert_eq!(known.query.unwrap().identity.query_id, query.references.query.as_ref().unwrap().native.id);
         assert!(!known.inputs.is_empty());
+        let mut substituted = analysis.query_inputs.clone();
+        substituted[0].measurements[0].native.id = "unrecorded-fragment".into();
+        assert!(history.finding(&substituted, &finding.queries).is_err());
         finding.queries.push(link("absent-from-this-population"));
         let mixed = history.finding(&analysis.query_inputs, &finding.queries).unwrap();
         assert_eq!(mixed.inputs, known.inputs);
