@@ -157,7 +157,6 @@ pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, 
 pub use crate::reports::page_wait_report::{
     PageWaitActivityEvidence, PageWaitWriterExplanation, PageWaitWriterReport, page_wait_blocking_participation,
 };
-pub use crate::reports::performance_counter_report::PerformanceCounterReport;
 pub use crate::reports::provider_acquisition_report::{
     ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
 };

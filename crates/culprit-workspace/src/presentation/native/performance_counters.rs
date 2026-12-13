@@ -1,7 +1,7 @@
 //! Bounded output uses shared exact display values and keeps every finite qualification.
 use super::statement::preview;
 use super::{SourceQualification, Summary, render_summary};
-use culprit_core::PerformanceCounterReport;
+use crate::reports::mssql::PerformanceCounterReport;
 use culprit_model::{format, t};
 use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
 

@@ -8,8 +8,9 @@ use culprit_model::{
 use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
 use culprit_mssql::resources::performance::{
     DATABASE_PERFORMANCE_COUNTER_PROFILE, PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE,
-    PERFORMANCE_COUNTER_ROWS_PROPERTY, PerformanceCounterFamily,
+    PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 fn sample() -> NativeCounterSet {
     let mut point = super::common::sample();
     let profile = &culprit_mssql::resources::performance::PROFILE;
