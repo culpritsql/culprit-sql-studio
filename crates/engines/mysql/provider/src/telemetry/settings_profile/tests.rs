@@ -465,3 +465,25 @@ async fn unknown_or_replaced_generation_during_an_active_native_stream_never_bor
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
+
+#[tokio::test]
+async fn the_same_settings_read_cannot_queue_a_second_show_or_finalize_before_native_eof() {
+    let budget = budget();
+    let (mut reader, _) = reader(&budget, false, true, true).await;
+    reader.describe().await.unwrap();
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.query_count(), 12);
+    reader.begin().await.unwrap();
+    assert!(reader.begin().await.is_err());
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.query_count(), 12);
+    assert!(!reader.next_batch().await.unwrap().complete);
+    assert!(reader.recheck().await.is_err());
+    assert_eq!(reader.query_count(), 13);
+    assert!(reader.next_batch().await.unwrap().complete);
+    assert!(reader.recheck().await.unwrap().unchanged);
+    assert!(reader.recheck().await.is_err());
+    assert!(reader.begin().await.is_err());
+    assert_eq!(reader.query_count(), 18);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
