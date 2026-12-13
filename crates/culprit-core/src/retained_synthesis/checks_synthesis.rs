@@ -3,7 +3,7 @@
 
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::retained_access::RetainedAccess;
-use crate::{BlockingReport, ChangeEvent, Finding, JobExecutionProjection, ResolvedSnapshot, telemetry::*};
+use crate::{BlockingReport, ChangeEvent, Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{
     ComponentVersion, LocalizedText, ResolvedEngine,
@@ -22,6 +22,7 @@ use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
     catalog::{CatalogSource, selection::CatalogInputs},
+    changes::{ChangeRows, JobChanges},
     finding::FindingRows,
     settings::ComparisonPlan,
 };
@@ -34,7 +35,6 @@ use finding_context::FindingContext;
 pub mod explanations;
 #[cfg(test)]
 mod finding_rows;
-mod job_executions;
 mod operational;
 mod replication_trends;
 mod settings;
@@ -131,7 +131,7 @@ impl ChecksSynthesizer {
         };
         let changes = catalog.changes.compare(&engine.id());
         let primary_settings = catalog.primary_settings.map(SettingsProjection::prepare).transpose()?.map(Box::new);
-        let job_executions = job_executions::JobExecutionPlan::select(primary)?;
+        let job_executions = changes::jobs(primary)?;
         let replication = replication_trends::ReplicationComparison::select(originals)?;
         Ok(NativeReplay {
             selection,
@@ -173,7 +173,7 @@ pub struct NativeReplay<'a> {
     primary_settings: Option<Box<SettingsProjection<'a>>>,
     catalogs: CatalogContext,
     changes: ComparisonPlan<'a, NativeProjection>,
-    job_executions: Option<job_executions::JobExecutionPlan<'a>>,
+    job_executions: Option<JobChanges<'a, TelemetryRecord, crate::JobExecutionIdentity>>,
     replication: Option<replication_trends::ReplicationComparison<'a>>,
 }
 
@@ -246,17 +246,17 @@ impl SynthesisProjection for NativeReplay<'_> {
             settings::findings(*projection, &mut context)?;
         }
         let findings = context.evaluated.then(|| context.rows.finish());
-        let mut changes = match changes.comparison {
-            Some(settings) => changes::project_in(settings, description, builder, engine, budget)?,
-            None => Vec::new(),
-        };
+        let mut rows = ChangeRows::new(description, engine.owner().grammar(), budget);
+        if let Some(settings) = changes.comparison {
+            changes::settings(settings, builder, engine, &mut rows)?;
+        }
         if let Some(comparison) = replication {
-            changes.extend(comparison.project(description, engine, budget)?);
+            comparison.project(&mut rows)?;
         }
-        if let Some(plan) = job_executions {
-            changes.extend(plan.project(description, engine, budget)?);
+        if let Some(jobs) = job_executions {
+            rows.jobs(jobs)?;
         }
-        Ok(ProjectedEvidence { incidents, findings, changes })
+        Ok(ProjectedEvidence { incidents, findings, changes: rows.finish() })
     }
 }
 
