@@ -5,26 +5,11 @@ use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_postgres_knowledge::{
-    paged_capture::{PageHeader, PageRead, PageRow},
+    paged_capture::{PageHeader, PageRow},
     settings::cohort::PostgresSettingsContext,
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_read::NativePagedCapture;
-
-pub fn postgres_page_dataset(read: PageRead) -> SnapshotDataset {
-    match read {
-        PageRead::Statements => SnapshotDataset::StatementCounters,
-        PageRead::Definitions => SnapshotDataset::StatementDefinitions,
-        PageRead::Operational | PageRead::InstanceOperational => SnapshotDataset::Operational,
-        PageRead::Settings => SnapshotDataset::Settings,
-        PageRead::Tables => SnapshotDataset::Tables,
-        PageRead::Indexes => SnapshotDataset::Indexes,
-        PageRead::Replication => SnapshotDataset::Replication,
-        PageRead::Sequences => SnapshotDataset::Sequences,
-        PageRead::Cleanup => SnapshotDataset::Cleanup,
-        PageRead::Catalog(kind) => kind.into(),
-    }
-}
 
 pub struct PostgresPageBinding;
 
@@ -38,23 +23,17 @@ impl<
 > PageBinding<R> for PostgresPageBinding
 {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
-        let snapshot = PagedSnapshotDescription {
-            dataset: postgres_page_dataset(header.read),
-            observed_from: header.observed_from.clone(),
-            sources: header.sources.clone(),
-        };
-        let observation = match &header.execution {
-            Some(execution) => SourceObservation::paged_acquisition(
-                snapshot,
-                Box::new(execution.clone()),
-                header.settings.clone().map(Into::into),
-            ),
+        let snapshot = header.snapshot();
+        let observation = match header.acquisition() {
+            Some((execution, settings)) => {
+                SourceObservation::paged_acquisition(snapshot, execution.clone(), settings.cloned().map(Into::into))
+            }
             None => SourceObservation::paged(snapshot),
         };
         Ok(CollectionDescription {
-            target: header.target.clone(),
-            partition: header.partition.clone(),
-            source: header.read.name().into(),
+            target: header.target().clone(),
+            partition: header.partition().clone(),
+            source: header.source().into(),
             continuity: SourceContinuity::Unverified,
             observation,
         })

@@ -1,5 +1,5 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
-use super::{Capability, Category, CheckInfo, Finding, scan_groups_in};
+use super::{Capability, Category, CheckInfo, Finding};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::diagnosis;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -34,25 +34,21 @@ fn run(
     source: crate::ResolvedSnapshot<'_>,
     scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_model::error::Result<Vec<Finding>> {
-    let diagnosis = bind(source, diagnosis::admitted_catalog(source, scan)?);
+    let scans = diagnosis::admitted_scans(source, scan)?;
+    let diagnosis = bind(source, &scans);
     Ok(culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
+    scans: &'a culprit_checks::indexes::filter_groups::PreparedScans<'a>,
 ) -> portable::ScanHeavyCheck<'a, impl portable::Measurements> {
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    let planned = if source.engine().spec().check_support().scan_heavy {
-        scan_groups_in(snapshot, access, Some(plans)).into_iter().map(|group| (group.schema, group.table)).collect()
-    } else {
-        Vec::new()
-    };
     portable::ScanHeavyCheck::bind(
-        catalog,
-        Measurements { snapshot, access, plans, planned },
+        scans,
+        Measurements { snapshot, access, plans },
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
     )
 }
@@ -61,7 +57,6 @@ struct Measurements<'a> {
     snapshot: &'a Snapshot,
     access: culprit_model::engine_access::EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'a>,
-    planned: Vec<(String, String)>,
 }
 
 impl portable::Measurements for Measurements<'_> {
@@ -71,12 +66,6 @@ impl portable::Measurements for Measurements<'_> {
             .filter(|row| !check_monitoring_query(row.query, row.plan, self.access.profile()))
             .map(|row| portable::TableRead { position: row.position, access: row.access })
             .collect()
-    }
-
-    fn filtered_scan_covers(&self, table: &PortableTable) -> bool {
-        self.planned
-            .iter()
-            .any(|(schema, name)| table.schema.eq_ignore_ascii_case(schema) && table.name.eq_ignore_ascii_case(name))
     }
 
     fn handle(&self, query: &PortableQuery) -> culprit_check_kit::statement_handle::Handle {
@@ -116,50 +105,71 @@ mod tests {
                 self.0.map(|position| portable::TableRead { position, access: TableAccess::PlanScan }).into()
             }
 
-            fn filtered_scan_covers(&self, _: &PortableTable) -> bool {
-                false
-            }
-
             fn handle(&self, query: &PortableQuery) -> Handle {
                 super::query_handle_of(query)
             }
         }
 
-        let snapshot = frequent_table_scans();
+        let mut snapshot = frequent_table_scans();
+        for query in &mut snapshot.workload.as_mut().unwrap().queries {
+            query.plan = None;
+        }
         let roster = culprit_portable_roster::builtin_roster();
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let contributions = Contributions::default();
         let scan = Scan::open(inputs.base(), source.engine(), &contributions).unwrap();
-        let catalog = super::diagnosis::admitted_catalog(source, &scan).unwrap();
+        let scans = super::diagnosis::admitted_scans(source, &scan).unwrap();
         let statement_count = scan.base().queries().len();
         assert!(statement_count >= 2);
-        let check = |last| {
-            portable::ScanHeavyCheck::bind(
-                catalog.clone(),
-                Reads([0, last]),
-                culprit_model::CheckId::parse(ID).unwrap(),
-            )
-        };
+        let check =
+            |last| portable::ScanHeavyCheck::bind(&scans, Reads([0, last]), culprit_model::CheckId::parse(ID).unwrap());
         assert!(check(1).run(&scan).is_ok());
         assert!(check(statement_count).run(&scan).is_err());
     }
 
     #[test]
     fn a_registered_check_refuses_an_excluded_plan_but_accepts_absent_plan_evidence() {
+        // An ordinary source table shares a qualified name with a different engine's catalog.
+        check_excluded_plan(
+            culprit_portable_roster::engine_ids::MSSQL,
+            ("sys", "objects"),
+            "SELECT * FROM sys.objects WHERE object_id = 42",
+            true,
+        );
+    }
+
+    #[test]
+    fn a_mixed_application_read_stays_visible_after_an_excluded_plan_is_removed() {
+        check_excluded_plan(
+            culprit_portable_roster::engine_ids::YUGABYTE,
+            ("public", "orders"),
+            "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1",
+            false,
+        );
+    }
+
+    fn check_excluded_plan(
+        owner: culprit_model::EngineId,
+        (schema, table): (&str, &str),
+        sql: &str,
+        monitoring_for_plan: bool,
+    ) {
         let mut snapshot = frequent_table_scans();
+        snapshot.tables[0].schema = schema.into();
+        snapshot.tables[0].name = table.into();
         let mut query = snapshot.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
-        query.id = "orders-read".into();
-        query.text = "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1".into();
+        let expected_id = format!("{table}-read");
+        query.id = expected_id.clone();
+        query.text = sql.into();
         let plan = query.plan.as_mut().unwrap();
+        *plan = crate::analysis::plan_fixture::for_owner(plan, owner);
         crate::analysis::plan_fixture::edit(plan, |plan| {
-            plan.engine = culprit_portable_roster::engine_ids::YUGABYTE;
             plan.root.kind = NodeKind::Scan;
-            plan.root.object = Some("public.orders".into());
+            plan.root.object = Some(format!("{schema}.{table}"));
             plan.root.children.clear();
         });
-        // Using the excluded engine's policy would classify this query as monitoring.
-        assert!(crate::analysis::support::tests::monitored_plan(&query));
+        assert_eq!(crate::analysis::support::tests::monitored_plan(&query), monitoring_for_plan);
         let mut unrelated = query.clone();
         unrelated.id = "unrelated".into();
         unrelated.text = "SELECT 1".into();
@@ -173,12 +183,13 @@ mod tests {
             .into_iter()
             .find(|check| check.info_in(CheckEngines::Admitted(&roster)).id == ID)
             .unwrap();
+        assert!(!access.profile().is_monitoring_text(sql));
         assert!(check.run_in(&snapshot, access, plans).is_err());
 
         snapshot.workload.as_mut().unwrap().queries[1].plan = None;
         let without_plan = check.run_in(&snapshot, access, plans).unwrap();
         assert_eq!(without_plan.len(), 1);
-        assert_eq!(without_plan[0].queries[0].id, "orders-read");
+        assert_eq!(without_plan[0].queries[0].id, expected_id);
         assert!(without_plan[0].fix.as_ref().unwrap().sql.is_none());
     }
 }

@@ -4,6 +4,7 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::StorageRead;
 use culprit_core::{CommitPipelineFact, CommitPipelineReport};
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::plan::digest;
 use culprit_model::time::ResetMarker;
 use culprit_model::{
@@ -98,7 +99,7 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
     let captures = captures(Case::Exact, 1_180_000).await;
     for (index, capture) in captures[3..].iter().enumerate() {
         let original = capture.verified_original().unwrap();
-        let raw = culprit_core::retained_synthesis::operational_read_from_original(&original).unwrap();
+        let raw = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap();
         let read = StorageRead::from_source(original.source(), raw.observations, true).unwrap();
         let summary = culprit_core::analysis::storage::explain(&read).unwrap().file_summary.unwrap();
         assert_eq!(summary.source_state, SourceState::Collected, "each original census is coherent before comparison");

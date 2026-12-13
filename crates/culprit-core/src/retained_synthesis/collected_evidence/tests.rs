@@ -8,6 +8,7 @@ use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
 use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::*;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_evidence::original_projection::state::complete_catalog;
 use culprit_model::EngineId;
 use culprit_model::{
@@ -803,6 +804,7 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
 
 struct BorrowedProjection<'a> {
     proof: &'a dyn OriginalProjection<NativeProjection>,
+    streams: Option<Vec<(TelemetryStream, u32)>>,
     source: &'a CollectionDescription,
     receipt: DiagnosticCaptureRef,
     rows: Option<Vec<crate::evidence::OriginalProjectionRecord<'a>>>,
@@ -811,7 +813,14 @@ struct BorrowedProjection<'a> {
 
 impl<'a> BorrowedProjection<'a> {
     fn header_only(proof: &'a dyn OriginalProjection<NativeProjection>, source: &'a CollectionDescription) -> Self {
-        Self { proof, source, receipt: proof.original().clone(), rows: None, gaps: proof.gaps().to_vec() }
+        Self {
+            proof,
+            streams: None,
+            source,
+            receipt: proof.original().clone(),
+            rows: None,
+            gaps: proof.gaps().to_vec(),
+        }
     }
 
     fn from_proof(proof: &'a dyn OriginalProjection<NativeProjection>) -> Self {
@@ -848,11 +857,17 @@ impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
     }
 
     fn captured_rows(&self, stream: TelemetryStream) -> Option<u32> {
-        self.proof.captured_rows(stream)
+        match &self.streams {
+            Some(streams) => streams.iter().find(|(selected, _)| *selected == stream).map(|(_, count)| *count),
+            None => self.proof.captured_rows(stream),
+        }
     }
 
     fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_> {
-        self.proof.selected_streams()
+        match &self.streams {
+            Some(streams) => Box::new(streams.iter().map(|(stream, _)| *stream)),
+            None => self.proof.selected_streams(),
+        }
     }
 
     fn collected_from(&self) -> &str {
@@ -1346,6 +1361,47 @@ async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_an
     assert!(partial[0].runtime_totals.is_none());
     assert!(partial[0].workload.is_none());
     assert!(invalid.is_empty(), "accepted invalid projections: {invalid:?}");
+}
+
+#[tokio::test]
+async fn a_missing_operational_row_does_not_change_the_original_stream_or_population() {
+    let (source, rows) = captures::backup_history();
+    let capture = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        614,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let original = capture.verified_original().unwrap();
+    let stream = TelemetryStream::OperationalSamples;
+    let count = original.captured_rows(stream).unwrap();
+    let mut partial = BorrowedProjection::from_proof(&original);
+    let omitted = partial.rows.as_mut().unwrap().remove(0);
+    partial.gaps.push(EvidenceGap {
+        stream: Some(stream),
+        batch_id: Some(omitted.batch_id().into()),
+        row_ordinal: Some(omitted.row_ordinal() + 1),
+        reason: culprit_protocol::EvidenceGapReason::MissingRows,
+    });
+    let accepted = CapturedRows::<crate::Observation>::reconstruct(&partial).unwrap();
+    assert!(!accepted.read_complete);
+    assert_eq!(accepted.description.observation.snapshot().unwrap().records, count);
+    assert_eq!(accepted.observations.len() + 1, count as usize);
+    let mut wrong = Vec::new();
+    for (case, streams) in [
+        ("larger", vec![(stream, count + 1)]),
+        ("smaller", vec![(stream, count - 1)]),
+        ("repeated", vec![(stream, count), (stream, count)]),
+        ("unrelated", vec![(stream, count), (TelemetryStream::QueryRuntime, 0)]),
+    ] {
+        partial.streams = Some(streams);
+        if CapturedRows::<crate::Observation>::reconstruct(&partial).is_ok() {
+            wrong.push(case);
+        }
+    }
+    assert!(wrong.is_empty(), "accepted changed stream declarations {wrong:?}");
 }
 
 #[tokio::test]

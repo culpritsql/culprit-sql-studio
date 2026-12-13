@@ -1,5 +1,8 @@
 //! Qualify a retained snapshot once, preserving native source order and each source's original row order.
-use super::{ExportProjection, OriginalProjection, invalid};
+use super::{
+    ExportProjection, OriginalProjection, invalid,
+    references::{SelectedRows, ordered_stream},
+};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
 use culprit_model::{
     DatabaseIdentity, ObservationBounds, Result, SharedResourceIdentity, SharedResourceKind,
@@ -7,7 +10,9 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     locate_error,
 };
-use culprit_protocol::captured_snapshot::population::SourcePopulation;
+use culprit_protocol::captured_snapshot::{
+    CapturedPopulation, CapturedSnapshotPosition, CapturedSnapshotRead, population::SourcePopulation,
+};
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, RetainedRecord, SnapshotStreams, StateSnapshotDescription,
 };
@@ -99,19 +104,63 @@ impl<'a, T> CapturedRows<'a, T> {
     {
         let source = original.source();
         let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let selected = Self::snapshot_stream(original, native)?;
+        let records = selected.into_iter().map(|record| T::read(source, &record.row().record));
+        Self::group(source.target(), native, records, original.is_read_complete())
+    }
+
+    /// Reconstruct an owned snapshot for native consumers that must retain it. Sparse selections
+    /// preserve their original positions and can never change the declared stream population.
+    pub fn reconstruct<Row>(
+        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+    ) -> Result<CapturedSnapshotRead<Row::Source, T>>
+    where
+        Row: RetainedRecord + From<T> + 'a,
+        Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row> + Clone,
+        T: SnapshotRow<Row> + Clone,
+    {
+        let source = original.source();
+        let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let selected = Self::snapshot_stream(original, native)?;
+        let mut positions = Vec::with_capacity(selected.len());
+        let mut observations = Vec::with_capacity(selected.len());
+        for record in selected {
+            let (_, row) = T::read(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
+            positions.push(CapturedSnapshotPosition {
+                row_ordinal: record.row_ordinal(),
+                payload_sha256: record.native_payload_sha256().into(),
+            });
+            observations.push(row.clone());
+        }
+        CapturedSnapshotRead::captured(
+            source.clone(),
+            original.original().clone(),
+            positions,
+            observations,
+            original.is_read_complete(),
+        )
+    }
+
+    fn snapshot_stream<Row: RetainedRecord + 'a>(
+        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        native: &StateSnapshotDescription<<Row::Source as SnapshotEnvelope>::Dataset>,
+    ) -> Result<SelectedRows<'a, Row>>
+    where
+        Row::Source: SnapshotEnvelope,
+        T: SnapshotRow<Row>,
+    {
         let stream = T::FAMILY.stream();
         if native.dataset.snapshot_streams().first() != Some(&stream) {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
-        let selected = super::references::ordered_stream(original, stream)?;
+        let selected = ordered_stream(original, stream)?;
         if original.captured_rows(stream) != Some(native.records)
             || original.selected_streams().count() != 1
             || selected.len() != original.records().len()
         {
             return Err(locate_error!(invalid()));
         }
-        let records = selected.into_iter().map(|record| T::read(source, &record.row().record));
-        Self::group(source.target(), native, records, original.is_read_complete())
+        Ok(selected)
     }
 
     fn group<Dataset: SnapshotStreams>(

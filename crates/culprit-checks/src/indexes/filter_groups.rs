@@ -1,19 +1,22 @@
 //! Select indexable scans using admitted plans and measured or estimated selectivity.
+use super::AdmittedCatalog;
 use super::catalog::SearchIndex;
+use super::filtered_scan::disabled_leading_index;
 use super::filtered_scan::{leading_index, measured_keeps_few_in, plan_target_in, scan_rows_in};
+use culprit_check_kit::Scan;
 use culprit_check_kit::index_remedy::{CatalogIndex, IndexShape};
 use culprit_check_kit::predicate_columns::predicate_columns;
 use culprit_model::plan::{
     INDEX_KEEPS_AT_MOST, NodeKind, PlanNode, PortablePlan, condition_count, fixed_filtered_guess,
 };
-use culprit_model::workload::QueryStat;
+use culprit_model::workload::{QueryStat, Workload};
+use culprit_model::{EngineRefusal, Result, Roster};
 use culprit_model::{format, t};
 
 pub struct PlanReading<'a, Q> {
     pub position: usize,
     pub query: &'a Q,
-    pub plan: &'a PortablePlan,
-    pub share: f64,
+    pub input: culprit_plans::insights::PlanInput<'a>,
 }
 
 /// Scan selection reads only the catalog facts needed to interpret a plan.
@@ -96,21 +99,81 @@ impl ScanGroup<'_> {
     }
 }
 
+/// A selective scan competes with the full-scan and unused-index diagnoses.
+/// All three consume the same statement positions, node references and catalog.
+pub struct PreparedScans<'a> {
+    catalog: AdmittedCatalog<'a>,
+    groups: Vec<ScanGroup<'a>>,
+}
+
+impl<'a> PreparedScans<'a> {
+    pub fn admit(
+        catalog: AdmittedCatalog<'a>,
+        scan: &Scan<'a>,
+        roster: &Roster,
+        permits_table: impl Fn(&str, &str) -> bool,
+    ) -> Result<Self> {
+        let profile = catalog.require_scan(scan)?;
+        if !std::ptr::eq(roster.require(profile.id)?.spec(), profile) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let support = profile.check_support();
+        let workload = catalog.base().fields().workload.as_ref();
+        if workload.is_none() || !(support.index_usage_or_filtered || support.scan_heavy) {
+            return Ok(Self { catalog, groups: Vec::new() });
+        }
+        let mut readings = Vec::new();
+        for (position, query) in scan.application_queries() {
+            let Some(plan) = &query.plan else { continue };
+            let policy = roster.require(&plan.engine)?.plan_policy();
+            let input = culprit_plans::insights::PlanInput::for_policy(plan, policy);
+            readings.push(PlanReading { position, query, input });
+        }
+        let groups = select(readings.into_iter(), workload, profile, &catalog, permits_table);
+        Ok(Self { catalog, groups })
+    }
+
+    pub fn catalog(&self) -> &AdmittedCatalog<'a> {
+        &self.catalog
+    }
+
+    pub(super) fn groups(&self) -> &[ScanGroup<'a>] {
+        &self.groups
+    }
+
+    pub(super) fn covers_table(&self, schema: &str, table: &str) -> bool {
+        self.groups
+            .iter()
+            .any(|group| group.schema.eq_ignore_ascii_case(schema) && group.table.eq_ignore_ascii_case(table))
+    }
+
+    pub fn covered_or_rebuilt(&self) -> Result<Vec<usize>> {
+        let rebuilt = self.groups.iter().filter_map(|group| disabled_leading_index(&self.catalog, group));
+        self.catalog.covered_or_rebuilt(rebuilt)
+    }
+}
+
 pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
     queries: impl Iterator<Item = PlanReading<'a, QueryStat<P, C, V, W>>>,
+    workload: Option<&Workload<P, C, V, W>>,
     profile: &culprit_model::Profile,
     catalog: &impl ScanCatalog,
     permits_table: impl Fn(&str, &str) -> bool,
 ) -> Vec<ScanGroup<'a>> {
+    let Some(workload) = workload else { return Vec::new() };
     let reads_count_examined_rows = profile.statement_metrics().reads == culprit_model::ReadUnit::RowsExamined;
     let mut groups: Vec<ScanGroup> = Vec::new();
-    for PlanReading { position, query, plan, share } in queries {
-        if share < 0.005 {
+    for PlanReading { position, query, input } in queries {
+        let Some(impact) = culprit_check_kit::workload_finding::query_impact(workload, &[query]) else { continue };
+        if impact.share < 0.005 {
             continue;
         }
+        // A pasted plan owns its catalog references. Measurements still belong to the workload.
+        let policy = input.policy().plan_profile();
+        let plan = input.wire();
         let nodes = plan.nodes();
         for &node in &nodes {
-            if culprit_plans::insights::original_indexed_view_input(profile.plan, node) {
+            if culprit_plans::insights::original_indexed_view_input(policy, node) {
                 continue;
             }
             if !matches!(node.kind, NodeKind::Scan | NodeKind::Seek) {
@@ -129,7 +192,7 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
             {
                 continue;
             }
-            let Some((schema, table)) = plan_target_in(catalog.database(), profile.plan, node) else { continue };
+            let Some((schema, table)) = plan_target_in(catalog.database(), policy, node) else { continue };
             if !permits_table(&schema, &table) {
                 continue;
             }

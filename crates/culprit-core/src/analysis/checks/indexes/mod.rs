@@ -1,8 +1,6 @@
 #[cfg(test)]
 pub(crate) use crate::analysis::support::counters_may_be_reset;
-pub(crate) use crate::analysis::support::{
-    check_query_plan, large_includes_in, query_impact, since_phrase_in, writes_per_day,
-};
+pub(crate) use crate::analysis::support::{check_query_plan, large_includes_in, since_phrase_in, writes_per_day};
 pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
 pub(crate) use culprit_model::{Capability, Fix, t};

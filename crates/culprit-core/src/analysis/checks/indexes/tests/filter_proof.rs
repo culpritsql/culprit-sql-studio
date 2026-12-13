@@ -124,6 +124,57 @@ fn filtered_scan_keeps_the_original_statement_node_and_disabled_index_after_filt
 }
 
 #[test]
+fn admitted_plan_policy_alone_selects_the_parent_for_a_filtered_partition_scan() {
+    use crate::analysis::indexes::scan_groups;
+    use culprit_portable_roster::engine_ids::{POSTGRES, YUGABYTE};
+
+    fn partition(plan: &mut culprit_model::plan::PortablePlan) -> &mut culprit_model::plan::PlanNode {
+        let mut node = &mut plan.root;
+        while node.names.relation.is_none() {
+            node = node.children.first_mut().unwrap();
+        }
+        node
+    }
+
+    let foreign = crate::analysis::waits::snapshot_with(POSTGRES);
+    let mut snapshot = crate::analysis::waits::snapshot_with(YUGABYTE);
+    let lookup = |snapshot: &Snapshot| {
+        snapshot.queries().iter().find(|q| q.text.contains("orders WHERE customer_id")).unwrap().clone()
+    };
+    let mut query = lookup(&snapshot);
+    query.plan = lookup(&foreign).plan;
+    crate::analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+        let node = partition(plan);
+        let parent = node.names.relation.take().unwrap();
+        assert_eq!(parent.relation.as_str(), "orders");
+        node.facts_mut().table_kind = Some("timescale-chunk".into());
+        node.names.partition_parent = Some(parent);
+        node.object = Some("_timescaledb_internal._hyper_34_12_chunk".into());
+        node.names.relation = crate::analysis::plan_fixture::relation(node.object.as_deref().unwrap());
+    });
+    snapshot.workload.as_mut().unwrap().queries = vec![query];
+    let groups = scan_groups(&snapshot);
+    let [group] = groups.as_slice() else { panic!("one selective lookup") };
+    assert_eq!((group.schema.as_str(), group.table.as_str()), ("public", "orders"));
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let access = crate::analysis::test_engine_access(&snapshot);
+    let engines = crate::CheckEngines::Admitted(&roster);
+    let check = crate::analysis::all().into_iter().find(|check| check.info_in(engines).id == "filtered-scan").unwrap();
+    let findings = check.run_in(&snapshot, access, engines.plans()).unwrap();
+    let [finding] = findings.as_slice() else { panic!("one parent recommendation") };
+    assert_eq!(finding.id, "filtered-scan:public.orders(customer_id)");
+
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    crate::analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+        let node = partition(plan);
+        node.names.partition_parent = None;
+    });
+    assert!(scan_groups(&snapshot).is_empty());
+    assert!(check.run_in(&snapshot, access, engines.plans()).unwrap().is_empty());
+}
+
+#[test]
 fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring() {
     use crate::analysis::indexes::{indexable_scans_for, scan_groups};
     use crate::analysis::support::check_query_plan;

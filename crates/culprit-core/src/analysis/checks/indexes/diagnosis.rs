@@ -106,6 +106,17 @@ pub(crate) fn admitted_catalog<'a>(
     AdmittedCatalog::admit(scan, &catalog_contribution(source)?)
 }
 
+pub(crate) fn admitted_scans<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    scan: &Scan<'a>,
+) -> kit::Result<culprit_checks::indexes::filter_groups::PreparedScans<'a>> {
+    let catalog = admitted_catalog(source, scan)?;
+    let owner = crate::native_spec(source.engine());
+    culprit_checks::indexes::filter_groups::PreparedScans::admit(catalog, scan, source.roster(), |schema, table| {
+        owner.permits_table_index_advice(source.wire(), schema, table)
+    })
+}
+
 pub(crate) fn catalog_checks<'a>(catalog: &AdmittedCatalog<'a>) -> [culprit_checks::indexes::CatalogCheck<'a>; 3] {
     use culprit_checks::indexes::{CatalogCheck, CatalogRule};
     [
@@ -305,7 +316,8 @@ mod tests {
         let plans = CheckEngines::Admitted(&roster).plans();
 
         assert!(admitted_catalog(resolved, &another).is_err());
-        let admitted = admitted_catalog(resolved, &scan).unwrap();
+        let scans = super::admitted_scans(resolved, &scan).unwrap();
+        let admitted = scans.catalog();
         let size = scan.base().fields().indexes.len();
         assert!(admitted.covered_or_rebuilt([0, size].into_iter()).is_err());
         assert_eq!(admitted.covered_drop(size), None);
@@ -313,14 +325,14 @@ mod tests {
         assert!(incomplete.indexes.pop().is_some());
         let incomplete = crate::ResolvedSnapshot::resolve(&incomplete, &roster).unwrap();
         assert!(admitted_catalog(incomplete, &scan).is_err());
-        let [duplicate, overlap, over_indexed] = catalog_checks(&admitted);
-        let filtered = indexes::bind_filtered(resolved, admitted.clone());
-        let unused = indexes::bind_unused(resolved, admitted.clone()).unwrap();
+        let [duplicate, overlap, over_indexed] = catalog_checks(admitted);
+        let filtered = indexes::bind_filtered(resolved, &scans);
+        let unused = indexes::bind_unused(resolved, &scans).unwrap();
         let foreign_key = indexes::bind_foreign_keys(resolved, admitted.clone());
-        let scans = index_health::bind(resolved, admitted);
+        let full_scans = index_health::bind(resolved, &scans);
         let missing = crate::analysis::checks::mssql::missing_index::bind(resolved, inputs.base());
         let catalog: [&dyn kit::Check; 8] =
-            [&duplicate, &overlap, &over_indexed, &scans, &unused, &filtered, &foreign_key, &missing];
+            [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, &missing];
         for check in catalog {
             if check.declaration().applies(resolved.engine()) {
                 assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);

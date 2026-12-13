@@ -5,8 +5,6 @@ use crate::{Finding, IndexStat};
 use culprit_model::Capability;
 use culprit_model::finding::{Category, CheckInfo};
 
-use crate::analysis::indexes::scan_groups_in;
-
 mod over_indexed;
 mod overlapping_index;
 mod scan_heavy;

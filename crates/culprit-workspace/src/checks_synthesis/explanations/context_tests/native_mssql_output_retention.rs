@@ -15,6 +15,7 @@ use crate::collector::{
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{NativeActivityIdentity, error::Result, identity::FocusedRequestMembership};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
@@ -84,7 +85,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     eprintln!("owned mssql output retention phase: evaluate OutputGrantRetention active + ended + resolved Gold");
     // 1. Verify OutputGrantRetention positive, ended, and resolved Gold.
     let grant_answer = build_grant_answer(r_basis, r_grant, &output_focus, &output_id)?;
-    let grant_read = culprit_core::retained_synthesis::operational_read_from_original(&r_grant.verified_original()?)?;
+    let grant_read = CapturedRows::<culprit_core::Observation>::reconstruct(&r_grant.verified_original()?)?;
     let grant_report = culprit_core::analysis::output_grant_retention::explain(
         &grant_answer,
         &grant_read,
@@ -96,8 +97,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     assert_eq!(grant_report.status, OutputGrantRetentionStatus::Observed);
 
     let grant_ended_answer = build_grant_answer(r_basis, r_grant_ended, &output_focus, &output_id)?;
-    let grant_ended_read =
-        culprit_core::retained_synthesis::operational_read_from_original(&r_grant_ended.verified_original()?)?;
+    let grant_ended_read = CapturedRows::<culprit_core::Observation>::reconstruct(&r_grant_ended.verified_original()?)?;
     let grant_ended_report = culprit_core::analysis::output_grant_retention::explain(
         &grant_ended_answer,
         &grant_ended_read,

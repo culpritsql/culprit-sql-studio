@@ -7,6 +7,7 @@ use culprit_model::catalog::TableStat;
 use culprit_model::finding::{AdviceDisposition, ElapsedTimeExplanation, FindingRole, QueryRef, WorkloadDependency};
 use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 use culprit_model::workload::QueryStat;
+use filter_groups::PreparedScans;
 use wording::{BetweenScans, IndexWriteCost};
 
 use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
@@ -25,19 +26,18 @@ struct QueryTouch<'a> {
 
 pub trait Measurements: Send + Sync {
     fn touching(&self, table: &TableStat) -> Vec<TableRead>;
-    fn filtered_scan_covers(&self, table: &TableStat) -> bool;
     fn handle(&self, query: &QueryStat) -> Handle;
 }
 
 pub struct ScanHeavyCheck<'a, M> {
-    catalog: AdmittedCatalog<'a>,
+    scans: &'a PreparedScans<'a>,
     measures: M,
     declaration: CheckDecl,
 }
 
 impl<'a, M: Measurements> ScanHeavyCheck<'a, M> {
-    pub fn bind(catalog: AdmittedCatalog<'a>, measures: M, id: culprit_model::CheckId) -> Self {
-        Self { catalog, measures, declaration: declaration(id) }
+    pub fn bind(scans: &'a PreparedScans<'a>, measures: M, id: culprit_model::CheckId) -> Self {
+        Self { scans, measures, declaration: declaration(id) }
     }
 }
 
@@ -49,8 +49,8 @@ impl<'a, M: Measurements> Diagnosis for ScanHeavyCheck<'a, M> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let profile = self.catalog.require_scan(scan)?;
-        Ok(scan_heavy_tables(&self.catalog, profile, &self.measures)?.into_iter().map(decide).collect())
+        let profile = self.scans.catalog().require_scan(scan)?;
+        Ok(scan_heavy_tables(self.scans, profile, &self.measures)?.into_iter().map(decide).collect())
     }
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
@@ -184,10 +184,11 @@ enum Shown {
 }
 
 fn scan_heavy_tables<'s>(
-    catalog: &AdmittedCatalog<'s>,
+    selected: &PreparedScans<'s>,
     profile: &culprit_model::Profile,
     measures: &dyn Measurements,
 ) -> Result<Vec<ScanHeavy<'s>>> {
+    let catalog = selected.catalog();
     let base = catalog.base;
     let reading = catalog.reading;
     let mut out = Vec::new();
@@ -206,7 +207,7 @@ fn scan_heavy_tables<'s>(
             continue;
         }
         // A captured plan already names the filter and the index to add: the filtered-scan finding says it better.
-        if measures.filtered_scan_covers(t) {
+        if selected.covers_table(&t.schema, &t.name) {
             continue;
         }
         let touching = measures
