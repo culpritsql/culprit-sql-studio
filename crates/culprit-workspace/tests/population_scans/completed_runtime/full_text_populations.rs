@@ -51,11 +51,11 @@ async fn completed_full_text_original_attaches_only_after_scan_shutdown_and_repl
                 .all(|report| culprit_core::facts::mssql::full_text_populations(&report.snapshot).is_empty()
                     && report.sections.full_text_populations().is_none())
         );
-        let expected = serde_json::to_value(&result.requested.sections.full_text_populations()).unwrap();
+        let expected = serde_json::to_value(result.requested.sections.full_text_populations()).unwrap();
         let id = result.requested.snapshot.id.clone();
         drop(captured);
         let replay = workspace.report_at("shop", &id).unwrap();
-        assert_eq!(serde_json::to_value(&replay.sections.full_text_populations()).unwrap(), expected);
+        assert_eq!(serde_json::to_value(replay.sections.full_text_populations()).unwrap(), expected);
         assert_eq!(
             *culprit_workspace::reports::displayed_detail(
                 &serde_json::to_value(culprit_workspace::reports::display(&replay)).unwrap(),
