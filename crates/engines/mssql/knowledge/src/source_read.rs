@@ -5,6 +5,7 @@ pub mod execution_profile;
 pub mod logical;
 mod operational;
 pub mod output_grant;
+pub mod prerequisite;
 pub mod query_compilation;
 pub mod relational_input;
 pub mod temporary;
