@@ -16,7 +16,7 @@ use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_
 
 use crate::telemetry::valid_key;
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
-use culprit_model::{NativeActivityIdentity, SharedResourceKind};
+use culprit_model::NativeActivityIdentity;
 use culprit_mssql::query_store::failure::QueryHistoryFailure;
 use culprit_protocol::ActivityPopulation;
 use culprit_protocol::TelemetryRange;
@@ -30,9 +30,7 @@ pub use provider::{
     mysql_purged_gtids_from_observation,
 };
 mod qualification;
-pub use qualification::{
-    DiagnosticInputIneligibility, DiagnosticInputQualification, diagnostic_original_input_qualification,
-};
+pub use qualification::{DiagnosticInputQualification, diagnostic_original_input_qualification};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -75,7 +73,8 @@ impl DiagnosticSourceKind {
                 TelemetryCollection::QueryHistory
                     | TelemetryCollection::DeadlockHistory
                     | TelemetryCollection::Snapshot(
-                        SnapshotDataset::Operational
+                        SnapshotDataset::StatementCounters
+                            | SnapshotDataset::Operational
                             | SnapshotDataset::Sequences
                             | SnapshotDataset::Replication
                             | SnapshotDataset::Jobs
@@ -190,19 +189,6 @@ impl DiagnosticOriginalCondition {
         }
     }
 
-    fn source_kind(&self) -> DiagnosticSourceKind {
-        match self {
-            Self::Provider { incident } => DiagnosticSourceKind::Provider(incident.source()),
-            Self::MssqlOutOfMemory => DiagnosticSourceKind::MemoryFailures,
-            Self::MssqlWorkerQueue => DiagnosticSourceKind::WorkerQueues,
-            Self::ClickHouse(_) => DiagnosticSourceKind::ClickHouseOperational,
-            Self::MysqlError | Self::PostgresFailure | Self::MssqlExtendedEvent => DiagnosticSourceKind::NativeFailures,
-            Self::DeadlockEvent => DiagnosticSourceKind::Deadlocks,
-            Self::MssqlCleanupBoundary { .. } => DiagnosticSourceKind::Cleanup,
-            Self::MssqlTemporarySpace { .. } => DiagnosticSourceKind::TaskSpace,
-            Self::MssqlQueryHistory { .. } => DiagnosticSourceKind::QueryHistory,
-        }
-    }
     fn is_valid(&self) -> bool {
         match self {
             Self::MssqlCleanupBoundary { session, transaction } => {
@@ -334,27 +320,14 @@ pub fn diagnostic_original_source_kind(source: &CollectionDescription) -> Option
     diagnostic_original_input_qualification(Some(source)).source()
 }
 pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
-    let kind = diagnostic_original_source_kind(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+    let (kind, measurement_scope) =
+        qualification::qualify(source).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = DiagnosticScope {
         target: source.target.clone(),
         partition: source.partition.clone(),
         source: source.source.clone(),
         population: DiagnosticPopulation::Source { source: kind, range: source.observation.range()?.canonical()? },
-        measurement_scope: match (&source.target, kind) {
-            (_, DiagnosticSourceKind::Provider(input)) => input.measurement(),
-            (_, DiagnosticSourceKind::ClickHouseOperational) => source.target.measurement_scope(),
-            (CollectionTarget::Database(_), DiagnosticSourceKind::NativeFailures | DiagnosticSourceKind::Deadlocks) => {
-                culprit_model::MeasurementScope::Database
-            }
-            (
-                _,
-                DiagnosticSourceKind::MemoryFailures
-                | DiagnosticSourceKind::NativeFailures
-                | DiagnosticSourceKind::WorkerQueues
-                | DiagnosticSourceKind::Deadlocks,
-            ) => culprit_model::MeasurementScope::Server,
-            _ => culprit_model::MeasurementScope::Database,
-        },
+        measurement_scope,
         // Query history remains in its data namespace. The present acquisition process is not a historical executor.
         native_epoch: source.partition.native_epoch().map(str::to_owned),
     };
@@ -433,54 +406,7 @@ impl DiagnosticEpisode {
         {
             return false;
         }
-        matches!(&self.scope.population, DiagnosticPopulation::Source { source, .. } if *source == condition.source_kind())
-            && match (&self.scope.target, &self.scope.partition, condition.source_kind()) {
-                (_, _, DiagnosticSourceKind::Provider(input)) => input.fits_scope(&self.scope),
-                (_, _, DiagnosticSourceKind::ClickHouseOperational) => {
-                    let DiagnosticOriginalCondition::ClickHouse(condition) = condition else { return false };
-                    condition.fits_scope(
-                        &self.scope.target,
-                        &self.scope.partition,
-                        &self.scope.source,
-                        self.scope.measurement_scope,
-                    )
-                }
-                (
-                    CollectionTarget::Shared(owner),
-                    SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
-                    DiagnosticSourceKind::MemoryFailures
-                    | DiagnosticSourceKind::NativeFailures
-                    | DiagnosticSourceKind::WorkerQueues
-                    | DiagnosticSourceKind::Deadlocks,
-                ) => {
-                    owner == member
-                        && (owner.kind == SharedResourceKind::Instance
-                            || condition.source_kind() == DiagnosticSourceKind::WorkerQueues
-                                && owner.kind == SharedResourceKind::Node)
-                        && self.scope.measurement_scope == culprit_model::MeasurementScope::Server
-                }
-                (
-                    CollectionTarget::Database(db),
-                    SourcePartition::InstanceLocal { member: None, epoch: Some(_) },
-                    DiagnosticSourceKind::NativeFailures,
-                ) => {
-                    culprit_mssql::native_failures::extended_events::owns_database_events(db, &self.scope.source)
-                        && db.incarnation.is_some()
-                        && self.scope.measurement_scope == culprit_model::MeasurementScope::Database
-                }
-                (CollectionTarget::Database(_), SourcePartition::Target, DiagnosticSourceKind::Deadlocks) => {
-                    self.scope.measurement_scope == culprit_model::MeasurementScope::Database
-                }
-                (
-                    CollectionTarget::Database(_),
-                    _,
-                    DiagnosticSourceKind::Cleanup
-                    | DiagnosticSourceKind::TaskSpace
-                    | DiagnosticSourceKind::QueryHistory
-                    | DiagnosticSourceKind::WorkerQueues,
-                ) => true,
-                _ => false,
-            }
+        condition.fits_original_scope(&self.scope)
             && (condition.has_current_lifecycle()
                 || (self.peak.is_none() && self.lifecycle == DiagnosticLifecycle::Uncertain && self.recovery.is_none()))
     }

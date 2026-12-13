@@ -498,7 +498,9 @@ fn shared_failures_require_the_exact_original_instance_member_and_epoch_while_po
     assert_eq!(pool_rows.len(), 2);
     assert_eq!(
         diagnostic_original_input_qualification(Some(&pool)),
-        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::SharedOwnershipUnavailable }
+        DiagnosticInputQualification::Ineligible {
+            reason: culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable
+        }
     );
     assert!(culprit_core::telemetry::diagnostic_custody::eligible_source(&pool, None).is_ok_and(|eligible| !eligible));
     let mut partial = source.clone();

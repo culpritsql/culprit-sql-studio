@@ -242,9 +242,9 @@ pub use diagnostic_observation::{
 };
 pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
-    DiagnosticEpisode, DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticOriginalCondition,
-    DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope,
-    DiagnosticSignal, DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, OriginalIncidentDetail, OriginalObservationVerdict,
+    DiagnosticEpisode, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticPopulation,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticScope, DiagnosticSignal,
+    DiagnosticSourceKind, MAX_DIAGNOSTIC_INPUTS, OriginalIncidentDetail, OriginalObservationVerdict,
     PageFocusPrerequisite, PageSelectionPrerequisite, ProviderIncident, ProviderIncidentSource, ReplicationIncident,
     ReportActivityEvidence, diagnostic_baseline_can_resolve, diagnostic_original_input_qualification,
     diagnostic_original_observed_until, diagnostic_original_source_kind, mysql_purged_gtids_from_observation,
