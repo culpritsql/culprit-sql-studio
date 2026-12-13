@@ -1,6 +1,6 @@
 import { previewArchiveKinds } from "./archive-connection";
 import type { ApprovalRequest } from "../gen/ApprovalRequest";
-import type { ChangeEvent } from "../gen/ChangeEvent";
+import type { ChangeEvent } from "./report-events";
 import type { Changes } from "../gen/Changes";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Dashboard } from "../gen/Dashboard";

@@ -92,7 +92,7 @@ pub fn diff_with_policies(
             out.push(event);
         }
     }
-    let mut out = crate::events::reconcile_records(out);
+    let mut out = culprit_model::events::reconcile_records(out);
     out.sort_by(|a, b| a.start().total_cmp(&b.start()));
     out
 }

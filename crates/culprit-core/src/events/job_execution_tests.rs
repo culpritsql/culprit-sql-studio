@@ -1,12 +1,13 @@
 use culprit_model::events::{around_then, link};
 
-use super::{ChangeEvent, LocalizedText, in_range};
+use super::ChangeEvent;
 use crate::{JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
 use culprit_model::changes::{ChangeStatus, QueryChange};
 use culprit_model::events::{EventKind, EventSource};
 use culprit_model::plan::digest;
 use culprit_model::t;
 use culprit_model::{JobExecutionStatus, reports::jobs::JobAcquisitionReference};
+use culprit_model::{LocalizedText, events::in_range};
 fn event(status: JobExecutionStatus, observed_until: &str) -> ChangeEvent {
     let reference = JobExecutionReference {
         acquisition: JobAcquisitionReference {

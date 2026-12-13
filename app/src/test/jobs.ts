@@ -1,5 +1,5 @@
 import type { JobEntry } from "../gen/JobEntry";
-import type { JobExecutionProjection } from "../gen/JobExecutionProjection";
+import type { JobExecutionProjection } from "../lib/report-events";
 import type { JobsReport } from "../gen/JobsReport";
 import type { MssqlAgentJobsSnapshot } from "../gen/MssqlAgentJobsSnapshot";
 import type { Observation } from "../gen/Observation";

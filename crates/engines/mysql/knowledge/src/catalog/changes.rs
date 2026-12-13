@@ -82,6 +82,12 @@ pub struct CatalogChange {
     pub at: String,
 }
 
+impl<Identity> From<CatalogChange> for culprit_model::events::ChangeEvent<Identity> {
+    fn from(change: CatalogChange) -> Self {
+        Self::from_catalog_change(change.into_event())
+    }
+}
+
 impl CatalogChange {
     pub fn title(&self) -> Message {
         match &self.kind {

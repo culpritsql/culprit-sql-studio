@@ -247,7 +247,7 @@ impl Timeline<'_> {
                 Err(error) => notes.push(cloud::unavailable(&error).render()),
             }
         }
-        Ok(culprit_core::events::in_range(events, start, end))
+        Ok(culprit_model::events::in_range(events, start, end))
     }
 
     /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,

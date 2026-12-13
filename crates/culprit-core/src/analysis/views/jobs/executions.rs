@@ -1,4 +1,6 @@
 //! Pure native record classification shared by the jobs report, saved timeline and Gold adapter.
+use culprit_model::reports::jobs::NativeJobIdentity;
+
 use super::{BTreeMap, EngineFact, Error, Result, t};
 use crate::{
     ChangeEvent, JobExecution, JobExecutionIdentity, JobExecutionProjection, JobExecutionReference, JobExecutionTime,
