@@ -5,7 +5,7 @@ use super::{
 };
 use crate::blocking::MetadataQueueEvidence;
 use crate::telemetry::MetadataLockContextReceipt;
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{invalid, receipts::verify_export};
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticSignal,
     MetadataLockContextDescription, SourceObservation, SourceReadExecutionScope, SourceReadPrerequisite,
@@ -83,17 +83,7 @@ impl SourceReadFocus {
         {
             return Ok(None);
         }
-        let TelemetryRecord::Activity(original) = &row.record else {
-            return Ok(None);
-        };
-        reference.validate_canonical_record(source, &row.record)?;
-        if reference.capture != row.capture
-            || reference.batch_id != row.batch_id
-            || reference.payload_sha256 != row.payload_sha256()?
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(request) = episode.original_request_focus(source, original, reference)? else {
+        let Some(request) = episode.request_from_activity_export(source, reference, row)? else {
             return Ok(None);
         };
         if !request.is_metadata_lock_focus() {
@@ -135,15 +125,10 @@ pub fn reopen_mysql_metadata_lock_answer(
     }
     let mut borrowed = Vec::new();
     for (ordinal, (reference, row)) in rows.iter().enumerate() {
-        reference.validate_canonical_record(source, &row.record)?;
-        if reference.row_ordinal != ordinal as u32
-            || reference.capture_ref() != *capture
-            || reference.capture != row.capture
-            || reference.batch_id != row.batch_id
-            || reference.payload_sha256 != row.payload_sha256()?
-        {
+        if reference.row_ordinal != ordinal as u32 || reference.capture_ref() != *capture {
             return Err(culprit_model::locate_error!(invalid()));
         }
+        verify_export(source, reference, row)?;
         let TelemetryRecord::Activity(observation) = &row.record else {
             return Err(culprit_model::locate_error!(invalid()));
         };

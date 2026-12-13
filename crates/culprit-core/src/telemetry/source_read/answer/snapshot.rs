@@ -1,6 +1,8 @@
 //! A source answer needs a fresh result capture for this exact question and original.
 //! Individual readers still prove their native payload, admissible rows and timing.
-use crate::telemetry::source_read::{SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, invalid};
+use crate::telemetry::source_read::{
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, invalid, receipts::verify_export,
+};
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, SnapshotCaptureHeader, SourceObservation, StateSnapshotDescription,
     TelemetryRecord,
@@ -53,14 +55,10 @@ impl SourceReadFocus {
 impl SourceReadSnapshot<'_> {
     /// Canonical validation reconstructs an export. Also verify the actual supplied envelope.
     pub fn record<'r>(&self, receipt: &DiagnosticEvidenceRef, row: &'r ExportedRecord) -> Result<&'r TelemetryRecord> {
-        if receipt.capture_ref() != *self.capture || row.capture != receipt.capture || row.batch_id != receipt.batch_id
-        {
+        if receipt.capture_ref() != *self.capture {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        receipt.validate_canonical_record(self.source, &row.record)?;
-        if row.payload_sha256()? != receipt.payload_sha256 {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
+        verify_export(self.source, receipt, row)?;
         Ok(&row.record)
     }
 

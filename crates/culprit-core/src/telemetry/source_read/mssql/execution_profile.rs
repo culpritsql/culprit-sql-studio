@@ -1,7 +1,7 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
 use super::{MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{invalid, receipts::verify_export};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
     DiagnosticSignal, ExportedRecord, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
@@ -173,10 +173,7 @@ impl SourceReadFocus {
             .and_then(|wait| wait.native_type.as_deref())
             .and_then(MssqlParallelExchangeWait::from_native);
         if !episode.matches_current_request_work_focus(point.focus)
-            || reference.validate_canonical_record(source, &row.record).is_err()
-            || reference.capture != row.capture
-            || reference.batch_id != row.batch_id
-            || row.payload_sha256()? != reference.payload_sha256
+            || verify_export(source, reference, row).is_err()
             || !current_request_origin_is_eligible(point.context.origin)
         {
             return Err(culprit_model::locate_error!(invalid()));
