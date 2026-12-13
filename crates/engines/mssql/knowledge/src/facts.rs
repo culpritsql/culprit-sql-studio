@@ -1114,11 +1114,6 @@ impl<
         }
     }
 
-    pub fn failure_point(&self) -> Option<&MssqlExtendedEventObservation> {
-        let Self::MssqlExtendedEvent(event) = self else { return None };
-        Some(event)
-    }
-
     pub fn is_valid_native_failures_read(&self) -> bool {
         match self {
             Self::ExtendedEvents(s) => s.is_valid(),
