@@ -41,7 +41,7 @@ pub fn decode_session_outcomes(row: &impl NativeRow, database: &str) -> Result<C
         return Err(invalid());
     }
     let values: Value = serde_json::from_str(&text(row, "native_values")?).map_err(|_| invalid())?;
-    if values.get("datname").and_then(Value::as_str) != Some(database) {
+    if values.get(crate::connection_outcomes::DATABASE).and_then(Value::as_str) != Some(database) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let database_oid = json_oid(&values, "datid")?.to_owned();
@@ -252,24 +252,10 @@ pub fn decode_values(source: &str, values: Value, meta: CounterReadContext<'_>) 
         retain_context(&values, &mut properties)?;
     }
     if source == SESSIONS_SOURCE {
-        properties.insert("server_version_num".into(), meta.version.to_string());
-        for key in [
-            "sessions",
-            "sessions_abandoned",
-            "sessions_fatal",
-            "sessions_killed",
-            "session_time",
-            "active_time",
-            "idle_in_transaction_time",
-        ] {
-            properties.insert(format!("has_{key}"), fields.contains_key(key).to_string());
-        }
-        if let Some(at) = values.get("counter_observed_at").and_then(Value::as_str) {
-            properties.insert("counter_observed_at".into(), canonical_time(at)?);
-        }
+        crate::connection_outcomes::record_properties(&mut properties, fields, meta.version)?;
     }
     for name in [
-        "datname",
+        crate::connection_outcomes::DATABASE,
         "backend_type",
         "object",
         "context",

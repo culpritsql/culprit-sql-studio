@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use culprit_model::redact::{
-    redact_identity_with, redact_resource_identity, visit_identity, visit_native_identity, visit_resource_identity,
+    project_counter_labels, redact_identity_with, redact_resource_identity, visit_identity, visit_resource_counter_set,
+    visit_resource_identity,
 };
 use culprit_model::resources::{ConnectionOutcomeObservation, ConnectionOutcomeProfile};
 use culprit_model::time::canonical_time;
 use culprit_model::{
-    DatabaseIdentity, ResetMarker, Result, SensitiveKind, StampLookup, StateSourceCoverage,
-    error_detail::CollectionStop,
+    DatabaseIdentity, Result, SensitiveKind, StampLookup, StateSourceCoverage, error_detail::CollectionStop,
 };
 
 use crate::connection_outcomes::ConnectionOutcomeRead;
@@ -115,19 +115,13 @@ pub fn redact_connection_outcomes(
     if !(ConnectionOutcomeRead { target, context, sources, observations }).is_valid(false, &profile_for) {
         return Err(invalid());
     }
-    let known_sources = observations
-        .iter()
-        .filter(|row| profile_for(row).is_some())
-        .map(|row| row.source.clone())
-        .collect::<BTreeSet<_>>();
-    let database = target.database().cloned();
+    let mut known_sources = BTreeSet::new();
     for row in observations.iter_mut() {
         let profile = profile_for(row);
-        let known_schema = profile.is_some();
-        let native_fields = profile
-            .map(|profile| profile.metrics.into_iter().map(|metric| metric.native_key).collect::<Vec<_>>())
-            .unwrap_or_default();
-        redact_connection_outcome_row(row, known_schema, &native_fields, database.as_ref(), lookup)?;
+        if profile.is_some() {
+            known_sources.insert(row.source.clone());
+        }
+        redact_connection_outcome_row(row, profile.as_ref(), target.database(), lookup)?;
     }
     for row in observations.iter_mut() {
         redact_connection_source(&mut row.source, &known_sources, lookup);
@@ -161,39 +155,17 @@ pub fn visit_connection_outcomes(
     }
     for row in observations {
         visit(SensitiveKind::SourceName, &row.source);
-        visit_native_identity(&row.counters.identity, visit);
-        for key in row.counters.identity.qualifiers.keys() {
-            visit(SensitiveKind::NativeQualifierKey, key);
-        }
-        for (key, value) in &row.counters.properties {
-            visit(SensitiveKind::PropertyKey, key);
-            visit(SensitiveKind::PropertyValue, value);
-        }
-        for counter in &row.counters.counters {
-            visit(SensitiveKind::CounterKey, &counter.key);
-            visit(SensitiveKind::CounterObject, &counter.native_object);
-            visit(SensitiveKind::CounterName, &counter.native_name);
-            if let Some(instance) = &counter.native_instance {
-                visit(SensitiveKind::CounterInstance, instance);
-            }
-            if let Some(native_type) = &counter.native_type {
-                visit(SensitiveKind::CounterType, native_type);
-            }
-            if let ResetMarker::Generation(generation) = &counter.reset {
-                visit(SensitiveKind::ResetGeneration, generation);
-            }
-        }
+        visit_resource_counter_set(&row.counters, visit);
     }
 }
 
 fn redact_connection_outcome_row(
     row: &mut ConnectionOutcomeObservation,
-    known_schema: bool,
-    native_fields: &[&str],
+    profile: Option<&ConnectionOutcomeProfile>,
     database: Option<&DatabaseIdentity>,
     lookup: &StampLookup<'_>,
 ) -> Result<()> {
-    if !known_schema {
+    if profile.is_none() {
         row.counters.identity.id = lookup.mask(SensitiveKind::NativeIdentity, &row.counters.identity.id);
     }
     // Profiles interpret the counter schema, never arbitrary native qualifier labels or values.
@@ -209,53 +181,51 @@ fn redact_connection_outcome_row(
         SensitiveKind::PropertyKey,
         SensitiveKind::PropertyValue,
         lookup,
-        |key, value| known_schema && public_connection_property(key, value, native_fields, database),
+        |key, value| profile.is_some_and(|profile| public_connection_property(profile, key, value, database)),
     )?;
-    // Only the verified target name can retain this property key. Give it the same
-    // pseudonym as the target, so database-scoped measurements remain verifiable.
-    if let Some(name) = row.counters.properties.get_mut("datname") {
+    // A verified database name uses the target's pseudonym on both sides.
+    if let Some(key) = profile.and_then(|profile| profile.properties.database)
+        && let Some(name) = row.counters.properties.get_mut(key)
+    {
         *name = lookup.mask(SensitiveKind::DatabaseName, name);
     }
-    for counter in &mut row.counters.counters {
-        if !native_fields.contains(&counter.key.as_str()) {
-            counter.key = lookup.mask(SensitiveKind::CounterKey, &counter.key);
-        }
-        if !known_schema || counter.native_object != row.source {
-            counter.native_object = lookup.mask(SensitiveKind::CounterObject, &counter.native_object);
-        }
-        if !native_fields.contains(&counter.native_name.as_str()) {
-            counter.native_name = lookup.mask(SensitiveKind::CounterName, &counter.native_name);
-        }
-        if let Some(value) = &mut counter.native_instance {
-            *value = lookup.mask(SensitiveKind::CounterInstance, value);
-        }
-        if let Some(value) = &mut counter.native_type
-            && !value.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            *value = lookup.mask(SensitiveKind::CounterType, value);
-        }
-        if let ResetMarker::Generation(value) = &mut counter.reset {
-            *value = lookup.mask(SensitiveKind::ResetGeneration, value);
-        }
-    }
-    Ok(())
+    // A display label may be private even for a recognized metric. Check
+    // names and keys independently while preserving every native ratio link.
+    project_counter_labels(
+        &mut row.counters,
+        SensitiveKind::CounterObject,
+        |_, _| false,
+        |kind, value| {
+            let public = profile.is_some_and(|profile| match kind {
+                SensitiveKind::CounterKey | SensitiveKind::CounterName => profile.declares_metric(value),
+                SensitiveKind::CounterObject => row.source == value,
+                _ => false,
+            });
+            if public { value.to_owned() } else { lookup.mask(kind, value) }
+        },
+    )
 }
 
 fn public_connection_property(
+    profile: &ConnectionOutcomeProfile,
     key: &str,
     value: &str,
-    native_fields: &[&str],
     database: Option<&DatabaseIdentity>,
 ) -> bool {
-    match key {
-        "datname" => database.is_some_and(|database| value == database.database.as_str()),
-        "server_version_num" => !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()),
-        "counter_observed_at" => canonical_time(value).is_ok(),
-        key if key.strip_prefix("has_").is_some_and(|name| native_fields.contains(&name)) => {
-            matches!(value, "true" | "false")
-        }
-        _ => false,
+    let fields = profile.properties;
+    if fields.database == Some(key) {
+        return database.is_some_and(|database| value == database.database.as_str());
     }
+    if fields.server_version == Some(key) {
+        return value.parse::<u32>().is_ok_and(|version| version.to_string() == value);
+    }
+    if fields.observed_at == Some(key) {
+        return canonical_time(value).is_ok();
+    }
+    fields
+        .availability_prefix
+        .and_then(|prefix| key.strip_prefix(prefix))
+        .is_some_and(|name| profile.declares_metric(name) && matches!(value, "true" | "false"))
 }
 
 fn redact_pairs(
@@ -299,7 +269,7 @@ mod tests {
     };
     use culprit_model::runtime_measurement::{RuntimeMetricKey, RuntimeMetricUnit};
     use culprit_model::{
-        EngineId, MeasurementScope, NativeIdentity, NativeQueryIdentity, RedactionStamps, RedactionToken,
+        EngineId, MeasurementScope, NativeIdentity, NativeQueryIdentity, RedactionStamps, RedactionToken, ResetMarker,
         SharedResourceIdentity, SharedResourceKind,
     };
 
@@ -408,7 +378,10 @@ mod tests {
         let profile_for = |row: &ConnectionOutcomeObservation| {
             (row.source == "conn_stats").then(|| ConnectionOutcomeProfile {
                 scope: MeasurementScope::Database,
-                observed_at: Some("2026-01-01T00:00:00Z".into()),
+                properties: culprit_model::resources::ConnectionOutcomeProperties {
+                    database: Some("datname"),
+                    ..Default::default()
+                },
                 metrics: vec![ConnectionOutcomeMetricSpec {
                     kind: ConnectionOutcomeMetricKind::SessionsEstablished,
                     native_key: "sessions_total",

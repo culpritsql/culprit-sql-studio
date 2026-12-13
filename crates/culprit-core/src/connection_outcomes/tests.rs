@@ -200,4 +200,34 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
     assert!(!outer.compare_target_namespace(&read.target).allows_comparison());
 }
 
+#[test]
+fn the_connection_profile_is_selected_once_after_the_entire_population_matches() {
+    use culprit_model::lookup_observer::observe;
+
+    let mut read = snapshot();
+    let mut second = read.observations[0].clone();
+    second.counters.identity = second.counters.identity.qualified("member", "second");
+    read.observations.push(second);
+    read.sources[0].records = 2;
+    for mutation in ["duplicate", "foreign", "missing"] {
+        let mut bad = read.clone();
+        match mutation {
+            "duplicate" => bad.observations[1] = bad.observations[0].clone(),
+            "foreign" => bad.observations[1].source = "different".into(),
+            "missing" => bad.sources[0].records = 3,
+            _ => unreachable!(),
+        }
+        let (valid, _, native) = observe(|| bad.is_valid());
+        assert!(!valid, "{mutation}");
+        assert_eq!(native, 0, "{mutation}");
+    }
+
+    let (valid, _, native) = observe(|| read.is_valid());
+    assert!(valid);
+    assert_eq!(native, 1);
+    let (rates, _, native) = observe(|| read.rates());
+    assert!(rates.is_empty(), "neither population owns a combined rate");
+    assert_eq!(native, 1);
+}
+
 mod profile_pins;

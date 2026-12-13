@@ -223,7 +223,7 @@ pub fn connection_outcome_profile(source: &str, counters: &NativeCounterSet) -> 
             kind,
             availability: ConnectionOutcomeAvailability::Supported,
         }],
-        observed_at: None,
+        properties: Default::default(),
     })
 }
 

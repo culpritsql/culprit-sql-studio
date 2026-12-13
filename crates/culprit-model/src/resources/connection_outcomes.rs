@@ -65,12 +65,32 @@ pub struct ConnectionOutcomeMetricSpec {
     pub availability: ConnectionOutcomeAvailability,
 }
 
+/// Only property names declared by this row's native schema have meaning.
+/// Unknown properties are private even when another acquisition uses the same spelling.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConnectionOutcomeProperties {
+    pub database: Option<&'static str>,
+    pub server_version: Option<&'static str>,
+    pub observed_at: Option<&'static str>,
+    pub availability_prefix: Option<&'static str>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ConnectionOutcomeProfile {
     pub scope: MeasurementScope,
     pub metrics: Vec<ConnectionOutcomeMetricSpec>,
-    /// Optional native clock from the SAME counter statement. Client clocks and an earlier probe cannot fill it.
-    pub observed_at: Option<String>,
+    pub properties: ConnectionOutcomeProperties,
+}
+
+impl ConnectionOutcomeProfile {
+    /// Only a native clock read with this counter can establish its rate.
+    pub fn observed_at<'a>(&self, counters: &'a NativeCounterSet) -> Option<&'a str> {
+        counters.properties.get(self.properties.observed_at?).map(String::as_str)
+    }
+
+    pub fn declares_metric(&self, key: &str) -> bool {
+        self.metrics.iter().any(|metric| metric.native_key == key)
+    }
 }
 
 use crate::ResetMarker;
@@ -100,7 +120,7 @@ pub fn native_connection_rate(
         return None;
     }
     let ResetMarker::At(reset_at) = &counter.reset else { return None };
-    let observed_at = profile.observed_at.as_ref()?;
+    let observed_at = profile.observed_at(counters)?;
     let seconds = crate::counter_rates::counter_span_seconds(&counter.reset, observed_at)?;
     let value = counter.value.integer()? as f64;
     let rate = crate::counter_rates::AdmittedCounterRate::new(value, seconds)?;
@@ -108,6 +128,6 @@ pub fn native_connection_rate(
         per_second: rate.per_second(),
         seconds: rate.seconds(),
         reset_at: reset_at.clone(),
-        observed_at: observed_at.clone(),
+        observed_at: observed_at.to_owned(),
     })
 }
