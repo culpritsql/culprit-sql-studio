@@ -334,8 +334,31 @@ impl Workspace {
 
     /// Re-scan and compare the selected saved report. An exact selection never falls back to the latest report.
     pub async fn verify(&self, name: &str, options: VerifyOptions<'_>) -> Result<Verification> {
+        let (verified, _) = self.verify_for_owner(name, options).await?;
+        Ok(verified.verification)
+    }
+
+    /// Keep the identifiers issued by the selected scans, including findings that are now fixed.
+    pub async fn verify_redacted(&self, name: &str, options: VerifyOptions<'_>) -> Result<Verification> {
+        let (mut verified, route) = self.verify_for_owner(name, options).await?;
+        let masker = self.identity_masker_for_route(&route)?;
+        crate::presentation::disclosure::redact_verification(
+            &mut verified.verification,
+            Some(&verified.masked_finding_ids),
+            &masker,
+        );
+        self.connections().require_current_route(&route)?;
+        Ok(verified.verification)
+    }
+
+    async fn verify_for_owner(
+        &self,
+        name: &str,
+        options: VerifyOptions<'_>,
+    ) -> Result<(crate::agent::AgentVerification, SavedRoute)> {
         let route = self.verification_route(name, options.report_id)?;
-        Box::pin(self.verify_on(&route, options, true)).await?.0.map(|verified| verified.verification)
+        let (verified, successor) = Box::pin(self.verify_on(&route, options, true)).await?;
+        Ok((verified?, successor))
     }
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {

@@ -399,6 +399,44 @@ async fn unconfirmed_native_shutdown_cannot_publish_any_population() {
 }
 
 #[tokio::test]
+async fn redacted_verification_preserves_selected_finding_links_and_withholds_unknown_selectors() {
+    use culprit_workspace::presentation::{disclosure, mask::finding_id_embeds_identity};
+
+    let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
+    let reports = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        workspace.scan_populations("shop", &options(), operation).await
+    })
+    .await
+    .unwrap();
+    let selected = &reports.populations[0];
+    let admitted = culprit_workspace::resolve_report(selected, workspace.roster()).unwrap();
+    let published = disclosure::report(&admitted).unwrap();
+    let (original, public) = selected
+        .findings
+        .iter()
+        .zip(&published.findings)
+        .find(|(finding, _)| finding_id_embeds_identity(finding))
+        .expect("the selected scan has a finding on a named object");
+    assert_ne!(original.id, public.id);
+    let (_, token) = public.id.split_once(':').unwrap();
+    assert!(culprit_model::RedactionToken::parse(token).is_ok());
+
+    let unknown = "fixture.owner:private-unknown-selector";
+    let targets = [public.id.to_string(), unknown.into()];
+    let options = culprit_workspace::VerifyOptions { report_id: Some(&selected.snapshot.id), finding_ids: &targets };
+    let verified = workspace.verify_redacted("shop", options).await.unwrap();
+    assert_eq!(verified.findings.len(), 2);
+    assert_eq!(verified.findings[0].status, culprit_core::VerifyStatus::StillPresent);
+    assert_eq!(verified.findings[0].id, public.id.as_str());
+    assert_eq!(verified.findings[1].status, culprit_core::VerifyStatus::Unknown);
+    assert_eq!(verified.findings[1].id, "[unknown]");
+    let json = serde_json::to_string(&verified).unwrap();
+    assert!(!json.contains(original.id.as_str()));
+    assert!(!json.contains(unknown));
+    assert_eq!(state.acquisitions.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn exact_report_actions_cannot_export_or_verify_the_default_view_with_the_same_finding_id() {
     use culprit_workspace::export::{ExportFormat, ExportOptions};
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
