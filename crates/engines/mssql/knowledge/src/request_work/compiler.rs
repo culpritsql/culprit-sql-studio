@@ -1,4 +1,5 @@
 //! SQL Server optimizer gateway samples and the observed request they can qualify.
+pub mod reads;
 use super::participant::RequestObservation;
 use crate::row::{NativeRow, boolean, integer, invalid_data, signed_integer, text};
 use culprit_model::identity::FocusedRequestMembership;

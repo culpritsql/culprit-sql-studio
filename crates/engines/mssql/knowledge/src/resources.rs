@@ -1,4 +1,5 @@
 //! One native field projection per source, shared by scans, admission and retained-history capture.
+pub mod reads;
 pub const MSSQL_SCHEDULER_OBJECT: &str = "sys.dm_os_schedulers";
 pub const MSSQL_MEMORY_CLERK_OBJECT: &str = "sys.dm_os_memory_clerks";
 
