@@ -168,6 +168,46 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
 }
 
 #[test]
+fn replication_predecessors_keep_the_exact_hour_and_reject_one_more_nanosecond() {
+    use crate::capture_fixtures::galera::GaleraCase::Queued;
+    let (anchor, _) = galera_sample(Queued, 4, 240);
+    let at = |until: &str| {
+        let (mut prior, _) = galera_sample(Queued, 2, 1);
+        let SourceObservation::Snapshot {
+            snapshot,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
+            ..
+        } = &mut prior.observation
+        else {
+            unreachable!()
+        };
+        metadata.observed_at = "2019-12-31T23:03:59Z".into();
+        snapshot.observed_from.clone_from(&metadata.observed_at);
+        snapshot.observed_until = until.into();
+        assert!(replication_trend_context(&prior).is_some());
+        ReplicationHistory::select(&anchor, [(17, &prior)]).unwrap()
+    };
+    let exact = at("2019-12-31T23:04:00Z");
+    assert_eq!(exact.preceding, [17]);
+    assert_eq!(exact.boundary, None);
+    let stale = at("2019-12-31T23:03:59.999999999Z");
+    assert!(stale.preceding.is_empty());
+    assert_eq!(stale.boundary, Some(ReplicationHistoryBoundary::OutsideWindow));
+}
+
+#[test]
+fn replication_readings_retain_original_positions_and_refuse_duplicate_gauges() {
+    use crate::capture_fixtures::galera::GaleraCase::Queued;
+    let (source, rows) = galera_sample(Queued, 2, u64::MAX);
+    let (_, foreign_clock) = galera_sample(Queued, 3, 0);
+    let readings = ReplicationReadings::from_records(&source, [&foreign_clock[0], &rows[0]]).unwrap();
+    let (_, queue) = readings.iter().find(|(_, reading)| reading.value == u64::MAX).unwrap();
+    assert_eq!(queue.row, 1);
+    assert!(ReplicationReadings::from_records(&source, [&rows[0], &rows[0]]).is_err());
+}
+
+#[test]
 fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
     use crate::capture_fixtures::galera::GaleraCase::Queued;
     let readings = |minute, count| {
