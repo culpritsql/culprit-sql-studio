@@ -1,0 +1,182 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "private-diagnostic-database",
+        "location": {
+          "kind": "server",
+          "host": "private-diagnostic-host.internal",
+          "port": 54339,
+          "instance": "private-diagnostic-instance"
+        },
+        "incarnation": "private-diagnostic-incarnation"
+      }
+    },
+    "partition": {
+      "kind": "target"
+    },
+    "source": "culprit.derived-diagnosis",
+    "observation": {
+      "kind": "derived-diagnosis",
+      "data": {
+        "analysis_id": "213930c33c74208d292ed048a43c31daa596612980f41776e83f50f4dd85c196",
+        "analyzer": {
+          "component": "controlled-gold-analyzer",
+          "version": "1",
+          "revision": null
+        },
+        "rules_version": "controlled-rules-1",
+        "language": "en",
+        "display": {
+          "connection_alias": "Orders production",
+          "environment": "prod",
+          "database_name": null
+        },
+        "recorded_at": "2020-01-01T12:01:00Z",
+        "observed_from": "2020-01-01T12:00:00Z",
+        "observed_until": "2020-01-01T12:00:01Z",
+        "inputs": [
+          {
+            "capture": {
+              "capture": {
+                "observation_id": "controlled-gold-revision-6117a569dfb2e93ff3d030cc4e3ff2693e8275ba5473617e9a41fc985de86faa",
+                "revision": {
+                  "outbox_id": "outbox",
+                  "owner_epoch": "1",
+                  "sequence": "2"
+                }
+              },
+              "manifest_sha256": "4c573618acb919ca8c36d0fc8ef4e96abe53bceef726dfcfee33ff458813e781",
+              "source_scope_id": "f6b4a99e879530545217dca1dd71b1d9fd36fee727fb6894e37484366f6f8a61"
+            },
+            "role": "revision",
+            "catalog": null
+          },
+          {
+            "capture": {
+              "capture": {
+                "observation_id": "native-observation",
+                "revision": {
+                  "outbox_id": "outbox",
+                  "owner_epoch": "1",
+                  "sequence": "2"
+                }
+              },
+              "manifest_sha256": "85daf950479f186a39b5fffcf3a76d653a566c3475b1c35dd193265ac11cc3eb",
+              "source_scope_id": "aa37c9f0fe38cbc1011a8cfefed11802a8fd1d1338d24c33977bce88d11b8566"
+            },
+            "role": "observation",
+            "catalog": null
+          }
+        ],
+        "origin": "collected",
+        "input_read_complete": true,
+        "counts": {
+          "incidents": 0,
+          "findings": 1,
+          "changes": 0
+        },
+        "output_coverage": {
+          "incidents": {
+            "state": "evaluated"
+          },
+          "findings": {
+            "state": "evaluated"
+          },
+          "changes": {
+            "state": "evaluated"
+          }
+        },
+        "finding_evaluations": {
+          "checks": [],
+          "assessments": [],
+          "assessment_count": 0,
+          "omitted_assessments": 0
+        },
+        "change_evaluations": [],
+        "context_issues": []
+      }
+    },
+    "continuity": "unverified"
+  },
+  {
+    "analysis_id": "213930c33c74208d292ed048a43c31daa596612980f41776e83f50f4dd85c196",
+    "database": "5f172374fabbfebad43ccd6c1e815ad6591b04e012505b7b17a1f4ff059406fb",
+    "display": {
+      "connection_alias": "Orders production",
+      "environment": "prod",
+      "database_name": null
+    },
+    "finding": {
+      "id": "controlled:subject",
+      "check": "controlled",
+      "category": "queries",
+      "severity": "low",
+      "actionability": "information",
+      "confidence": "high",
+      "title": "Original evidence retained",
+      "summary": "This selected original is available for analysis",
+      "subject": {
+        "kind": "database",
+        "name": "Selected database"
+      },
+      "impact": {
+        "score": 0.0,
+        "db_time_share": null,
+        "time_ms_per_day": null,
+        "label": ""
+      },
+      "metrics": [],
+      "queries": [],
+      "fix": null,
+      "verify": [
+        "Compare original references"
+      ],
+      "verification_basis": "rescan",
+      "caveats": [
+        "A retained observation does not establish an exclusive cause"
+      ],
+      "last_seen": null,
+      "inactive": false
+    },
+    "inputs": [
+      {
+        "capture": {
+          "observation_id": "native-observation",
+          "revision": {
+            "outbox_id": "outbox",
+            "owner_epoch": "1",
+            "sequence": "2"
+          }
+        },
+        "manifest_sha256": "85daf950479f186a39b5fffcf3a76d653a566c3475b1c35dd193265ac11cc3eb",
+        "source_scope_id": "aa37c9f0fe38cbc1011a8cfefed11802a8fd1d1338d24c33977bce88d11b8566",
+        "stream": "activity-observations",
+        "native_key": {
+          "kind": "activity",
+          "data": {
+            "session": {
+              "id": "61",
+              "generation": "2020-01-01T07:00:00.1533333"
+            },
+            "request": {
+              "id": "0",
+              "generation": "native-request-generation"
+            },
+            "transaction": null
+          }
+        },
+        "batch_id": "b4e71dd3f0e10be386412533f5cb5bc490f3de53ab698d16ccd2b4d37fde8caa",
+        "record_id": "b1952be788af0351e750d71033db5200ccf85cbcafc9135c24b69ce710ad5051",
+        "payload_sha256": "ca8862a1770a8267615e1f8db58194ad75a94bb00f9295aedb318314660b4801",
+        "representation_version": 7,
+        "row_ordinal": 0
+      }
+    ],
+    "query": null,
+    "cause": null,
+    "guidance": "historical-requires-fresh-verification"
+  }
+]

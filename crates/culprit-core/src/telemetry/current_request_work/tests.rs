@@ -17,7 +17,7 @@ pub(in crate::telemetry) mod mssql;
 
 #[test]
 fn empty_clickhouse_request_work_requires_its_declared_source_on_replay() {
-    let (mut source, _) = crate::evidence::test_support::clickhouse_current_request_work_evidence();
+    let mut source = crate::test_support::captures::clickhouse_source();
     let (profile, mut header, mut result) = {
         let (profile, header, result) = source.observation.current_request_work_result().unwrap();
         (profile, header.clone(), result.clone())

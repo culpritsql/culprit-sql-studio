@@ -1,0 +1,80 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "shop",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "private-machine-canary",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "private-member-canary",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "c6aaa9d03f028a7acf771e333d3bf6af9458423a9e27f8212157d069ab3fd798"
+    },
+    "source": "suspect-page-history-state",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": {
+            "mssql": "suspect-pages"
+          },
+          "observed_from": "2020-01-01T12:00:00.000000000Z",
+          "observed_until": "2020-01-01T12:00:01.000000000Z",
+          "records": 0,
+          "sources": [
+            {
+              "source": "suspect_pages",
+              "state": "unavailable",
+              "records": 0,
+              "complete_scope": false,
+              "error_code": "permission_denied",
+              "stopped": null
+            }
+          ]
+        },
+        "scope": {
+          "engine": "mssql",
+          "fact": {
+            "kind": "suspect-pages-scope",
+            "data": {
+              "native_database": {
+                "id": "7",
+                "qualifiers": {
+                  "database_created_without_offset": "2019-01-01T00:00:00.0000000",
+                  "database_file_guid": "eeeeeeee-1111-2222-3333-ffffffffffff",
+                  "database_guid": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
+                  "instance_epoch": "private-process-canary",
+                  "kind": "sql-server-local-database-recovery-epoch",
+                  "recovery_fork_guid": "cccccccc-1111-2222-3333-dddddddddddd"
+                }
+              },
+              "database_writable": true
+            }
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  []
+]

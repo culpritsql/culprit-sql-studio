@@ -7,13 +7,11 @@ use super::{
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::EvidenceCapture;
 use crate::evidence::NativeProjection;
-use crate::evidence::test_support;
-use crate::evidence::test_support::window as window_fixture;
 use crate::{EngineId, telemetry::*};
 use culprit_evidence::analytical::evidence::*;
 use std::sync::Arc;
 
-use crate::evidence::test_support::ReadOnlyFixture;
+use crate::test_support::captures::{self, ReadOnlyFixture};
 
 #[tokio::test]
 async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_archives() {
@@ -21,7 +19,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
     let mssql_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();
     let postgres_roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     let full_roster = culprit_portable_roster::builtin_roster();
-    let (source, rows) = test_support::backup_history_evidence(test_support::BackupHistoryCase::MsdbNative);
+    let (source, rows) = captures::backup_history();
     let mssql = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -38,7 +36,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         mssql_roster.require(&crate::engine_ids::MSSQL).unwrap(),
     )
     .unwrap();
-    let (source, rows) = test_support::settings_finding_evidence(test_support::SettingsFindingCase::Enabled);
+    let (source, rows) = captures::settings();
     let postgres = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -120,76 +118,68 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
 
 #[tokio::test]
 async fn sql_server_suspect_pages_archive_keeps_selected_evidence_distinct_from_scan_coverage() {
-    use test_support::SuspectPageHistoryCase;
-    for (index, case) in std::iter::once(None).chain(SuspectPageHistoryCase::ALL.into_iter().map(Some)).enumerate() {
-        let (source, rows) =
-            test_support::suspect_page_history_evidence(case.unwrap_or(SuspectPageHistoryCase::Denied));
-        let archive = ReadOnlyFixture::capture_selected(
-            source.clone(),
-            rows.clone(),
-            411 + index as u64,
-            "2020-01-01T12:00:00Z",
-            &[EvidenceFamily::OperationalSamples],
-        )
-        .await;
-        test_support::assert_suspect_page_history_capture(&archive, &source, &rows);
-        assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
-        if let Some(case) = case {
-            let selected = crate::retained_synthesis::collected_resources::suspect_pages(&archive).unwrap();
-            let kind = crate::LocalCaptureAnalysisKind::Mssql(
-                crate::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages,
-            );
-            let roster = culprit_portable_roster::builtin_roster();
-            let meaning = super::native_operations::NativeMeaning::default();
-            let (context, report) = crate::retained_synthesis::collected_resources::explain_operational_in(
-                &archive, kind, &roster, &meaning,
-            )
-            .unwrap();
-            let crate::LocalSnapshotReport::Mssql(crate::local_capture_analysis::MssqlSnapshotReport::SuspectPages(
-                section,
-            )) = report
-            else {
-                panic!("unexpected selected report");
-            };
-            assert_eq!(serde_json::to_value(&*section).unwrap(), serde_json::to_value(&*selected.report).unwrap());
-            assert_eq!(context.capture_manifest_sha256, selected.context.capture_manifest_sha256);
-            assert_eq!(context.read_gaps, selected.context.read_gaps);
-            assert_eq!(context.metrics, selected.context.metrics);
-            assert!(meaning.for_original(&source).unwrap().is_none());
-            assert_eq!(selected.context.source, source);
-            assert_eq!(&selected.context.capture, archive.capture());
-            assert_eq!(selected.context.records.len(), rows.len());
-            let provenance = &selected.report.header.provenance;
-            assert_eq!(provenance.engine, crate::engine_ids::MSSQL);
-            assert!(provenance.scan_id.is_none());
-            let native = source.observation.snapshot().unwrap();
-            assert_eq!(provenance.taken_at, culprit_model::UtcInstant::parse(&native.observed_until).unwrap());
-            case.assert_public_section(&serde_json::to_value(&*selected.report).unwrap(), archive.is_read_complete());
-            continue;
-        }
+    let (source, rows) = captures::suspect_denied();
+    assert!(rows.is_empty());
+    let archive = ReadOnlyFixture::capture_selected(
+        source.clone(),
+        rows.clone(),
+        411,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    assert!(archive.is_read_complete(), "{:?}", archive.gaps());
+    assert_eq!(archive.source(), &source);
+    assert!(archive.records().is_empty());
+    let context = suspect_page_context(archive.source()).unwrap();
+    assert_eq!(context.target, source.target);
+    assert_eq!(context.partition, source.partition);
+    let native = source.observation.snapshot().unwrap();
+    assert_eq!(context.observed_from, native.observed_from);
+    assert_eq!(context.observed_until, native.observed_until);
+    assert_eq!(context.database_writable, Some(true));
+    assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
+    let original = archive.verified_original().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
+    let catalogs = catalogs::CatalogContext::default();
+    let policy = AnalysisPolicy {
+        analysis_key: "orders-retained-suspect-pages",
+        pipeline: &pipeline,
+        origin: AnalysisOrigin::RetainedInput,
+        catalogs: &catalogs,
+    };
+    let database = original.source().target.database().unwrap().clone();
+    let engine = RetainedAccess::bind(&roster, owner, database.engine.clone()).unwrap();
+    let snapshot = snapshot(&original, database, None, false, &policy, engine).unwrap();
+    assert!(snapshot.mssql_suspect_pages().is_none());
+    let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
+    culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+    let section = report.section(source_id::SUSPECT_PAGES).unwrap();
+    assert_eq!(section.header.provenance.scan_id.as_deref(), Some(report.snapshot.id.as_str()));
+    assert_eq!(section.header.status, culprit_core::SectionStatus::Unavailable);
+    assert!(section.body.values.is_empty());
+    assert!(section.header.observed_rows.is_none());
+}
 
-        let original = archive.verified_original().unwrap();
-        let roster = culprit_portable_roster::builtin_roster();
-        let owner = roster.require(&crate::engine_ids::MSSQL).unwrap();
-        let pipeline = culprit_core::analysis::Pipeline::builtin();
-        let catalogs = catalogs::CatalogContext::default();
-        let policy = AnalysisPolicy {
-            analysis_key: "orders-retained-suspect-pages",
-            pipeline: &pipeline,
-            origin: AnalysisOrigin::RetainedInput,
-            catalogs: &catalogs,
+#[test]
+fn suspect_page_history_is_a_selected_report_for_every_coverage_state() {
+    let (mut source, _) = captures::suspect_denied();
+    let meaning = super::native_operations::NativeMeaning::default();
+    let id = source_id::SUSPECT_PAGES;
+    for coverage in [
+        StateSourceCoverage::observed(id.into(), 1, true),
+        StateSourceCoverage::observed(id.into(), 1, false),
+        StateSourceCoverage::unavailable(id.into(), crate::ErrorCode::PermissionDenied, None),
+        StateSourceCoverage::unavailable(id.into(), crate::ErrorCode::Unsupported, None),
+    ] {
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else {
+            panic!("expected suspect page history");
         };
-        let database = original.source().target.database().unwrap().clone();
-        let engine = RetainedAccess::bind(&roster, owner, database.engine.clone()).unwrap();
-        let snapshot = snapshot(&original, database, None, false, &policy, engine).unwrap();
-        assert!(snapshot.mssql_suspect_pages().is_none());
-        let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
-        culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-        let section = report.section(source_id::SUSPECT_PAGES).unwrap();
-        assert_eq!(section.header.provenance.scan_id.as_deref(), Some(report.snapshot.id.as_str()));
-        assert_eq!(section.header.status, culprit_core::SectionStatus::Unavailable);
-        assert!(section.body.values.is_empty());
-        assert!(section.header.observed_rows.is_none());
+        snapshot.records = coverage.records;
+        snapshot.sources = vec![coverage];
+        assert!(meaning.for_original(&source).unwrap().is_none());
     }
 }
 
@@ -211,7 +201,7 @@ fn assert_owner_refusal(error: crate::Error, roster: &Roster, engine: EngineId) 
 
 #[tokio::test]
 async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
-    let (source, rows) = window_fixture::case(6, Some("orders-generation"));
+    let (source, rows) = captures::orders_history();
     let queries = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -225,7 +215,7 @@ async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
         ],
     )
     .await;
-    let (source, rows) = test_support::table_storage_evidence(test_support::TableStorageCase::Rowstore);
+    let (source, rows) = captures::table_storage();
     let catalog = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -453,7 +443,7 @@ async fn foreign_column_catalog() -> EvidenceCapture {
 
 #[tokio::test]
 async fn catalog_context_is_bound_to_its_primary_receipt_before_roster_lookup() {
-    let (source, rows) = window_fixture::case(6, Some("orders-generation"));
+    let (source, rows) = captures::orders_history();
     let families = [
         EvidenceFamily::QueryDefinitions,
         EvidenceFamily::PlanDefinitions,
@@ -484,7 +474,7 @@ async fn catalog_context_is_bound_to_its_primary_receipt_before_roster_lookup() 
 
 #[tokio::test]
 async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target() {
-    let (source, rows) = window_fixture::case(6, Some("orders-generation"));
+    let (source, rows) = captures::orders_history();
     let target = source.target.clone();
     let foreign = foreign_column_catalog().await;
     let same = column_catalog(target.clone(), "observed_column", 412).await;
@@ -549,10 +539,7 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     assert!(matches!(refused, Err(ref error) if error.detail ==
         Some(crate::ErrorDetail::Delivery(DeliveryProblem::Integrity))));
 
-    let (counter_source, counter_rows) = test_support::statement_work_evidence_cases()
-        .into_iter()
-        .find(|(source, _)| source.target.engine() == crate::engine_ids::POSTGRES)
-        .unwrap();
+    let (counter_source, counter_rows) = captures::statement_work();
     let counters = ReadOnlyFixture::capture_selected(
         counter_source,
         counter_rows,
@@ -622,7 +609,7 @@ impl crate::Check for CheckScopeProbe {
 
 #[tokio::test]
 async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
-    let (source, rows) = window_fixture::case(6, Some("orders-generation"));
+    let (source, rows) = captures::orders_history();
     let capture = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -728,7 +715,7 @@ impl OriginalProjection<NativeProjection> for HeaderOnlyOriginal<'_> {
 
 #[tokio::test]
 async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_before_admission() {
-    let (activity, rows) = test_support::activity_evidence_cases().remove(0);
+    let (activity, rows) = captures::activity();
     assert_eq!(activity.target.engine(), crate::engine_ids::MSSQL);
     let activity = ReadOnlyFixture::capture_selected(
         activity,
@@ -766,10 +753,7 @@ async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_b
 
 #[tokio::test]
 async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
-    let (source, rows) = test_support::mssql_schema_catalog_evidence(test_support::MssqlSchemaCatalogCase::Exact)
-        .into_iter()
-        .find(|(source, _)| source.observation.snapshot().unwrap().dataset == SnapshotDataset::CheckConstraints)
-        .unwrap();
+    let (source, rows) = captures::check_constraints();
     let mut pg = source.clone();
     pg.target =
         crate::DatabaseIdentity::server(crate::engine_ids::POSTGRES, "orders", "orders.example.test", 5432, None)

@@ -1,16 +1,16 @@
 use super::{
     DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, OriginalProjection, TelemetryRecord,
 };
-use crate::evidence::test_support::{self, ReadOnlyFixture};
 use crate::telemetry::{
     ActivityCondition, ActivityPolicy, DiagnosticScope, MysqlSessionContext, SessionNativeContext, SourceObservation,
 };
+use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::{EvidenceFamily, EvidenceReadBudget};
 use culprit_model::NativeActivityIdentity;
 
 #[tokio::test]
 async fn malformed_later_original_precedes_membership_and_any_explanation_builder() {
-    let (mut source, rows) = test_support::blocking_evidence_with_backend_context();
+    let (mut source, rows) = captures::blocking_context();
     // Use a scheduled Activity frame so the original receipt is independent of request focus.
     source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
     let families = &[EvidenceFamily::ActivityObservations];

@@ -1,0 +1,201 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "mssql",
+        "database": "original-db",
+        "location": {
+          "kind": "server",
+          "host": "original.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": null
+      }
+    },
+    "partition": {
+      "kind": "instance-local",
+      "member": {
+        "engine": "mssql",
+        "kind": "instance",
+        "namespace": {
+          "id": "native-machine",
+          "qualifiers": {}
+        },
+        "native": {
+          "id": "native-instance",
+          "qualifiers": {}
+        }
+      },
+      "epoch": "ac95ac542020fcce193d83cbb667c8ec6d2c4a66b7502a4dc19ca18421ed6620"
+    },
+    "source": "database backup history",
+    "observation": {
+      "kind": "snapshot",
+      "data": {
+        "snapshot": {
+          "dataset": {
+            "mssql": "backup-history"
+          },
+          "observed_from": "2020-01-01T00:00:00Z",
+          "observed_until": "2020-01-01T00:00:01Z",
+          "records": 1,
+          "sources": [
+            {
+              "source": "database backup history",
+              "state": "partial",
+              "records": 1,
+              "complete_scope": false,
+              "error_code": null,
+              "stopped": null
+            }
+          ]
+        },
+        "scope": {
+          "engine": "mssql",
+          "fact": {
+            "kind": "backup-history-scope",
+            "data": {
+              "scope": {
+                "profile": "sql-server-msdb",
+                "database_id": 5,
+                "native_database": {
+                  "id": "5",
+                  "qualifiers": {
+                    "database_created_without_offset": "2019-01-01T04:00:00.0000000",
+                    "database_file_guid": "50000000-0000-0000-0000-000000000005",
+                    "database_guid": "10000000-0000-0000-0000-000000000001",
+                    "instance_epoch": "original-native-process",
+                    "kind": "sql-server-local-database-recovery-epoch",
+                    "recovery_fork_guid": "30000000-0000-0000-0000-000000000003"
+                  }
+                },
+                "hyperscale": null
+              },
+              "database_writable": true
+            }
+          }
+        }
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "operational-samples",
+      "data": {
+        "source": "database backup history",
+        "key": "012b1866b09c1d3fa100fc3325f1262e88d3e7f1a900673a908d92af4fb5b408",
+        "scope": "database",
+        "body": {
+          "kind": "engine",
+          "data": {
+            "engine": "mssql",
+            "fact": {
+              "kind": "mssql-backup-history",
+              "data": {
+                "context": {
+                  "target": {
+                    "scope": "database",
+                    "identity": {
+                      "engine": "mssql",
+                      "database": "original-db",
+                      "location": {
+                        "kind": "server",
+                        "host": "original.invalid",
+                        "port": 1433,
+                        "instance": null
+                      },
+                      "incarnation": null
+                    }
+                  },
+                  "partition": {
+                    "kind": "instance-local",
+                    "member": {
+                      "engine": "mssql",
+                      "kind": "instance",
+                      "namespace": {
+                        "id": "native-machine",
+                        "qualifiers": {}
+                      },
+                      "native": {
+                        "id": "native-instance",
+                        "qualifiers": {}
+                      }
+                    },
+                    "epoch": "ac95ac542020fcce193d83cbb667c8ec6d2c4a66b7502a4dc19ca18421ed6620"
+                  },
+                  "observed_from": "2020-01-01T00:00:00Z",
+                  "observed_until": "2020-01-01T00:00:01Z",
+                  "database_writable": true
+                },
+                "scope": {
+                  "profile": "sql-server-msdb",
+                  "database_id": 5,
+                  "native_database": {
+                    "id": "5",
+                    "qualifiers": {
+                      "database_created_without_offset": "2019-01-01T04:00:00.0000000",
+                      "database_file_guid": "50000000-0000-0000-0000-000000000005",
+                      "database_guid": "10000000-0000-0000-0000-000000000001",
+                      "instance_epoch": "original-native-process",
+                      "kind": "sql-server-local-database-recovery-epoch",
+                      "recovery_fork_guid": "30000000-0000-0000-0000-000000000003"
+                    }
+                  },
+                  "hyperscale": null
+                },
+                "observed_at": "2020-01-01T00:00:00.5Z",
+                "position": 1,
+                "record": {
+                  "kind": "msdb",
+                  "data": {
+                    "backup_set_id": 7,
+                    "backup_set_uuid": "20000000-0000-0000-0000-000000000002",
+                    "database_guid": "10000000-0000-0000-0000-000000000001",
+                    "database_name": "original-db",
+                    "family_guid": "60000000-0000-0000-0000-000000000006",
+                    "first_recovery_fork_guid": "30000000-0000-0000-0000-000000000003",
+                    "last_recovery_fork_guid": "30000000-0000-0000-0000-000000000003",
+                    "started_without_offset": "2019-12-31T21:00:00.1230000",
+                    "finished_without_offset": "2019-12-31T21:00:01.0000000",
+                    "time_zone_quarter_hours": 127,
+                    "backup_type": "database",
+                    "size_bytes": "18446744073709551616",
+                    "compressed_size_bytes": null,
+                    "initiator_user_name": "historical-login",
+                    "server_name": null,
+                    "machine_name": null,
+                    "software": {
+                      "vendor_id": 4608,
+                      "major": 16,
+                      "minor": 0,
+                      "build": 4325
+                    },
+                    "lsns": {
+                      "first": "1844674407370955161600000",
+                      "last": "1844674407370955161600010",
+                      "checkpoint": null,
+                      "database_backup": null,
+                      "differential_base": null,
+                      "fork_point": null
+                    },
+                    "flags": {
+                      "copy_only": true,
+                      "snapshot": null,
+                      "checksums": true,
+                      "damaged": false,
+                      "begins_log_chain": null,
+                      "incomplete_metadata": null
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+]

@@ -1,0 +1,52 @@
+{
+  "stream": "operational-samples",
+  "data": {
+    "source": "file latency",
+    "key": "7:1",
+    "scope": "database",
+    "body": {
+      "kind": "engine",
+      "data": {
+        "engine": "mssql",
+        "fact": {
+          "kind": "file-io",
+          "data": {
+            "native_database_id": "7",
+            "database": "app",
+            "file_id": "1",
+            "native_name": "native_file_7_1",
+            "native_type": "0",
+            "kind": "data",
+            "context": {
+              "read": "storage-operation",
+              "write": "storage-operation",
+              "replica_id": null
+            },
+            "scope": "database",
+            "reset": {
+              "kind": "unknown"
+            },
+            "reads": "10",
+            "read_ms": "9007199254741093",
+            "queued_read_ms": "9007199254740993",
+            "read_bytes": "81920",
+            "writes": "5",
+            "write_ms": "50",
+            "queued_write_ms": "0",
+            "write_bytes": "40960",
+            "logical_size": {
+              "kind": "bytes",
+              "bytes": "8388608"
+            },
+            "maximum_size": {
+              "kind": "bytes",
+              "bytes": "2147483648"
+            },
+            "size_on_disk_bytes": "9437184",
+            "sample_uptime_ms": null
+          }
+        }
+      }
+    }
+  }
+}

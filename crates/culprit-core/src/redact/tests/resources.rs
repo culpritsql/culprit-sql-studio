@@ -207,7 +207,7 @@ fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explic
 #[test]
 fn sharing_withdraws_the_native_managed_instance_original_and_its_receipt() {
     let roster = culprit_portable_roster::builtin_roster();
-    let (source, mut records) = crate::evidence::test_support::managed_instance_resource_evidence();
+    let (source, mut records) = crate::test_support::captures::instance_resources();
     let owner = roster.require(&source.target.engine()).unwrap();
     let capture = CaptureIdentity {
         observation_id: "native-resource-sharing".into(),

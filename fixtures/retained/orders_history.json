@@ -1,0 +1,562 @@
+[
+  {
+    "target": {
+      "scope": "database",
+      "identity": {
+        "engine": "postgres",
+        "database": "db",
+        "location": {
+          "kind": "server",
+          "host": "fixture.invalid",
+          "port": 1433,
+          "instance": null
+        },
+        "incarnation": "orders-generation"
+      }
+    },
+    "partition": {
+      "kind": "target"
+    },
+    "source": "qualified-runtime-populations",
+    "observation": {
+      "kind": "query-history",
+      "data": {
+        "interval": {
+          "native_id": "native-hour-6",
+          "from": "2020-01-01T06:00:00Z",
+          "until": "2020-01-01T07:00:00Z"
+        },
+        "population_catalog": {
+          "source": "native-history-fixture",
+          "membership": {
+            "kind": "native-catalog"
+          },
+          "partitioned": false,
+          "requires_selection": false,
+          "populations": []
+        },
+        "population_binding": {
+          "kind": "unpartitioned"
+        },
+        "waits": {
+          "capture": "enabled",
+          "coverage": "qualified",
+          "categories": {
+            "native-idle": {
+              "native_name": "Native Idle",
+              "disposition": {
+                "kind": "ignore"
+              }
+            },
+            "native-lock": {
+              "native_name": "Native Lock",
+              "disposition": {
+                "kind": "analyze",
+                "class": "lock"
+              }
+            },
+            "native-page-io": {
+              "native_name": "Native Page IO",
+              "disposition": {
+                "kind": "analyze",
+                "class": "io"
+              }
+            },
+            "native-unknown": {
+              "native_name": "Native Unknown",
+              "disposition": {
+                "kind": "unknown"
+              }
+            }
+          }
+        },
+        "dimensions": {
+          "execution_type": [
+            "0",
+            "3",
+            "4",
+            "203"
+          ],
+          "native-shard": [
+            "primary",
+            "secondary"
+          ],
+          "replica_group_id": [
+            "0",
+            "1"
+          ]
+        },
+        "native_properties": {}
+      }
+    },
+    "continuity": "unverified"
+  },
+  [
+    {
+      "stream": "query-definitions",
+      "data": {
+        "id": "374987267f586a9ec8072a879829804ab7d565c566945c65b383826c1514ccca",
+        "origin": "application",
+        "monitoring_template_id": null,
+        "identity": {
+          "query_id": "17",
+          "qualifiers": {
+            "context_settings_id": "5",
+            "initial_compile_at": "2020-01-01T05:00:00Z",
+            "object_id": "0",
+            "query_hash": "0123456789ABCDEF"
+          }
+        },
+        "context": {
+          "native-option": "enabled"
+        },
+        "context_available": true,
+        "source_text_bytes": null,
+        "sql": {
+          "state": "available",
+          "text": "SELECT payload FROM public.orders WHERE customer_id=?",
+          "sha256": "00fb2192ff60098752f3da6fb45ea6e2a1975f1e74bc7cd8a1b476c6fc21c5a1",
+          "redaction_version": 2
+        }
+      }
+    },
+    {
+      "stream": "plan-definitions",
+      "data": {
+        "id": "4c454cb3a11d9f87648f345ee26761fa0957106daf73fee49a1ff649fca1b53c",
+        "identity": {
+          "plan_id": "47",
+          "query": {
+            "query_id": "17",
+            "qualifiers": {
+              "context_settings_id": "5",
+              "initial_compile_at": "2020-01-01T05:00:00Z",
+              "object_id": "0",
+              "query_hash": "0123456789ABCDEF"
+            }
+          },
+          "qualifiers": {
+            "native-plan-generation": "original"
+          }
+        },
+        "query_definition_id": "374987267f586a9ec8072a879829804ab7d565c566945c65b383826c1514ccca",
+        "engine_version": null,
+        "native_properties": {},
+        "source_text_bytes": null,
+        "plan": {
+          "state": "available",
+          "text": "{\n  \"Plan\": {\n    \"Node Type\": \"Seq Scan\",\n    \"Relation Name\": \"orders\"\n  }\n}",
+          "sha256": "cd7b24b1f8345d06fa5beb2703917b91bab0574688ed4d0bfb1db5915f73c468",
+          "redaction_version": 2
+        }
+      }
+    },
+    {
+      "stream": "plan-definitions",
+      "data": {
+        "id": "ece543a32dd042ff6619a0777d6bc285266bb1422aa7a71feb2e4a1fbd6e0e1b",
+        "identity": {
+          "plan_id": "8",
+          "query": {
+            "query_id": "17",
+            "qualifiers": {
+              "context_settings_id": "5",
+              "initial_compile_at": "2020-01-01T05:00:00Z",
+              "object_id": "0",
+              "query_hash": "0123456789ABCDEF"
+            }
+          },
+          "qualifiers": {
+            "native-plan-generation": "original"
+          }
+        },
+        "query_definition_id": "374987267f586a9ec8072a879829804ab7d565c566945c65b383826c1514ccca",
+        "engine_version": null,
+        "native_properties": {},
+        "source_text_bytes": null,
+        "plan": {
+          "state": "available",
+          "text": "{\n  \"Plan\": {\n    \"Node Type\": \"Seq Scan\",\n    \"Relation Name\": \"orders\"\n  }\n}",
+          "sha256": "cd7b24b1f8345d06fa5beb2703917b91bab0574688ed4d0bfb1db5915f73c468",
+          "redaction_version": 2
+        }
+      }
+    },
+    {
+      "stream": "query-runtime",
+      "data": {
+        "key": {
+          "native": {
+            "id": "fragment-1",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "plan_id": "47",
+              "replica_group_id": "0"
+            }
+          },
+          "references": {
+            "query": {
+              "native": {
+                "id": "17",
+                "qualifiers": {
+                  "context_settings_id": "5",
+                  "initial_compile_at": "2020-01-01T05:00:00Z",
+                  "object_id": "0",
+                  "query_hash": "0123456789ABCDEF"
+                }
+              },
+              "definition_id": "374987267f586a9ec8072a879829804ab7d565c566945c65b383826c1514ccca"
+            },
+            "plan": {
+              "native": {
+                "id": "47",
+                "qualifiers": {
+                  "native-plan-generation": "original"
+                }
+              },
+              "definition_id": "4c454cb3a11d9f87648f345ee26761fa0957106daf73fee49a1ff649fca1b53c"
+            }
+          },
+          "cohort": {
+            "id": "native-execution-population",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "replica_group_id": "0"
+            }
+          }
+        },
+        "executions": "1",
+        "metrics": [
+          {
+            "key": {
+              "kind": "duration"
+            },
+            "unit": {
+              "kind": "milliseconds"
+            },
+            "average": 100.0,
+            "minimum": {
+              "kind": "real",
+              "value": 100.0
+            },
+            "maximum": {
+              "kind": "real",
+              "value": 100.0
+            },
+            "last": null,
+            "standard_deviation": 0.0
+          },
+          {
+            "key": {
+              "kind": "cpu-time"
+            },
+            "unit": {
+              "kind": "milliseconds"
+            },
+            "average": 50.0,
+            "minimum": null,
+            "maximum": null,
+            "last": null,
+            "standard_deviation": null
+          }
+        ],
+        "first_execution_at": "2020-01-01T06:01:00+00:00",
+        "last_execution_at": "2020-01-01T06:59:00+00:00"
+      }
+    },
+    {
+      "stream": "query-runtime",
+      "data": {
+        "key": {
+          "native": {
+            "id": "fragment-2",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "plan_id": "47",
+              "replica_group_id": "0"
+            }
+          },
+          "references": {
+            "query": {
+              "native": {
+                "id": "17",
+                "qualifiers": {
+                  "context_settings_id": "5",
+                  "initial_compile_at": "2020-01-01T05:00:00Z",
+                  "object_id": "0",
+                  "query_hash": "0123456789ABCDEF"
+                }
+              },
+              "definition_id": "374987267f586a9ec8072a879829804ab7d565c566945c65b383826c1514ccca"
+            },
+            "plan": {
+              "native": {
+                "id": "47",
+                "qualifiers": {
+                  "native-plan-generation": "original"
+                }
+              },
+              "definition_id": "4c454cb3a11d9f87648f345ee26761fa0957106daf73fee49a1ff649fca1b53c"
+            }
+          },
+          "cohort": {
+            "id": "native-execution-population",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "replica_group_id": "0"
+            }
+          }
+        },
+        "executions": "9",
+        "metrics": [
+          {
+            "key": {
+              "kind": "duration"
+            },
+            "unit": {
+              "kind": "milliseconds"
+            },
+            "average": 1000.0,
+            "minimum": {
+              "kind": "real",
+              "value": 1000.0
+            },
+            "maximum": {
+              "kind": "real",
+              "value": 1000.0
+            },
+            "last": null,
+            "standard_deviation": 0.0
+          },
+          {
+            "key": {
+              "kind": "cpu-time"
+            },
+            "unit": {
+              "kind": "milliseconds"
+            },
+            "average": 500.0,
+            "minimum": null,
+            "maximum": null,
+            "last": null,
+            "standard_deviation": null
+          }
+        ],
+        "first_execution_at": "2020-01-01T06:01:00+00:00",
+        "last_execution_at": "2020-01-01T06:59:00+00:00"
+      }
+    },
+    {
+      "stream": "query-runtime",
+      "data": {
+        "key": {
+          "native": {
+            "id": "fragment-3",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "plan_id": "8",
+              "replica_group_id": "0"
+            }
+          },
+          "references": {
+            "query": {
+              "native": {
+                "id": "17",
+                "qualifiers": {
+                  "context_settings_id": "5",
+                  "initial_compile_at": "2020-01-01T05:00:00Z",
+                  "object_id": "0",
+                  "query_hash": "0123456789ABCDEF"
+                }
+              },
+              "definition_id": "374987267f586a9ec8072a879829804ab7d565c566945c65b383826c1514ccca"
+            },
+            "plan": {
+              "native": {
+                "id": "8",
+                "qualifiers": {
+                  "native-plan-generation": "original"
+                }
+              },
+              "definition_id": "ece543a32dd042ff6619a0777d6bc285266bb1422aa7a71feb2e4a1fbd6e0e1b"
+            }
+          },
+          "cohort": {
+            "id": "native-execution-population",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "replica_group_id": "0"
+            }
+          }
+        },
+        "executions": "40",
+        "metrics": [
+          {
+            "key": {
+              "kind": "duration"
+            },
+            "unit": {
+              "kind": "milliseconds"
+            },
+            "average": 10.0,
+            "minimum": {
+              "kind": "real",
+              "value": 10.0
+            },
+            "maximum": {
+              "kind": "real",
+              "value": 10.0
+            },
+            "last": null,
+            "standard_deviation": 0.0
+          },
+          {
+            "key": {
+              "kind": "cpu-time"
+            },
+            "unit": {
+              "kind": "milliseconds"
+            },
+            "average": 5.0,
+            "minimum": null,
+            "maximum": null,
+            "last": null,
+            "standard_deviation": null
+          }
+        ],
+        "first_execution_at": "2020-01-01T06:01:00+00:00",
+        "last_execution_at": "2020-01-01T06:59:00+00:00"
+      }
+    },
+    {
+      "stream": "query-waits",
+      "data": {
+        "key": {
+          "native": {
+            "id": "wait-1",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "plan_id": "47",
+              "replica_group_id": "0"
+            }
+          },
+          "references": {
+            "query": {
+              "native": {
+                "id": "17",
+                "qualifiers": {
+                  "context_settings_id": "5",
+                  "initial_compile_at": "2020-01-01T05:00:00Z",
+                  "object_id": "0",
+                  "query_hash": "0123456789ABCDEF"
+                }
+              },
+              "definition_id": "374987267f586a9ec8072a879829804ab7d565c566945c65b383826c1514ccca"
+            },
+            "plan": {
+              "native": {
+                "id": "47",
+                "qualifiers": {
+                  "native-plan-generation": "original"
+                }
+              },
+              "definition_id": "4c454cb3a11d9f87648f345ee26761fa0957106daf73fee49a1ff649fca1b53c"
+            }
+          },
+          "cohort": {
+            "id": "native-execution-population",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "replica_group_id": "0"
+            }
+          }
+        },
+        "category": "native-lock",
+        "unit": {
+          "kind": "milliseconds"
+        },
+        "total": {
+          "kind": "integer",
+          "value": "25"
+        },
+        "average": null,
+        "minimum": null,
+        "maximum": null,
+        "last": null,
+        "standard_deviation": null,
+        "category_description": null,
+        "outcome_description": null
+      }
+    },
+    {
+      "stream": "query-waits",
+      "data": {
+        "key": {
+          "native": {
+            "id": "wait-2",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "plan_id": "8",
+              "replica_group_id": "0"
+            }
+          },
+          "references": {
+            "query": {
+              "native": {
+                "id": "17",
+                "qualifiers": {
+                  "context_settings_id": "5",
+                  "initial_compile_at": "2020-01-01T05:00:00Z",
+                  "object_id": "0",
+                  "query_hash": "0123456789ABCDEF"
+                }
+              },
+              "definition_id": "374987267f586a9ec8072a879829804ab7d565c566945c65b383826c1514ccca"
+            },
+            "plan": {
+              "native": {
+                "id": "8",
+                "qualifiers": {
+                  "native-plan-generation": "original"
+                }
+              },
+              "definition_id": "ece543a32dd042ff6619a0777d6bc285266bb1422aa7a71feb2e4a1fbd6e0e1b"
+            }
+          },
+          "cohort": {
+            "id": "native-execution-population",
+            "qualifiers": {
+              "execution_type": "0",
+              "native-shard": "primary",
+              "replica_group_id": "0"
+            }
+          }
+        },
+        "category": "native-lock",
+        "unit": {
+          "kind": "milliseconds"
+        },
+        "total": {
+          "kind": "integer",
+          "value": "5"
+        },
+        "average": null,
+        "minimum": null,
+        "maximum": null,
+        "last": null,
+        "standard_deviation": null,
+        "category_description": null,
+        "outcome_description": null
+      }
+    }
+  ]
+]
