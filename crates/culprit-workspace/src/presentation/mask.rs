@@ -774,6 +774,50 @@ mod tests {
     }
 
     #[test]
+    fn identity_columns_cannot_publish_typed_numbers_or_localized_measurements() {
+        let session = "731204";
+        let masker = IdentityMasker::unstamped();
+        let policy = redacted_pg();
+        for cell in [
+            SectionCell::Number { value: Some(731204.0), unit: culprit_model::Unit::Count },
+            SectionCell::Text {
+                text: culprit_model::message!("view.tuning.summary.rows", count = MessageValue::Digits(session.into()))
+                    .into(),
+            },
+            SectionCell::Text { text: LocalizedText::raw(session) },
+        ] {
+            let mut hidden = cell.clone();
+            mask_section_cell("session_id", &mut hidden, policy, &masker);
+            assert!(!serde_json::to_string(&hidden).unwrap().contains(session));
+            let mut measured = cell.clone();
+            mask_section_cell("rows", &mut measured, policy, &masker);
+            assert_eq!(measured, cell);
+        }
+    }
+
+    #[test]
+    fn numeric_node_names_keep_their_scoped_token_but_measurements_cannot_impersonate_nodes() {
+        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("51".repeat(32))).unwrap();
+        let masker = IdentityMasker::keyed(ingress);
+        let policy = redacted_pg();
+        let node = "731204";
+        let mut named = culprit_model::message!("incident.native.tserver.limit", node = node);
+        let mut measurement =
+            culprit_model::message!("incident.native.tserver.limit", node = MessageValue::Digits(node.into()));
+        mask_message(&mut named, policy, &masker);
+        mask_message(&mut measurement, policy, &masker);
+        assert_eq!(
+            named.render(),
+            culprit_model::t!("incident.native.tserver.limit", node = masker.mask(SensitiveKind::Node, node))
+        );
+        assert_eq!(
+            measurement.render(),
+            culprit_model::t!("incident.native.tserver.limit", node = REDACTED_PLACEHOLDER)
+        );
+        assert!(!serde_json::to_string(&measurement).unwrap().contains(node));
+    }
+
+    #[test]
     fn catalog_prose_keeps_typed_counts_but_never_treats_digit_shaped_text_as_a_measurement() {
         use culprit_model::i18n::ReportText;
 
