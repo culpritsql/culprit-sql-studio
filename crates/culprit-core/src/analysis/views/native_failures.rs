@@ -8,8 +8,8 @@ use culprit_model::{
     sections::RetainedFailureExplanation,
 };
 
-pub(crate) const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.native_failures.title");
+pub(crate) const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.native_failures.title"));
 
 pub(crate) struct NativeFailureDescriptor<'a> {
     pub source: &'a str,
@@ -64,7 +64,7 @@ pub fn explain(evidence: &EngineFact, source: Option<&SourceOutcome>) -> Result<
         incident_input_explanation: incident_input.explanation(),
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: if count == 0 {
             t!("view.native_failures.summary.empty")
         } else {

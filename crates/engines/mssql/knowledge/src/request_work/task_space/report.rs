@@ -22,7 +22,8 @@ pub use culprit_mssql_portable::reports::task_space::{
     TaskAllocationActivity, TaskSpaceCurrentRequest, TaskSpaceExplanation, TaskSpaceReport,
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> = culprit_model::catalog_key!("view.task_space.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.task_space.title"));
 
 pub trait TaskSpaceRequest: RequestObservation {
     fn has_session_generation_authority(&self) -> bool;
@@ -112,7 +113,7 @@ pub fn explain<R: TaskSpaceRequest>(
     Ok(TaskSpaceReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: if observations.is_empty() {
             ReportText::from(message!("view.task_space.summary.empty"))
         } else {

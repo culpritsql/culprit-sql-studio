@@ -121,7 +121,7 @@ fn copied_coverage_reasons_reject_identical_stale_words_and_hidden_arguments() {
     };
     let report = culprit_model::cleanup_report::CleanupReport {
         sources: vec![source],
-        title: culprit_model::i18n::ReportText::title(culprit_checks::views::cleanup::REPORT_TITLE),
+        title: culprit_checks::views::cleanup::REPORT_TITLE.display(),
         summary: String::new(),
         limitations: vec![],
         boundaries: vec![],

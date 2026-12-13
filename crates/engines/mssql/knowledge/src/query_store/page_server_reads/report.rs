@@ -16,8 +16,8 @@ use crate::query_store::statement_report::{
     QueryStoreStatementExplanation, StatementEvidence,
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.page_server_reads.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.page_server_reads.title"));
 
 pub const MAX_RETAINED_ROWS: usize = 100_000;
 pub const MAX_DETAIL_ENTRIES: usize = 256;
@@ -225,7 +225,7 @@ pub fn render_archive<Ref>(input: ArchiveRenderInput<'_, Ref>) -> Result<PageSer
         presentation_limited,
         source_state: Some(state),
         source_reason: None,
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: t!(
             "view.page_server_reads.summary.archive",
             observed = format::digits(observed_rows.to_string()),
@@ -330,7 +330,7 @@ pub fn explain_workload_plans<'a, Ref>(
         presentation_limited,
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(SourceOutcome::report_reason),
-        title: culprit_model::i18n::ReportText::title(REPORT_TITLE),
+        title: REPORT_TITLE.display(),
         summary: t!("view.page_server_reads.summary.plans", observed = format::digits(observed_rows.to_string())),
         limitations,
         entries,

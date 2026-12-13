@@ -9,8 +9,8 @@ pub use report::{
     FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationRead, FullTextPopulationReport, unavailable,
 };
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> =
-    culprit_model::catalog_key!("view.full_text_populations.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.full_text_populations.title"));
 
 pub const MSSQL_FULL_TEXT_POPULATIONS_SOURCE: &str = crate::read_sources::resources::FULL_TEXT_POPULATIONS.id;
 pub struct FullTextPopulationFrame {

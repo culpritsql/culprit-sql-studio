@@ -8,7 +8,8 @@ use ts_rs::TS;
 mod report;
 pub use report::{CdcReport, explain, unavailable};
 
-pub const REPORT_TITLE: culprit_model::i18n::CatalogKey<'static> = culprit_model::catalog_key!("view.cdc.title");
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.cdc.title"));
 
 pub const MSSQL_CDC_STATUS_SOURCE: &str = crate::read_sources::resources::CDC_STATUS.id;
 pub const MSSQL_CDC_SCANS_SOURCE: &str = crate::read_sources::resources::CDC_SCANS.id;
