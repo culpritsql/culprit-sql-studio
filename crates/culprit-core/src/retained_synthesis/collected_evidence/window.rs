@@ -3,7 +3,7 @@
 
 use super::{
     AnalysisPolicy, EvidenceCapture, PreparedPopulation, Result, RetainedAccess, Roster, catalogs, finish_population,
-    invalid, output_size_error, populations, prepare_population, validation,
+    groups, invalid, output_size_error, populations, validation,
 };
 use crate::evidence::NativeProjection;
 use crate::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
@@ -109,7 +109,7 @@ fn analyze_admitted(
             if rows.population == CollectedQueryPopulation::Unknown {
                 output.gaps.push(CollectedWindowGap::UnknownPopulation { original: original.original().clone() });
             }
-            let prepared = prepare_population(original, &definitions, rows, engine)?;
+            let prepared = groups::prepare(original, &definitions, rows, engine)?;
             populations.include(
                 original,
                 history,

@@ -15,6 +15,7 @@ use serde::Serialize;
 use std::ops::Range;
 
 pub mod comparison;
+pub mod history;
 pub mod merge;
 pub mod populations;
 mod revisions;

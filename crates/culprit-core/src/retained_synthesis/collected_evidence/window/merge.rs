@@ -2,7 +2,7 @@
 use super::{Part, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, invalid};
 use crate::retained_synthesis::collected_evidence::groups;
 use crate::telemetry::{PlanDefinition, TelemetryRecord};
-use culprit_evidence::original_projection::window::merge::{QuerySource, WindowRuntime};
+use culprit_evidence::original_projection::window::merge::WindowRuntime;
 use culprit_model::locate_error;
 use culprit_mssql::query_store::page_server_reads::PageServerReadStatistics;
 use std::collections::BTreeMap;
@@ -15,8 +15,7 @@ pub(super) struct NativeInputs<'a> {
 impl<'a> NativeInputs<'a> {
     pub(super) fn from_parts(parts: &[Part<'a>]) -> Result<Self> {
         let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
-        let source = first.original.source();
-        let scope = QuerySource { target: &source.target, partition: &source.partition, name: &source.source };
+        let scope = groups::source(first.original.source());
         let mut runtime = WindowRuntime::new(scope, first.prepared.population.clone());
         let mut plans = BTreeMap::<&str, &PlanDefinition>::new();
         for part in parts {
@@ -47,7 +46,8 @@ impl<'a> NativeInputs<'a> {
         engine: RetainedAccess<'_>,
     ) -> Result<PreparedPopulation> {
         self.runtime.merge(populations, observed, |id, limitations| {
-            groups::plan(self.plans.get(id).copied(), engine, limitations)
+            let Some(plan) = self.plans.get(id) else { return Ok(None) };
+            groups::plan(plan).parse(|text| engine.parse(text), limitations)
         })
     }
 }
