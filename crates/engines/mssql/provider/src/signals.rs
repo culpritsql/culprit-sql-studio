@@ -589,7 +589,10 @@ pub(crate) mod tests {
         coverage.completed(&sources::TABLES, 2);
         attach_table_metadata(&mut reader, &mut tables, &mut coverage).await;
         assert!(tables[0].row.storage.is_none());
-        assert_eq!(tables[1].row.storage.as_ref().unwrap().triggers(), [("tenant:audit", "IU")]);
+        assert_eq!(
+            tables[1].row.storage.as_ref().unwrap().parsed_options().triggers().collect::<Vec<_>>(),
+            [("tenant:audit", "IU")]
+        );
         assert_eq!(reader.calls.len(), 2);
         assert_eq!(
             coverage.outcomes().iter().find(|source| source.source == sources::TRIGGERS.name).unwrap().state,

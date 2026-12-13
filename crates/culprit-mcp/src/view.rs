@@ -747,9 +747,12 @@ pub fn table_at_publication(
     let triggers: Vec<Value> = t
         .storage
         .as_ref()
-        .map(|st| st.triggers().into_iter().map(|(name, events)| json!({ "name": name, "events": events })).collect())
+        .map(|st| {
+            st.parsed_options().triggers().map(|(name, events)| json!({ "name": name, "events": events })).collect()
+        })
         .unwrap_or_default();
-    let partition_bounds: Vec<&str> = t.storage.as_ref().map(|st| st.partition_bounds()).unwrap_or_default();
+    let partition_bounds: Vec<&str> =
+        t.storage.as_ref().map(|st| st.parsed_options().partition_bounds().collect()).unwrap_or_default();
     let planned = s.workload.as_ref().map(|w| w.queries.iter().filter(|q| q.plan.is_some()).count()).unwrap_or(0);
     let mut out = json!({
         "scan": scan_header(report, owner, policy, masker),
