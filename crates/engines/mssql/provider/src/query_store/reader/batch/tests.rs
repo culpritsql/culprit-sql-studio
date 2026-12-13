@@ -24,6 +24,20 @@ fn reader(mut replies: Vec<ReadResult<Vec<Rec>>>) -> Reader<FakeRead> {
     initial.append(&mut replies);
     Reader::new(FakeRead::new(initial))
 }
+#[tokio::test]
+async fn failed_batch_discovery_cannot_retry_under_a_new_native_layout() {
+    // The failed observation is followed by enough rows to make a replacement discovery succeed.
+    let mut reader =
+        Reader::new(FakeRead::new(vec![Ok(Vec::new()), Ok(vec![layout()]), Ok(vec![replica(1, 1, None)])]));
+    let failure = reader.prepare_population_batch(1, 60).await.unwrap_err();
+    assert_eq!(reader.queries(), 1);
+    assert!(!reader.is_population_batch(), "no population budget is usable after failed discovery");
+    assert_eq!(reader.select_batch_population(None).await.unwrap_err().code, failure.code);
+    assert_eq!(reader.native_layout().await.err().expect("failed discovery").code, failure.code);
+    assert_eq!(reader.queries(), 1, "failed discovery cannot reopen a native layout");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 fn identities(definition: &Rec) -> HashMap<String, NativeQueryIdentity> {
     [("3".into(), crate::query_store::decode::query_identity(definition).unwrap())].into()
 }
