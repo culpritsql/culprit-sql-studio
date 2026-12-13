@@ -7,6 +7,8 @@ use crate::telemetry::{
 };
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
+use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
+use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleMaterializationObjective;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, TimescaleContinuousAggregate, TimescaleMaterialization,
@@ -218,7 +220,9 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     row.key = subject;
     assert!(source.timescale_original().unwrap().freshness(&row).is_some());
     let healthy = TelemetryRecord::Operational(row.clone());
-    assert!(ProviderIncidentSource::TimescaleJobs.observes_healthy(&source, &healthy));
+    assert!(
+        ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs).observes_healthy(&source, &healthy)
+    );
     assert!(DiagnosticOriginalCondition::from_record(&source, &healthy).is_none());
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
@@ -235,9 +239,17 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
         else {
             panic!("missing qualified materialization incident");
         };
-        assert!(matches!(incident, ProviderIncident::TimescaleMaterializationLate { max_lag_minutes: 60, .. }));
+        assert!(matches!(
+            incident,
+            ProviderIncident::Postgres(PostgresDiagnosticIncident::TimescaleMaterializationLate {
+                max_lag_minutes: 60,
+                ..
+            })
+        ));
         assert!(incident.original_detail(&source, record).is_some());
-        assert!(!ProviderIncidentSource::TimescaleJobs.observes_healthy(&source, record));
+        assert!(
+            !ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs).observes_healthy(&source, record)
+        );
     }
     let mut foreign = source.clone();
     let SourceObservation::Snapshot {
@@ -251,5 +263,7 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.32.0".into());
     assert!(foreign.timescale_original().and_then(|original| original.freshness(&row)).is_none());
     assert!(DiagnosticOriginalCondition::from_record(&foreign, &replay).is_none());
-    assert!(!ProviderIncidentSource::TimescaleJobs.observes_healthy(&foreign, &replay));
+    assert!(
+        !ProviderIncidentSource::Postgres(PostgresIncidentFamily::TimescaleJobs).observes_healthy(&foreign, &replay)
+    );
 }

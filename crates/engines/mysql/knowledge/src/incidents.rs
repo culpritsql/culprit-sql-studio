@@ -24,18 +24,28 @@ pub fn telemetry_source(native_source: &str) -> String {
     format!("{SOURCE_PREFIX}{native_source}")
 }
 
-#[derive(Clone, Copy)]
-pub enum IncidentFamily {
+#[derive(
+    serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners,
+)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MysqlIncidentFamily {
+    #[serde(rename = "mysql-allocators")]
     Allocators,
+    #[serde(rename = "mysql-channels")]
     Channels,
+    #[serde(rename = "mysql-digests")]
     Digests,
+    #[serde(rename = "mysql-operational")]
     GlobalStatus,
+    #[serde(rename = "maria-thread-pool")]
     ThreadPool,
+    #[serde(rename = "galera-component")]
     Galera,
+    #[serde(rename = "group-membership")]
     Group,
 }
 
-impl IncidentFamily {
+impl MysqlIncidentFamily {
     pub fn measurement(
         self,
         target: &CollectionTarget,

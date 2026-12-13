@@ -4,6 +4,7 @@ use culprit_core::telemetry::{
     diagnostic_original_source_kind,
 };
 use culprit_model::plan::digest;
+use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_protocol::CollectionTarget;
 
@@ -57,7 +58,9 @@ fn agent_history_reports_only_failed_run_summaries_with_the_original_key() {
         for record in &mut retained {
             if matches!(
                 condition(record),
-                Some(DiagnosticOriginalCondition::Provider { incident: ProviderIncident::AgentJobFailed { .. } })
+                Some(DiagnosticOriginalCondition::Provider {
+                    incident: ProviderIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed { .. })
+                })
             ) {
                 let TelemetryRecord::Operational(point) = record else { panic!() };
                 point.key = digest(b"unrelated run");

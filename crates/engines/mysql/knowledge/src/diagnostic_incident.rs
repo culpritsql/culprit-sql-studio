@@ -2,7 +2,7 @@
 use crate::{
     admission_history::MysqlConnectionRefusalInterval,
     digest_history::MysqlDigestRegression,
-    incidents::{GaleraFailure, GroupMemberFailure, IncidentFamily},
+    incidents::{GaleraFailure, GroupMemberFailure, MysqlIncidentFamily},
     innodb_purge::InnodbPurgeBacklog,
     innodb_waits::InnodbWaitInterval,
     member_history::{ReplicationMemberIdentity, ReplicationMemberInterval},
@@ -69,20 +69,20 @@ impl MysqlDiagnosticIncident {
         }
     }
 
-    pub fn family(&self) -> IncidentFamily {
+    pub fn family(&self) -> MysqlIncidentFamily {
         match self {
-            Self::MysqlDigestRegression { .. } => IncidentFamily::Digests,
-            Self::AutoIncrementBoundary { .. } => IncidentFamily::Allocators,
+            Self::MysqlDigestRegression { .. } => MysqlIncidentFamily::Digests,
+            Self::AutoIncrementBoundary { .. } => MysqlIncidentFamily::Allocators,
             Self::InnodbWaits { .. } | Self::InnodbPurgeBacklog { .. } | Self::ConnectionRefusals { .. } => {
-                IncidentFamily::GlobalStatus
+                MysqlIncidentFamily::GlobalStatus
             }
-            Self::ThreadPoolGroupStalled { .. } => IncidentFamily::ThreadPool,
+            Self::ThreadPoolGroupStalled { .. } => MysqlIncidentFamily::ThreadPool,
             Self::ReplicationMemberChange { interval } => match interval.after.member {
-                ReplicationMemberIdentity::Galera { .. } => IncidentFamily::Galera,
-                ReplicationMemberIdentity::MysqlGroup { .. } => IncidentFamily::Group,
+                ReplicationMemberIdentity::Galera { .. } => MysqlIncidentFamily::Galera,
+                ReplicationMemberIdentity::MysqlGroup { .. } => MysqlIncidentFamily::Group,
             },
-            Self::GaleraNonPrimary | Self::GaleraDisconnected => IncidentFamily::Galera,
-            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => IncidentFamily::Group,
+            Self::GaleraNonPrimary | Self::GaleraDisconnected => MysqlIncidentFamily::Galera,
+            Self::GroupMemberError { .. } | Self::GroupMemberUnreachable { .. } => MysqlIncidentFamily::Group,
         }
     }
 
@@ -101,6 +101,11 @@ impl MysqlDiagnosticIncident {
                 source == crate::group_replication::MYSQL_GROUP_MEMBERS_SOURCE
             }
         }
+    }
+
+    pub fn from_thread_group(point: &thread_pool::MariadbThreadGroup) -> Option<Self> {
+        (point.is_valid() && point.stalled_with_waiters())
+            .then_some(Self::ThreadPoolGroupStalled { group: point.group })
     }
 
     pub fn from_failure(failure: ReplicationMemberFailure<'_>) -> Self {

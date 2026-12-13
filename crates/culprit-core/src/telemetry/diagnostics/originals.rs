@@ -180,9 +180,9 @@ impl DiagnosticOriginalCondition {
         match self {
             Self::ClickHouse(condition) => condition.groups_originals(),
             Self::Mssql(condition) => condition.query_history().is_some(),
-            Self::Provider {
-                incident: ProviderIncident::TimescaleJobFailed { .. } | ProviderIncident::ReplicationPressure { .. },
-            } => true,
+            Self::Provider { incident } => {
+                incident.group_namespace().is_some() || self.replication_pressure().is_some()
+            }
             _ => false,
         }
     }

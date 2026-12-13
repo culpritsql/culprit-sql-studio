@@ -6,6 +6,8 @@ use super::{
 use crate::telemetry::{ActivityEvidence, DiagnosticOriginalRow};
 use culprit_clickhouse_knowledge::evidence::ClickHouseInsertFailures;
 use culprit_model::NativeActivityIdentity;
+use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
+use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::retention::cleanup::CleanupRoster;
 use std::collections::BTreeSet;
 
@@ -29,11 +31,13 @@ impl<'a> OriginalCaptureClassifier<'a> {
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Self> {
         let context = match kind {
-            DiagnosticSourceKind::Provider(ProviderIncidentSource::PostgresCleanup) => CaptureContext::Cleanup(
-                source
-                    .cleanup_capture()
-                    .and_then(|capture| capture.qualify(rows.iter().map(|row| row.record.cleanup_row()))),
-            ),
+            DiagnosticSourceKind::Provider(ProviderIncidentSource::Postgres(PostgresIncidentFamily::Cleanup)) => {
+                CaptureContext::Cleanup(
+                    source
+                        .cleanup_capture()
+                        .and_then(|capture| capture.qualify(rows.iter().map(|row| row.record.cleanup_row()))),
+                )
+            }
             DiagnosticSourceKind::ClickHouseOperational => {
                 CaptureContext::AsyncInserts(culprit_clickhouse_knowledge::health::original::repeated_insert_context(
                     &source.source,
@@ -56,7 +60,9 @@ impl<'a> OriginalCaptureClassifier<'a> {
             CaptureContext::Cleanup(roster) => {
                 let pin = roster.as_ref()?.pin(row.cleanup_row()?)?;
                 return Some(DiagnosticOriginalCondition::Provider {
-                    incident: ProviderIncident::PostgresCleanupHorizon { pin: Box::new(pin) },
+                    incident: ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon {
+                        pin: Box::new(pin),
+                    }),
                 });
             }
             CaptureContext::AsyncInserts(Some(failures))

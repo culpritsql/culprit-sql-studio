@@ -1,4 +1,5 @@
 //! Incidents, their original evidence and operator guidance belong to the same native owner.
+use crate::incident_history::PostgresIncidentFamily;
 use crate::{
     incident_history::counter_events::CounterFailure,
     replication_errors::PostgresErrorInterval,
@@ -53,6 +54,18 @@ pub enum PostgresDiagnosticIncident {
 }
 
 impl PostgresDiagnosticIncident {
+    pub fn family(&self) -> PostgresIncidentFamily {
+        match self {
+            Self::PostgresCleanupHorizon { .. } => PostgresIncidentFamily::Cleanup,
+            Self::SequenceBoundary { .. } => PostgresIncidentFamily::Sequences,
+            Self::ChecksumFailure { .. } | Self::PostgresReplicationErrors { .. } => PostgresIncidentFamily::Database,
+            Self::ArchiveFailure { .. } => PostgresIncidentFamily::Archiver,
+            Self::TimescaleMaterializationLate { .. } | Self::TimescaleJobFailed { .. } => {
+                PostgresIncidentFamily::TimescaleJobs
+            }
+        }
+    }
+
     pub fn from_failure(failure: CounterFailure) -> Option<Self> {
         Some(match failure {
             CounterFailure::Checksum { at } => Self::ChecksumFailure { at: at.try_into().ok()? },

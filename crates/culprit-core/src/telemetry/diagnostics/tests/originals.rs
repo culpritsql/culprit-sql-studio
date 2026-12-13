@@ -9,6 +9,7 @@ use crate::telemetry::{
 use culprit_model::{
     EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
 };
+use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
 use culprit_protocol::{SourcePartition, TelemetryRange, batch_id};
@@ -131,7 +132,10 @@ fn accepts_native_row(incident: ProviderIncident, native_key: NativeRecordIdenti
 fn a_job_failure_cannot_borrow_a_different_run_from_the_same_history() {
     let run_matches = |run: &str, row: &str| {
         accepts_native_row(
-            ProviderIncident::AgentJobFailed { job: "aa100000-0000-0000-0000-000000000001".into(), run: run.into() },
+            ProviderIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+                job: "aa100000-0000-0000-0000-000000000001".into(),
+                run: run.into(),
+            }),
             NativeRecordIdentity::Operational {
                 source: culprit_mssql::agent_jobs::HISTORY.into(),
                 key: culprit_model::plan::digest(row.as_bytes()),
@@ -168,4 +172,51 @@ fn suspended_movement_requires_its_exact_group_database_and_replica() {
     assert!(!matches(database, database, replica));
     assert!(!matches(group, group, replica));
     assert!(!matches(group, database, database));
+}
+
+#[test]
+fn saved_incident_families_dispatch_to_one_native_owner_without_changing_their_wire_keys() {
+    use crate::telemetry::ProviderIncidentSource;
+    let mut families = Vec::new();
+    for tag in [
+        "postgres-database",
+        "postgres-sequences",
+        "postgres-cleanup",
+        "postgres-archiver",
+        "postgres-slots",
+        "timescale-jobs",
+        "mysql-allocators",
+        "mysql-channels",
+        "mysql-digests",
+        "mysql-operational",
+        "maria-thread-pool",
+        "galera-component",
+        "group-membership",
+        "availability-groups",
+        "agent-jobs",
+        "ysql-operational",
+    ] {
+        let wire = serde_json::json!(tag);
+        let family: ProviderIncidentSource = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(family).unwrap(), wire);
+        assert!(!families.contains(&family));
+        families.push(family);
+    }
+    assert!(serde_json::from_value::<ProviderIncidentSource>(serde_json::json!("unregistered")).is_err());
+}
+
+#[test]
+fn native_incidents_cannot_borrow_a_different_familys_fields() {
+    for value in [
+        serde_json::json!({"kind":"checksum-failure","at":"2026-03-05T00:00:00Z"}),
+        serde_json::json!({"kind":"agent-job-failed","job":"aa100000-0000-0000-0000-000000000001","run":"431"}),
+        serde_json::json!({"kind":"tserver-memory-limit","node":"yb-1"}),
+        serde_json::json!({"kind":"thread-pool-group-stalled","group":1}),
+    ] {
+        let incident: ProviderIncident = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&incident).unwrap(), value);
+        let mut mixed = value;
+        mixed["wal"] = serde_json::json!("another family");
+        assert!(serde_json::from_value::<ProviderIncident>(mixed).is_err());
+    }
 }

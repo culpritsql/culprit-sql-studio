@@ -1,5 +1,6 @@
 //! Read the actual pgoutput slot, qualify its complete roster, and restore the incident's exact evidence.
 
+use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::retention::{CLEANUP_SLOT_ATTENTION_XIDS, CleanupHorizon};
 
 use super::owned_fixture::{capture_parent, specification};
@@ -27,7 +28,10 @@ async fn native_vacuum_horizon() {
     assert!(evidence.starts_episode(&revision.episode).unwrap());
     assert!(evidence.matches_episode(&revision.episode));
     let DiagnosticSignal::OriginalObservation {
-        condition: DiagnosticOriginalCondition::Provider { incident: ProviderIncident::PostgresCleanupHorizon { pin } },
+        condition:
+            DiagnosticOriginalCondition::Provider {
+                incident: ProviderIncident::Postgres(PostgresDiagnosticIncident::PostgresCleanupHorizon { pin }),
+            },
         ..
     } = &revision.episode.signal
     else {

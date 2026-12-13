@@ -5,6 +5,7 @@ use crate::telemetry::{
     ProviderIncident, ReplicationGaugeReading, ReplicationHistory, ReplicationPressurePoint,
     ReplicationPressureTrigger, ReplicationReadings, replication_scope_complete, replication_trend_context,
 };
+use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
 use culprit_mysql_knowledge::member_history::{
     ReplicationMemberCondition, ReplicationMemberInterval, ReplicationMemberReading,
 };
@@ -90,7 +91,11 @@ impl ReplicationHistoryFrame {
         ReplicationMemberCondition::ALL
             .into_iter()
             .filter_map(|condition| self.interval_since(before, condition))
-            .map(|interval| ProviderIncident::ReplicationMemberChange { interval: Box::new(interval) })
+            .map(|interval| {
+                ProviderIncident::Mysql(MysqlDiagnosticIncident::ReplicationMemberChange {
+                    interval: Box::new(interval),
+                })
+            })
             .collect()
     }
 

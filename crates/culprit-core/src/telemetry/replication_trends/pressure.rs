@@ -4,7 +4,7 @@ use super::{
     replication_scope_complete, replication_trend_context,
 };
 use crate::telemetry::ProviderIncidentSource;
-use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
+use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 
 impl CollectionDescription {
     pub(in crate::telemetry) fn replication_pressure_persists(
@@ -28,14 +28,8 @@ impl CollectionDescription {
 impl ReplicationGauge {
     pub fn incident_source(self) -> ProviderIncidentSource {
         match self {
-            Self::Postgres(_) => ProviderIncidentSource::PostgresSlots,
-            Self::Mysql(MysqlReplicationGauge::ChannelLag) => ProviderIncidentSource::MysqlChannels,
-            Self::Mysql(MysqlReplicationGauge::CertificationQueue | MysqlReplicationGauge::ApplierQueue) => {
-                ProviderIncidentSource::GroupMembership
-            }
-            Self::Mysql(MysqlReplicationGauge::GaleraReceiveQueue | MysqlReplicationGauge::GaleraSendQueue) => {
-                ProviderIncidentSource::GaleraComponent
-            }
+            Self::Postgres(_) => ProviderIncidentSource::Postgres(PostgresIncidentFamily::Slots),
+            Self::Mysql(gauge) => ProviderIncidentSource::Mysql(gauge.incident_family()),
         }
     }
 }

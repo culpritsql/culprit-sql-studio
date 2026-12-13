@@ -10,6 +10,44 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub mod counter_events;
 
+#[derive(
+    serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners,
+)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum PostgresIncidentFamily {
+    #[serde(rename = "postgres-database")]
+    Database,
+    #[serde(rename = "postgres-sequences")]
+    Sequences,
+    #[serde(rename = "postgres-cleanup")]
+    Cleanup,
+    #[serde(rename = "postgres-archiver")]
+    Archiver,
+    #[serde(rename = "postgres-slots")]
+    Slots,
+    #[serde(rename = "timescale-jobs")]
+    TimescaleJobs,
+}
+
+impl PostgresIncidentFamily {
+    pub fn measurement(
+        self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+    ) -> Option<MeasurementScope> {
+        let read = match self {
+            Self::Database => PageRead::Operational,
+            Self::Sequences => PageRead::Sequences,
+            Self::Cleanup => PageRead::Cleanup,
+            Self::Archiver => PageRead::InstanceOperational,
+            Self::Slots => PageRead::Replication,
+            Self::TimescaleJobs => return timescale_measurement(target, partition, source),
+        };
+        read.incident_measurement(target, partition, source)
+    }
+}
+
 impl PageRead {
     /// A slot is a server measurement acquired through a database route.
     /// The archiver is available only through the exact shared instance.
