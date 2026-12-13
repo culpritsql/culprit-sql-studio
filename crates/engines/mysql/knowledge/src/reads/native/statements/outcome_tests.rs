@@ -87,3 +87,54 @@ fn foreign_schema_and_malformed_outcome_counts_fail_instead_of_becoming_zero_or_
         assert!(read_outcomes(&[&row], &columns(), database("app")).is_err());
     }
 }
+
+#[test]
+fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_scope() {
+    use culprit_model::{MeasurementScope, ResetMarker};
+    let mut columns = columns();
+    columns.extend([workload::CREATED_TABLES, workload::DISK_TABLES, workload::SORT_MERGE_PASSES].map(str::to_owned));
+    let layout = Layout { columns, cpu_enabled: false, digest_enabled: true, overflow_calls: 0 };
+    let digest = "0123456789abcdef0123456789abcdef";
+    let row = Rec::from_values(vec![
+        ("schema_name", Value::from("warehouse")),
+        ("digest", Value::from(digest)),
+        ("observed_at", Value::from("2020-01-01T12:00:00.123456Z")),
+        ("COUNT_STAR", Value::UInt(17)),
+        ("SUM_TIMER_WAIT", Value::UInt(200)),
+        ("SUM_ERRORS", Value::UInt(9_007_199_254_740_993)),
+        ("SUM_WARNINGS", Value::UInt(0)),
+        (workload::CREATED_TABLES, Value::UInt(u64::MAX)),
+        (workload::DISK_TABLES, Value::UInt(0)),
+        (workload::SORT_MERGE_PASSES, Value::UInt(9_007_199_254_740_993)),
+    ]);
+    let bound = counters(&row, &layout, "warehouse").unwrap();
+    assert_eq!(
+        bound.identity,
+        NativeQueryIdentity { query_id: digest.into(), qualifiers: [("schema".into(), "warehouse".into())].into() }
+    );
+    let observed =
+        bound.totals.iter().map(|total| (total.key.clone(), total.unit, total.total.clone())).collect::<Vec<_>>();
+    use RuntimeMetricKey::{
+        Duration, Errors, Executions, SortMergePasses, TemporaryDiskTables, TemporaryTables, Warnings,
+    };
+    use RuntimeMetricUnit::{Count, Picoseconds};
+    let exact = |value: &str| MeasurementValue::Integer(value.into());
+    assert_eq!(
+        observed,
+        [
+            (Executions, Count, exact("17")),
+            (Duration, Picoseconds, exact("200")),
+            (Errors, Count, exact("9007199254740993")),
+            (Warnings, Count, exact("0")),
+            (TemporaryTables, Count, exact("18446744073709551615")),
+            (TemporaryDiskTables, Count, exact("0")),
+            (SortMergePasses, Count, exact("9007199254740993")),
+        ]
+    );
+    assert_eq!(bound.member, None);
+    assert_eq!(bound.scope, MeasurementScope::Database);
+    assert_eq!(bound.reset, ResetMarker::Unknown);
+    let outcomes = bound.outcomes(None::<()>).unwrap();
+    assert_eq!(outcomes.errors.as_deref(), Some("9007199254740993"));
+    assert_eq!(outcomes.warnings.as_deref(), Some("0"));
+}

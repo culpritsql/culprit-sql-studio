@@ -18,7 +18,6 @@ use culprit_model::{
 };
 use culprit_mysql_knowledge::{
     blocking_capture::{BlockingCapture, BlockingDetail},
-    digest_history::{DigestCounters, DigestDefinition},
     frozen_capture::{FrozenCapture, InstanceCapture},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
     read_request::{BlockingRequest, CaptureSelection, ReadDeclaration, ReadKind},
@@ -327,7 +326,7 @@ fn mysql_settings_context(settings: MysqlSettingsFrame) -> crate::telemetry::Nat
     }
 }
 
-pub fn bind_mysql_snapshot_row(
+fn bind_mysql_snapshot_row(
     row: MysqlSnapshotRow,
     source: &str,
     description: &CollectionDescription,
@@ -342,58 +341,21 @@ pub fn bind_mysql_snapshot_row(
             row.key()?,
             ObservationBody::CounterSet(Box::new(row)),
         ))),
-        MysqlSnapshotRow::StatementCounters(row) => {
-            let sample = bind_mysql_digest_counters(row)?;
-            Ok(TelemetryRecord::Operational(Observation::sample(
-                source,
-                sample.key()?,
-                ObservationBody::StatementCounters(Box::new(sample)),
-            )))
-        }
+        MysqlSnapshotRow::StatementCounters(sample) => Ok(TelemetryRecord::Operational(Observation::sample(
+            source,
+            sample.key()?,
+            ObservationBody::StatementCounters(sample),
+        ))),
         MysqlSnapshotRow::StatementDefinition(row) => {
             Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 source.into(),
-                ObjectDefinitionFact::Statement(Box::new(bind_mysql_digest_definition(row, description)?)),
+                ObjectDefinitionFact::Statement(Box::new(row.bind(description)?)),
             )?))
         }
         MysqlSnapshotRow::Setting(row) => {
             row.into_observation().map(TelemetryRecord::Setting).ok_or_else(|| CollectionStop::InvalidPage.error())
         }
     }
-}
-
-pub fn bind_mysql_digest_counters(row: DigestCounters) -> Result<culprit_protocol::StatementCounterSample> {
-    let sample = culprit_protocol::StatementCounterSample {
-        member: None,
-        scope: culprit_model::MeasurementScope::Database,
-        identity: row.identity,
-        observed_at: row.observed_at,
-        reset: culprit_model::time::ResetMarker::Unknown,
-        totals: row.totals,
-        distributions: vec![],
-    };
-    sample.is_valid().then_some(sample).ok_or_else(|| CollectionStop::InvalidPage.error())
-}
-
-pub fn bind_mysql_digest_definition(
-    row: DigestDefinition,
-    source: &CollectionDescription,
-) -> Result<culprit_protocol::query_definitions::QueryDefinition> {
-    use culprit_model::workload::StatementOrigin;
-    use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
-
-    Ok(QueryDefinition {
-        id: row.identity.definition_id(source)?,
-        identity: row.identity,
-        sql: row.sql,
-        // Normalization merges sessions and removes comments. A digest cannot establish its owner.
-        origin: StatementOrigin::Unknown,
-        monitoring_template_id: None,
-        variant_family: None,
-        context: Default::default(),
-        context_available: false,
-        source_text_bytes: row.source_text_bytes,
-    })
 }
 
 pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> {
