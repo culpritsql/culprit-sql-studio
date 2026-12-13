@@ -148,7 +148,7 @@ impl SharedSnapshot for MssqlFact {
                 );
                 return snapshot::RequestRead::TaskSpace.disposition(result);
             }
-            _ => self.redact_native_for_sharing(lookup),
+            _ => self.redact_native_for_sharing(lookup, |raw| labels.name(raw)),
         }
         FactShareDisposition::Keep
     }

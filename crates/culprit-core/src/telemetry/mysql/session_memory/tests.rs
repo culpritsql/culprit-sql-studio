@@ -194,7 +194,14 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
         "the same physical identity must keep its equality relationships"
     );
     assert_eq!(shared_evidence.observations[0].current_bytes, evidence.observations[0].current_bytes);
-    assert_eq!(shared_evidence.observations[0].current_context, evidence.observations[0].current_context);
+    let mut expected = evidence.observations[0].current_context.clone().unwrap();
+    let lookup = original.redaction_stamps.as_ref().unwrap().lookup();
+    let database = expected.database.as_deref().unwrap();
+    let masked = lookup.mask(culprit_model::SensitiveKind::DatabaseName, database);
+    assert_ne!(masked, database);
+    assert_ne!(masked, culprit_model::REDACTED_PLACEHOLDER);
+    expected.database = Some(masked);
+    assert_eq!(shared_evidence.observations[0].current_context.as_ref(), Some(&expected));
     assert_eq!(crate::facts::mysql::session_memory(&original).unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),

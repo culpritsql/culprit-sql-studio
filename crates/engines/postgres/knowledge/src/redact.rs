@@ -76,6 +76,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
         &mut self,
         source: &mut culprit_protocol::ObservedSourceId,
         lookup: &StampLookup<'_>,
+        source_label: impl FnOnce(&str) -> String,
     ) -> FactShareDisposition
     where
         Row: SharedSchedulerRow,
@@ -91,7 +92,10 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
                 }
                 *source = TIMESCALE_JOBS_SOURCE.into();
             }
-            Self::LogFailures(evidence) => redact_log_failures(evidence, lookup),
+            Self::LogFailures(evidence) => {
+                evidence.source = source_label(&evidence.source);
+                redact_log_failures(evidence, lookup);
+            }
             _ => {}
         }
         FactShareDisposition::Keep
@@ -267,6 +271,7 @@ pub fn redact_log_failures(evidence: &mut PostgresLogFailuresSnapshot, lookup: &
 }
 
 pub fn visit_log_failures(evidence: &PostgresLogFailuresSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit(SensitiveKind::SourceName, &evidence.source);
     if let Some(resource) = &evidence.resource {
         visit_resource_identity(resource, visit);
     }
