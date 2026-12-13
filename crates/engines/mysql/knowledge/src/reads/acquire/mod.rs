@@ -4,6 +4,7 @@ pub mod collect;
 pub mod deadlocks;
 mod events;
 pub mod fingerprint;
+pub mod live;
 pub mod native_failures;
 pub mod native_plan;
 pub mod operations;
