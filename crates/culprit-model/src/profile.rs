@@ -580,6 +580,7 @@ pub struct WaitPolicyPeriod<'a> {
 
 pub type TypeParameters = Option<(u32, Option<u32>)>;
 
+#[derive(Clone, Copy)]
 pub struct RefusalKeys {
     pub message: CatalogKey<'static>,
     pub hint: Option<CatalogKey<'static>>,
@@ -630,6 +631,7 @@ impl ConnectValues {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct EvidenceValues {
     pub storage_about: &'static str,
     pub storage_untimed: &'static str,

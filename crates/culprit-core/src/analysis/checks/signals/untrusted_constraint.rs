@@ -47,12 +47,7 @@ mod tests {
     use culprit_sqlite_portable::PROFILE as FILE;
 
     const fn borrow_check_switches(owner: &Profile, other: &Profile) -> CapabilityProfile {
-        let refusal = &owner.capabilities.refusal_fallback;
-        CapabilityProfile {
-            check_support: other.capabilities.check_support,
-            refusal_fallback: culprit_model::profile::RefusalKeys { message: refusal.message, hint: refusal.hint },
-            ..*owner.capabilities
-        }
+        CapabilityProfile { check_support: other.capabilities.check_support, ..*owner.capabilities }
     }
 
     #[test]
