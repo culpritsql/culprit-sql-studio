@@ -15,6 +15,14 @@ pub struct CatalogExpression {
     pub payload: DefinitionPayload,
 }
 impl CatalogExpression {
+    /// Keep a revision witness for an observed definition whose SQL is never collected.
+    pub fn version_only(raw: &str) -> Self {
+        Self {
+            native_sha256: Some(Digest::sha256(raw.as_bytes())),
+            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        }
+    }
+
     pub fn sql_for_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile, maximum_bytes: usize) -> Self {
         Self::new(raw, maximum_bytes, |text| DefinitionPayload::expression_with_grammar(text, grammar))
     }

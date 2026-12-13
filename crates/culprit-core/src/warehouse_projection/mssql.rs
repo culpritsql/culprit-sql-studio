@@ -5,6 +5,11 @@ use crate::{
 };
 use culprit_mssql::warehouse_replay::PrimaryObservation;
 
+pub(super) const MEMORY: super::operational::MemoryProjection = super::operational::MemoryProjection {
+    kind: crate::WindowMemoryGrantKind::RequestGrants,
+    analyze: crate::retained_synthesis::collected_resources::request_memory_in,
+};
+
 impl CollectionDescription {
     pub(super) fn mssql_companion_primary(&self) -> Option<culprit_protocol::WarehousePrimary> {
         let activity = crate::PageWaitActivityEvidence::declared_parent(self);

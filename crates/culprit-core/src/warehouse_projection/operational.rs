@@ -4,6 +4,15 @@ use crate::{
 };
 use culprit_protocol::OperationalWindowRead;
 
+/// A warehouse row and its interpretation are registered together by the native owner.
+pub(super) struct MemoryProjection {
+    pub kind: crate::WindowMemoryGrantKind,
+    pub analyze: fn(
+        &EvidenceCapture,
+        &culprit_model::Roster,
+    ) -> Result<crate::collected_resource_analysis::CollectedMemoryParticipantsAnalysis>,
+}
+
 pub(super) struct WindowCapture<'a> {
     pub capture: &'a EvidenceCapture,
     pub native_clock: &'a WindowNativeClock,
@@ -24,25 +33,20 @@ pub(super) fn append(
     projection: &BuiltinWarehouseProjection,
     telemetry: &mut WindowTelemetry,
 ) -> Result<()> {
-    use crate::{WindowMemoryGrantKind, WindowMemoryGrantPoint, retained_synthesis::collected_resources};
     let original = WindowCapture { capture, native_clock };
-    let (kind, analysis) = match read {
-        OperationalWindowRead::RequestGrants => {
-            (WindowMemoryGrantKind::RequestGrants, collected_resources::request_memory_in(capture, roster))
-        }
-        OperationalWindowRead::SessionMemory => {
-            (WindowMemoryGrantKind::SessionMemory, collected_resources::session_memory_in(capture, roster))
-        }
+    let memory = match read {
+        OperationalWindowRead::RequestGrants => super::mssql::MEMORY,
+        OperationalWindowRead::SessionMemory => super::mysql::MEMORY,
         OperationalWindowRead::CompletedSpills => {
             return original.append_completed_spills(captures, projection, telemetry);
         }
     };
-    if let Ok(analysis) = analysis {
-        telemetry.memory_grants.push(WindowMemoryGrantPoint {
+    if let Ok(analysis) = (memory.analyze)(capture, roster) {
+        telemetry.memory_grants.push(crate::WindowMemoryGrantPoint {
             original: original.reference()?,
             native_clock: native_clock.clone(),
             read_complete: capture.is_read_complete(),
-            kind,
+            kind: memory.kind,
             report: analysis.report,
         });
     }

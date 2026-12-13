@@ -7,6 +7,7 @@ use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, Warehous
 
 mod archive;
 mod mssql;
+mod mysql;
 mod operational;
 mod published;
 mod telemetry;
