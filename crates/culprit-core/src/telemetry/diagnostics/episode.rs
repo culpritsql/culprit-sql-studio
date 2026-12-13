@@ -53,35 +53,19 @@ impl DiagnosticEpisode {
             && self.report.as_ref().is_none_or(|report| {
                 report.is_valid()
                     && report.original_verdict().is_none_or(|verdict| verdict.applies_to(&self.signal))
-                    && matches!(
-                        (&self.signal, report),
-                        (DiagnosticSignal::OriginalObservation { .. }, DiagnosticReport::OriginalObservation { .. })
-                            | (DiagnosticSignal::LockWait { .. }, DiagnosticReport::Blocking { .. })
-                            | (
-                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }),
-                                DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. })
-                            )
-                            | (
-                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }),
-                                DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { .. })
-                            )
-                            | (
-                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }),
-                                DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { .. })
-                            )
-                            | (
-                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }),
-                                DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { .. })
-                            )
-                            | (
-                                DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }),
-                                DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { .. })
-                            )
-                            | (
-                                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                                DiagnosticReport::CurrentRequestWork { .. }
-                            )
-                    )
+                    && match (&self.signal, report) {
+                        (DiagnosticSignal::Mssql(signal), DiagnosticReport::Native(answer)) => answer.answers(signal),
+                        (
+                            DiagnosticSignal::OriginalObservation { .. },
+                            DiagnosticReport::OriginalObservation { .. },
+                        )
+                        | (DiagnosticSignal::LockWait { .. }, DiagnosticReport::Blocking { .. })
+                        | (
+                            DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
+                            DiagnosticReport::CurrentRequestWork { .. },
+                        ) => true,
+                        _ => false,
+                    }
             })
     }
 
