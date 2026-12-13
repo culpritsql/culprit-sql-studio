@@ -94,6 +94,7 @@ mod request;
 pub mod request_work;
 pub mod secondary_recovery;
 mod session;
+pub mod settings;
 mod snapshot;
 pub mod source_observation;
 pub mod source_read;

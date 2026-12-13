@@ -12,6 +12,7 @@ use culprit_mssql::resources::pool::settings::{
     MSSQL_POOL_SETTING_NAMES, MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership,
     MssqlPoolSettingsPoint, mssql_pool_setting_unit,
 };
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition, TelemetryStream};
 fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
     let source = CollectionDescription {

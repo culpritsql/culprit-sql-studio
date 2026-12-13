@@ -454,10 +454,7 @@ pub fn bind_mysql_snapshot_row(
     source: &str,
     description: &CollectionDescription,
 ) -> Result<TelemetryRecord> {
-    use crate::{
-        ObservationBody,
-        telemetry::{SettingObservation, mysql_channel_observation},
-    };
+    use crate::{ObservationBody, telemetry::mysql_channel_observation};
 
     match row {
         MysqlSnapshotRow::Catalog(row) => bind_mysql_catalog(row),
@@ -481,9 +478,9 @@ pub fn bind_mysql_snapshot_row(
                 ObjectDefinitionFact::Statement(Box::new(bind_mysql_digest_definition(row, description)?)),
             )?))
         }
-        MysqlSnapshotRow::Setting(row) => SettingObservation::from_mysql_global_variable(row)
-            .map(TelemetryRecord::Setting)
-            .ok_or_else(|| CollectionStop::InvalidPage.error()),
+        MysqlSnapshotRow::Setting(row) => {
+            row.into_observation().map(TelemetryRecord::Setting).ok_or_else(|| CollectionStop::InvalidPage.error())
+        }
     }
 }
 

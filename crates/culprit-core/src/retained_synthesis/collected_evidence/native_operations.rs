@@ -13,6 +13,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Engine, Result, Roster, SourceId};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::derived_diagnosis::DerivedQuery;
+use culprit_protocol::settings::SettingObservation;
 use std::sync::Arc;
 
 use culprit_protocol::MeaningKey;

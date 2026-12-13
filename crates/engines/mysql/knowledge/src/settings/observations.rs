@@ -1,10 +1,7 @@
-use super::{
-    Flavor, GlobalVariableReading, MeasurementScope, NativeSettingsFormat, SettingDefaultSource, SettingNature,
-    SettingObservation,
-};
+use super::{Flavor, GlobalVariableReading, MeasurementScope, SettingDefaultSource, SettingNature, SettingObservation};
 
 fn reading(flavor: Flavor, name: &str, value: Option<String>) -> Option<SettingObservation> {
-    SettingObservation::from_mysql_global_variable(GlobalVariableReading::new(flavor, name, value)?)
+    GlobalVariableReading::new(flavor, name, value)?.into_observation()
 }
 
 #[test]
@@ -15,7 +12,7 @@ fn shared_native_global_projection_keeps_units_defaults_product_variants_and_ori
         assert_eq!(observed.default_source, SettingDefaultSource::EngineSpec);
         assert_eq!(observed.default_value.as_deref(), Some(expected));
         assert_eq!(observed.native_is_default, None, "compiled defaults are not native default verdicts");
-        let projected = observed.mysql_global_setting(flavor).unwrap();
+        let projected = super::project(flavor, &observed).unwrap();
         assert_eq!(projected.value, "9007199254740993");
         assert_eq!(projected.default_value.as_deref(), Some(expected));
         assert_eq!(projected.scope, "server");
@@ -25,14 +22,13 @@ fn shared_native_global_projection_keeps_units_defaults_product_variants_and_ori
     assert_eq!(dynamic.default_source, SettingDefaultSource::Unknown);
     assert!(dynamic.default_value.is_none());
     assert!(reading(Flavor::Mariadb, "max_execution_time", Some("0".into())).is_none());
-    assert!(NativeSettingsFormat::PostgresSettings.mysql_flavor().is_none());
 }
 #[test]
 fn missing_values_and_foreign_scope_units_nature_or_default_claims_never_become_configuration() {
     let flavor = Flavor::Mysql;
     let missing = reading(flavor, "slow_query_log", None).unwrap();
     assert!(missing.is_valid());
-    assert!(missing.mysql_global_setting(flavor).is_none(), "no fallback to compiled default or empty string");
+    assert!(super::project(flavor, &missing).is_none(), "no fallback to compiled default or empty string");
     let original = reading(flavor, "innodb_buffer_pool_size", Some("134217728".into())).unwrap();
     for case in [
         "scope",
@@ -60,7 +56,7 @@ fn missing_values_and_foreign_scope_units_nature_or_default_claims_never_become_
             "configured-value" => changed.value = changed.value_in_use.clone(),
             _ => unreachable!(),
         }
-        assert!(changed.mysql_global_setting(flavor).is_none(), "{case}");
+        assert!(super::project(flavor, &changed).is_none(), "{case}");
     }
     for private in ["password", "primary_conninfo", "init_connect"] {
         assert!(reading(flavor, private, Some("private".into())).is_none());
@@ -75,8 +71,8 @@ fn native_and_retained_values_share_the_exact_size_limit() {
         assert_eq!(reading.is_some(), accepted);
         if let Some(reading) = reading {
             let setting = reading.project();
-            let retained = SettingObservation::from_mysql_global_variable(reading).unwrap();
-            assert_eq!(retained.mysql_global_setting(Flavor::Mysql), setting);
+            let retained = reading.into_observation().unwrap();
+            assert_eq!(super::project(Flavor::Mysql, &retained), setting);
         }
     }
 }

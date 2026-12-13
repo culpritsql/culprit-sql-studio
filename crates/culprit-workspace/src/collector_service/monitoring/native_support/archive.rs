@@ -10,6 +10,7 @@ use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::limits::{OperationGuard, OperationHandle};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_protocol::settings::SettingObservation;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxCaptureState, SourceWorkState};
 
 const MAX_ARCHIVE_CAPTURES: usize = 32;

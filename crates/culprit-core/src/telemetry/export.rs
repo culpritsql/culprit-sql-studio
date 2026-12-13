@@ -110,7 +110,7 @@ impl TelemetryRecord {
                     source.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.setting_stream_and_source_match"),
                 )?;
-                require_rule(row.fits_source(source), || {
+                require_rule(source.accepts_setting(row), || {
                     locate_error!(invalid_page(), "telemetry.export.setting_matches_source")
                 })?;
             }

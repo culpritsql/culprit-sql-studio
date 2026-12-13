@@ -77,7 +77,7 @@ where
             )?,
             (PageRead::Plans, PageRow::RetainedPlan(row)) => retained(row, header, description)?,
             (PageRead::Schema(SchemaRead::Settings), PageRow::Setting(row)) => {
-                TelemetryRecord::Setting(SettingObservation::from_family_setting(row.clone(), Some(&header.node))?)
+                TelemetryRecord::Setting(row.clone().into_observation(Some(&header.node))?)
             }
             (PageRead::Schema(_), PageRow::Catalog(..) | PageRow::Relation(_)) => match header.catalog(row)? {
                 CatalogEvidence::Definition(catalog) => object(source, ObjectDefinitionFact::NativeCatalog(catalog))?,

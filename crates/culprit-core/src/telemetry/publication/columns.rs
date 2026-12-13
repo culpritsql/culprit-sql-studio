@@ -14,7 +14,7 @@ use culprit_evidence::analytical::schema::{
     definitions::{PlanDefinition, QueryDefinition},
     facts::{Deadlock, ObjectVersion},
     queries::{Runtime, Waits},
-    samples::WaitCounter,
+    samples::{Setting, WaitCounter},
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 
@@ -37,7 +37,7 @@ pub(crate) fn project_into(
         TelemetryRecord::QueryWaits(row) => Waits::project(row, output),
         TelemetryRecord::QueryDefinition(row) => QueryDefinition::project(row, output),
         TelemetryRecord::PlanDefinition(row) => PlanDefinition::project(row, output),
-        TelemetryRecord::Setting(row) => samples::settings(row, output),
+        TelemetryRecord::Setting(row) => Setting::from_observation(row)?.append_to(output),
         TelemetryRecord::WaitCounter(row) => WaitCounter::from_observation(row)?.append_to(output),
         TelemetryRecord::ResourceSample(row) => samples::resources(row, &source.target, output),
         TelemetryRecord::Activity(row) => Activity::project(row, &native.payloads, output),

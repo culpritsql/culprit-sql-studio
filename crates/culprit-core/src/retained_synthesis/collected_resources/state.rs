@@ -1,10 +1,11 @@
 //! Bind retained snapshot families to the native record union. Evidence owns source membership and coverage.
 use super::{
-    CollectionDescription, EvidenceFamily, ObjectDefinitionRecord, ReplicationObservation, SettingObservation,
-    SnapshotDataset, StateSnapshotDescription, TelemetryRecord, TuningObservation,
+    CollectionDescription, EvidenceFamily, ObjectDefinitionRecord, ReplicationObservation, SnapshotDataset,
+    StateSnapshotDescription, TelemetryRecord, TuningObservation,
 };
 use crate::telemetry::WaitCounterBinding;
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope, SnapshotRow};
+use culprit_protocol::settings::SettingObservation;
 use culprit_protocol::{CollectionTarget, wait_semantics::WaitCounterObservation};
 
 pub(super) type CapturedState<'a> = CapturedRows<'a, crate::Observation>;

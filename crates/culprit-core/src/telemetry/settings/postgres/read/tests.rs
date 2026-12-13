@@ -6,6 +6,7 @@ use culprit_model::{MeasurementScope, catalog::Setting, identity::DatabaseIdenti
 use culprit_postgres_knowledge::settings::cohort::{
     PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsAdviceLimit, PostgresSettingsContext,
 };
+use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn database() -> DatabaseIdentity {

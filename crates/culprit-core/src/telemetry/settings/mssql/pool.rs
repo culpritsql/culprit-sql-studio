@@ -1,13 +1,9 @@
 //! Native resource-pool settings keep selected database ownership and optional elastic membership separate.
 
-use crate::telemetry::{
-    CollectionDescription, SettingDefaultSource, SettingNature, SettingObservation, SourceObservation,
-};
+use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_model::error::Result;
-use culprit_mssql::resources::pool::settings::valid_pool_setting_value;
-use culprit_mssql::resources::pool::settings::{
-    MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE, MssqlPoolSettingsMembership, mssql_pool_setting_unit,
-};
+use culprit_mssql::resources::pool::settings::{MssqlPoolSettingsMembership, setting_fits_membership};
+use culprit_protocol::settings::SettingObservation;
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<Option<&MssqlPoolSettingsMembership>> {
@@ -28,31 +24,9 @@ pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<
     Ok(Some(membership))
 }
 
-impl SettingObservation {
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        if !self.is_valid() {
-            return false;
-        }
-        let membership = match mssql_pool_settings_membership(source) {
-            Ok(Some(membership)) => membership,
-            Ok(None) => return self.source != MSSQL_POOL_SETTINGS_SOURCE,
-            Err(_) => return false,
-        };
-        membership.point.is_some()
-            && self.source == MSSQL_POOL_SETTINGS_SOURCE
-            && self.namespace == MSSQL_POOL_SETTINGS_NAMESPACE
-            && self.scope == culprit_model::MeasurementScope::Pool
-            && self.nature == SettingNature::Configuration
-            && mssql_pool_setting_unit(&self.name).is_some_and(|unit| self.unit.as_deref() == Some(unit))
-            && self.value.as_deref().is_none_or(|value| valid_pool_setting_value(&self.name, value))
-            && self.value_in_use.is_none()
-            && self.value_for_secondary.is_none()
-            && self.native_source.as_deref() == Some(MSSQL_POOL_SETTINGS_NAMESPACE)
-            && self.native_context.is_none()
-            && self.pending_restart.is_none()
-            && self.native_is_default.is_none()
-            && self.default_value.is_none()
-            && self.default_source == SettingDefaultSource::Unknown
+impl CollectionDescription {
+    pub fn accepts_setting(&self, row: &SettingObservation) -> bool {
+        mssql_pool_settings_membership(self).is_ok_and(|membership| setting_fits_membership(row, membership))
     }
 }
 
