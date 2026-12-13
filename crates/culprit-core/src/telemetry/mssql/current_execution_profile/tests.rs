@@ -1,5 +1,5 @@
 use super::MssqlCurrentExecutionProfilePoint;
-use crate::telemetry::current_request_work::tests as work;
+use crate::telemetry::{ActivityRequestFocus, current_request_work::tests as work};
 use culprit_model::NativeIdentity;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_mssql::request_work::execution_profile::{
@@ -7,10 +7,18 @@ use culprit_mssql::request_work::execution_profile::{
     MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles, MssqlOperatorThreadCounters,
     MssqlOperatorThreadProfile, MssqlSelectedWorkerPoint,
 };
+use culprit_mssql::request_work::execution_profile::{NativeExecutionFocus, NativeExecutionPoint};
 use culprit_mssql::request_work::workers::{MssqlWorkerBinding, MssqlWorkerTask};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub(in crate::telemetry) fn point() -> MssqlCurrentExecutionProfilePoint {
+    let (native, focus) = native_point();
+    let point = native.bind_original(&focus).unwrap();
+    assert!(point.is_valid());
+    *point
+}
+
+fn native_point() -> (NativeExecutionPoint, ActivityRequestFocus) {
     let input = work::mssql::input();
     let focus = work::focus(&input, input.context.partition.clone());
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
@@ -60,9 +68,9 @@ pub(in crate::telemetry) fn point() -> MssqlCurrentExecutionProfilePoint {
         index_id: Some(0),
     };
     let tasks = vec![task(1), task(2)];
-    let point = MssqlCurrentExecutionProfilePoint {
+    let point = NativeExecutionPoint {
         context: input.context,
-        focus: Box::new(focus),
+        focus: Box::new(NativeExecutionFocus::from_original(&focus).unwrap()),
         observed_at: "2020-01-01T12:00:00.5Z".into(),
         checked_until: "2020-01-01T12:00:00.9Z".into(),
         binding: FocusedRequestBinding::Matched,
@@ -91,7 +99,31 @@ pub(in crate::telemetry) fn point() -> MssqlCurrentExecutionProfilePoint {
         relational_inputs: None,
     };
     assert!(point.is_valid());
-    point
+    (point, focus)
+}
+
+#[test]
+fn an_execution_profile_cannot_replace_the_original_target_member_or_role_during_binding() {
+    use culprit_protocol::request_work::RequestOrigin;
+    let (native, focus) = native_point();
+    let origin = focus.request_origin();
+    let mut target = focus.target.clone();
+    let CollectionTarget::Database(database) = &mut target else { panic!() };
+    database.database.push_str("_other");
+    let mut partition = focus.partition.clone();
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut partition else { panic!() };
+    member.native.id.push_str("_other");
+
+    assert!(native.clone().bind_original(&focus).is_ok());
+    for changed in [
+        RequestOrigin { target: &target, ..origin },
+        RequestOrigin { partition: &partition, ..origin },
+        RequestOrigin { database_writable: Some(!origin.database_writable.unwrap()), ..origin },
+    ] {
+        let mut conflicting = native.clone();
+        conflicting.focus.origin = changed.into_owned();
+        assert!(conflicting.bind_original(&focus).is_err());
+    }
 }
 #[test]
 fn exact_profile_counts_nullable_facts_and_observed_ranges_roundtrip_without_workload_or_completion_inference() {
