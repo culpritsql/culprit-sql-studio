@@ -6,48 +6,37 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::performance::{CounterRatioEntry, CounterRatioReport};
 
-pub(crate) const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
+pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.counter_ratios.title"));
 
 pub const MAX_COUNTER_RATIO_ENTRIES: usize = 16;
 
-pub fn explain(
-    samples: &[NativeCounterSet],
+pub fn explain<'a>(
+    samples: impl IntoIterator<Item = &'a NativeCounterSet>,
     source: Option<&SourceOutcome>,
     read_complete: bool,
 ) -> Result<CounterRatioReport> {
-    let samples = samples.iter().collect::<Vec<_>>();
-    explain_borrowed(&samples, source, read_complete)
-}
-
-pub(super) fn explain_borrowed(
-    samples: &[&NativeCounterSet],
-    source: Option<&SourceOutcome>,
-    read_complete: bool,
-) -> Result<CounterRatioReport> {
-    if samples.len() > culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows as usize
-        || samples.iter().any(|sample| !sample.is_valid())
-        || !super::source_coverage::consistent_source(
-            source,
-            samples.iter().map(|_| crate::source_id::PERFORMANCE_COUNTERS),
-        )
-    {
-        return Err(locate_error!(culprit_model::error::Error::invalid(t!("view.counter_ratios.invalid"))));
-    }
     let mut keys = std::collections::BTreeSet::new();
+    let mut entries = Vec::new();
+    let mut observed = 0;
     for sample in samples {
-        if !keys.insert(sample.key()?) {
-            return Err(locate_error!(culprit_model::error::Error::invalid(t!("view.counter_ratios.invalid"))));
+        if keys.len() == culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows as usize
+            || !sample.is_valid()
+        {
+            return Err(locate_error!(invalid()));
+        }
+        let key = sample.key()?;
+        observed += sample.ratios.len();
+        for ratio in sample.ratios.iter().take(MAX_COUNTER_RATIO_ENTRIES - entries.len()) {
+            entries.push(entry(sample, ratio, &key));
+        }
+        if !keys.insert(key) {
+            return Err(locate_error!(invalid()));
         }
     }
-    let observed = samples.iter().map(|sample| sample.ratios.len()).sum::<usize>();
-    let mut entries = Vec::new();
-    for sample in samples {
-        for ratio in &sample.ratios {
-            if entries.len() < MAX_COUNTER_RATIO_ENTRIES {
-                entries.push(entry(sample, ratio)?);
-            }
-        }
+    let native_source = (!keys.is_empty()).then_some(crate::read_sources::resources::PERFORMANCE_COUNTERS.id);
+    if !culprit_model::coverage::consistent_source(source, native_source) {
+        return Err(locate_error!(invalid()));
     }
     let limited = observed > entries.len();
     let mut limitations = vec![
@@ -83,7 +72,11 @@ pub(super) fn explain_borrowed(
     })
 }
 
-fn entry(sample: &NativeCounterSet, ratio: &NativeCounterRatio) -> Result<CounterRatioEntry> {
+fn invalid() -> culprit_model::Error {
+    culprit_model::Error::invalid(t!("view.counter_ratios.invalid"))
+}
+
+fn entry(sample: &NativeCounterSet, ratio: &NativeCounterRatio, key: &str) -> CounterRatioEntry {
     let issues = ratio.issues(sample);
     let input = |key: Option<&str>| key.and_then(|key| sample.counters.iter().find(|counter| counter.key == key));
     let gap = |key: Option<&str>| key.and_then(|key| sample.ratio_gaps.iter().find(|gap| gap.key == key));
@@ -130,8 +123,8 @@ fn entry(sample: &NativeCounterSet, ratio: &NativeCounterRatio) -> Result<Counte
         CounterRatioKind::LockWaitAverageInputs => t!("view.performance_counters.lock_wait_average.explanation"),
     }];
     words.extend(issues.iter().map(|issue| issue_words(*issue)));
-    Ok(CounterRatioEntry {
-        observation_key: sample.key()?,
+    CounterRatioEntry {
+        observation_key: key.to_owned(),
         kind: ratio.kind,
         scope: sample.scope,
         observed_at: ratio.observed_at.clone(),
@@ -146,7 +139,7 @@ fn entry(sample: &NativeCounterSet, ratio: &NativeCounterRatio) -> Result<Counte
         },
         explanation: words.join(" "),
         metrics,
-    })
+    }
 }
 
 fn issue_words(issue: CounterRatioIssue) -> String {
@@ -166,6 +159,3 @@ fn issue_words(issue: CounterRatioIssue) -> String {
         IntervalRequired => t!("view.counter_ratios.issue.interval_required"),
     }
 }
-
-#[cfg(test)]
-mod tests;

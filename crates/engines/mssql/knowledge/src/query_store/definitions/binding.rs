@@ -15,7 +15,7 @@ use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContex
 use std::collections::{BTreeMap, BTreeSet};
 
 // The existing bounded referenced-definition population; overflow never selects a shortened roster.
-const MAX_DEFINITION_RECORDS: usize = 10_000;
+pub const MAX_DEFINITION_RECORDS: usize = 10_000;
 
 #[derive(Clone, Copy)]
 pub struct DefinitionRow<'a> {

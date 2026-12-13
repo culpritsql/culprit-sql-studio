@@ -21,12 +21,13 @@ pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatio
             if sample.ratios.iter().any(|ratio| ratio.observed_at.as_deref().is_some_and(|at| !bounds.contains(at))) {
                 return Err(locate_error!(invalid()));
             }
-            Ok(sample.as_ref().clone())
+            Ok(sample.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
     let outcome = input.outcome(rows.len())?;
-    let report = culprit_core::analysis::counter_ratios::explain(&samples, Some(&outcome), capture.is_read_complete())
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let report =
+        culprit_mssql::resources::performance::ratios::explain(samples, Some(&outcome), capture.is_read_complete())
+            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedCounterRatioAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         report,

@@ -250,8 +250,8 @@ fn render(
     let profile = profile_for_owner(engine.spec()).ok_or_else(|| locate_error!(invalid()))?;
     let presentation = render_samples(profile, samples, source, read_complete, population)?;
     let ratios = if samples.iter().any(|sample| !sample.ratios.is_empty()) {
-        Some(Box::new(crate::analysis::counter_ratios::explain_borrowed(
-            samples,
+        Some(Box::new(culprit_mssql::resources::performance::ratios::explain(
+            samples.iter().copied(),
             source,
             read_complete.unwrap_or(false),
         )?))
