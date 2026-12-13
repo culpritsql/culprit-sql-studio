@@ -142,8 +142,8 @@ pub(crate) fn incident() -> DerivedIncident {
             analysis = MessageValue::keyword("partial")
         )
         .into(),
-        first_seen_at: "2026-11-21T10:00:00".into(),
-        last_seen_at: "2026-11-21T10:01:00".into(),
+        first_seen_at: "2026-11-21T10:00:00Z".into(),
+        last_seen_at: "2026-11-21T10:01:00Z".into(),
         recorded_at: "2026-11-21T10:02:00Z".into(),
         original: None,
         evidence: vec![],
@@ -269,6 +269,26 @@ fn utc_description_and_original_interval_are_independent_of_native_offset_free_l
     header.recorded_at = "2026-11-21T13:00:00+02:00".into();
     assert!(!header.is_valid());
 }
+#[test]
+fn an_incident_must_preserve_an_ordered_observation_window_at_native_precision() {
+    let original = incident();
+    assert!(original.is_valid());
+    let accepts = |first: &str, last: &str| {
+        let mut wire = serde_json::to_value(&original).unwrap();
+        wire["entry"]["first_seen_at"] = serde_json::json!(first);
+        wire["entry"]["last_seen_at"] = serde_json::json!(last);
+        serde_json::from_value::<DerivedIncident>(wire).is_ok_and(|row| row.is_valid())
+    };
+    let earlier = "2026-11-21T10:00:00.000000001Z";
+    let later = "2026-11-21T10:00:00.000000002Z";
+    assert!(accepts(earlier, earlier));
+    assert!(accepts(earlier, later));
+    assert!(accepts("2026-11-21T12:00:00.000000001+02:00", later));
+    assert!(!accepts(later, earlier));
+    assert!(!accepts("2026-11-21T10:00:00", later));
+    assert!(!accepts(earlier, "unrecorded-native-clock"));
+}
+
 #[test]
 fn decimal_predecessor_lifecycle_and_enrichment_survive_without_a_false_culprit() {
     let mut row = incident();
