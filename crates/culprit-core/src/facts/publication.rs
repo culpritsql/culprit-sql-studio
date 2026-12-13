@@ -34,7 +34,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn prepare_publication(&self, row: &mut Value) -> Result<()> {
+    pub(crate) fn prepare_publication(&self, row: &mut publication::PreparedNative) -> Result<()> {
         match self {
             Self::Mssql(fact) => fact.prepare_publication(row),
             Self::Postgres(fact) => fact.prepare_publication(row),
