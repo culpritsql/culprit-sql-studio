@@ -7,8 +7,8 @@ use culprit_model::Secret;
 use culprit_model::error::Result;
 use culprit_workspace::SshConfig;
 use culprit_workspace::{
-    ConnectionInfo, ConnectionSettings, ImportCandidate, ImportRequest, ImportSource, NewConnection, ParsedConnection,
-    ProbeRequest, SkippedImport,
+    ConnectionInfo, ConnectionSettings, ImportCandidate, ImportSelection, ImportSource, NewConnection,
+    ParsedConnection, ProbeRequest, SkippedImport,
 };
 use tauri::State;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -199,7 +199,7 @@ pub(crate) async fn import_skipped(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<
 pub(crate) async fn import_connections(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    items: Vec<ImportRequest>,
+    items: Vec<ImportSelection>,
 ) -> Result<Vec<ConnectionInfo>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().save_reviewed_imports(&items))
         .await

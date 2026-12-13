@@ -120,9 +120,7 @@ pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, 
 pub use culprit_protocol::connection::SshConfig;
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
-pub use import::{
-    ImportCandidate, ImportRequest, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport,
-};
+pub use import::{ImportCandidate, ImportScan, ImportSelection, ImportSkipReason, ImportSource, SkippedImport};
 pub use marks::Mark;
 pub use operation::BlockingPool;
 mod request_operation;
@@ -208,7 +206,7 @@ pub struct Workspace {
     store: Store,
     saved: saved::SavedQueries,
     pending_imports: import::PendingImports,
-    pending_discoveries: connection_preview::PendingPreview<store::StoredConnection>,
+    pending_discoveries: connection_preview::PendingPreview,
     secrets: Arc<dyn SecretStore>,
     secret_binding: SecretBinding,
     authentication: credentials::AuthenticationRegistry,

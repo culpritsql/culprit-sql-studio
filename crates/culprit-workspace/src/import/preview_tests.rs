@@ -18,12 +18,12 @@ fn preview_file(ws: &Workspace, source: ImportSource, name: &str, text: &str) ->
     ws.pending_imports.publish_scan(scan).unwrap()
 }
 
-fn selection(candidate: &ImportCandidate, alias: &str) -> ImportRequest {
-    ImportRequest::Selection(ImportSelection {
+fn selection(candidate: &ImportCandidate, alias: &str) -> ImportSelection {
+    ImportSelection {
         candidate_id: candidate.candidate_id.clone().unwrap(),
         alias: alias.into(),
         environment: Environment::Staging,
-    })
+    }
 }
 
 fn import_and_read(ws: &Workspace, candidate: &ImportCandidate, alias: &str) -> store::StoredConnection {
@@ -174,7 +174,7 @@ fn unknown_mode_imports_the_default_without_copying_raw_inputs() {
 }
 
 #[test]
-fn desktop_selection_rejects_tampered_echoes_and_stale_identifiers() {
+fn desktop_selection_rejects_full_rows_and_stale_identifiers() {
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let fixture = json!({
@@ -191,30 +191,61 @@ fn desktop_selection_rejects_tampered_echoes_and_stale_identifiers() {
     assert_eq!(review.application_intent.as_deref(), Some("ReadOnly"));
     assert!(review.weaker_than_default);
 
-    let mut tampered = original.clone();
-    tampered.options.insert("encrypt".into(), "false".into());
-    let invalid = ws.connections().save_reviewed_imports(&[ImportRequest::Echo(Box::new(tampered))]).unwrap_err();
+    let mut preview = serde_json::to_value(original).unwrap();
+    assert!(serde_json::from_value::<ImportSelection>(preview.clone()).is_err());
+    preview["options"]["encrypt"] = json!("false");
+    assert!(serde_json::from_value::<ImportSelection>(preview).is_err());
+    let mut augmented = serde_json::to_value(selection(original, "orders")).unwrap();
+    augmented["options"] = json!({"encrypt": "false"});
+    assert!(serde_json::from_value::<ImportSelection>(augmented).is_err());
+
+    let forged = ImportSelection { candidate_id: "unissued-id".into(), ..selection(original, "orders") };
+    let invalid = ws.connections().save_reviewed_imports(&[forged]).unwrap_err();
     assert_eq!(invalid.code, ErrorCode::InvalidInput);
+    assert!(!invalid.message.contains("unissued-id"));
     assert!(ws.connections().list().unwrap().is_empty());
-    assert!(
-        serde_json::from_value::<ImportRequest>(json!({
-            "candidate_id": original.candidate_id, "alias": "orders", "environment": "staging", "options": {}
-        }))
-        .is_err()
-    );
 
     let candidates = preview_dbeaver(&ws, fixture);
     let stale = ws.connections().save_reviewed_imports(&[selection(original, "orders")]).unwrap_err();
+    assert_eq!(stale.code, invalid.code);
     assert_eq!(stale.message, invalid.message);
+    assert!(!stale.message.contains(&original.host));
     assert!(ws.connections().list().unwrap().is_empty());
 
-    let mut echo = serde_json::to_value(&candidates[0]).unwrap();
-    echo["alias"] = json!("reviewed-orders");
-    echo["environment"] = json!("staging");
-    ws.connections().save_reviewed_imports(&[serde_json::from_value(echo).unwrap()]).unwrap();
+    let current = &candidates[0];
+    assert!(ws.connections().save_reviewed_discoveries(&[selection(current, "wrong-preview")]).is_err());
+    let choice = json!({"candidate_id": current.candidate_id, "alias": "reviewed-orders", "environment": "staging"});
+    assert_eq!(serde_json::to_value(selection(current, "reviewed-orders")).unwrap(), choice);
+    ws.connections().save_reviewed_imports(&[serde_json::from_value(choice).unwrap()]).unwrap();
     let stored = Store::new(ws.paths()).get("reviewed-orders").unwrap();
     assert_eq!(stored.environment, Environment::Staging);
-    assert_eq!(stored.options, candidates[0].options);
+    assert_eq!(stored.host, current.host);
+    assert_eq!(stored.options, current.options);
+}
+
+#[test]
+fn cancelled_import_preserves_the_selection_until_a_successful_retry() {
+    use culprit_model::{error::ErrorDetail, error_detail::CollectionStop};
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let rows = preview_dbeaver(
+        &ws,
+        json!({"pg": {"provider": "postgresql", "name": "Orders", "configuration": {"host": "orders.example"}}}),
+    );
+    let choices = [selection(&rows[0], "orders")];
+    let request = crate::RequestOperation::default();
+    let cancellation = request.clone();
+    crate::connection::batch_save_test::compete_once(move || assert!(cancellation.cancel_before_commit()));
+    let cancelled = request.in_worker(|| ws.connections().save_reviewed_imports(&choices)).unwrap_err();
+    assert_eq!(cancelled.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
+    assert!(ws.connections().list().unwrap().is_empty());
+
+    let retry = crate::RequestOperation::default();
+    retry.in_worker(|| ws.connections().save_reviewed_imports(&choices)).unwrap();
+    assert!(!retry.cancel_before_commit());
+    assert_eq!(ws.store.get("orders").unwrap().host, "orders.example");
+    assert!(ws.connections().save_reviewed_imports(&[selection(&rows[0], "replay")]).is_err());
 }
 
 fn assert_default(review: &ConnectionReview, expected: &str, omitted: bool) {

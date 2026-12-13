@@ -136,30 +136,16 @@ impl Connections<'_> {
         result.items.retain(|row| self.roster.resolve(&row.engine).is_ok());
         self.pending_discoveries.publish(&mut result.items, preview_changed, |row, id| {
             row.candidate_id = None;
-            let Ok((stored, review)) = prepare_discovered_in(row, self.roster) else {
-                return Ok(None);
-            };
+            let (stored, review) = prepare_discovered_in(row, self.roster).ok()?;
             row.review = Some(review);
             row.candidate_id = Some(id);
-            Ok(Some(stored))
+            Some(stored)
         })?;
         Ok(result)
     }
 
     pub fn save_reviewed_discoveries(&self, choices: &[ImportSelection]) -> Result<Vec<ConnectionInfo>> {
-        let ids = choices.iter().map(|choice| choice.candidate_id.as_str()).collect::<Vec<_>>();
-        self.pending_discoveries.select(&ids, preview_changed, |rows, retire| {
-            self.save_reviewed_rows(
-                rows.into_iter()
-                    .zip(choices)
-                    .map(|(mut row, choice)| {
-                        row.environment = choice.environment;
-                        (choice.alias.clone(), row)
-                    })
-                    .collect(),
-                retire,
-            )
-        })
+        self.pending_discoveries.select(choices, preview_changed, |rows, retire| self.save_reviewed_rows(rows, retire))
     }
 
     /// Save a discovered database. Azure SQL: Entra ID. Azure flexible servers: Entra ID when the server allows it, otherwise
@@ -383,6 +369,7 @@ mod preview_tests {
         assert!(ws.connections().list().unwrap().is_empty());
 
         let current = rds_preview(&ws);
+        assert!(ws.connections().save_reviewed_imports(&[select(&current, "wrong-preview")]).is_err());
         ws.connections().save_reviewed_discoveries(&[select(&current, "confirmed")]).unwrap();
         let stored = ws.store.get("confirmed").unwrap();
         assert_eq!((stored.host, stored.port, stored.auth), (current.host.clone(), Some(5432), AuthKind::AWS_IAM));
