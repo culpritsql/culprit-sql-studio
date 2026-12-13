@@ -1,6 +1,6 @@
 import { Database, FileCode, GitBranch, ListTree, Network, TableProperties } from "lucide-react";
 import { useMemo, useState } from "react";
-import { DocdbWork } from "./DocdbWork.js";
+import { PlanStorage, PlanTypeSchema } from "./engines/panels.js";
 import {
   allNodes,
   canPlanEstimates,
@@ -23,7 +23,6 @@ import { PlanInsights } from "./PlanInsights.js";
 import { PlanObjects } from "./PlanObjects.js";
 import { PlanOperations } from "./PlanOperations.js";
 import { PlanRaw } from "./PlanRaw.js";
-import { PlanTypeSchema } from "./PlanTypeSchema.js";
 import { PlanView } from "./PlanView.js";
 import type { Plan, QueryStat } from "./types.js";
 
@@ -103,7 +102,6 @@ export function PlanSurface({
   badge?: string;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const metrics = plan.native?.engine === "yugabyte" ? plan.native.facts.docdb : undefined;
   return (
     <div className="culprit-pv plan-surface">
       {plan.facts.constants_redacted && <p className="notice">{t("ui.plan_surface.redacted")}</p>}
@@ -113,7 +111,7 @@ export function PlanSurface({
         />
       )}
       <PlanInsights plan={plan} selectedNode={selected} onSelectNode={setSelected} />
-      <DocdbWork metrics={metrics} basis="execution" />
+      <PlanStorage plan={plan} />
       <PlanTypeSchema plan={plan} />
       {onLookChange && (
         <div className="pv-canvas-bar">

@@ -81,7 +81,7 @@ export function ConnectionSecurityFields({ engine, info, value, source, disabled
         {facts.modes.map((mode) => <option key={mode.value} value={mode.value} disabled={requiresVerification && !mode.verifies_identity}>{t(mode.label)}</option>)}
       </select>
       {mode && <p className={`connection-security-description${mode.allows_plaintext ? " caution" : ""}`}>{t(mode.description)}</p>}
-      {ca && mode?.ca_verifies_certificate && value.ca_certificate && <p className="connection-security-hint">{t("ui.connection_security.postgres_ca")}</p>}
+      {ca && mode?.ca_verifies_certificate && value.ca_certificate && <p className="connection-security-hint">{t("ui.connection_security.verifies_ca")}</p>}
       <p className="connection-security-source">{t(SOURCE_KEYS[value.mode === null && source !== "custom" ? "default" : source])}</p>
       {requiresVerification && <p className="connection-security-auth">{t("ui.connection_security.required")}</p>}
       {(ca || hostname || trust !== "hidden") && <details className="connection-certificate-options">

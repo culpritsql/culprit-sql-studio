@@ -65,7 +65,7 @@ function ExecutionFields({ entry, renderLocalTime }: { entry: JobExecution; rend
     <p>{entry.placement === "source-qualified-window" ? t("ui.jobs.execution.window_placement") : t("ui.jobs.execution.placement", { placement: entry.placement === "native-local" ? "local" : entry.placement === "no-native-run-identity" ? "unidentified" : entry.placement === "ambiguous-native-identity" ? "ambiguous" : "utc" })}</p>
     <dl>{time.kind === "utc" ? <>
       <NativeValue label={t("view.jobs.metric.started_at")} value={time.started_at} />
-      <NativeValue label={t("view.jobs.metric.finished_at")} value={time.reported_until ?? t("view.mysql_events.unknown")} />
+      <NativeValue label={t("view.jobs.metric.finished_at")} value={time.reported_until ?? t("ui.jobs.not_reported")} />
     </> : renderLocalTime(time)}</dl>
   </details>;
 }

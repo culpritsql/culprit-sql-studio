@@ -2,7 +2,6 @@ import type { Ability as EngineAbility } from "../gen/Ability";
 import type { Engine } from "../gen/Engine";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { EngineFacts } from "../gen/EngineFacts";
-import type { Plan } from "../gen/Plan";
 import type { SessionAction } from "../gen/SessionAction";
 import type { NativeActivityIdentity } from "../gen/NativeActivityIdentity";
 import engines from "../gen/engines.json" with { type: "json" };
@@ -129,9 +128,4 @@ export function measuresRuns(engine: Engine): boolean {
 /** The server's name in sentences: "SQL Server", "PostgreSQL", "MySQL" or "MariaDB". */
 export function serverName(engine: Engine, product?: string | null): string {
   return productIdentity(admitEngine(engine), product)?.label ?? engineLabel(engine);
-}
-
-/** The engine a plan came from, telling MariaDB's plans from MySQL's. */
-export function planEngineName(plan: Pick<Plan, "engine" | "props">): string {
-  return serverName(plan.engine, plan.props?.flavor);
 }
