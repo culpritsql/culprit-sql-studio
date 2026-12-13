@@ -2,7 +2,10 @@
 //! even when the query projection could not disclose every contributing statement.
 use super::{
     NativeQuery, Population, PreparedPopulation, Query,
-    history::{self, Plan},
+    history::{
+        self, Plan,
+        index::{HistoryDomain, QueryHistory},
+    },
     hours, invalid,
     scope::QuerySource,
 };
@@ -19,7 +22,7 @@ use culprit_model::{
     },
     locate_error,
     plan::{NativePlanFacts, PlanWire},
-    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences},
+    runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics},
     waits::{RecordedWait, WaitStat},
     workload::{PlanVariant, Spread},
 };
@@ -78,12 +81,15 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
 
     /// The same native key may occur in multiple captures. Join it against this
     /// receipt's admitted query inputs before combining any per-query measurements.
-    pub fn include(
+    pub fn include<D: HistoryDomain<Pages = Pages>>(
         mut self,
         input: &CollectedWindowInput,
-        rows: impl IntoIterator<Item = &'a RuntimeMeasurement<Pages>>,
-        resolve: impl Fn(&StatementReferences) -> Result<Option<Plan<'a>>>,
+        history: &QueryHistory<'a, D>,
     ) -> Result<Self> {
+        if &input.original != history.original().original() {
+            return Err(locate_error!(invalid()));
+        }
+        let rows = history.populations().flat_map(|population| population.runtime.iter().map(|(_, row)| *row));
         if self.source.scoped_id("outbox-source-v1", &())? != input.original.source_scope_id {
             return Err(locate_error!(invalid()));
         }
@@ -103,7 +109,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             query.measurements.push(row);
             if row.key.references.plan.is_some()
                 && history::executed(row)
-                && let Some(plan) = resolve(&row.key.references)?
+                && let Some(plan) = history.join(&row.key.references)?.plan
             {
                 query.admit(plan)?;
             }

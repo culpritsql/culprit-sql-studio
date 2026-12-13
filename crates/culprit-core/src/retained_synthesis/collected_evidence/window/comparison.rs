@@ -1,9 +1,7 @@
 //! The native merge owner composes the periods and the full retained workload exactly once.
 use super::{
-    CollectedWindowComparison, Part, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, history,
-    invalid, validation,
+    CollectedWindowComparison, Part, PreparedPopulation, PublishedResourceWindow, Result, RetainedAccess, invalid,
 };
-use crate::telemetry::TelemetryRecord;
 use culprit_evidence::original_projection::window::{
     comparison::{PeriodSelection, RULES_VERSION},
     merge::WindowRuntime,
@@ -28,7 +26,7 @@ pub(super) fn prepare(
     let Some(periods) = PeriodSelection::select(
         parts.iter().map(|part| &part.input),
         observed,
-        first.source.qualified(),
+        first.history.source().qualified(),
         &first.prepared.population,
         &mut comparison.gaps,
     )?
@@ -67,16 +65,9 @@ fn merge_parts(
 
 fn window_runtime<'a>(parts: &[Part<'a>]) -> Result<WindowRuntime<'a, PageServerReadStatistics>> {
     let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
-    let mut runtime = WindowRuntime::new(first.source, first.prepared.population.clone());
+    let mut runtime = WindowRuntime::new(first.history.source(), first.prepared.population.clone());
     for part in parts {
-        let records = part.original.records();
-        let rows = records.iter().filter_map(|row| match &row.row().record {
-            TelemetryRecord::QueryRuntime(row) => Some(row),
-            _ => None,
-        });
-        let definitions = validation::Definitions::new(part.original)?;
-        runtime = runtime
-            .include(&part.input, rows, |references| Ok(definitions.join(references)?.plan.map(history::plan)))?;
+        runtime = runtime.include(&part.input, &part.history)?;
     }
     Ok(runtime)
 }

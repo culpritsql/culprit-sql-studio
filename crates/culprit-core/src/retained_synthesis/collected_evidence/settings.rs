@@ -7,8 +7,9 @@ use super::{
     AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, finish_retained_report, invalid,
     limit, settings_snapshot_in,
 };
-use crate::evidence::NativeProjection;
+use crate::evidence::{NativeProjection, NativeRange};
 use crate::{Report, telemetry::*};
+use culprit_evidence::original_projection::references::verified_range;
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
 use culprit_model::time::canonical_time;
@@ -102,7 +103,7 @@ fn validate_original(original: &dyn OriginalProjection<NativeProjection>) -> Res
     {
         return Err(locate_error!(invalid()));
     }
-    crate::retained_synthesis::original_projection::verified_range(original)?;
+    verified_range::<NativeRange>(original)?;
     Ok(header)
 }
 /// The proof reader still authenticates each row. This attaches those same native facts, not a new source.

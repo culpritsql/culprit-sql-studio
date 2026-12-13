@@ -1,22 +1,18 @@
 use super::{
     ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, DerivedCaller, DerivedFinding, DerivedIncidentQuery,
-    DerivedQueryIdentity, Finding, FindingContext, ResolvedSnapshot, Result, TelemetryRecord, capacity, finding_rows,
-    invalid,
+    DerivedQueryIdentity, FindingContext, ResolvedSnapshot, Result, TelemetryRecord, finding_rows, invalid,
 };
-use crate::collected_analysis::CollectedQueryAnalysisResult;
-use crate::evidence::NativeProjection;
+use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
-use culprit_evidence::original_projection::OriginalProjection;
+use culprit_evidence::original_projection::{
+    OriginalProjection, finding::FindingEvidence, window::history::index::HistoryInput,
+};
 use culprit_model::locate_error;
 use culprit_model::{
     identity::{NativePlanIdentity, NativeQueryIdentity},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
-use culprit_protocol::{
-    DiagnosticEvidenceRef, IncidentDatabaseSelector,
-    derived_diagnosis::{DerivedQuery, MAX_DERIVED_REFERENCES},
-};
-use std::collections::BTreeSet;
+use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
 
 pub(super) fn findings(
     original: &dyn OriginalProjection<NativeProjection>,
@@ -25,8 +21,9 @@ pub(super) fn findings(
 ) -> Result<Vec<DerivedFinding>> {
     let key = original.original().key()?;
     let mut redacted = Vec::new();
-    let analyses = crate::retained_synthesis::collected_evidence::analyze_original_for_findings(
-        original,
+    let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
+    let analyses = crate::retained_synthesis::collected_evidence::analyze_history(
+        &history,
         &key,
         context.pipeline,
         catalogs,
@@ -45,75 +42,22 @@ pub(super) fn findings(
     )?;
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
-    for (population, analysis) in analyses.iter().enumerate() {
+    if analyses.len() != redacted.len() {
+        return Err(locate_error!(invalid()));
+    }
+    for (analysis, words) in analyses.iter().zip(redacted) {
         context.assess_query_history(analysis, catalogs.inputs())?;
-        for (index, finding) in analysis.findings.iter().enumerate() {
-            let refs = finding_references(original, analysis, finding)?;
-            let query = finding_query(original, analysis, finding)?;
-            let mut derived = context.finding(database.clone(), redacted[population][index].clone(), refs, query);
+        if analysis.findings.len() != words.len() {
+            return Err(locate_error!(invalid()));
+        }
+        for (finding, redacted) in analysis.findings.iter().zip(words) {
+            let FindingEvidence { query, inputs } = history.finding(&analysis.query_inputs, &finding.queries)?;
+            let mut derived = context.finding(database.clone(), redacted, inputs, query);
             derived.project_links(context.engine.owner().spec());
             findings.admit_projected(finding, derived, context.budget)?;
         }
     }
     Ok(findings.finish())
-}
-fn finding_query(
-    original: &dyn OriginalProjection<NativeProjection>,
-    analysis: &CollectedQueryAnalysisResult,
-    finding: &Finding,
-) -> Result<Option<DerivedQuery>> {
-    let ids = finding.queries.iter().map(|query| query.id.as_str()).collect::<BTreeSet<_>>();
-    let inputs = analysis.query_inputs.iter().filter(|input| ids.contains(input.query_id.as_str())).collect::<Vec<_>>();
-    let [input] = inputs.as_slice() else { return Ok(None) };
-    let Some(definition) = crate::retained_synthesis::collected_evidence::original_query(original, &input.references)?
-    else {
-        return Ok(None);
-    };
-    let position = original
-        .records()
-        .iter()
-        .position(|row| {
-            matches!(&row.row().record,
-        TelemetryRecord::QueryDefinition(query) if query.id==definition.id)
-        })
-        .ok_or_else(|| locate_error!(invalid()))?;
-    Ok(Some(DerivedQuery {
-        identity: definition.identity.clone(),
-        reference: original.reference(position)?,
-        sql: definition.sql.clone(),
-    }))
-}
-
-fn finding_references(
-    original: &dyn OriginalProjection<NativeProjection>,
-    analysis: &CollectedQueryAnalysisResult,
-    finding: &Finding,
-) -> Result<Vec<DiagnosticEvidenceRef>> {
-    let ids = finding.queries.iter().map(|query| query.id.as_str()).collect::<BTreeSet<_>>();
-    if ids.is_empty() {
-        return Ok(vec![]);
-    }
-    let inputs = analysis.query_inputs.iter().filter(|input| ids.contains(input.query_id.as_str())).collect::<Vec<_>>();
-    let mut references = Vec::new();
-    let mut keys = BTreeSet::new();
-    for (position, row) in original.records().iter().enumerate() {
-        let Some(key) = row.row().record.measurement_key() else { continue };
-        if !inputs.iter().any(|input| input.measurements.iter().any(|measurement| measurement == key)) {
-            continue;
-        }
-        // Unresolved definitions have no record_id. Capture authority remains explicit; no dummy row substitutes.
-        if row.row().record_id.is_none() {
-            continue;
-        }
-        let reference = original.reference(position)?;
-        if keys.insert(reference.key()?) {
-            references.push(reference)
-        }
-        if references.len() > MAX_DERIVED_REFERENCES {
-            return Err(capacity());
-        }
-    }
-    Ok(references)
 }
 
 pub fn from_record(
@@ -167,8 +111,8 @@ pub fn from_record(
                 query: native.clone(),
                 qualifiers: plan.native.qualifiers.clone(),
             });
-            let definition =
-                crate::retained_synthesis::collected_evidence::original_query(original, &runtime.key.references)?;
+            let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
+            let definition = history.query(&runtime.key.references)?;
             let sql = definition
                 .map(|definition| definition.sql.clone())
                 .unwrap_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
@@ -215,6 +159,7 @@ pub(super) fn qualified_caller(
 
 #[cfg(test)]
 mod tests {
+    use super::{HistoryInput, NativeRange};
     use crate::retained_synthesis::collected_evidence::analyze_in;
     use crate::test_support::captures::{self, ReadOnlyFixture};
     use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -245,12 +190,13 @@ mod tests {
         let mut finding = row.finding;
         let link = |id: &str| QueryRef { id: id.into(), plan_node: None, note: None };
         finding.queries = vec![link(&query.query_id)];
-        let known = super::finding_query(&original, analysis, &finding).unwrap().unwrap();
-        assert_eq!(known.identity.query_id, query.references.query.as_ref().unwrap().native.id);
-        let proofs = super::finding_references(&original, analysis, &finding).unwrap();
-        assert!(!proofs.is_empty());
+        let history = HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+        let known = history.finding(&analysis.query_inputs, &finding.queries).unwrap();
+        assert_eq!(known.query.unwrap().identity.query_id, query.references.query.as_ref().unwrap().native.id);
+        assert!(!known.inputs.is_empty());
         finding.queries.push(link("absent-from-this-population"));
-        assert_eq!(super::finding_references(&original, analysis, &finding).unwrap(), proofs);
-        assert!(super::finding_query(&original, analysis, &finding).unwrap().is_none());
+        let mixed = history.finding(&analysis.query_inputs, &finding.queries).unwrap();
+        assert_eq!(mixed.inputs, known.inputs);
+        assert!(mixed.query.is_none());
     }
 }

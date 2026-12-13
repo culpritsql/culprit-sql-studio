@@ -1,25 +1,18 @@
 //! A section may join only adjoining intervals of one qualified population and catalog.
 //! Native definitions stay borrowed. An available body can contradict a prior body with
 //! the same key, but a missing body cannot establish a conflict or repair a missing ID.
-use super::scope::QuerySource;
-use super::{OriginalProjection, OriginalProjectionTypes, PreparedPopulation, invalid, time};
+use super::history::index::{HistoryDomain, QueryHistory};
+use super::{PreparedPopulation, invalid, time};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{Result, derived_diagnosis::CollectedQueryPopulation, locate_error};
 use culprit_protocol::{
     CollectedWindowGap, CollectedWindowInput, TelemetryStream, derived_diagnosis::DerivedInputReference,
 };
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-/// Query and plan identifiers occupy separate native namespaces.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub enum DefinitionKey<'a> {
-    Query(&'a str),
-    Plan(&'a str),
-}
-
-pub struct WindowPart<'a, D: OriginalProjectionTypes, W, C> {
-    pub original: &'a dyn OriginalProjection<D>,
-    pub source: QuerySource<'a>,
+pub struct WindowPart<'a, D: HistoryDomain, W, C> {
+    pub history: Rc<QueryHistory<'a, D>>,
     pub prepared: PreparedPopulation<W>,
     pub input: CollectedWindowInput,
     pub catalog_inputs: Vec<DerivedInputReference>,
@@ -28,26 +21,27 @@ pub struct WindowPart<'a, D: OriginalProjectionTypes, W, C> {
     until: DateTime<FixedOffset>,
 }
 
-pub struct PopulationWindows<'a, D: OriginalProjectionTypes, W, C> {
+pub struct PopulationWindows<'a, D: HistoryDomain, W, C> {
     groups: BTreeMap<Vec<u8>, Vec<WindowPart<'a, D, W, C>>>,
 }
 
-impl<D: OriginalProjectionTypes, W, C> Default for PopulationWindows<'_, D, W, C> {
+impl<D: HistoryDomain, W, C> Default for PopulationWindows<'_, D, W, C> {
     fn default() -> Self {
         Self { groups: BTreeMap::new() }
     }
 }
 
-impl<'a, D: OriginalProjectionTypes, W, C> PopulationWindows<'a, D, W, C> {
+impl<'a, D: HistoryDomain, W, C> PopulationWindows<'a, D, W, C> {
     pub fn include(
         &mut self,
-        original: &'a dyn OriginalProjection<D>,
-        source: QuerySource<'a>,
+        query: Rc<QueryHistory<'a, D>>,
         prepared: PreparedPopulation<W>,
         catalog_inputs: &[DerivedInputReference],
         catalog: C,
         gaps: &mut Vec<CollectedWindowGap>,
     ) -> Result<()> {
+        let original = query.original();
+        let source = query.source();
         let history = source.history;
         let receipt = original.original();
         if prepared.population == CollectedQueryPopulation::Unknown {
@@ -79,8 +73,7 @@ impl<'a, D: OriginalProjectionTypes, W, C> PopulationWindows<'a, D, W, C> {
             return Err(locate_error!(invalid()));
         }
         self.groups.entry(key).or_default().push(WindowPart {
-            original,
-            source,
+            history: query,
             prepared,
             input,
             catalog_inputs: catalog_inputs.to_vec(),
@@ -96,17 +89,10 @@ impl<'a, D: OriginalProjectionTypes, W, C> PopulationWindows<'a, D, W, C> {
     }
 }
 
-impl<'a, D: OriginalProjectionTypes, W, C> WindowPart<'a, D, W, C> {
+impl<'a, D: HistoryDomain, W, C> WindowPart<'a, D, W, C> {
     /// An interval can span several shorter ones. Keep the latest end of the entire
     /// overlapping component, and allow the next interval to touch that end exactly.
-    pub fn chains<Body: PartialEq + 'a>(
-        mut parts: Vec<Self>,
-        definition: impl Fn(&'a D::Row) -> Option<(DefinitionKey<'a>, &'a Body)>,
-        gaps: &mut Vec<CollectedWindowGap>,
-    ) -> Vec<Vec<Self>>
-    where
-        D::Row: 'a,
-    {
+    pub fn chains(mut parts: Vec<Self>, gaps: &mut Vec<CollectedWindowGap>) -> Vec<Vec<Self>> {
         parts.sort_by_key(|part| part.from);
         let mut ordered = parts.into_iter().peekable();
         let mut chains = Vec::new();
@@ -124,11 +110,11 @@ impl<'a, D: OriginalProjectionTypes, W, C> WindowPart<'a, D, W, C> {
                     through = through.max(next.until);
                     overlaps.push(next);
                 }
-                Self::isolate(overlaps, &definition, gaps, &mut chains);
+                Self::isolate(overlaps, gaps, &mut chains);
                 continue;
             }
 
-            let bodies = part.original.records().iter().filter_map(|row| definition(row.row())).collect::<Vec<_>>();
+            let bodies = part.history.available_definitions().collect::<Vec<_>>();
             let conflict = bodies.iter().any(|(key, value)| known.get(key).is_some_and(|old| old != value));
             if conflict {
                 let originals = current.iter().chain([&part]).map(|item| item.input.original.clone()).collect();
@@ -147,21 +133,13 @@ impl<'a, D: OriginalProjectionTypes, W, C> WindowPart<'a, D, W, C> {
         chains
     }
 
-    fn isolate<Body: PartialEq + 'a>(
-        overlaps: Vec<Self>,
-        definition: impl Fn(&'a D::Row) -> Option<(DefinitionKey<'a>, &'a Body)>,
-        gaps: &mut Vec<CollectedWindowGap>,
-        chains: &mut Vec<Vec<Self>>,
-    ) where
-        D::Row: 'a,
-    {
+    fn isolate(overlaps: Vec<Self>, gaps: &mut Vec<CollectedWindowGap>, chains: &mut Vec<Vec<Self>>) {
         let originals = || overlaps.iter().map(|item| item.input.original.clone()).collect();
         gaps.push(CollectedWindowGap::OverlappingIntervals { originals: originals() });
         let mut known = BTreeMap::new();
         let conflict = overlaps
             .iter()
-            .flat_map(|part| part.original.records())
-            .filter_map(|row| definition(row.row()))
+            .flat_map(|part| part.history.available_definitions())
             .any(|(key, body)| known.insert(key, body).is_some_and(|old| old != body));
         if conflict {
             gaps.push(CollectedWindowGap::ConflictingDefinition { originals: originals() });
