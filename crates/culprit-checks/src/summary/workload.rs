@@ -48,8 +48,11 @@ pub fn assess<'a, P, C: AsRef<QueryCosts>, V, W: RecordedWait, F: 'a>(
     }
 
     let metrics = profile.statement_metrics();
-    let planning_disabled =
-        metrics.planning_setting.and_then(|name| Setting::named(settings, name)).is_some_and(Setting::is_off);
+    let planning_disabled = metrics
+        .planning_setting
+        .as_deref()
+        .and_then(|name| Setting::named(settings, name))
+        .is_some_and(Setting::is_off);
     let statements = workload
         .queries
         .iter()
