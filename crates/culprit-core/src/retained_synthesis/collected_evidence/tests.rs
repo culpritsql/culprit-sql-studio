@@ -1309,6 +1309,40 @@ async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_an
 }
 
 #[tokio::test]
+async fn operational_analysis_requires_the_selected_native_scope_and_payload() {
+    let (source, rows) = captures::backup_history();
+    let capture = ReadOnlyFixture::capture_selected(
+        source,
+        rows,
+        469,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let original = capture.verified_original().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    let analyze = |input: &dyn OriginalProjection<NativeProjection>| {
+        analyze_operational_original_in(
+            input,
+            &catalogs::CatalogContext::default(),
+            &culprit_core::analysis::Pipeline::builtin(),
+            &roster,
+            owner,
+        )
+    };
+    let mut input = BorrowedProjection::from_proof(&original);
+    analyze(&input).unwrap();
+    input.receipt.source_scope_id = digest(b"foreign backup database");
+    assert_eq!(analyze(&input).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+    input.receipt = original.original().clone();
+    let row = &original.records()[0];
+    input.rows.as_mut().unwrap()[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another backup"));
+    assert_eq!(analyze(&input).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+}
+
+#[tokio::test]
 async fn borrowed_catalogs_require_the_issued_scope_and_payload_in_both_roles() {
     let (source, rows) = captures::orders_history();
     let catalog = column_catalog(source.target.clone(), "order_id", 464).await;

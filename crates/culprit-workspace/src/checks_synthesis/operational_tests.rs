@@ -152,37 +152,60 @@ async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage
     assert!(output.findings.iter().any(|row| row.finding.check == "storage-capacity"));
 }
 
-#[tokio::test]
-async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_without_workload_text() {
-    let entries = [
-        ("plan-cache-total-entries", "total_plans", 15_000_u64, CounterUnit::Count),
-        ("plan-cache-total-bytes", "total_bytes", 5_368_709_120_u64, CounterUnit::Bytes),
-        ("plan-cache-adhoc-lookup-one-entries", "adhoc_lookup_one_entries", 12_000_u64, CounterUnit::Count),
-        ("plan-cache-adhoc-lookup-one-bytes", "adhoc_lookup_one_bytes", 3_221_225_472_u64, CounterUnit::Bytes),
-    ];
+fn cache_summary() -> culprit_mssql::plan_cache::summary::PlanCacheSummary {
+    culprit_mssql::plan_cache::summary::PlanCacheSummary {
+        total_plans: 15_000,
+        total_bytes: 5_368_709_120,
+        adhoc_lookup_one_entries: 12_000,
+        adhoc_lookup_one_bytes: 3_221_225_472,
+        prepared_lookup_one_entries: 2_500,
+        prepared_lookup_one_bytes: 1_073_741_824,
+    }
+}
+
+async fn cache_capture(entries: &[NativeCounterSample]) -> EvidenceCapture {
     let source = mssql_database_base(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)),
         vec![StateSourceCoverage::collected(source_id::PLAN_CACHE_USE.into(), entries.len() as u32)],
         entries.len() as u32,
     );
     let records = entries
-        .into_iter()
-        .map(|(key, name, value, unit)| {
+        .iter()
+        .map(|sample| {
             TelemetryRecord::Operational(culprit_core::Observation::sample(
                 source_id::PLAN_CACHE_USE,
-                key,
-                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
-                    key,
-                    value,
-                    unit,
-                    MeasurementScope::Database,
-                    "sys.dm_exec_cached_plans",
-                    name,
-                )),
+                &sample.key,
+                culprit_core::ObservationBody::CounterSample(sample.clone()),
             ))
         })
         .collect();
-    let capture = seal_operational(source, records).await;
+    seal_operational(source, records).await
+}
+
+#[tokio::test]
+async fn a_foreign_gauge_or_missing_subset_cannot_authorize_cache_advice() {
+    let mut entries = cache_summary().counters();
+    entries[3].unit = CounterUnit::Count;
+    let mut admitted = Vec::new();
+    let mut inconsistent = cache_summary();
+    inconsistent.prepared_lookup_one_entries = inconsistent.total_plans;
+    for (name, capture) in [
+        ("foreign unit", cache_capture(&entries).await),
+        ("missing prepared entries", cache_capture(&cache_summary().counters()[..4]).await),
+        ("impossible subsets", cache_capture(&inconsistent.counters()).await),
+    ] {
+        if policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).is_ok() {
+            admitted.push(name);
+        }
+    }
+    assert!(admitted.is_empty(), "accepted invalid cache summaries: {admitted:?}");
+}
+
+#[tokio::test]
+async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_without_workload_text() {
+    let mut entries = cache_summary().counters();
+    entries.reverse();
+    let capture = cache_capture(&entries).await;
     let output = policy().synthesize_captures(&capture, &[], RECORDED_AT, &display()).unwrap();
     output.validate().unwrap();
     let bloat = output
@@ -191,40 +214,22 @@ async fn plan_cache_summary_capture_synthesizes_single_use_plan_cache_bloat_with
         .find(|row| row.finding.id == "query-family:plan-cache")
         .expect("single-use plan-cache bloat synthesized without query text");
     assert_eq!(bloat.finding.severity, Severity::Medium);
-    assert_eq!(bloat.inputs.len(), 4);
+    let original = capture.verified_original().unwrap();
+    let expected = (2..6).map(|position| original.reference(position).unwrap()).collect::<Vec<_>>();
+    assert_eq!(bloat.inputs, expected, "prepared lookups are not single-use plan evidence");
     let qf_eval =
         output.description.finding_evaluations.checks.iter().find(|eval| eval.check == "query-family").unwrap();
     assert_eq!(qf_eval.status, CheckStatus::Findings);
 
-    let healthy_entries = [
-        ("plan-cache-total-entries", "total_plans", 500_u64, CounterUnit::Count),
-        ("plan-cache-total-bytes", "total_bytes", 52_428_800_u64, CounterUnit::Bytes),
-        ("plan-cache-adhoc-lookup-one-entries", "adhoc_lookup_one_entries", 10_u64, CounterUnit::Count),
-        ("plan-cache-adhoc-lookup-one-bytes", "adhoc_lookup_one_bytes", 104_857_u64, CounterUnit::Bytes),
-    ];
-    let healthy_source = mssql_database_base(
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)),
-        vec![StateSourceCoverage::collected(source_id::PLAN_CACHE_USE.into(), healthy_entries.len() as u32)],
-        healthy_entries.len() as u32,
-    );
-    let healthy_records = healthy_entries
-        .into_iter()
-        .map(|(key, name, value, unit)| {
-            TelemetryRecord::Operational(culprit_core::Observation::sample(
-                source_id::PLAN_CACHE_USE,
-                key,
-                culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
-                    key,
-                    value,
-                    unit,
-                    MeasurementScope::Database,
-                    "sys.dm_exec_cached_plans",
-                    name,
-                )),
-            ))
-        })
-        .collect();
-    let healthy_capture = seal_operational(healthy_source, healthy_records).await;
+    let healthy = culprit_mssql::plan_cache::summary::PlanCacheSummary {
+        total_plans: 500,
+        total_bytes: 52_428_800,
+        adhoc_lookup_one_entries: 10,
+        adhoc_lookup_one_bytes: 104_857,
+        prepared_lookup_one_entries: 400,
+        prepared_lookup_one_bytes: 40_000_000,
+    };
+    let healthy_capture = cache_capture(&healthy.counters()).await;
     let healthy_output = policy().synthesize_captures(&healthy_capture, &[], RECORDED_AT, &display()).unwrap();
     let healthy_qf =
         healthy_output.description.finding_evaluations.checks.iter().find(|eval| eval.check == "query-family").unwrap();
