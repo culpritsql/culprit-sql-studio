@@ -1,22 +1,16 @@
 //! The explicit scan and fleet dataset use the same bounded native reader. No default live poll reads headers.
-use crate::{
-    activity::{ActivityReader, IdentityDetail, ReadOptions},
-    conn::Pool,
-    read::NativeRead,
-    sources,
-};
+use crate::activity::reads::held::ActivityReader;
+use crate::request_work::page_waits::NativePageWaitSnapshot;
+use crate::request_work::page_waits::budget::bounded_budget;
+use crate::session::SqlServerSession;
+use crate::sources;
 use culprit_model::Coverage;
-use culprit_mssql_knowledge::request_work::page_waits::NativePageWaitSnapshot;
-pub(crate) use culprit_mssql_knowledge::request_work::page_waits::budget::bounded_budget;
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use std::sync::Arc;
+use culprit_protocol::CollectionBudget;
 
-pub(crate) async fn collect(
-    pool: Arc<Pool>,
+pub async fn collect(
+    sessions: &impl crate::scan::ScanSessions,
     requested: bool,
     include_shared: bool,
-    host: String,
-    port: u16,
 ) -> (Option<NativePageWaitSnapshot>, Coverage) {
     if !requested {
         let mut coverage = Coverage::default();
@@ -26,9 +20,7 @@ pub(crate) async fn collect(
         );
         return (None, coverage);
     }
-    let options =
-        ReadOptions { budget: bounded_budget(&CollectionBudget::default()), identity: IdentityDetail::Endpoint };
-    match crate::activity::open(pool, options, host, port) {
+    match super::activity(sessions, bounded_budget(&CollectionBudget::default())) {
         Ok(mut reader) => collect_from(&mut reader, include_shared).await,
         Err(error) => {
             let mut coverage = Coverage::default();
@@ -38,16 +30,12 @@ pub(crate) async fn collect(
     }
 }
 
-pub(crate) async fn collect_from<R: NativeRead>(
+pub async fn collect_from<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
     include_shared: bool,
 ) -> (Option<NativePageWaitSnapshot>, Coverage) {
     let result = reader.capture_scan_page_wait_targets(include_shared).await;
-    let result = if reader.close().await == SourceShutdown::Unconfirmed {
-        Err(CollectionStop::CancellationUnconfirmed.error())
-    } else {
-        result
-    };
+    let result = crate::session::settled(reader.close().await, result);
     let mut coverage = Coverage::default();
     let snapshot = match result {
         Ok(captured) => {

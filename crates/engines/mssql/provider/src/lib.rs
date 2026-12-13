@@ -67,6 +67,7 @@ mod live;
 mod local_source;
 #[cfg(test)]
 mod memory_clerks;
+#[cfg(test)]
 mod memory_failures;
 mod missing_indexes;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -84,7 +85,6 @@ mod oom_events;
 #[cfg(test)]
 mod open_transactions;
 mod operations;
-mod page_waits;
 mod partitions;
 #[cfg(test)]
 mod performance;
@@ -111,6 +111,7 @@ mod relational_inputs;
 #[cfg(test)]
 mod replica;
 mod replication;
+#[cfg(test)]
 mod request_memory;
 #[cfg(test)]
 mod resource_counters;
@@ -131,6 +132,7 @@ mod statement_origin;
 mod statistics;
 mod storage_io;
 mod tables;
+#[cfg(test)]
 mod task_space;
 pub use telemetry::budgets as capture_budgets;
 mod telemetry;

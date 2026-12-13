@@ -123,7 +123,11 @@ pub trait SqlServerSession: Send {
 
 /// An unsettled session cannot publish evidence, even if its query already returned rows.
 pub async fn finish<T>(reader: &mut impl SqlServerSession, result: Result<T>) -> Result<T> {
-    if reader.close().await == culprit_protocol::SourceShutdown::Unconfirmed {
+    settled(reader.close().await, result)
+}
+
+pub(crate) fn settled<T>(shutdown: culprit_protocol::SourceShutdown, result: Result<T>) -> Result<T> {
+    if shutdown == culprit_protocol::SourceShutdown::Unconfirmed {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
     result

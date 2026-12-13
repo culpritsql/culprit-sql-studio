@@ -783,10 +783,13 @@ mod tests {
     fn collection_profile_totals_intersect_the_original_caller_and_reserve_setup_once() {
         for maximum in [1, 2, 9, 10, 11] {
             let caller = CollectionBudget { max_queries: maximum, ..Default::default() };
-            let native = crate::request_memory::bounded_budget(&caller);
+            let native = culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&caller);
             let total = ReadSession::budget_including_setup(&caller, native);
             assert_eq!(total.max_queries, maximum.min(10));
-            let rebound = ReadSession::budget_including_setup(&total, crate::request_memory::bounded_budget(&total));
+            let rebound = ReadSession::budget_including_setup(
+                &total,
+                culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(&total),
+            );
             assert_eq!(rebound, total, "repeated recipe/source clamping cannot renew the setup allowance");
             if maximum > 1 {
                 let reader =
