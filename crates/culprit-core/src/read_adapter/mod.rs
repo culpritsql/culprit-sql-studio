@@ -2,8 +2,6 @@
 
 mod frozen;
 mod mysql;
-mod paged;
-pub use paged::{BoundPagedReader, PageBinding};
 mod pgwire_activity;
 mod profile;
 mod snapshot;
@@ -22,7 +20,7 @@ pub use mysql::{
     prepare_mysql_capture, prepare_mysql_profile,
 };
 pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
-pub use snapshot::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource};
+pub use snapshot::{PageBinding, SnapshotRecheck, SnapshotRecord, SnapshotSource};
 
 mod postgres;
 pub use postgres::{

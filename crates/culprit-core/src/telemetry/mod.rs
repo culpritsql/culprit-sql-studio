@@ -227,7 +227,7 @@ pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
     ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, MssqlDiagnosticFocus, PageWaitFocusPlan,
     RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, plan_page_task_holder_focus,
-    plan_page_wait_writer_focus, supports_page_wait_writers,
+    plan_page_wait_writer_focus,
 };
 pub use focused_request::FocusedRequestResult;
 pub use identity::ExportedRecord;
@@ -281,8 +281,8 @@ pub use retained_actual::RetainedActualPlan;
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::RuntimeMeasurement;
 pub use settings::{
-    CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, PostgresSettingsRead,
-    RecordedPoolSettingsRead, mssql_pool_settings_membership, validate_mssql_pool_settings_read,
+    CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, RecordedPoolSettingsRead,
+    mssql_pool_settings_membership, validate_mssql_pool_settings_read,
 };
 pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};

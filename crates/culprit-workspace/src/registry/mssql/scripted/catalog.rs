@@ -6,7 +6,7 @@ use super::*;
 use capture_budgets::catalog as bounded_budget;
 use culprit_core::{
     facts::mssql::{CatalogBinding, bind_catalog_capture, catalog_dataset},
-    read_adapter::{BoundPagedReader, SnapshotSource},
+    read_adapter::SnapshotSource,
 };
 use culprit_model::{
     CaptureIdentity,
@@ -20,7 +20,7 @@ use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
 mod records;
 
-type Source = SnapshotSource<BoundPagedReader<CatalogCapture, CatalogBinding>>;
+type Source = SnapshotSource<CatalogCapture, CatalogBinding>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
 
 fn batch(row: NativeRow, complete: bool) -> Batch {

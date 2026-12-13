@@ -28,7 +28,7 @@ use culprit_core::telemetry::{
     DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission,
     RecipeDescriptor, RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus,
     SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
-    observe_diagnostic_page_task, plan_page_task_holder_focus, supports_page_wait_writers,
+    observe_diagnostic_page_task, plan_page_task_holder_focus,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;

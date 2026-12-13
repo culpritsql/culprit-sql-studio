@@ -52,6 +52,19 @@ impl<'a> RevisionEvidence<'a> {
         Ok(walk)
     }
 
+    /// Distinct original positions consume the input budget. Conflicting references
+    /// are rejected even when the roster would otherwise fit.
+    pub fn within_input_budget(references: impl IntoIterator<Item = &'a DiagnosticEvidenceRef>) -> Result<bool> {
+        let mut originals = OriginalReceipts::default();
+        for reference in references {
+            let position = originals.record(reference).ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
+            if position >= crate::MAX_DIAGNOSTIC_INPUTS {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// A mandatory original belongs to the revision digest and the ancestry graph.
     pub fn input(&mut self, role: Role, reference: &'a DiagnosticEvidenceRef) -> Result<()> {
         let group = match role {

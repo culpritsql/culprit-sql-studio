@@ -11,6 +11,7 @@ use culprit_postgres_knowledge::{
     family::catalog::DefinitionIdentity,
     paged_capture::{PageHeader, PageRead, PageRow},
     retention::read::scope_complete,
+    settings::cohort::PostgresSettingsContext,
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_read::NativePagedCapture;
@@ -39,8 +40,14 @@ impl PostgresPageBinding {
     }
 }
 
-impl<R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = u32, Work = ClientReadMetrics>> PageBinding<R>
-    for PostgresPageBinding
+impl<
+    R: NativePagedCapture<
+            Header = PageHeader,
+            Row = PageRow,
+            Settings = PostgresSettingsContext,
+            Work = ClientReadMetrics,
+        >,
+> PageBinding<R> for PostgresPageBinding
 {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
         let snapshot = PagedSnapshotDescription {
@@ -52,7 +59,7 @@ impl<R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = u32, W
             Some(execution) => SourceObservation::paged_acquisition(
                 snapshot,
                 Box::new(execution.clone()),
-                matches!(header.read, PageRead::Settings).then(|| settings_context(header.version)),
+                header.settings.clone().map(Into::into),
             ),
             None => SourceObservation::paged(snapshot),
         };
@@ -73,13 +80,13 @@ impl<R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = u32, W
         let complete_scope = !matches!(header.read, PageRead::Cleanup) || scope_complete(&source, header.standby);
         Ok(SnapshotRecord { source, record, complete_scope })
     }
-    fn settings(&self, version: u32) -> Result<NativeSettingsContext> {
-        Ok(settings_context(version))
+}
+impl From<PostgresSettingsContext> for NativeSettingsContext {
+    fn from(context: PostgresSettingsContext) -> Self {
+        Self { format: NativeSettingsFormat::PostgresSettings, version: context.version }
     }
 }
-fn settings_context(version: u32) -> NativeSettingsContext {
-    NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: version.to_string() }
-}
+
 fn bind_row(
     row: PageRow,
     header: &PageHeader,

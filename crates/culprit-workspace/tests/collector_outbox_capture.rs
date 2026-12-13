@@ -7,13 +7,13 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryStream,
 };
 
-use culprit_core::read_adapter::{SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotSource};
+use culprit_core::read_adapter::{PageBinding, SnapshotRecheck, SnapshotRecord, SnapshotSource};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::SnapshotScope;
-use culprit_read::ReadBatch;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_read::{NativePagedCapture, ReadBatch};
 use culprit_workspace::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
 use culprit_workspace::collector::outbox::{CapturePublication, Outbox};
 use std::{
@@ -73,14 +73,36 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ScriptFacto
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(Box::new(SnapshotSource::new(
             Reader { script: self.0.clone(), pending: self.0.rows.clone().into() },
+            ScriptBinding,
             request,
         )?))
     }
 }
+struct ScriptBinding;
+
+impl PageBinding<Reader> for ScriptBinding {
+    fn description(&self, header: &CollectionDescription) -> Result<CollectionDescription> {
+        Ok(header.clone())
+    }
+
+    fn record(
+        &self,
+        record: TelemetryRecord,
+        _: &CollectionDescription,
+        _: &CollectionDescription,
+    ) -> Result<SnapshotRecord> {
+        let TelemetryRecord::Operational(row) = &record else { panic!() };
+        Ok(SnapshotRecord { source: row.source.to_string(), record, complete_scope: true })
+    }
+}
+
 #[async_trait::async_trait]
-impl SnapshotReader for Reader {
+impl NativePagedCapture for Reader {
+    type Header = CollectionDescription;
+    type Settings = NativeSettingsContext;
+    type Work = ReadWorkMetrics;
     type Row = TelemetryRecord;
-    async fn describe(&mut self, _: &CollectionRequest) -> Result<CollectionDescription> {
+    async fn describe(&mut self) -> Result<CollectionDescription> {
         self.called("describe");
         let mut source = self.script.source.clone();
         let snapshot = source.observation.snapshot().unwrap();
@@ -91,7 +113,7 @@ impl SnapshotReader for Reader {
         });
         Ok(source)
     }
-    async fn begin(&mut self, _: &CollectionRequest) -> Result<()> {
+    async fn begin(&mut self) -> Result<()> {
         self.called("begin");
         Ok(())
     }
@@ -111,11 +133,7 @@ impl SnapshotReader for Reader {
             None => panic!("the completed stream must not be read again"),
         }
     }
-    fn decode(&self, record: Self::Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
-        let TelemetryRecord::Operational(row) = &record else { panic!() };
-        Ok(SnapshotRecord { source: row.source.to_string(), record, complete_scope: true })
-    }
-    async fn recheck(&mut self, _: &CollectionDescription) -> Result<SnapshotRecheck> {
+    async fn recheck(&mut self) -> Result<SnapshotRecheck> {
         self.called("recheck");
         let snapshot = self.script.source.observation.snapshot().unwrap();
         Ok(SnapshotRecheck {

@@ -12,7 +12,7 @@ use culprit_model::{
     locate_error,
 };
 use culprit_postgres_knowledge::settings::cohort::{
-    PostgresSettingsAcquisition, PostgresSettingsContext, RecordedConfigurationCoverage,
+    PostgresSettingsAcquisition, PostgresSettingsContext, PostgresSettingsRead, RecordedConfigurationCoverage,
 };
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 

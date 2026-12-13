@@ -4,55 +4,53 @@ use super::invalid_source;
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
-use culprit_read::{PagedProgress, ReadBatch, SnapshotPages};
+use culprit_read::{NativePagedCapture, PagedProgress, SnapshotPages};
 
 #[cfg(test)]
 mod tests;
 
 pub type SnapshotRecord = culprit_protocol::SnapshotRecord<TelemetryRecord>;
 pub type SnapshotRecheck = culprit_protocol::SnapshotRecheck<NativeSettingsContext>;
-#[async_trait::async_trait]
-pub trait SnapshotReader: Send {
-    type Row: Send;
-    /// Registration routes and native qualification remain mandatory; unsupported readers refuse offline.
+
+impl From<std::convert::Infallible> for NativeSettingsContext {
+    fn from(never: std::convert::Infallible) -> Self {
+        match never {}
+    }
+}
+
+/// Bind the native header and its rows to the installed record types. Only the pager advances the reader.
+pub trait PageBinding<R: NativePagedCapture>: Send {
     fn supports_source_read(&self, _question: SourceReadQuestion) -> bool {
         false
     }
-    /// Buffered records remain under the original provider lifetime. This check starts no native work.
-    fn check_lifetime(&self) -> Result<()> {
-        Ok(())
-    }
-    async fn describe(&mut self, request: &CollectionRequest) -> Result<CollectionDescription>;
-    async fn begin(&mut self, request: &CollectionRequest) -> Result<()>;
-    async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>>;
-    fn decode(&self, row: Self::Row, description: &CollectionDescription) -> Result<SnapshotRecord>;
-    async fn recheck(&mut self, description: &CollectionDescription) -> Result<SnapshotRecheck>;
-    fn query_count(&self) -> u32;
-    fn read_metrics(&self) -> Option<ReadWorkMetrics>;
-    async fn close(&mut self) -> SourceShutdown;
+    fn description(&self, header: &R::Header) -> Result<CollectionDescription>;
+    fn record(&self, row: R::Row, header: &R::Header, description: &CollectionDescription) -> Result<SnapshotRecord>;
 }
 
-struct ActiveSnapshot {
+struct ActiveSnapshot<H> {
+    header: H,
     description: CollectionDescription,
     pages: SnapshotPages<TelemetryRecord>,
 }
 
-pub struct SnapshotSource<R: SnapshotReader> {
+pub struct SnapshotSource<R: NativePagedCapture, B> {
     reader: R,
+    binding: B,
     request: CollectionRequest,
-    active: Option<ActiveSnapshot>,
+    active: Option<ActiveSnapshot<R::Header>>,
     progress: PagedProgress,
 }
-impl<R: SnapshotReader> SnapshotSource<R> {
-    pub fn new(reader: R, request: &CollectionRequest) -> Result<Self> {
+impl<R: NativePagedCapture, B: PageBinding<R>> SnapshotSource<R, B> {
+    pub fn new(reader: R, binding: B, request: &CollectionRequest) -> Result<Self> {
         request.validate()?;
         match &request.selection {
             CollectionSelection::Snapshot { input: None, .. } => (),
-            CollectionSelection::SourceRead { focus, .. } if reader.supports_source_read(focus.question) => (),
+            CollectionSelection::SourceRead { focus, .. } if binding.supports_source_read(focus.question) => (),
             _ => return Err(invalid_source()),
         }
         Ok(Self {
             reader,
+            binding,
             request: request.clone(),
             active: None,
             progress: PagedProgress::new(request.collection().source_streams()),
@@ -64,16 +62,26 @@ impl<R: SnapshotReader> SnapshotSource<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
+impl<R, B> TelemetrySource for SnapshotSource<R, B>
+where
+    R: NativePagedCapture,
+    B: PageBinding<R>,
+    R::Work: Into<ReadWorkMetrics>,
+    R::Settings: Into<NativeSettingsContext>,
+{
     async fn describe(&mut self) -> Result<CollectionDescription> {
         let pending = self.progress.describing()?;
-        let description = self.reader.describe(&self.request).await?;
+        let header = self.reader.describe().await?;
+        let description = self.binding.description(&header)?;
         declaration(&description)?;
         description
             .matches_request(&self.request)
             .map_err(|mismatch| invalid_source().with_diagnostic_from(&mismatch))?;
-        self.active =
-            Some(ActiveSnapshot { description: description.clone(), pages: SnapshotPages::new(&self.request.budget)? });
+        self.active = Some(ActiveSnapshot {
+            header,
+            description: description.clone(),
+            pages: SnapshotPages::new(&self.request.budget)?,
+        });
         pending.accept();
         Ok(description)
     }
@@ -81,23 +89,23 @@ impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
         self.reader.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.reader.read_metrics()
+        self.reader.read_metrics().map(Into::into)
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
         let pending = self.progress.reading(stream, cursor)?;
-        let ActiveSnapshot { description, pages } = self.active.as_mut().ok_or_else(invalid_source)?;
+        let ActiveSnapshot { header, description, pages } = self.active.as_mut().ok_or_else(invalid_source)?;
         let declared = declaration(description)?;
         if stream != declared.dataset.stream() {
             return Err(invalid_source());
         }
         if cursor.is_none() {
-            self.reader.begin(&self.request).await?;
+            self.reader.begin().await?;
         }
         self.reader.check_lifetime()?;
         if pages.needs_batch() {
             let batch = self.reader.next_batch().await?;
             pages.admit(batch, |raw| {
-                let row = self.reader.decode(raw, description)?;
+                let row = self.binding.record(raw, header, description)?;
                 if !declared.accepts(stream, &row.source)
                     || row.record.stream() != stream
                     || row.record.snapshot_source() != Some(row.source.as_str())
@@ -113,8 +121,8 @@ impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
         self.progress.verifying()?;
-        let ActiveSnapshot { description, pages } = self.active.take().ok_or_else(invalid_source)?;
-        let recheck = self.reader.recheck(&description).await?;
+        let ActiveSnapshot { description, pages, .. } = self.active.take().ok_or_else(invalid_source)?;
+        let recheck = self.reader.recheck().await?;
         if !recheck.unchanged {
             return Ok(SourceCompletion::Changed);
         }
@@ -150,7 +158,7 @@ impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
                 if !execution.completes_read(initial) {
                     return Ok(SourceCompletion::Changed);
                 }
-                SourceCompletion::snapshot_acquisition(snapshot, execution, recheck.settings_context)
+                SourceCompletion::snapshot_acquisition(snapshot, execution, recheck.settings_context.map(Into::into))
             }
             (
                 SourceObservation::PagedSnapshot {

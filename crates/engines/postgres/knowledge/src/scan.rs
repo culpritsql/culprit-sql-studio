@@ -31,20 +31,20 @@ pub struct ScanOperations {
     pub timescale_filtered: bool,
 }
 
-pub struct PostgresAcquisition<Setting>(PostgresScanParts<Setting>);
+pub struct PostgresAcquisition(PostgresScanParts);
 
-pub struct PostgresScanParts<Setting> {
+pub struct PostgresScanParts {
     pub base: SnapshotBase,
     pub hypertables: BTreeMap<(String, String), HypertableStorage>,
-    pub settings: Option<Box<PostgresSettingsRead<Setting>>>,
+    pub settings: Option<Box<PostgresSettingsRead>>,
     pub operations: ScanOperations,
 }
 
-impl<Setting> PostgresAcquisition<Setting> {
+impl PostgresAcquisition {
     pub fn new(
         base: SnapshotBase,
         hypertables: BTreeMap<(String, String), HypertableStorage>,
-        settings: Option<Box<PostgresSettingsRead<Setting>>>,
+        settings: Option<Box<PostgresSettingsRead>>,
         operations: ScanOperations,
     ) -> Result<Self> {
         let fields = base.fields();
@@ -69,7 +69,7 @@ impl<Setting> PostgresAcquisition<Setting> {
         &self.0.base
     }
 
-    pub fn into_parts(self) -> PostgresScanParts<Setting> {
+    pub fn into_parts(self) -> PostgresScanParts {
         self.0
     }
 }
@@ -165,7 +165,7 @@ impl CatalogChange {
 }
 
 pub struct PostgresScan {
-    pub input: PostgresAcquisition<crate::family::settings::SettingRow>,
+    pub input: PostgresAcquisition,
     pub workload: Option<PostgresWorkload>,
     pub pressure: Option<pressure::PressureReads>,
     pub unencrypted_sessions: Option<u64>,

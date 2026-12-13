@@ -10,7 +10,7 @@ mod plan;
 mod read;
 pub use read::{FileReadObservation, FileReadObserver};
 pub mod sources;
-pub use capture::{CaptureReader, CapturedSelection};
+pub use capture::CaptureReader;
 #[cfg(test)]
 mod words;
 
@@ -256,26 +256,62 @@ mod tests {
         use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
         use culprit_sqlite_knowledge::reads::FileDataset;
 
+        use culprit_read::NativePagedCapture;
+
         let path = query_file("selected-once");
         for max_queries in [1, CollectionBudget::default().max_queries] {
             let budget = CollectionBudget { max_queries, ..CollectionBudget::default() };
             let mut reader =
                 CaptureReader::new(read::FileReader::new(path.clone()), FileDataset::Tables, &budget).unwrap();
-            let first = reader.observe().await;
+            let first = reader.describe().await;
             if max_queries == 1 {
                 let error = first.err().expect("query budget exhausted");
                 assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
-                assert!(!reader.file_unchanged());
+                assert!(reader.begin().await.is_err());
             } else {
-                first.unwrap();
-                assert!(reader.file_unchanged());
+                let header = first.unwrap();
+                assert_eq!(header.read.dataset, FileDataset::Tables);
+                reader.begin().await.unwrap();
+                assert!(reader.next_batch().await.unwrap().complete);
+                let receipt = reader.recheck().await.unwrap();
+                assert!(receipt.unchanged);
+                assert_eq!(receipt.scopes[0].source(), header.read.source);
+                assert!(reader.recheck().await.is_err());
             }
             let charged = reader.query_count();
-            let error = reader.observe().await.err().expect("selected read reused");
+            let error = reader.describe().await.err().expect("selected read reused");
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
             assert_eq!(reader.query_count(), charged);
-            assert_eq!(reader.shutdown(), SourceShutdown::Quiescent);
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_drained_file_capture_cannot_certify_a_replacement_at_the_original_path() {
+        use culprit_protocol::{CollectionBudget, SourceShutdown};
+        use culprit_read::NativePagedCapture;
+        use culprit_sqlite_knowledge::reads::FileDataset;
+
+        let path = query_file("selected-replaced");
+        let original = path.with_extension("original");
+        let mut reader = CaptureReader::new(
+            read::FileReader::new(path.clone()),
+            FileDataset::Settings,
+            &CollectionBudget::default(),
+        )
+        .unwrap();
+        reader.describe().await.unwrap();
+        reader.begin().await.unwrap();
+        let batch = reader.next_batch().await.unwrap();
+        assert!(batch.complete);
+        assert!(!batch.rows.is_empty());
+        std::fs::rename(&path, &original).unwrap();
+        drop(Connection::open(&path).unwrap());
+        assert!(!reader.recheck().await.unwrap().unchanged);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        assert!(reader.describe().await.is_err());
+        std::fs::remove_file(original).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 

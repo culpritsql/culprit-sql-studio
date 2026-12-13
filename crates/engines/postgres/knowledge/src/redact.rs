@@ -6,7 +6,6 @@ use culprit_protocol::redact::{FactShareDisposition, redact_read_context, visit_
 
 use crate::facts::PostgresFact;
 use crate::native_failures::log::PostgresLogFailuresSnapshot;
-use crate::settings::cohort::PostgresSettingRow;
 use crate::timescale::jobs::evidence::{
     SchedulerRow, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobPoint,
     TimescaleJobProcedure, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot, TimescaleReportedJobState,
@@ -19,13 +18,8 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
     }
 }
 
-impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
-    PostgresFact<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
-{
-    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition
-    where
-        Setting: PostgresSettingRow,
-    {
+impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
+    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition {
         match self {
             Self::SettingsRead(read) => {
                 read.withdraw_for_sharing();

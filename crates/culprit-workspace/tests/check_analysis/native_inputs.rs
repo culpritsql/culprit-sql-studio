@@ -2,10 +2,13 @@
 use culprit_core::{
     SnapshotDraft,
     facts::{EngineFact, PostgresFact},
-    telemetry::{PostgresSettingsRead, StatementGrantSnapshot},
+    telemetry::StatementGrantSnapshot,
 };
 use culprit_model::{coverage::SourceOutcome, resources::OpenTransaction};
-use culprit_postgres_knowledge::{retention::RetentionSnapshot, settings::cohort::PostgresSettingsAcquisition};
+use culprit_postgres_knowledge::{
+    retention::RetentionSnapshot,
+    settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsRead},
+};
 
 pub(super) fn cached_grant(snapshot: &mut SnapshotDraft) {
     let (read, coverage): (StatementGrantSnapshot, SourceOutcome) =

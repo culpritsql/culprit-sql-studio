@@ -8,7 +8,7 @@ use super::MssqlFact;
 use crate::{
     Observation, ObservationBody,
     facts::EngineFact,
-    read_adapter::{BoundPagedReader, PageBinding, SnapshotRecord, SnapshotSource},
+    read_adapter::{PageBinding, SnapshotRecord, SnapshotSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -35,7 +35,7 @@ pub fn bind_catalog_capture<R>(
     reader: R,
     request: &CollectionRequest,
     read: CatalogRead,
-) -> Result<SnapshotSource<BoundPagedReader<R, CatalogBinding>>>
+) -> Result<SnapshotSource<R, CatalogBinding>>
 where
     R: NativePagedCapture<Header = CatalogHeader, Row = CatalogRow, Settings = Infallible, Work = SourceReadMetrics>,
 {
@@ -44,7 +44,7 @@ where
     if request.selection != CollectionSelection::plain_snapshot(catalog_dataset(read)) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    SnapshotSource::new(BoundPagedReader::new(reader, CatalogBinding), request)
+    SnapshotSource::new(reader, CatalogBinding, request)
 }
 impl<R> PageBinding<R> for CatalogBinding
 where
@@ -90,8 +90,5 @@ where
             )?),
         };
         Ok(SnapshotRecord { source: source.into(), record, complete_scope })
-    }
-    fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
-        match settings {}
     }
 }

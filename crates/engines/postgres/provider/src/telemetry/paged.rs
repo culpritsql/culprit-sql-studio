@@ -8,6 +8,7 @@ use culprit_postgres_knowledge::{
         native,
         paged::{PageObservation, PageRequest, PageStatement},
     },
+    settings::cohort::PostgresSettingsContext,
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
@@ -112,7 +113,7 @@ impl<R: SnapshotIo> PostgresSnapshotReader<R> {
 impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
     type Row = PageRow;
     type Header = PageHeader;
-    type Settings = u32;
+    type Settings = PostgresSettingsContext;
     type Work = ClientReadMetrics;
     fn check_lifetime(&self) -> Result<()> {
         self.check_profile()
@@ -154,7 +155,7 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
         self.stream = Some(if batch.complete { Stream::Drained(observation) } else { Stream::Reading(observation) });
         Ok(ReadBatch { rows, complete: batch.complete })
     }
-    async fn recheck(&mut self) -> Result<SnapshotRecheck<u32>> {
+    async fn recheck(&mut self) -> Result<SnapshotRecheck<PostgresSettingsContext>> {
         self.check_profile()?;
         let Some(Stream::Drained(observation)) = self.stream.take() else {
             return Err(native::invalid());

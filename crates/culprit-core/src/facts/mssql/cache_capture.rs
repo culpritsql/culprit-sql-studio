@@ -7,7 +7,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
-    read_adapter::{BoundPagedReader, PageBinding, SnapshotRecord, SnapshotSource},
+    read_adapter::{PageBinding, SnapshotRecord, SnapshotSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -53,11 +53,11 @@ impl CacheBinding {
         let selection = CacheFocus { statement: context.as_ref().clone(), owner: owner.clone() };
         Ok((Self { read, focus_key: Some(focus.key()?) }, Some(selection)))
     }
-    pub fn bind<R>(self, native: R, request: &CollectionRequest) -> Result<SnapshotSource<BoundPagedReader<R, Self>>>
+    pub fn bind<R>(self, native: R, request: &CollectionRequest) -> Result<SnapshotSource<R, Self>>
     where
         R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = SourceReadMetrics>,
     {
-        SnapshotSource::new(BoundPagedReader::new(native, self), request)
+        SnapshotSource::new(native, self, request)
     }
 }
 impl<R> PageBinding<R> for CacheBinding
@@ -126,9 +126,6 @@ where
             _ => return Err(culprit_mssql::row::invalid_data()),
         };
         Ok(SnapshotRecord { source: name.into(), record, complete_scope })
-    }
-    fn settings(&self, value: Infallible) -> Result<NativeSettingsContext> {
-        match value {}
     }
 }
 fn object(source: &str, fact: MssqlFact) -> Result<TelemetryRecord> {

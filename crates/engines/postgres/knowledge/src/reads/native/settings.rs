@@ -1,10 +1,25 @@
 //! Bind PostgreSQL settings observations to their held read and capture envelopes.
 use super::*;
-use crate::family::settings::SettingRow;
+use crate::family::settings::{SettingRow, SettingsRead};
 use crate::settings::SELECTED;
+use culprit_protocol::settings::SettingObservation;
 
 mod scan;
 pub use scan::{CollectedSettings, scan};
+
+/// Preserve the complete native setting on both ordinary reads and advice-only reads.
+pub(in crate::reads) async fn observations(
+    reader: &mut impl QueryRead,
+    read: SettingsRead,
+) -> Result<Vec<SettingObservation>> {
+    read.acquire(crate::settings::cohort::MAX_POSTGRES_SETTINGS_READ, |sql, names, limit| async move {
+        reader.query_array_rows(&sql, parameter(names), limit).await
+    })
+    .await?
+    .into_iter()
+    .map(|row| row.into_observation(None))
+    .collect()
+}
 
 pub fn capture_rows() -> u32 {
     SELECTED.rows() as u32

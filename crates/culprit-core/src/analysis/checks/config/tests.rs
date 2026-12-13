@@ -36,6 +36,40 @@ fn fixture(name: &str) -> Snapshot {
 }
 
 #[test]
+fn database_switch_advice_requires_an_uncontested_explicit_value_at_database_scope() {
+    for (name, value, id) in [
+        ("is_read_committed_snapshot_on", "0", "config:read-committed-snapshot"),
+        ("LEGACY_CARDINALITY_ESTIMATION", "1", "config:legacy-cardinality-estimation"),
+    ] {
+        let mut snapshot = fixture("mssql-demo.json");
+        let index = snapshot.settings.iter().position(|row| row.name == name).unwrap();
+        snapshot.settings[index].value = value.into();
+        let option = snapshot.settings.remove(index);
+        let qualifies = |rows: &[Setting]| {
+            let mut observed = snapshot.clone();
+            observed.settings.extend_from_slice(rows);
+            found(&mssql::check(&observed), id).is_some()
+        };
+        assert!(qualifies(std::slice::from_ref(&option)), "{name}");
+        assert!(!qualifies(&[]), "{name}");
+        for invalid in [
+            Setting { scope: "server".into(), ..option.clone() },
+            Setting { value: "unknown".into(), ..option.clone() },
+        ] {
+            assert!(!qualifies(&[invalid]), "{name}");
+        }
+        let opposite = Setting {
+            name: name.to_ascii_lowercase(),
+            value: if value == "0" { "1".into() } else { "0".into() },
+            ..option.clone()
+        };
+        assert!(!qualifies(&[option.clone(), opposite.clone()]), "{name}");
+        assert!(!qualifies(&[opposite, option.clone()]), "{name}");
+        assert!(!qualifies(&[option.clone(), option]), "{name}");
+    }
+}
+
+#[test]
 fn rcsi_preserves_lock_symptoms_without_claiming_a_proven_isolation_cure() {
     let mut s = fixture("mssql-demo.json");
     let advice = found(&mssql::check(&s), "config:read-committed-snapshot").cloned().unwrap();

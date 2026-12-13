@@ -62,7 +62,7 @@ pub struct PageHeader {
     pub partition: SourcePartition,
     pub execution: Option<NativeReadContext>,
     pub database_oid: String,
-    pub version: u32,
+    pub settings: Option<crate::settings::cohort::PostgresSettingsContext>,
     pub standby: bool,
     pub observed_from: String,
     pub sources: Vec<String>,

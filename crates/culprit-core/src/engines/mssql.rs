@@ -170,10 +170,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn read_committed_snapshot_off(&self, snapshot: &crate::SnapshotDraft) -> bool {
-        culprit_mssql::optimizer_requests::read_committed_snapshot_off(crate::analysis::config::value(
-            snapshot,
-            &["is_read_committed_snapshot_on"],
-        ))
+        culprit_mssql::catalog::settings::read_committed_snapshot(&snapshot.settings) == Some(false)
     }
 
     fn optimizer_candidates(

@@ -10,7 +10,7 @@ use crate::telemetry::{PageWaitObservation, TelemetryRecord};
 mod holders;
 mod writers;
 pub use holders::plan_page_task_holder_focus;
-pub use writers::{plan_page_wait_writer_focus, supports_page_wait_writers};
+pub use writers::plan_page_wait_writer_focus;
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
 /// serialization alone cannot grant a native member, original role or a durable capture revision.

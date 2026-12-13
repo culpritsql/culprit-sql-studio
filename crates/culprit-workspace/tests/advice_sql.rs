@@ -31,7 +31,7 @@ fn mssql_with_rcsi_off(database: &str) -> Snapshot {
     snapshot.server.database = database.into();
     snapshot.identity.as_mut().expect("native scan identity").database = database.into();
     assert!(snapshot.identity_names_this_database());
-    set_setting(&mut snapshot, "is_read_committed_snapshot_on", "0");
+    crate::check_analysis::set_database_option(&mut snapshot, "is_read_committed_snapshot_on", "0");
     snapshot
 }
 

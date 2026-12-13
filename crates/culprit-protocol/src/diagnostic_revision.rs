@@ -5,6 +5,8 @@ use culprit_model::{Result, error_detail::DeliveryProblem, parse_utc_instant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod focused_result;
+pub use focused_result::{FocusResult, FocusState, FocusedEpisode};
 mod focus;
 pub use focus::{DiagnosticFocusUpdate, FocusIntent, FocusedCheckpoint};
 mod receipts;

@@ -4,7 +4,7 @@ use culprit_core::telemetry::SnapshotInput;
 use culprit_postgres_portable::capture::PostgresQuestion;
 
 use super::recipes;
-use culprit_core::read_adapter::{BoundPagedReader, PostgresPageBinding, SnapshotSource};
+use culprit_core::read_adapter::{PostgresPageBinding, SnapshotSource};
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
@@ -40,13 +40,13 @@ pub(crate) async fn resources(
     Ok(resources)
 }
 
-type PostgresPageSource<R> = SnapshotSource<BoundPagedReader<PostgresSnapshotReader<R>, PostgresPageBinding>>;
+type PostgresPageSource<R> = SnapshotSource<PostgresSnapshotReader<R>, PostgresPageBinding>;
 
 pub(super) fn bound_source<R: SnapshotIo>(
     reader: PostgresSnapshotReader<R>,
     request: &CollectionRequest,
 ) -> Result<PostgresPageSource<R>> {
-    SnapshotSource::new(BoundPagedReader::new(reader, PostgresPageBinding::new(request)), request)
+    SnapshotSource::new(reader, PostgresPageBinding::new(request), request)
 }
 pub(crate) fn safety_source(
     driver: &PostgresProvider,

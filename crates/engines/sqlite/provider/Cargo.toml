@@ -11,6 +11,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+async-trait.workspace = true
 culprit-sqlite-knowledge = { path = "../knowledge" }
 culprit-protocol = { path = "../../../culprit-protocol", default-features = false }
 culprit-model = { path = "../../../culprit-model", default-features = false }

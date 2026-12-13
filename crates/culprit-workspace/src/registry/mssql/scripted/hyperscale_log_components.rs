@@ -6,10 +6,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
 use capture_budgets::hyperscale_log_components as bounded_budget;
-use culprit_core::{
-    facts::mssql::LogicalBinding,
-    read_adapter::{BoundPagedReader, SnapshotSource},
-};
+use culprit_core::{facts::mssql::LogicalBinding, read_adapter::SnapshotSource};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
 };
@@ -23,7 +20,7 @@ use scripted::{StreamScript, cache as cache_rows};
 
 const STANDALONE_QUERY_COUNT: u32 = 8;
 
-type Source = SnapshotSource<BoundPagedReader<LogicalCapture, LogicalBinding>>;
+type Source = SnapshotSource<LogicalCapture, LogicalBinding>;
 
 fn layout_row() -> NativeRow {
     NativeRow::of(&[

@@ -4,11 +4,12 @@ use crate::reads::native::{
     local_context::{self, Context, SameConnection},
     metadata,
 };
-use crate::settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsContext};
+use crate::settings::SCAN;
+use crate::settings::cohort::{
+    PostgresSettingsAcquisition, PostgresSettingsAcquisitionGap, PostgresSettingsContext, PostgresSettingsRead,
+};
 use culprit_model::{Error, catalog::Setting};
 use culprit_protocol::NativeReadContext;
-type PostgresSettingsRead = crate::settings::cohort::PostgresSettingsRead<SettingRow>;
-use crate::settings::SCAN;
 
 pub struct CollectedSettings {
     pub read: PostgresSettingsRead,
@@ -17,7 +18,7 @@ pub struct CollectedSettings {
 }
 impl CollectedSettings {
     fn observed(
-        observations: Vec<SettingRow>,
+        observations: Vec<SettingObservation>,
         settings_context: PostgresSettingsContext,
         acquisition: PostgresSettingsAcquisition,
     ) -> Self {
@@ -27,7 +28,7 @@ impl CollectedSettings {
         Self { read, values, failure }
     }
     fn unqualified(
-        observations: Vec<SettingRow>,
+        observations: Vec<SettingObservation>,
         settings_context: PostgresSettingsContext,
         before: NativeReadContext,
         after: Option<NativeReadContext>,
@@ -62,12 +63,7 @@ pub async fn scan<R: QueryRead>(reader: &mut R, host: &str, port: u16) -> Result
         Some(owner) => owner.read_context()?,
         None => local_context::unknown(&before_metadata, &before_metadata.at)?,
     };
-    let current = &mut held;
-    let observations = SCAN
-        .acquire(1_000, move |sql, names, limit| async move {
-            current.query_array_rows(&sql, parameter(names), limit).await
-        })
-        .await?;
+    let observations = observations(&mut held, SCAN).await?;
     let after_metadata = match metadata::activity(&mut held, host, port).await {
         Ok(metadata) => metadata,
         Err(error) => {

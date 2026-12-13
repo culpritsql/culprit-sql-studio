@@ -1765,6 +1765,7 @@ dependencies = [
 name = "culprit-sqlite-provider"
 version = "0.6.5"
 dependencies = [
+ "async-trait",
  "culprit-model",
  "culprit-protocol",
  "culprit-read",

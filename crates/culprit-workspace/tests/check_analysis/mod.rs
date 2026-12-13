@@ -138,6 +138,13 @@ pub fn words(engine: &culprit_model::EngineId, f: &culprit_core::Finding) -> Str
     out.join("\n")
 }
 
+/// Change the captured value without replacing the native database scope with a server reading.
+pub(crate) fn set_database_option(snapshot: &mut culprit_core::SnapshotDraft, name: &str, value: &str) {
+    let option = snapshot.settings.iter_mut().find(|row| row.name == name).expect("recorded database option");
+    assert_eq!(option.scope, "database", "{name}");
+    option.value = value.to_owned();
+}
+
 /// What the built-in check `id` finds in `s` on its own, before the report refines its findings.
 pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Finding> {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();

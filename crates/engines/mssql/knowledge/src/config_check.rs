@@ -49,10 +49,6 @@ fn number(base: &SnapshotBase, name: &str) -> Option<f64> {
     value(base, &[name])?.trim().parse().ok()
 }
 
-fn is_on(value: &str) -> bool {
-    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
-}
-
 /// A SQL Server server option through [`setting_change`]: `sp_configure` with advanced options shown (it refuses
 /// them otherwise) on a server you manage or a Managed Instance; the DB parameter group on RDS.
 pub(crate) fn advanced_option(mut change: SettingChange) -> SettingChange {
@@ -119,12 +115,12 @@ pub enum Case<'s> {
 fn settings<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> Vec<Case<'s>> {
     let fields = base.fields();
     let mut out = Vec::new();
-    if crate::optimizer_requests::read_committed_snapshot_off(value(base, &["is_read_committed_snapshot_on"])) {
+    if crate::catalog::settings::read_committed_snapshot(&fields.settings) == Some(false) {
         out.push(Case::ReadCommittedSnapshot(read_committed_snapshot(base, input)));
     }
 
     for (name, create) in [("is_auto_create_stats_on", true), ("is_auto_update_stats_on", false)] {
-        if crate::catalog::settings::database_option_is_off(&fields.settings, name) {
+        if crate::catalog::settings::database_option(&fields.settings, name) == Some(false) {
             out.push(Case::AutoStatistics { create });
         }
     }
@@ -151,7 +147,7 @@ fn settings<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> Vec<Case<'s
 fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
     let fields = base.fields();
     let mut out = Vec::new();
-    if value(base, &["LEGACY_CARDINALITY_ESTIMATION"]).is_some_and(is_on) {
+    if crate::catalog::settings::database_option(&fields.settings, "LEGACY_CARDINALITY_ESTIMATION") == Some(true) {
         out.push(Case::LegacyCardinalityEstimation);
     }
 
