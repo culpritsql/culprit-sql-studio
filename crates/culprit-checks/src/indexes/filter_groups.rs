@@ -25,8 +25,7 @@ pub trait Measurements<Q> {
 }
 
 pub fn same_keys(left: &[String], right: &[String]) -> bool {
-    left.iter().all(|l| right.iter().any(|r| r.eq_ignore_ascii_case(l)))
-        && right.iter().all(|r| left.iter().any(|l| l.eq_ignore_ascii_case(r)))
+    super::catalog::same_key_set(left.iter().map(String::as_str), right)
 }
 
 /// A scan keeps the admitted plan and exact node that established its selectivity.

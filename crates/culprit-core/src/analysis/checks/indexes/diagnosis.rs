@@ -318,8 +318,8 @@ mod tests {
         assert!(admitted_catalog(incomplete, &scan).is_err());
         let [duplicate, overlap, over_indexed] = catalog_checks(&admitted);
         let filtered = indexes::bind_filtered(resolved, inputs.base());
-        let unused = indexes::bind_unused(resolved, admitted).unwrap();
-        let foreign_key = indexes::bind_foreign_keys(resolved, inputs.base()).unwrap();
+        let unused = indexes::bind_unused(resolved, admitted.clone()).unwrap();
+        let foreign_key = indexes::bind_foreign_keys(resolved, admitted);
         let scans = index_health::bind(resolved, inputs.base()).unwrap();
         let missing = crate::analysis::checks::mssql::missing_index::bind(resolved, inputs.base());
         let catalog: [&dyn kit::Check; 8] =

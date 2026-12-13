@@ -142,9 +142,9 @@ fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Ve
     let snapshot = source.wire();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
         Box::new(indexes::bind_filtered(source, scan.base())),
-        Box::new(indexes::bind_unused(source, catalog)?),
+        Box::new(indexes::bind_unused(source, catalog.clone())?),
         Box::new(duplicate),
-        Box::new(indexes::bind_foreign_keys(source, scan.base())?),
+        Box::new(indexes::bind_foreign_keys(source, catalog)),
         Box::new(overlap),
         Box::new(over_indexed),
         Box::new(index_health::bind(source, scan.base())?),

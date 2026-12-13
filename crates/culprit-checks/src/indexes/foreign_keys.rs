@@ -23,47 +23,29 @@ pub struct KeyRead {
     pub plan_reads_child: bool,
 }
 
-pub trait Measurements<'a>: Send + Sync {
-    fn catalog_available(&self) -> bool;
-    fn indexed(&self, key: &ForeignKey) -> bool;
+pub trait Measurements: Send + Sync {
     fn catalog_for_key(&self, key: &ForeignKey) -> bool;
-    fn filtered_index(&self, key: &ForeignKey) -> Option<&'a IndexStat>;
     fn touching(&self, key: &ForeignKey) -> Vec<KeyRead>;
     fn history(&self, position: usize) -> bool;
     fn impact(&self, positions: &[usize]) -> Option<QueryImpact>;
     fn create_sql(&self, key: &ForeignKey) -> Option<culprit_model::AdviceSql>;
     fn write_cost(&self, key: &ForeignKey) -> Option<IndexWriteCost>;
-    fn index_name(&self, key: &ForeignKey) -> String;
-}
-
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CounterEvidence {
-    pub reading: CounterReading,
-    pub watched_a_week: bool,
 }
 
 pub struct ForeignKeyCheck<'a, M> {
-    base: &'a SnapshotBase,
-    counters: Contributed<CounterEvidence>,
+    catalog: AdmittedCatalog<'a>,
     host: M,
     declaration: CheckDecl,
     words: ForeignKeyWords,
 }
 
-impl<'a, M: Measurements<'a>> ForeignKeyCheck<'a, M> {
-    pub fn bind(
-        base: &'a SnapshotBase,
-        counters: Contributed<CounterEvidence>,
-        host: M,
-        id: culprit_model::CheckId,
-        words: ForeignKeyWords,
-    ) -> Self {
-        Self { base, counters, host, declaration: declaration(id), words }
+impl<'a, M: Measurements> ForeignKeyCheck<'a, M> {
+    pub fn bind(catalog: AdmittedCatalog<'a>, host: M, id: culprit_model::CheckId, words: ForeignKeyWords) -> Self {
+        Self { catalog, host, declaration: declaration(id), words }
     }
 }
 
-impl<'a, M: Measurements<'a>> Diagnosis for ForeignKeyCheck<'a, M> {
+impl<'a, M: Measurements> Diagnosis for ForeignKeyCheck<'a, M> {
     type Case<'s> = IndexCase<UnindexedFk<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -71,32 +53,28 @@ impl<'a, M: Measurements<'a>> Diagnosis for ForeignKeyCheck<'a, M> {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        if !std::ptr::eq(scan.base(), self.base) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
-        let counters = *scan.contribution(&self.counters)?;
-        let profile = scan.engine().spec();
+        let profile = self.catalog.require_scan(scan)?;
+        let base = self.catalog.base;
+        let fields = base.fields();
         let host = &self.host;
-        let fields = self.base.fields();
         let enforced: Vec<_> = enforced_foreign_keys(&fields.foreign_keys, &fields.constraints).collect();
-        let unindexed = select_unindexed(
+        let unindexed = self.catalog.review.unindexed_keys(
             enforced.iter().copied(),
-            |key| !host.indexed(key) && host.catalog_for_key(key),
-            |key| self.base.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
+            |key| host.catalog_for_key(key),
+            |key| base.table(&key.schema, &key.table),
         );
         let mut cases: Vec<UnindexedFk> = unindexed
             .iter()
-            .filter_map(|(key, rows)| {
-                rows.filter(|r| *r >= FK_OWN_FINDING_ROWS)
-                    .map(|r| UnindexedFk::Key(Box::new(unindexed_key(self.base, key, r, profile, host, counters))))
+            .filter_map(|key| {
+                key.large_table()
+                    .map(|rows| UnindexedFk::Key(Box::new(unindexed_key(&self.catalog, key, rows, profile, host))))
             })
             .collect();
-        cases.extend(
-            unindexed_fk_pattern(self.base, host, &unindexed, enforced.len(), profile).map(UnindexedFk::Pattern),
-        );
-        cases
-            .extend(fk_type_mismatches(self.base, profile, host, &enforced).into_iter().map(UnindexedFk::TypeMismatch));
-        cases.extend(uuid_text_indexed_columns(self.base, profile, host).into_iter().map(UnindexedFk::UuidText));
+        cases.extend(unindexed_fk_pattern(base, host, &unindexed, enforced.len(), profile).map(UnindexedFk::Pattern));
+        if self.catalog.available {
+            cases.extend(fk_type_mismatches(base, profile, &enforced).into_iter().map(UnindexedFk::TypeMismatch));
+            cases.extend(uuid_text_indexed_columns(base, profile).into_iter().map(UnindexedFk::UuidText));
+        }
         Ok(cases.into_iter().map(decision).collect())
     }
 
@@ -107,7 +85,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for ForeignKeyCheck<'a, M> {
         case.words(|case| word_fk(case, self.words))
     }
 }
-impl<'a, M: Measurements<'a>> culprit_check_kit::Check for ForeignKeyCheck<'a, M> {
+impl<'a, M: Measurements> culprit_check_kit::Check for ForeignKeyCheck<'a, M> {
     fn declaration(&self) -> &CheckDecl {
         &self.declaration
     }
@@ -276,10 +254,9 @@ pub struct TypeMismatch<'s> {
 fn fk_type_mismatches<'a>(
     base: &'a SnapshotBase,
     profile: &culprit_model::Profile,
-    host: &dyn Measurements<'a>,
     enforced: &[&'a ForeignKey],
 ) -> Vec<TypeMismatch<'a>> {
-    if !host.catalog_available() || base.fields().columns.is_empty() {
+    if base.fields().columns.is_empty() {
         return Vec::new();
     }
     let is_partition = |fk: &ForeignKey| base.table(&fk.schema, &fk.table).is_some_and(|t| t.partition_of.is_some());
@@ -417,12 +394,8 @@ pub struct UuidText<'s> {
 /// Indexed or foreign-key columns on large tables (`>= 100k` rows) that store UUIDs/GUIDs in character/text types
 /// (`varchar(36)`, `char(36)`, `text`) instead of the engine's native 16-byte representation (`uuid`,
 /// `uniqueidentifier`, `binary(16)`).
-fn uuid_text_indexed_columns<'a>(
-    base: &'a SnapshotBase,
-    profile: &culprit_model::Profile,
-    host: &dyn Measurements<'a>,
-) -> Vec<UuidText<'a>> {
-    if !profile.enforces_integer_column_bounds() || !host.catalog_available() || base.fields().columns.is_empty() {
+fn uuid_text_indexed_columns<'a>(base: &'a SnapshotBase, profile: &culprit_model::Profile) -> Vec<UuidText<'a>> {
+    if !profile.enforces_integer_column_bounds() || base.fields().columns.is_empty() {
         return Vec::new();
     }
     let Some(native) = profile.uuid_storage() else { return Vec::new() };
@@ -571,13 +544,15 @@ pub struct UnindexedKey<'s> {
 }
 
 fn unindexed_key<'s>(
-    base: &'s SnapshotBase,
-    fk: &'s ForeignKey,
+    catalog: &AdmittedCatalog<'s>,
+    missing: &MissingLookup<'s>,
     rows: f64,
     profile: &'static culprit_model::Profile,
-    host: &dyn Measurements<'s>,
-    counter: CounterEvidence,
+    host: &dyn Measurements,
 ) -> UnindexedKey<'s> {
+    let base = catalog.base;
+    let fk = missing.key;
+    let counter = catalog.reading;
     let touching: Vec<_> = host
         .touching(fk)
         .into_iter()
@@ -587,10 +562,10 @@ fn unindexed_key<'s>(
         })
         .collect();
     let parent = base.table(&fk.ref_schema, &fk.ref_table);
-    let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, counter.watched_a_week);
+    let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, catalog.usage().covers_week());
     let opt_in = profile.foreign_keys_opt_in_per_connection();
     let parent_deletes = parent.and_then(|t| t.deletes).filter(|d| *d > 0.0);
-    let deletes_a_day = parent_deletes.and_then(|d| counter.reading.days.map(|days| d / days));
+    let deletes_a_day = parent_deletes.and_then(|d| counter.days.map(|days| d / days));
     let measured = deletes_a_day.is_some_and(|d| d >= FK_MEDIUM_PARENT_DELETES_A_DAY);
     let cascading = matches!(fk.delete_rule.as_deref(), Some("CASCADE" | "SET NULL" | "SET DEFAULT"));
     let parent_cold = profile
@@ -603,8 +578,8 @@ fn unindexed_key<'s>(
             (ratio < 0.5).then_some((updates - hot, ratio))
         })
         .flatten();
-    let parent_cold_measured = parent_cold
-        .is_some_and(|(cold, _)| counter.reading.days.map(|days| cold / days).is_some_and(|d| d >= 10_000.0));
+    let parent_cold_measured =
+        parent_cold.is_some_and(|(cold, _)| counter.days.map(|days| cold / days).is_some_and(|d| d >= 10_000.0));
     let mut severity = if ((rows >= FK_MEDIUM_ROWS && (measured || parent_cold_measured))
         || (rows >= 100_000.0 && cascading && quiet_parent.is_none()))
         && !opt_in
@@ -629,17 +604,17 @@ fn unindexed_key<'s>(
     let listed =
         if slowed.is_empty() { touching.into_iter().map(|(_, query)| query).collect() } else { slowed.clone() };
     UnindexedKey {
-        period: counter.reading.period,
+        period: counter.period,
         between_scans: BetweenScans::new(
             base.fields().workload.as_ref().filter(|work| !work.is_windowed()).map(|work| work.source_message()),
         ),
         create_sql: host.create_sql(fk),
         write_cost: host.write_cost(fk),
-        index_name: host.index_name(fk),
-        deletes_per_day: counter.reading.say_per_day,
+        index_name: generated_index_name(fk, profile),
+        deletes_per_day: counter.say_per_day,
         fk,
         rows,
-        deletes: parent_deletes.filter(|_| measured).zip(counter.reading.days),
+        deletes: parent_deletes.filter(|_| measured).zip(counter.days),
         parent_cold,
         slowed,
         impact,
@@ -647,7 +622,7 @@ fn unindexed_key<'s>(
         confidence: if quiet_parent.is_some() { Confidence::Low } else { Confidence::High },
         quiet_parent,
         lookup_parent_rows: lookup_parent_rows(parent),
-        filtered_index: host.filtered_index(fk),
+        filtered_index: missing.filtered_index(base),
         opt_in,
         severity,
         score,
@@ -887,13 +862,12 @@ pub struct UnindexedPattern<'s> {
 /// there covers the keys still to come.
 fn unindexed_fk_pattern<'s>(
     base: &'s SnapshotBase,
-    host: &dyn Measurements<'s>,
-    unindexed: &[(&'s ForeignKey, Option<f64>)],
+    host: &dyn Measurements,
+    unindexed: &[MissingLookup<'s>],
     total: usize,
     profile: &culprit_model::Profile,
 ) -> Option<UnindexedPattern<'s>> {
-    let small: Vec<(&ForeignKey, f64)> =
-        unindexed.iter().filter_map(|(fk, rows)| rows.filter(|r| *r < FK_OWN_FINDING_ROWS).map(|r| (*fk, r))).collect();
+    let small: Vec<_> = unindexed.iter().filter_map(MissingLookup::small_table).collect();
     if small.len() < 3 || (unindexed.len() as f64) < total as f64 * 0.25 {
         return None;
     }
@@ -907,9 +881,9 @@ fn unindexed_fk_pattern<'s>(
         total,
         unindexed: unindexed.len(),
         small,
-        big: unindexed.iter().filter(|(_, rows)| rows.is_some_and(|r| r >= FK_OWN_FINDING_ROWS)).count(),
-        unknown: unindexed.iter().filter(|(_, rows)| rows.is_none()).count(),
-        filtered: unindexed.iter().filter_map(|(fk, _)| host.filtered_index(fk)).collect(),
+        big: unindexed.iter().filter(|missing| missing.large_table().is_some()).count(),
+        unknown: unindexed.iter().filter(|missing| missing.rows.is_none()).count(),
+        filtered: unindexed.iter().filter_map(|missing| missing.filtered_index(base)).collect(),
     })
 }
 
@@ -1029,34 +1003,122 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
     words
 }
 
-pub fn select_unindexed<'a>(
-    keys: impl Iterator<Item = &'a ForeignKey>,
-    unindexed: impl Fn(&ForeignKey) -> bool,
-    table: impl Fn(&ForeignKey) -> Option<(bool, Option<f64>)>,
-) -> Vec<(&'a ForeignKey, Option<f64>)> {
-    let candidates: Vec<_> =
-        keys.filter(|key| unindexed(key) && !table(key).is_some_and(|(partition, _)| partition)).collect();
-    let keys = |fk: &ForeignKey| fk.columns.iter().map(|c| c.to_ascii_lowercase()).collect::<Vec<_>>();
-    let same_table = |a: &ForeignKey, b: &ForeignKey| {
-        a.schema.eq_ignore_ascii_case(&b.schema) && a.table.eq_ignore_ascii_case(&b.table)
-    };
-    let mut out: Vec<(&ForeignKey, Option<f64>)> = Vec::new();
-    for &fk in &candidates {
-        let (mine, longer) = (keys(fk), |o: &&ForeignKey| {
-            let theirs = keys(o);
-            same_table(fk, o) && theirs.len() > fk.columns.len() && theirs.starts_with(&keys(fk))
-        });
-        if candidates.iter().any(longer) || out.iter().any(|(o, _)| same_table(fk, o) && keys(o) == mine) {
-            continue;
+/// A partial key is evidence for a caveat even if it is disabled. Neither
+/// partial coverage nor a disabled lookup proves all matching children are served.
+enum KeyAccess {
+    Covered,
+    Filtered,
+    Unavailable,
+}
+
+impl SearchIndex<'_> {
+    fn key_access(&self, key: &ForeignKey) -> KeyAccess {
+        if !self.leads_foreign_key(key) {
+            return KeyAccess::Unavailable;
         }
-        out.push((fk, table(fk).and_then(|(_, rows)| rows)));
+        if self.filter.is_some_and(|filter| !only_excludes_null_keys(filter, &key.columns)) {
+            return KeyAccess::Filtered;
+        }
+        if self.disabled { KeyAccess::Unavailable } else { KeyAccess::Covered }
     }
-    out.sort_by(|a, b| {
-        b.1.unwrap_or(-1.0)
-            .total_cmp(&a.1.unwrap_or(-1.0))
-            .then_with(|| (&a.0.schema, &a.0.table, &a.0.name).cmp(&(&b.0.schema, &b.0.table, &b.0.name)))
-    });
-    out
+
+    pub fn serves_foreign_key(&self, key: &ForeignKey) -> bool {
+        matches!(self.key_access(key), KeyAccess::Covered)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MissingLookup<'a> {
+    key: &'a ForeignKey,
+    rows: Option<f64>,
+    filtered: Option<usize>,
+}
+
+impl<'a> MissingLookup<'a> {
+    fn filtered_index(&self, base: &'a SnapshotBase) -> Option<&'a IndexStat> {
+        self.filtered.map(|position| &base.fields().indexes[position])
+    }
+
+    fn large_table(&self) -> Option<f64> {
+        self.rows.filter(|rows| *rows >= FK_OWN_FINDING_ROWS)
+    }
+
+    fn small_table(&self) -> Option<(&'a ForeignKey, f64)> {
+        self.rows.filter(|rows| *rows < FK_OWN_FINDING_ROWS).map(|rows| (self.key, rows))
+    }
+
+    fn prefix_of(&self, other: &Self) -> bool {
+        let (key, other) = (self.key, other.key);
+        key.schema.eq_ignore_ascii_case(&other.schema)
+            && key.table.eq_ignore_ascii_case(&other.table)
+            && key.columns.len() <= other.columns.len()
+            && key.columns.iter().zip(&other.columns).all(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
+}
+
+impl CatalogReview<'_> {
+    fn missing_lookup<'a>(&self, key: &'a ForeignKey) -> Option<MissingLookup<'a>> {
+        let mut filtered = None;
+        for (position, index) in self.rows.iter().enumerate() {
+            match index.key_access(key) {
+                KeyAccess::Covered => return None,
+                KeyAccess::Filtered => {
+                    filtered.get_or_insert(position);
+                }
+                KeyAccess::Unavailable => {}
+            }
+        }
+        Some(MissingLookup { key, rows: None, filtered })
+    }
+
+    /// Judge absence only on a complete table catalog. Omit partitions and
+    /// keep the first equivalent key unless a longer key covers its prefix.
+    fn unindexed_keys<'a>(
+        &self,
+        keys: impl Iterator<Item = &'a ForeignKey>,
+        catalog_for_key: impl Fn(&ForeignKey) -> bool,
+        table: impl Fn(&ForeignKey) -> Option<&'a TableStat>,
+    ) -> Vec<MissingLookup<'a>> {
+        let candidates: Vec<_> = keys
+            .filter_map(|key| {
+                let mut missing = self.missing_lookup(key)?;
+                if !catalog_for_key(key) {
+                    return None;
+                }
+                if let Some(table) = table(key) {
+                    if table.partition_of.is_some() {
+                        return None;
+                    }
+                    missing.rows = table.rows;
+                }
+                Some(missing)
+            })
+            .collect();
+        let mut out: Vec<MissingLookup> = Vec::new();
+        for candidate in &candidates {
+            let longer = candidates
+                .iter()
+                .any(|other| other.key.columns.len() > candidate.key.columns.len() && candidate.prefix_of(other));
+            if !longer && !out.iter().any(|other| candidate.prefix_of(other)) {
+                out.push(*candidate);
+            }
+        }
+        out.sort_by(|a, b| {
+            b.rows.unwrap_or(-1.0).total_cmp(&a.rows.unwrap_or(-1.0)).then_with(|| {
+                (&a.key.schema, &a.key.table, &a.key.name).cmp(&(&b.key.schema, &b.key.table, &b.key.name))
+            })
+        });
+        out
+    }
+
+    pub fn small_unindexed_key_count<'a>(
+        &self,
+        keys: impl Iterator<Item = &'a ForeignKey>,
+        catalog_for_key: impl Fn(&ForeignKey) -> bool,
+        table: impl Fn(&ForeignKey) -> Option<&'a TableStat>,
+    ) -> usize {
+        self.unindexed_keys(keys, catalog_for_key, table).iter().filter_map(MissingLookup::small_table).count()
+    }
 }
 
 pub fn generated_index_name(key: &ForeignKey, profile: &culprit_model::Profile) -> String {
@@ -1071,7 +1133,7 @@ pub fn unindexed_fk_finding_id(id: &culprit_model::CheckId, key: &ForeignKey) ->
 
 /// `([customer_id] IS NOT NULL)`, `(a IS NOT NULL AND b IS NOT NULL)`: a filter whose every condition is one of the key
 /// columns being NOT NULL.
-pub fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool {
+fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool {
     let plain: String = filter
         .chars()
         .filter(|c| !matches!(c, '[' | ']' | '"' | '`' | '(' | ')'))
@@ -1085,13 +1147,6 @@ pub fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool {
         }
         _ => false,
     })
-}
-
-pub fn leads_with_keys(existing_keys: &[&str], can_seek: bool, columns: &[String]) -> bool {
-    existing_keys.len() >= columns.len()
-        && can_seek
-        && culprit_check_kit::index_findings::lower_set(&existing_keys[..columns.len()])
-            == culprit_check_kit::index_findings::lower_set(columns)
 }
 
 /// Whether `plan` shows no index serving `table` by `columns`: a full scan filtering on the key or an automatic index.
