@@ -33,12 +33,31 @@ pub trait MetadataLockQueueEvidence {
     fn has_cascades(&self) -> bool;
 }
 
-pub(crate) fn valid_projection(evidence: &impl MetadataLockQueueEvidence) -> bool {
+pub(crate) fn valid_projection(
+    evidence: &impl MetadataLockQueueEvidence,
+    source_scope: &str,
+    subject: &ActivityKey,
+    cohort: &BTreeSet<&ActivityKey>,
+) -> bool {
     evidence.status() == MetadataQueueStatus::Unavailable
         && !evidence.has_cascades()
         && evidence.issues().contains(&MetadataQueueIssue::PendingBlockerNotExposed)
-        && evidence.candidates().len() <= MAX_BLOCKING_PARTICIPANTS as usize
-        && evidence.candidates().iter().all(MetadataQueueCandidate::is_valid)
+        && match evidence.candidates() {
+            [] => true,
+            [candidate] => candidate.belongs_to(source_scope, subject, cohort),
+            _ => false,
+        }
+}
+
+fn candidate_key(
+    source_scope: &str,
+    observed_at: &str,
+    subject: &ActivityKey,
+    resource: &MysqlMetadataLockResource,
+) -> Result<String> {
+    serde_json::to_vec(&("metadata-ticket-candidate-v1", source_scope, observed_at, subject, resource))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| invalid())
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -56,6 +75,18 @@ pub struct MetadataQueueCandidate {
 }
 
 impl MetadataQueueCandidate {
+    fn belongs_to(&self, source_scope: &str, subject: &ActivityKey, cohort: &BTreeSet<&ActivityKey>) -> bool {
+        self.is_valid()
+            && self.affected == *subject
+            && cohort.contains(subject)
+            && self.participants().all(|actor| cohort.contains(&actor.actor))
+            && candidate_key(source_scope, &self.observed_at, subject, &self.resource).is_ok_and(|key| key == self.key)
+    }
+
+    fn participants(&self) -> impl Iterator<Item = &MetadataQueueCandidateActor> {
+        self.pending_exclusive.iter().chain(&self.granted_holders)
+    }
+
     pub fn is_valid(&self) -> bool {
         let mut participants = BTreeSet::new();
         let valid_actor = |actor: &MetadataQueueCandidateActor| {
@@ -80,11 +111,7 @@ impl MetadataQueueCandidate {
             && !self.pending_exclusive.is_empty()
             && !self.granted_holders.is_empty()
             && self.pending_exclusive.len() + self.granted_holders.len() < MAX_BLOCKING_PARTICIPANTS as usize
-            && self
-                .pending_exclusive
-                .iter()
-                .chain(&self.granted_holders)
-                .all(|actor| participants.insert(&actor.actor) && valid_actor(actor))
+            && self.participants().all(|actor| participants.insert(&actor.actor) && valid_actor(actor))
             && self.pending_exclusive.iter().all(|actor| actor.modes.iter().all(|mode| mode == EXCLUSIVE))
     }
 }
@@ -172,16 +199,7 @@ fn select(
         return Ok(None);
     };
     Ok(Some(MetadataQueueCandidate {
-        key: digest(
-            &serde_json::to_vec(&(
-                "metadata-ticket-candidate-v1",
-                source_scope()?,
-                &point.observed_at,
-                &point.subject,
-                &root.resource,
-            ))
-            .map_err(|_| invalid())?,
-        ),
+        key: candidate_key(&source_scope()?, &point.observed_at, &point.subject, &root.resource)?,
         observed_at: point.observed_at.clone(),
         resource: root.resource.clone(),
         affected: point.subject.clone(),
