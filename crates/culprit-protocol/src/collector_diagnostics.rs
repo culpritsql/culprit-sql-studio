@@ -17,6 +17,6 @@ pub struct DiagnosticUpdate<Episode, Event> {
 pub enum RetainedRoute<'a> {
     VerifyParents,
     AnalyzeTasks(&'a DiagnosticCaptureRef),
-    AttachContext,
+    AttachContext(&'a crate::DiagnosticEvidenceRef),
     QualifyQuestions,
 }

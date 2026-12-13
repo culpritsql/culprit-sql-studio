@@ -22,9 +22,10 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
         source: &impl ActivityFocusSource,
         row: Option<(&DiagnosticEvidenceRef, &PageWaitObservation<RequestPoint<N, L>>)>,
         last_seen_at: &str,
+        blocking_contexts: Vec<DiagnosticEvidenceRef>,
     ) -> FocusResult<MssqlDiagnosticReport> {
         let outcome = match row {
-            Some((receipt, page)) => self.mapped_page(source, receipt, page),
+            Some((receipt, page)) => self.mapped_page(source, receipt, page, blocking_contexts),
             None => FocusResult::unresolved(None, self.missing_page_issue()),
         };
         let parent = &self.focus.participant().parent;
@@ -42,8 +43,9 @@ impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N,
         source: &impl ActivityFocusSource,
         receipt: &DiagnosticEvidenceRef,
         page: &PageWaitObservation<RequestPoint<N, L>>,
+        blocking_contexts: Vec<DiagnosticEvidenceRef>,
     ) -> FocusResult<MssqlDiagnosticReport> {
-        let report = MssqlDiagnosticReport::PageWait { observation: receipt.clone(), blocking_contexts: vec![] };
+        let report = MssqlDiagnosticReport::PageWait { observation: receipt.clone(), blocking_contexts };
         if page.target.is_some() && PageWaitWriterFocus::eligibility(source, page, &self.focus).is_err() {
             return FocusResult::analyzed(report);
         }

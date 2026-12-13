@@ -4,10 +4,10 @@ use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate,
+    DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticFocusRow, DiagnosticObservationUpdate,
     DiagnosticPageTaskHolderRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord,
     SourceObservation, StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders,
-    observe_diagnostic_activity, observe_diagnostic_page_task,
+    observe_diagnostic_activity, observe_diagnostic_page_tasks,
 };
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::ObservedWaitResource;
@@ -19,13 +19,14 @@ use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 
 fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Result<DiagnosticObservationUpdate> {
-    observe_diagnostic_page_task(
+    observe_diagnostic_page_tasks(
         &scenario.page_source,
-        &scenario.page,
-        &scenario.page_ref,
+        &scenario.page_ref.capture_ref(),
+        &[DiagnosticFocusRow { reference: &scenario.page_ref, observation: &scenario.page }],
         &scenario.frame(true),
         previous,
         "2026-11-13T10:02:00Z",
+        None,
     )
 }
 
@@ -58,6 +59,65 @@ fn parallel_task_incident_retains_both_receipts_while_its_coordinator_waits_on_s
     let restored: DiagnosticCheckpoint =
         serde_json::from_slice(&serde_json::to_vec(&update.checkpoint).unwrap()).unwrap();
     assert_eq!(restored, update.checkpoint);
+}
+
+#[test]
+fn task_populations_bind_every_row_to_the_declared_input_before_opening_an_episode() {
+    let scenario = Scenario::new();
+    let mut other = Scenario::new();
+    other.rebind_page_as("independent-source-with-identical-task");
+    let input = scenario.page_ref.capture_ref();
+    let frame = scenario.frame(true);
+    let analyze = |rows: &[DiagnosticFocusRow<'_>]| {
+        observe_diagnostic_page_tasks(&scenario.page_source, &input, rows, &frame, None, "2026-11-13T10:02:00Z", None)
+    };
+    let row = || DiagnosticFocusRow { reference: &scenario.page_ref, observation: &scenario.page };
+    let foreign = DiagnosticFocusRow { reference: &other.page_ref, observation: &other.page };
+    assert!(observe(&other, None).is_ok(), "the second capture is valid in isolation");
+    assert!(analyze(&[]).is_err());
+    assert!(analyze(&[row(), row()]).is_err());
+    assert!(analyze(&[foreign]).is_err());
+    assert_eq!(analyze(&[row()]).unwrap().revisions.len(), 1);
+}
+
+#[test]
+fn one_population_preserves_input_order_and_replays_both_task_points_without_another_revision() {
+    let mut first = Scenario::new();
+    let mut second = Scenario::new();
+    let task = second.page.task_wait.as_mut().unwrap();
+    task.task_address = "0000000000000052".into();
+    task.execution_context_id += 1;
+    for (ordinal, scenario) in [&mut first, &mut second].into_iter().enumerate() {
+        let SourceObservation::Snapshot { snapshot, .. } = &mut scenario.page_source.observation else {
+            panic!("expected a task population");
+        };
+        snapshot.records = 2;
+        snapshot.sources = vec![StateSourceCoverage::observed(scenario.page.source.clone(), 2, false)];
+        scenario.rebind_page_at("two-parallel-task-points", ordinal as u32);
+    }
+    let input = first.page_ref.capture_ref();
+    let frame = first.frame(true);
+    let mut rows = [
+        DiagnosticFocusRow { reference: &first.page_ref, observation: &first.page },
+        DiagnosticFocusRow { reference: &second.page_ref, observation: &second.page },
+    ];
+    let analyze = |rows: &[DiagnosticFocusRow<'_>], previous: Option<&DiagnosticCheckpoint>| {
+        observe_diagnostic_page_tasks(&first.page_source, &input, rows, &frame, previous, "2026-11-13T10:02:00Z", None)
+    };
+    let update = analyze(&rows, None).unwrap();
+    assert_eq!(update.revisions.len(), 2);
+    assert_eq!(update.focuses.len(), 2);
+    assert_eq!(update.checkpoint.episodes.len(), 2);
+    for (row, revision) in rows.iter().zip(&update.revisions) {
+        assert_eq!(&revision.episode.first, row.reference);
+        assert_eq!(revision.inputs, [row.reference.clone(), first.refs[0].clone()]);
+    }
+    let replay = analyze(&rows, Some(&update.checkpoint)).unwrap();
+    assert!(replay.revisions.is_empty());
+    assert_eq!(replay.checkpoint, update.checkpoint);
+    assert_eq!(replay.focuses, update.focuses);
+    rows.reverse();
+    assert!(analyze(&rows, None).is_err());
 }
 
 #[test]
@@ -132,13 +192,14 @@ fn missing_original_authority_or_rows_stays_unavailable_without_becoming_an_empt
         }
         scenario.rebind_frame();
         scenario.rebind_page();
-        let update = observe_diagnostic_page_task(
+        let update = observe_diagnostic_page_tasks(
             &scenario.page_source,
-            &scenario.page,
-            &scenario.page_ref,
+            &scenario.page_ref.capture_ref(),
+            &[DiagnosticFocusRow { reference: &scenario.page_ref, observation: &scenario.page }],
             &scenario.frame(missing != "partial-read"),
             None,
             "2026-11-13T10:02:00Z",
+            None,
         )
         .unwrap();
         assert!(update.revisions.is_empty(), "{missing}");

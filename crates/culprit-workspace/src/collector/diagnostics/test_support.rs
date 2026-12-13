@@ -18,7 +18,7 @@ pub async fn set_analysis(
 }
 
 pub fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, at: &str) -> Result<DiagnosticUpdate> {
-    super::analyze(input, policy, at)
+    super::analyze(input, policy, at, None)
 }
 
 pub fn qualify_questions(

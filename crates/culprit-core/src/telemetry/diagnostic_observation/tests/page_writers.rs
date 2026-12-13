@@ -94,9 +94,16 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
         vec![page],
     );
     let rows = [DiagnosticFocusRow { reference: &focused.2[0].0, observation: &focused.2[0].1 }];
-    let mapped =
-        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &observed.checkpoint, "2020-01-01T00:02:03Z", None)
-            .unwrap();
+    let mapped = analyze_diagnostic_page_wait(
+        &focused.0,
+        &focused.1,
+        &rows,
+        &observed.checkpoint,
+        "2020-01-01T00:02:03Z",
+        None,
+        None,
+    )
+    .unwrap();
     Scenario {
         baseline,
         original,

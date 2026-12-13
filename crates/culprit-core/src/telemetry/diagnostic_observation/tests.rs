@@ -460,6 +460,7 @@ fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_
     let first = observe(&frame(1, vec![actor()], true), None);
     let later = observe(&frame(3, vec![actor()], true), Some(&first.checkpoint));
     let before = &later.checkpoint.episodes[0];
+    assert!(super::DiagnosticRevision::between(Some(before), before.clone(), "not-a-clock").is_err());
     let rejected = |original: &DiagnosticEpisode, changed: DiagnosticEpisode| {
         assert!(changed.is_valid(), "each proposed episode must be individually admissible");
         assert!(super::DiagnosticRevision::between(Some(original), changed, "2020-01-01T01:00:00Z").is_err());
@@ -691,7 +692,7 @@ fn an_empty_focused_checkpoint_requires_a_valid_clock_and_the_current_controller
     let mut previous = first.checkpoint;
     previous.episodes.clear();
     let analyze = |checkpoint: &DiagnosticCheckpoint, at: &str| {
-        analyze_diagnostic_page_wait(&source, &input, &[], checkpoint, at, None)
+        analyze_diagnostic_page_wait(&source, &input, &[], checkpoint, at, None, None)
     };
     let valid_at = "2020-01-01T01:00:00Z";
     let update = analyze(&previous, valid_at).unwrap();
@@ -711,9 +712,16 @@ fn a_focused_missing_actor_preserves_the_original_incident_and_records_an_unreso
         PageWaitRelation::Unqualified,
         vec![],
     );
-    let update =
-        analyze_diagnostic_page_wait(&focused.0, &focused.1, &[], &first.checkpoint, "2020-01-01T01:00:00Z", None)
-            .unwrap();
+    let update = analyze_diagnostic_page_wait(
+        &focused.0,
+        &focused.1,
+        &[],
+        &first.checkpoint,
+        "2020-01-01T01:00:00Z",
+        None,
+        None,
+    )
+    .unwrap();
     assert!(update.checkpoint.episodes.is_empty(), "terminal historical evidence remains in its immutable revision");
     assert_eq!(update.revisions.len(), 1);
     let episode = &update.revisions[0].episode;
@@ -822,9 +830,16 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
         .iter()
         .map(|(reference, observation)| DiagnosticFocusRow { reference, observation })
         .collect::<Vec<_>>();
-    let update =
-        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z", None)
-            .unwrap();
+    let update = analyze_diagnostic_page_wait(
+        &focused.0,
+        &focused.1,
+        &rows,
+        &first.checkpoint,
+        "2020-01-01T01:00:00Z",
+        None,
+        None,
+    )
+    .unwrap();
     let episode = &update.checkpoint.episodes[0];
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Partial);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
@@ -835,8 +850,16 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     substituted.request.statement_identity = Some(NativeIdentity::new("different-statement"));
     let rows = [DiagnosticFocusRow { reference: &focused.2[0].0, observation: &substituted }];
     assert!(
-        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z", None)
-            .is_err()
+        analyze_diagnostic_page_wait(
+            &focused.0,
+            &focused.1,
+            &rows,
+            &first.checkpoint,
+            "2020-01-01T01:00:00Z",
+            None,
+            None
+        )
+        .is_err()
     );
 }
 

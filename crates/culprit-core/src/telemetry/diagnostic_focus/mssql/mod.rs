@@ -27,6 +27,7 @@ pub fn analyze_diagnostic_page_wait(
     previous: &DiagnosticCheckpoint,
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
+    original_activity: Option<&crate::telemetry::ActivityFrameEvidence<'_>>,
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let SourceObservation::Snapshot {
@@ -41,7 +42,7 @@ pub fn analyze_diagnostic_page_wait(
         return Err(culprit_model::locate_error!(invalid()));
     }
     for row in rows {
-        if row.reference.capture_ref() != *input || !result.accepts_observation(row.observation) {
+        if !row.reference.belongs_to(input) || !result.accepts_observation(row.observation) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         row.reference.validate_canonical_record(
@@ -60,7 +61,16 @@ pub fn analyze_diagnostic_page_wait(
         |before| before.analysis.needs_work() && before.matches_page_wait_focus(&result.focus),
         |before| {
             let row = rows.first().map(|row| (row.reference, row.observation));
-            Ok(result.page_analysis(source, row, &before.last_seen_at))
+            let contexts = match (row, original_activity) {
+                (Some((_, point)), Some(frame)) => {
+                    crate::page_wait_blocking_participation(source, point, result.focus.participant(), frame)?
+                        .references()
+                        .cloned()
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            Ok(result.page_analysis(source, row, &before.last_seen_at, contexts))
         },
     )
 }

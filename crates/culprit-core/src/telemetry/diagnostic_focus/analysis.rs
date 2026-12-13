@@ -18,6 +18,7 @@ pub struct ReferencedObservation<'a, T> {
 }
 
 pub struct FocusedAnalysisInput<'a> {
+    pub original_activity: Option<&'a crate::telemetry::ActivityFrameEvidence<'a>>,
     pub source: &'a CollectionDescription,
     pub capture: &'a DiagnosticCaptureRef,
     pub rows: &'a [DiagnosticOriginalRow<'a>],

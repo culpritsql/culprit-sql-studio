@@ -414,11 +414,19 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
     let (source, capture) = result(&shared, &intent);
     assert!(intent.matches_result_source(&source));
     assert!(
-        analyze_diagnostic_page_wait(&source, &capture, &[], &shared.checkpoint, "2020-01-01T01:00:00Z", None).is_err()
+        analyze_diagnostic_page_wait(&source, &capture, &[], &shared.checkpoint, "2020-01-01T01:00:00Z", None, None)
+            .is_err()
     );
-    let update =
-        analyze_diagnostic_page_wait(&source, &capture, &[], &shared.checkpoint, "2020-01-01T01:00:00Z", Some(&intent))
-            .unwrap();
+    let update = analyze_diagnostic_page_wait(
+        &source,
+        &capture,
+        &[],
+        &shared.checkpoint,
+        "2020-01-01T01:00:00Z",
+        Some(&intent),
+        None,
+    )
+    .unwrap();
     assert_eq!(update.checkpoint.target, shared.scenario.focus.participant().target);
     assert!(update.checkpoint.episodes.is_empty());
     assert_eq!(update.revisions.len(), 1);
@@ -465,6 +473,7 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
                 &shared.checkpoint,
                 "2020-01-01T01:00:00Z",
                 Some(&changed_intent),
+                None,
             )
             .unwrap();
             assert!(unchanged.revisions.is_empty());
@@ -477,7 +486,8 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
                     &[],
                     &shared.checkpoint,
                     "2020-01-01T01:00:00Z",
-                    Some(&changed_intent)
+                    Some(&changed_intent),
+                    None
                 )
                 .is_err(),
                 "{mutation}"
@@ -495,6 +505,7 @@ fn shared_focus_interpreter_cannot_resolve_a_wait_after_the_admitted_server_rest
     let (mut source, mut capture) = result(&shared, &intent);
     let interpret = |source: &CollectionDescription, capture: &DiagnosticCaptureRef| {
         let input = FocusedAnalysisInput {
+            original_activity: None,
             source,
             capture,
             rows: &[],
@@ -537,6 +548,7 @@ fn resolved_but_owed_shared_analysis_preserves_first_recovery_and_terminal_repla
         &recovery.checkpoint,
         "2020-01-01T01:00:00Z",
         Some(&intent),
+        None,
     )
     .unwrap();
     assert_eq!(update.revisions[0].episode.recovery, original_proof);
@@ -545,7 +557,8 @@ fn resolved_but_owed_shared_analysis_preserves_first_recovery_and_terminal_repla
     terminal.episodes[0].analysis = DiagnosticAnalysisStatus::Unresolved;
     terminal.episodes[0].issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
     let replay =
-        analyze_diagnostic_page_wait(&source, &capture, &[], &terminal, "2020-01-01T01:00:00Z", Some(&intent)).unwrap();
+        analyze_diagnostic_page_wait(&source, &capture, &[], &terminal, "2020-01-01T01:00:00Z", Some(&intent), None)
+            .unwrap();
     assert!(replay.revisions.is_empty());
     assert_eq!(replay.checkpoint.episodes, terminal.episodes);
 }
@@ -565,9 +578,16 @@ fn delayed_middle_parent_keeps_exact_evidence_without_clearing_a_newer_positive_
     shared.scenario.focus = *focus;
     let intent = shared.intent();
     let (source, capture) = result(&shared, &intent);
-    let update =
-        analyze_diagnostic_page_wait(&source, &capture, &[], &third.checkpoint, "2020-01-01T01:00:00Z", Some(&intent))
-            .unwrap();
+    let update = analyze_diagnostic_page_wait(
+        &source,
+        &capture,
+        &[],
+        &third.checkpoint,
+        "2020-01-01T01:00:00Z",
+        Some(&intent),
+        None,
+    )
+    .unwrap();
     let episode = &update.revisions[0].episode;
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert!(episode.recovery.is_none());
