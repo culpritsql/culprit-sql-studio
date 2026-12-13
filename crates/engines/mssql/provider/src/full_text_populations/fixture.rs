@@ -1,6 +1,7 @@
 //! Native script inputs shared by the decoder and installed SQL Server capture.
-use super::{MssqlFullTextPopulationTarget, RUNTIME_FIELDS};
+use super::RUNTIME_FIELDS;
 use crate::read::scripted_input::replace;
+use culprit_mssql_knowledge::operations::full_text_populations::MssqlFullTextPopulationTarget;
 use culprit_mssql_knowledge::row::{NativeRow, Val};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 pub fn selection() -> MssqlFullTextPopulationTarget {

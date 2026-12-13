@@ -1,6 +1,9 @@
 //! Owned qualification of the shared table SQL/decoder; the Azure-only telemetry factory is NOT bypassed.
 use super::*;
+use crate::read::{Parameter, ReadError};
 use crate::{conn::Pool, read::ReadSession, test_support::OwnedSourceFixture, value::Val};
+use culprit_model::Result;
+use culprit_mssql_knowledge::catalog::tables::{MssqlTableSnapshot, MssqlTableStorageConfiguration};
 use culprit_mssql_knowledge::{
     catalog::{
         MssqlCatalogAvailability,

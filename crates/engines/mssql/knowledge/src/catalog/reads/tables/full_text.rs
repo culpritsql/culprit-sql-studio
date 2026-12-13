@@ -1,13 +1,8 @@
 //! A one-to-zero-or-one persisted catalog companion, never a full-text population/queue traversal.
-use crate::{
-    read::{invalid_data, optional_boolean, optional_integer, optional_text},
-    value::Rec,
-};
+use crate::catalog::tables::{MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText};
+use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::Result;
-use culprit_mssql_knowledge::catalog::{
-    MssqlCatalogAvailability,
-    tables::{MssqlFullTextChangeTracking, MssqlFullTextIndex, MssqlTableFullText},
-};
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 
 const CATALOG: &str = "sys.fulltext_indexes";
 const COLUMNS: &str = r#"ft.object_id AS full_text_object_id,ft.unique_index_id AS full_text_unique_index_id,
@@ -28,9 +23,9 @@ pub(super) fn query(table_query: impl Fn(&str, &str) -> super::temporal::QueryPa
     ));
     let unavailable = super::temporal::expression(table_query(UNAVAILABLE_COLUMNS, ""));
     let temporal = super::temporal::declarations();
-    let parameters = super::temporal::parameters() + &crate::indexes::configuration::parameters(false);
-    let arguments = super::temporal::arguments() + &crate::indexes::configuration::arguments(false);
-    let configuration = crate::indexes::configuration::declarations(false);
+    let parameters = super::temporal::parameters() + &crate::catalog::reads::indexes::configuration::parameters(false);
+    let arguments = super::temporal::arguments() + &crate::catalog::reads::indexes::configuration::arguments(false);
+    let configuration = crate::catalog::reads::indexes::configuration::declarations(false);
     format!(
         r#"DECLARE /* culprit */ @culprit_full_text_metadata int=HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION');
 DECLARE /* culprit */ @culprit_full_text_select int=HAS_PERMS_BY_NAME(N'{CATALOG}',N'OBJECT',N'SELECT');
@@ -59,8 +54,8 @@ EXEC /* culprit */ sys.sp_executesql @culprit_table_sql,
     )
 }
 
-pub(super) fn decode(row: &Rec, table_object_id: u32) -> Result<MssqlTableFullText> {
-    let availability = culprit_mssql_knowledge::catalog::visibility::availability(row, "full_text_availability")?;
+pub fn decode(row: &NativeRow, table_object_id: u32) -> Result<MssqlTableFullText> {
+    let availability = crate::catalog::visibility::availability(row, "full_text_availability")?;
     let object_id = native_id(row, "full_text_object_id")?;
     let index = MssqlFullTextIndex {
         unique_index_id: native_id(row, "full_text_unique_index_id")?,
@@ -96,11 +91,8 @@ pub(super) fn decode(row: &Rec, table_object_id: u32) -> Result<MssqlTableFullTe
     state.is_valid().then_some(state).ok_or_else(invalid_data)
 }
 
-fn native_id(row: &Rec, name: &str) -> Result<Option<u32>> {
+fn native_id(row: &NativeRow, name: &str) -> Result<Option<u32>> {
     optional_integer(row, name)?
         .map(|value| u32::try_from(value).ok().filter(|id| *id > 0 && *id <= i32::MAX as u32).ok_or_else(invalid_data))
         .transpose()
 }
-
-#[cfg(test)]
-mod tests;

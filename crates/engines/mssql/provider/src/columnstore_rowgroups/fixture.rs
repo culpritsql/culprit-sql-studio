@@ -1,5 +1,5 @@
 //! Native script inputs shared by the decoder and installed SQL Server capture.
-use super::MssqlColumnstoreTarget;
+use culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget;
 use culprit_mssql_knowledge::row::{NativeRow, Val};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 pub fn selection() -> MssqlColumnstoreTarget {

@@ -1,18 +1,14 @@
 //! The same bounded persisted catalog companion serves heap/table and named-index native projections.
-use crate::{
-    read::{invalid_data, optional_boolean, optional_integer, optional_text},
-    value::Rec,
+use crate::catalog::indexes::{
+    MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexSnapshot, MssqlPartitionCompression,
+    MssqlStoredIndexOptions,
 };
+use crate::catalog::tables::MssqlTableSnapshot;
+use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text};
 use culprit_model::Result;
-use culprit_mssql_knowledge::catalog::{
-    MssqlCatalogAvailability,
-    indexes::{
-        MAX_MSSQL_CONFIGURATION_PARTITIONS, MssqlIndexConfiguration, MssqlIndexParentKind, MssqlIndexSnapshot,
-        MssqlPartitionCompression, MssqlStoredIndexOptions,
-    },
-    tables::MssqlTableSnapshot,
-};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
+use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
+use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
 use culprit_protocol::CollectionStop;
 const PARTITION_JSON_BYTES: usize = 32 * 1024;
 
@@ -44,7 +40,7 @@ impl Field {
         format!("configuration_{}_availability", self.name)
     }
     fn capability(self, catalog: &str) -> String {
-        culprit_mssql_knowledge::catalog::visibility::index_column_capability(
+        crate::catalog::visibility::index_column_capability(
             &format!("cfg_{}", self.name),
             catalog,
             self.name,
@@ -68,7 +64,7 @@ impl Field {
 fn fields(options: bool) -> impl Iterator<Item = Field> {
     OPTIONS.into_iter().filter(move |_| options).chain(COMPRESSION)
 }
-pub(crate) fn declarations(options: bool) -> String {
+pub fn declarations(options: bool) -> String {
     let fields = OPTIONS
         .into_iter()
         .filter(|_| options)
@@ -92,13 +88,13 @@ DECLARE /* culprit */ @culprit_cfg_partitions int=CASE
  ELSE 0 END;"#
     )
 }
-pub(crate) fn parameters(options: bool) -> String {
+pub fn parameters(options: bool) -> String {
     fields(options)
         .map(|field| format!(",{} int", field.variable()))
         .chain(std::iter::once(",@culprit_cfg_partitions int".into()))
         .collect()
 }
-pub(crate) fn arguments(options: bool) -> String {
+pub fn arguments(options: bool) -> String {
     fields(options)
         .map(|field| {
             let variable = field.variable();
@@ -111,7 +107,7 @@ pub(crate) fn arguments(options: bool) -> String {
 /// The existing SELECT evaluates a correlated catalog/JSON projection for each returned parent.
 /// TOP bounds its returned prefix, not internal reads/sorts. At the 10,000-parent cap the projection can return 650,000
 /// native metadata rows; ordinary use needs owned scale/cost evidence, not dispatch-count equivalence.
-pub(crate) fn columns_expression(index: bool, parent_alias: &str) -> String {
+pub fn columns_expression(index: bool, parent_alias: &str) -> String {
     let mut columns = Vec::new();
     if index {
         for field in OPTIONS {
@@ -129,10 +125,10 @@ pub(crate) fn columns_expression(index: bool, parent_alias: &str) -> String {
         .join("+N','+");
     let count = MAX_MSSQL_CONFIGURATION_PARTITIONS + 1;
     let index_id = if index { "i.index_id" } else { "0" };
-    let prefix = culprit_mssql_knowledge::catalog::visibility::sql_literal(&format!(
+    let prefix = crate::catalog::visibility::sql_literal(&format!(
         "ISNULL((SELECT TOP({count}) cp.object_id,cp.index_id,CONVERT(varchar(20),cp.partition_id) AS partition_id,cp.partition_number,CONVERT(varchar(20),cp.hobt_id) AS hobt_id,"
     ));
-    let suffix = culprit_mssql_knowledge::catalog::visibility::sql_literal(&format!(
+    let suffix = crate::catalog::visibility::sql_literal(&format!(
         " FROM sys.partitions cp WHERE cp.object_id={parent_alias}.object_id AND cp.index_id={index_id} ORDER BY cp.partition_number FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]')"
     ));
     columns.push(format!("(CASE WHEN @culprit_cfg_partitions=0 THEN CAST({prefix} AS nvarchar(max))+{values}+{suffix} ELSE N'CAST(NULL AS nvarchar(max))' END)+N' AS configuration_partitions'"));
@@ -141,7 +137,7 @@ pub(crate) fn columns_expression(index: bool, parent_alias: &str) -> String {
     columns.join("+N','+")
 }
 
-pub(crate) fn index(row: &Rec, index: &MssqlIndexSnapshot) -> Result<Box<MssqlIndexConfiguration>> {
+pub fn index(row: &NativeRow, index: &MssqlIndexSnapshot) -> Result<Box<MssqlIndexConfiguration>> {
     decode(
         row,
         NativeOwner {
@@ -158,7 +154,7 @@ pub(crate) fn index(row: &Rec, index: &MssqlIndexSnapshot) -> Result<Box<MssqlIn
     )
     .map(Box::new)
 }
-pub(crate) fn heap(row: &Rec, table: &MssqlTableSnapshot) -> Result<Option<Box<MssqlIndexConfiguration>>> {
+pub fn heap(row: &NativeRow, table: &MssqlTableSnapshot) -> Result<Option<Box<MssqlIndexConfiguration>>> {
     let configuration = decode(
         row,
         NativeOwner {
@@ -189,8 +185,12 @@ struct NativeOwner {
     type_code: u32,
 }
 
-fn decode(row: &Rec, owner: NativeOwner, options: Option<MssqlStoredIndexOptions>) -> Result<MssqlIndexConfiguration> {
-    let availability = |name| culprit_mssql_knowledge::catalog::visibility::availability(row, name);
+fn decode(
+    row: &NativeRow,
+    owner: NativeOwner,
+    options: Option<MssqlStoredIndexOptions>,
+) -> Result<MssqlIndexConfiguration> {
+    let availability = |name| crate::catalog::visibility::availability(row, name);
     let partition_identity_availability = availability("configuration_partition_identity_availability")?;
     let partitions: Vec<MssqlPartitionCompression> = if let Some(raw) = optional_text(row, "configuration_partitions")?
     {
@@ -231,10 +231,9 @@ fn decode(row: &Rec, owner: NativeOwner, options: Option<MssqlStoredIndexOptions
     configuration.partitions.truncate(MAX_MSSQL_CONFIGURATION_PARTITIONS);
     configuration.is_valid().then_some(configuration).ok_or_else(invalid_data)
 }
-fn options(row: &Rec) -> Result<MssqlStoredIndexOptions> {
-    let availability = |name| {
-        culprit_mssql_knowledge::catalog::visibility::availability(row, &format!("configuration_{name}_availability"))
-    };
+fn options(row: &NativeRow) -> Result<MssqlStoredIndexOptions> {
+    let availability =
+        |name| crate::catalog::visibility::availability(row, &format!("configuration_{name}_availability"));
     let boolean = |name| optional_boolean(row, &format!("configuration_{name}"));
     Ok(MssqlStoredIndexOptions {
         fill_factor_availability: availability("fill_factor")?,
@@ -253,4 +252,20 @@ fn options(row: &Rec) -> Result<MssqlStoredIndexOptions> {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    #[test]
+    fn every_configuration_field_is_checked_and_bound_in_the_catalog_statement() {
+        let query = super::super::select_sql(&super::super::Layout {
+            with_dmvs: true,
+            expression_limit: culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES,
+        });
+        for field in OPTIONS.into_iter().chain(COMPRESSION) {
+            assert!(
+                query.contains(&format!("name=N''{}''", field.name))
+                    || query.contains(&format!("name=N'{}'", field.name))
+            );
+            assert!(query.contains(&format!("{}={}", field.variable(), field.variable())));
+        }
+    }
+}

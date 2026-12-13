@@ -2,6 +2,8 @@ pub(crate) use super::fixture::{row, selection, target_row};
 use super::*;
 use crate::{resources::test_support::replace, value::Val};
 use culprit_model::time::canonical_time;
+use culprit_mssql_knowledge::columnstore_rowgroups::{ColumnstoreRowgroup, ColumnstoreTargetProbe, ROWGROUPS, TARGET};
+use culprit_protocol::CollectionStop;
 #[test]
 fn catalog_query_selects_only_the_exact_target_with_lookahead_and_no_physical_or_user_data_work() {
     assert!(ROWGROUPS.contains("TOP(@P1)"));
