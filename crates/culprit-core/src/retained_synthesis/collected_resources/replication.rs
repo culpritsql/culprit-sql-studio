@@ -1,10 +1,10 @@
 //! Original replication captures use the same pure explanation as scans, without reopening a provider.
 use super::{
-    CapturedState, CollectionDescription, EvidenceCapture, EvidenceFamily, ReplicationObservation, ReplicationSnapshot,
-    Result, SnapshotDataset,
+    CollectionDescription, EvidenceCapture, ReplicationObservation, ReplicationSnapshot, Result, SnapshotDataset,
 };
 use crate::collected_resource_analysis::CollectedReplicationAnalysis;
 use crate::retained_synthesis::remap_integrity;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::locate_error;
 #[cfg(test)]
 use {
@@ -28,11 +28,10 @@ fn replication_impl(
     capture: &EvidenceCapture,
     roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedReplicationAnalysis> {
-    let inputs = CapturedState::sources_for(capture, SnapshotDataset::Replication, EvidenceFamily::ReplicationSamples)?;
+    let inputs = CapturedRows::<ReplicationObservation>::sources(capture, SnapshotDataset::Replication)?;
     let mut rows = Vec::new();
     for input in inputs {
-        let selected = input.replication()?;
-        rows.extend(selected.into_iter().cloned());
+        rows.extend(input.into_rows().into_iter().cloned());
     }
     let report = explain_read_impl(capture.source(), rows, capture.is_read_complete(), roster)?;
     Ok(CollectedReplicationAnalysis {

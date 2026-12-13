@@ -5,11 +5,11 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn backup_history(capture: &EvidenceCapture) -> Result<CollectedBackupHistoryAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::BackupHistory))?;
-    let rows = input.rows()?;
+    let rows = input.rows();
     let report = culprit_core::analysis::backup_history::explain(
         culprit_core::analysis::backup_history::BackupHistoryEvidence {
             source: capture.source(),
-            observations: &rows,
+            observations: rows,
             read_complete: capture.is_read_complete(),
         },
     )?;

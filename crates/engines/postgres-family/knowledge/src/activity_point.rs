@@ -27,6 +27,42 @@ pub fn key_has_established_generation(key: &ActivityKey) -> bool {
     key.is_valid() && culprit_model::time::is_canonical_utc_instant(&key.session.generation)
 }
 
+pub fn is_client_backend(backend_type: Option<&str>) -> bool {
+    backend_type == Some("client backend")
+}
+
+pub fn client_database(
+    backend_type: Option<&str>,
+    database_oid: Option<&str>,
+    database_name: Option<&str>,
+) -> Option<culprit_protocol::reports::session_census_report::SessionClientDatabase> {
+    use culprit_protocol::reports::session_census_report::SessionClientDatabase;
+    if !is_client_backend(backend_type) {
+        return None;
+    }
+    Some(SessionClientDatabase::Backend {
+        native_id: database_oid.filter(|id| *id != "0")?.to_owned(),
+        name: database_name.map(str::to_owned),
+    })
+}
+
+pub fn append_census_fields(
+    fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
+    key: &ActivityKey,
+    backend_type: Option<&str>,
+) {
+    use culprit_model::t;
+    use culprit_protocol::reports::session_census_report::SessionCensusField as Field;
+    fields.extend([
+        Field::text("backend_type", t!("view.session_census.field.backend_type"), backend_type.map(str::to_owned)),
+        Field::text(
+            "backend_started_utc",
+            t!("view.session_census.field.backend_start"),
+            Some(key.session.generation.clone()),
+        ),
+    ]);
+}
+
 pub fn valid_backend(
     database_oid: Option<&str>,
     database_name: Option<&str>,

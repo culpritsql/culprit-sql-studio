@@ -1,8 +1,7 @@
 //! Plan definitions are analyzed inside their authenticated capture, without live metadata or counter joins.
 use super::super::{
-    CapturedState, CollectionDescription, DeliveryProblem, EvidenceCapture, EvidenceFamily, NativePlanIdentityExt,
-    NativeRetainedPlan, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset, SourceObservation,
-    invalid,
+    CollectionDescription, DeliveryProblem, EvidenceCapture, NativePlanIdentityExt, NativeRetainedPlan,
+    ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset, SourceObservation, invalid,
 };
 use crate::engines::PlanView;
 use crate::retained_synthesis::retained_access::RetainedAccess;
@@ -11,6 +10,7 @@ use crate::{
     CollectedCachedPlanAnalysis,
 };
 use culprit_core::analysis::plan_presentation::PlanInput;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::Roster;
 use culprit_model::message;
 use culprit_model::plan::DefinitionPayload;
@@ -34,16 +34,15 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
     ) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    let inputs = CapturedState::sources_for(capture, native.dataset, EvidenceFamily::ObjectDefinitions)?;
+    let inputs = CapturedRows::<ObjectDefinitionRecord>::sources(capture, native.dataset)?;
     let mut keys = BTreeSet::new();
     let mut selected = Vec::new();
     let mut sources = Vec::new();
     for input in inputs {
         input.database()?;
         input.bounds()?;
-        let definitions = input.definitions()?;
-        sources.push(input.outcome(definitions.len())?);
-        for definition in definitions {
+        sources.push(input.outcome()?);
+        for definition in input.into_rows() {
             if !keys.insert((&definition.source, &definition.key)) {
                 return Err(locate_error!(invalid()));
             }

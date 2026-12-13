@@ -6,7 +6,7 @@ pub fn group_replication(capture: &EvidenceCapture) -> Result<CollectedGroupRepl
     let inputs = CapturedState::sources(capture, SnapshotDataset::Mysql(MysqlDataset::GroupReplication))?;
     let mut rows = Vec::new();
     for input in inputs {
-        rows.extend(input.rows()?);
+        rows.extend(input.into_rows());
     }
     let report = culprit_core::analysis::group_replication::explain(
         culprit_core::analysis::group_replication::GroupReplicationEvidence {

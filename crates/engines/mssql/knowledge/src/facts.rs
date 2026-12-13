@@ -69,6 +69,8 @@ use culprit_protocol::redact::{FactShareDisposition, WithholdRecordedRead};
 use culprit_protocol::{DefinitionFields, DiagnosticCaptureRef, NativeReadContext, StatementPayload};
 
 mod definitions;
+use crate::replication::recovery::MssqlReadableSecondaryRecoveryPoint;
+use culprit_protocol::secondary_recovery::RecoveryFocus;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -94,7 +96,6 @@ pub enum MssqlFact<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlReadableSecondaryRecoveryPoint,
     SessionQualification,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
@@ -179,7 +180,7 @@ pub enum MssqlFact<
     ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
     Queue(QueueSample),
     FileIo(Box<FileIoCounters>),
-    ReadableSecondaryRecovery(Box<MssqlReadableSecondaryRecoveryPoint>),
+    ReadableSecondaryRecovery(Box<MssqlReadableSecondaryRecoveryPoint<ExecutionFocus>>),
     CurrentRequestWork(Box<MssqlCurrentRequestWorkObservation>),
 
     // Object-definition, tuning, replication, and session-accounting facts
@@ -297,7 +298,6 @@ impl<
     CompilerAdmissionSnapshot,
     RecordedPerformanceCounters,
     RecordedQueryHistoryRead,
-    MssqlReadableSecondaryRecoveryPoint,
     SessionQualification,
     ActivityWaitFocusResult,
     PageTaskHolderFocus,
@@ -322,7 +322,6 @@ impl<
         CompilerAdmissionSnapshot,
         RecordedPerformanceCounters,
         RecordedQueryHistoryRead,
-        MssqlReadableSecondaryRecoveryPoint,
         SessionQualification,
         ActivityWaitFocusResult,
         PageTaskHolderFocus,
@@ -379,7 +378,7 @@ impl<
     pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>)
     where
         Request: StatementPayload,
-        MssqlReadableSecondaryRecoveryPoint: StatementPayload,
+        ExecutionFocus: StatementPayload,
     {
         use culprit_protocol::DefinitionContentKind::{Expression, Hint, Plan, Script, Sql};
         match self {
@@ -437,7 +436,7 @@ impl<
                 fields.add(Plan, "batch_plan/payload", &retained.batch_plan.payload);
             }
             Self::ReadableSecondaryRecovery(point) => {
-                fields.add(Sql, "focus/original/statement", point.recorded_statement())
+                fields.add(Sql, "focus/original/statement", point.focus.recorded_statement())
             }
             Self::CurrentRequestWork(point) => definitions::current_work(fields, &point.statement, Some(&point.work)),
             Self::MssqlTuningRecommendation(advice) => fields.add(Script, "script", &advice.script),
@@ -446,12 +445,13 @@ impl<
         }
     }
 
-    pub fn is_valid_native_sample(&self) -> bool
+    pub fn is_valid_sample(&self) -> bool
     where
         Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
-        ExecutionFocus: OriginalExecutionFocus,
+        ExecutionFocus: OriginalExecutionFocus + RecoveryFocus,
     {
         match self {
+            Self::ReadableSecondaryRecovery(point) => point.is_valid(),
             Self::MssqlDatabaseFile(file) => file.is_valid(),
             Self::DatabaseProperties(point) => point.is_valid(),
             Self::MssqlInstanceResources(point) => point.is_valid(),
@@ -495,12 +495,13 @@ impl<
         }
     }
 
-    pub fn matches_native_sample_key(&self, key: &str) -> bool
+    pub fn matches_sample_key(&self, key: &str) -> bool
     where
         Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
-        ExecutionFocus: OriginalExecutionFocus,
+        ExecutionFocus: OriginalExecutionFocus + RecoveryFocus,
     {
         let expected = match self {
+            Self::ReadableSecondaryRecovery(point) => point.key(),
             Self::MssqlCdc(point) => point.key(),
             Self::MssqlChangeFeed(point) => point.key(),
             Self::MssqlBackupHistory(point) => point.key(),
@@ -544,12 +545,13 @@ impl<
         expected.is_ok_and(|expected| expected == key)
     }
 
-    pub fn matches_native_sample_source(&self, source: &str) -> bool
+    pub fn matches_sample_source(&self, source: &str) -> bool
     where
         Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
-        ExecutionFocus: OriginalExecutionFocus,
+        ExecutionFocus: OriginalExecutionFocus + RecoveryFocus,
     {
         match self {
+            Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
             Self::MssqlCdc(point) => source == point.source(),
             Self::MssqlChangeFeed(point) => source == point.source(),
             Self::MssqlBackupHistory(_) => source == crate::backup_history::SOURCE,
@@ -579,7 +581,7 @@ impl<
             Self::TaskSpace(obs) => obs.source == source,
             Self::ConfiguredLogRateLimits(_) => source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
             Self::ExecutionGrant(grant) => grant.source == source,
-            _ => self.is_valid_native_sample(),
+            _ => self.is_valid_sample(),
         }
     }
 
@@ -834,16 +836,13 @@ impl<
         Ok(())
     }
 
-    pub fn redact_sample(
-        &mut self,
-        grammar: &culprit_model::GrammarProfile,
-        redact_recovery: impl FnOnce(&mut MssqlReadableSecondaryRecoveryPoint),
-    ) where
+    pub fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile)
+    where
         Request: CompilationWaitRequest + PageWaitRequest + WorkerRequestObservation,
         ExecutionFocus: OriginalExecutionFocus + crate::request_work::execution_profile::ExecutionFocusRedaction,
     {
         match self {
-            Self::ReadableSecondaryRecovery(point) => redact_recovery(point),
+            Self::ReadableSecondaryRecovery(point) => point.focus.redact_original(grammar),
             Self::CompilerWaiter(waiter) => waiter.request.redact_for_grammar(grammar),
             Self::PageWait(obs) => obs.redact_for_grammar(grammar),
             Self::PageWaitWriters(obs) => obs.redact(),

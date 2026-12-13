@@ -3,7 +3,7 @@ use super::{
     ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal, ExportedRecord,
     MssqlReadableSecondaryRecoveryPoint, PostgresReadableSecondaryRecoveryPoint, PostgresRecoveryEndpoint,
     ReadableSecondaryRecoveryAnswer, ReplicationFact, ReplicationObservation, SnapshotCaptureHeader, SourceObservation,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, postgres_recovery_source_read,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TelemetryRecord, recovery_source_read,
 };
 use crate::capture_fixtures::{
     current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence},
@@ -362,7 +362,7 @@ pub fn readable_secondary_result(
         BlockingRequestState::SameStatement
     };
     let (mut source, record) = if case.engine() == culprit_portable_roster::engine_ids::POSTGRES {
-        postgres_recovery_source_read(
+        recovery_source_read(
             PostgresReadableSecondaryRecoveryPoint {
                 context,
                 focus: Box::new(original.clone()),
@@ -378,18 +378,20 @@ pub fn readable_secondary_result(
         )
         .unwrap()
     } else {
-        MssqlReadableSecondaryRecoveryPoint {
-            context,
-            focus: Box::new(original.clone()),
-            observed_at: "2020-01-01T12:00:02.5Z".into(),
-            checked_until: "2020-01-01T12:00:05Z".into(),
-            binding: FocusedRequestBinding::Matched,
-            membership: FocusedRequestMembership::Observed,
-            request_end,
-            before: Some(Box::new(mssql_endpoint(original, false, case))),
-            after: Some(Box::new(mssql_endpoint(original, true, case))),
-        }
-        .into_source_read(focus)
+        recovery_source_read(
+            MssqlReadableSecondaryRecoveryPoint {
+                context,
+                focus: Box::new(original.clone()),
+                observed_at: "2020-01-01T12:00:02.5Z".into(),
+                checked_until: "2020-01-01T12:00:05Z".into(),
+                binding: FocusedRequestBinding::Matched,
+                membership: FocusedRequestMembership::Observed,
+                request_end,
+                before: Some(Box::new(mssql_endpoint(original, false, case))),
+                after: Some(Box::new(mssql_endpoint(original, true, case))),
+            },
+            focus,
+        )
         .unwrap()
     };
     if case == ReadableSecondaryCase::Unavailable {

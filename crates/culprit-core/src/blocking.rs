@@ -14,9 +14,7 @@ mod native_lock;
 mod native_output;
 mod output_retention;
 pub use activity::analyze_activity_in;
-pub use metadata_queue::{
-    MetadataQueueCandidate, MetadataQueueCascade, MetadataQueueEvidence, MetadataQueueResource, metadata_queue,
-};
+pub use metadata_queue::{MetadataQueueCascade, MetadataQueueEvidence, MetadataQueueResource, metadata_queue};
 pub use native_lock::NativeLockEvidence;
 pub use output_retention::{
     OutputBlockingCase, OutputBlockingDependency, OutputBlockingEvidence, output_blocking, output_blocking_in,

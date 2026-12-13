@@ -23,14 +23,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
     }
     let inputs = CapturedState::sources(capture, dataset)?;
     if mssql_pool_current_authority(capture.source())?.is_some_and(|authority| authority.native.is_some()) {
-        let rows = inputs
-            .iter()
-            .map(|input| input.rows())
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
+        let rows = inputs.into_iter().flat_map(CapturedState::into_rows).cloned().collect::<Vec<_>>();
         let report = culprit_core::analysis::instance_resources::explain_source(
             capture.source(),
             &rows,
@@ -45,14 +38,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
         for input in &inputs {
             input.shared(&[SharedResourceKind::Instance])?;
         }
-        let rows = inputs
-            .iter()
-            .map(|input| input.rows())
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
+        let rows = inputs.into_iter().flat_map(CapturedState::into_rows).cloned().collect::<Vec<_>>();
         let report = culprit_core::analysis::instance_resources::explain_source(
             capture.source(),
             &rows,
@@ -70,13 +56,13 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     input.shared(&[SharedResourceKind::Instance])?;
     let mut rows = Vec::new();
-    for input in inputs.iter().filter(|input| {
+    for input in inputs.into_iter().filter(|input| {
         matches!(
             input.coverage.source.as_str(),
             INSTANCE_RESOURCES_SOURCE | crate::source_id::PROCESSOR_TOPOLOGY | crate::source_id::SCHEDULERS
         )
     }) {
-        rows.extend(input.rows()?.into_iter().cloned());
+        rows.extend(input.into_rows().into_iter().cloned());
     }
     let report =
         culprit_core::analysis::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())

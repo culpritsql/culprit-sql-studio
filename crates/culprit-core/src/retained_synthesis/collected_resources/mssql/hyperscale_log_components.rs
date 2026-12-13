@@ -8,7 +8,7 @@ pub fn hyperscale_log_components(capture: &EvidenceCapture) -> Result<CollectedH
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))?;
     let report = culprit_core::analysis::hyperscale_log_components::explain_original(
         capture.source(),
-        input.rows()?,
+        input.into_rows(),
         capture.is_read_complete(),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

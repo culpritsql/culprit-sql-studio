@@ -86,6 +86,7 @@ pub use query_history::{
 };
 mod request;
 pub mod request_work;
+pub mod secondary_recovery;
 mod session;
 mod snapshot;
 pub use snapshot::{

@@ -24,8 +24,8 @@ fn session_memory_impl(
     input.shared(&[SharedResourceKind::Instance])?;
     let bounds = input.bounds()?;
     let observations = input
-        .rows()?
-        .into_iter()
+        .rows()
+        .iter()
         .map(|row| {
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
                 crate::facts::MysqlFact::SessionMemory(observation),
@@ -37,7 +37,7 @@ fn session_memory_impl(
             Ok(observation.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
-    let source = input.outcome(observations.len())?;
+    let source = input.outcome()?;
     if let Some(roster) = roster {
         admit_selected(capture, roster)?;
     }

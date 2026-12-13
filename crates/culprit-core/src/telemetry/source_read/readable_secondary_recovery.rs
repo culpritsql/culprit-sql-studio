@@ -2,7 +2,7 @@
 use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext,
     NativeRecordIdentity, Result, Serialize, SourcePartition, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, TS, TelemetryRecord, TelemetryStream, invalid,
+    SourceReadQuestion, TS, TelemetryStream, invalid,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_model::ObservationBounds;
@@ -35,15 +35,7 @@ impl SourceReadFocus {
         {
             return Ok(None);
         }
-        let TelemetryRecord::Activity(original) = &row.record else { return Ok(None) };
-        reference.validate_canonical_record(source, &row.record)?;
-        if row.capture != reference.capture
-            || row.batch_id != reference.batch_id
-            || row.payload_sha256()? != reference.payload_sha256
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(request) = episode.original_request_focus(source, original, reference)? else { return Ok(None) };
+        let Some(request) = episode.request_from_activity_export(source, reference, row)? else { return Ok(None) };
         if !request.is_readable_secondary_recovery_focus() {
             return Ok(None);
         }
@@ -148,19 +140,15 @@ impl ReadableSecondaryRecoveryAnswer {
                 _ => self.observation.is_none(),
             }
     }
-    pub(in crate::telemetry) fn matches_point_fields(
+    pub(crate) fn matches_window(
         &self,
-        valid: bool,
-        context: &NativeReadContext,
-        focus: &ActivityRequestFocus,
-        key: Result<String>,
+        window: &culprit_protocol::secondary_recovery::RecoveryWindow<'_, ActivityRequestFocus>,
     ) -> bool {
         self.is_valid()
-            && valid
-            && context == &self.result_context
-            && focus.parent == self.basis
+            && window.context() == &self.result_context
+            && window.focus().parent == self.basis
             && self.observation.as_ref().is_some_and(|r| {
-                key.is_ok_and(|key| {
+                window.key().is_ok_and(|key| {
                     r.native_key
                         == NativeRecordIdentity::Operational {
                             source: culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.into(),

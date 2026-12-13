@@ -177,7 +177,7 @@ impl<Setting, Row, Focus, Actor, Original, Conflicts, Replay>
 where
     Row: SchedulerRow,
     Actor: transaction_metadata::TransactionActor,
-    Original: secondary_recovery::RecoveryFocus,
+    Original: culprit_protocol::secondary_recovery::RecoveryFocus,
     Conflicts: secondary_recovery::RecoveryConflicts,
     Replay: secondary_recovery::RecoveryReplay,
 {
@@ -202,6 +202,23 @@ where
             Self::MaintenanceProgress(point) => point.is_valid(),
             _ => false,
         }
+    }
+
+    pub fn matches_sample_key(&self, key: &str) -> bool {
+        let expected = match self {
+            Self::PostgresTransactionMetadata(obs) => obs.key(),
+            Self::PostgresLog(obs) => obs.key(),
+            Self::TimescaleJobState(point) => point.key(),
+            Self::TimescaleJobRun(point) => point.key(),
+            Self::TimescaleContinuousAggregate(point) => point.key(),
+            Self::Retention(retainer) => retainer.key(),
+            Self::RetentionCoverage(coverage) => coverage.key(),
+            Self::ReadableSecondaryRecovery(point) => point.key(),
+            Self::CurrentRequestWork(point) => point.key(),
+            Self::MaintenanceProgress(point) => point.key(),
+            _ => return false,
+        };
+        expected.is_ok_and(|expected| expected == key)
     }
 
     pub fn matches_sample_source(&self, source: &str) -> bool {

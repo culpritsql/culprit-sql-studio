@@ -21,7 +21,7 @@ fn database_properties_with(
         .into_iter()
         .find(|input| input.coverage.source == DATABASE_PROPERTIES_SOURCE)
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let rows = input.rows()?.into_iter().cloned().collect();
+    let rows = input.into_rows().into_iter().cloned().collect();
     let read = database_properties_read(capture.source(), rows, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let engine = roster.require(&capture.source().target.engine())?;

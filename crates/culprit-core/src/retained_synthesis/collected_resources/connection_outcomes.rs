@@ -8,7 +8,7 @@ pub fn connection_outcomes(capture: &EvidenceCapture) -> Result<CollectedConnect
     let inputs = CapturedState::sources(capture, SnapshotDataset::Operational)?;
     let mut rows = Vec::new();
     for input in inputs {
-        for row in input.rows()? {
+        for row in input.into_rows() {
             if !matches!(row.body, crate::ObservationBody::CounterSet(_)) {
                 return Err(DeliveryProblem::UnsupportedSchema.error());
             }

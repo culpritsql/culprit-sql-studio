@@ -19,8 +19,7 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompiler
         .into_iter()
         .find(|source| source.coverage.source == crate::source_id::COMPILATION_GATEWAYS)
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let rows = input.rows()?;
-    let source = input.outcome(rows.len())?;
+    let source = input.outcome()?;
     let snapshot = CompilerAdmissionSnapshot {
         source: input.coverage.source.clone(),
         context: Some(
@@ -29,7 +28,7 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompiler
                 .snapshot_read_context()
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
         ),
-        observations: rows.into_iter().cloned().collect(),
+        observations: input.into_rows().into_iter().cloned().collect(),
     };
     if let SourceObservation::Snapshot {
         header: None,

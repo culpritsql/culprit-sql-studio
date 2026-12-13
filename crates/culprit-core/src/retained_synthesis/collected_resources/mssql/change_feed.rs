@@ -5,7 +5,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 pub fn change_feed(capture: &EvidenceCapture) -> Result<CollectedChangeFeedAnalysis> {
     let mut rows = Vec::new();
     for source in CapturedState::sources(capture, SnapshotDataset::Mssql(MssqlDataset::ChangeFeed))? {
-        rows.extend(source.rows()?);
+        rows.extend(source.into_rows());
     }
     let report =
         culprit_core::telemetry::change_feed_from_original(capture.source(), &rows, capture.is_read_complete())?;

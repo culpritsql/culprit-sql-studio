@@ -10,8 +10,8 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
     input.database()?;
     input.bounds()?;
     let observations = input
-        .rows()?
-        .into_iter()
+        .rows()
+        .iter()
         .map(|observation| {
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlStatementGrants(grant),
@@ -22,7 +22,7 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
             Ok(grant.as_ref().clone())
         })
         .collect::<Result<Vec<_>>>()?;
-    let source = input.outcome(observations.len())?;
+    let source = input.outcome()?;
     let snapshot = StatementGrantSnapshot {
         capture: capture.capture().clone(),
         description: capture.source().clone(),

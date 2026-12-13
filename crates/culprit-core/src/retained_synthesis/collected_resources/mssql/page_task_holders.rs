@@ -39,7 +39,7 @@ pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskH
             Ok(point.as_ref())
         })
         .transpose()?;
-    let source = input.outcome(usize::from(row.is_some()))?;
+    let source = input.outcome()?;
     let report = culprit_core::analysis::page_waits::explain_task_holders(focus, &context, observation, Some(&source))?;
     Ok(CollectedPageTaskHolderAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),

@@ -10,7 +10,7 @@ pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatio
         .into_iter()
         .find(|source| source.coverage.source == crate::source_id::PERFORMANCE_COUNTERS)
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let rows = input.rows()?;
+    let rows = input.rows();
     let bounds = input.bounds()?;
     let samples = rows
         .iter()
@@ -24,7 +24,7 @@ pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatio
             Ok(sample.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
-    let outcome = input.outcome(rows.len())?;
+    let outcome = input.outcome()?;
     let report =
         culprit_mssql::resources::performance::ratios::explain(samples, Some(&outcome), capture.is_read_complete())
             .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

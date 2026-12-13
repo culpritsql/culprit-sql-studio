@@ -1,11 +1,13 @@
 //! Original Settings rows reuse the same pure report as authenticated local originals.
-use super::super::{CapturedState, EvidenceCapture, EvidenceFamily, Result, SnapshotDataset};
+use super::super::{EvidenceCapture, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedPoolSettingsAnalysis;
+use crate::telemetry::SettingObservation;
+use culprit_evidence::original_projection::state::CapturedRows;
 pub fn pool_settings(capture: &EvidenceCapture) -> Result<CollectedPoolSettingsAnalysis> {
-    let inputs = CapturedState::sources_for(capture, SnapshotDataset::Settings, EvidenceFamily::SettingObservations)?;
+    let inputs = CapturedRows::<SettingObservation>::sources(capture, SnapshotDataset::Settings)?;
     let mut rows = Vec::new();
     for input in inputs {
-        rows.extend(input.settings()?);
+        rows.extend(input.into_rows());
     }
     let report =
         culprit_core::analysis::pool_settings::explain(culprit_core::analysis::pool_settings::PoolSettingsEvidence {

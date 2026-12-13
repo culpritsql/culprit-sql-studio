@@ -27,13 +27,13 @@ fn performance_counters_with(
         .into_iter()
         .find(|input| input.coverage.source == crate::source_id::PERFORMANCE_COUNTERS)
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let rows = input.rows()?;
+    let rows = input.rows();
     let engine =
         culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
     let report = culprit_core::analysis::performance_counters::explain_source_in(
         capture.source(),
         input.coverage,
-        &rows,
+        rows,
         capture.is_read_complete(),
         engine,
     )

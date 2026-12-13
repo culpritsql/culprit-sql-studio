@@ -56,8 +56,8 @@ impl<'a> CapturedEntries<'a> {
         // The canonical source header binds this original focus to the same target/member/process. The provider
         // separately verifies a known original role before its frame and at settlement; unknown stays unknown.
         context.database_writable = focus.context.database_writable;
-        let observations = input.rows()?;
-        for observation in &observations {
+        let observations = input.rows();
+        for observation in observations {
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCacheEntryMemory(entry),
             )) = &observation.body
@@ -68,8 +68,8 @@ impl<'a> CapturedEntries<'a> {
                 return Err(locate_error!(invalid()));
             }
         }
-        let source = input.outcome(observations.len())?;
-        Ok(Self { context, observations, source, read_complete: capture.is_read_complete() })
+        let source = input.outcome()?;
+        Ok(Self { context, observations: input.into_rows(), source, read_complete: capture.is_read_complete() })
     }
 
     fn evidence(&self) -> CacheEntryMemoryEvidence<'_> {

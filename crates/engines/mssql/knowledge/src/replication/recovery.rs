@@ -5,6 +5,9 @@ use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     time::canonical_time,
 };
+use culprit_protocol::secondary_recovery::{
+    RecoveryFocus, RecoveryReaderEvidence, RecoveryReaderRole, RecoverySelection, RecoveryWindow,
+};
 use culprit_protocol::{MAX_BLOCKING_PARTICIPANTS, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -163,6 +166,75 @@ impl<'a> RecoveryEndpoints<'a> {
                     })
             })
             .then_some((before.observed_at.as_str(), after.observed_at.as_str()))
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct MssqlReadableSecondaryRecoveryPoint<Focus> {
+    pub context: NativeReadContext,
+    pub focus: Box<Focus>,
+    pub observed_at: String,
+    pub checked_until: String,
+    pub binding: FocusedRequestBinding,
+    pub membership: FocusedRequestMembership,
+    pub request_end: BlockingRequestState,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub before: Option<Box<MssqlRecoveryEndpoint>>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub after: Option<Box<MssqlRecoveryEndpoint>>,
+}
+
+impl<Focus: RecoveryFocus> MssqlReadableSecondaryRecoveryPoint<Focus> {
+    fn endpoints(&self) -> Option<(RecoveryWindow<'_, Focus>, RecoveryEndpoints<'_>)> {
+        let window = RecoverySelection {
+            context: &self.context,
+            focus: self.focus.as_ref(),
+            observed_at: &self.observed_at,
+            checked_until: &self.checked_until,
+            binding: self.binding,
+            membership: self.membership,
+            request_end: self.request_end,
+        }
+        .bind()?;
+        let endpoints = RecoveryEndpoints::bind(
+            &self.context.target,
+            window.statement(),
+            window.observed(),
+            window.bounds(),
+            self.before.as_deref(),
+            self.after.as_deref(),
+        )?;
+        Some((window, endpoints))
+    }
+
+    pub fn verified_window(&self) -> Option<RecoveryWindow<'_, Focus>> {
+        self.endpoints().map(|(window, _)| window)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.verified_window().is_some()
+    }
+
+    pub fn key(&self) -> culprit_model::Result<String> {
+        self.verified_window().ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())?.key()
+    }
+
+    /// Both endpoints witness the same native blocking edge. Ownership between them remains unknown.
+    pub fn native_blocking_readers(&self) -> Vec<RecoveryReaderEvidence> {
+        let Some((window, endpoints)) = self.endpoints() else { return vec![] };
+        let session = window.session();
+        let Some((from, until)) = endpoints.native_blocking_window(session, self.request_end) else {
+            return vec![];
+        };
+        vec![RecoveryReaderEvidence {
+            session: session.clone(),
+            observed_from: from.into(),
+            observed_until: until.into(),
+            role: RecoveryReaderRole::NativeRedoBlocker,
+        }]
     }
 }
 

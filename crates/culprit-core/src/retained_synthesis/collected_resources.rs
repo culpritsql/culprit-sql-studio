@@ -17,7 +17,7 @@ mod mysql;
 pub use incident_history::{incident_history, incident_history_in};
 mod source_overhead;
 pub use source_overhead::{source_overhead, source_overhead_in};
-pub mod state;
+mod state;
 use culprit_model::coverage::read_outcome;
 use state::CapturedState;
 mod activity;

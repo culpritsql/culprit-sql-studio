@@ -340,6 +340,8 @@ fn export_protocol_declarations() {
     ActivityDetailStatus::export(&config).unwrap();
     ActivityPopulation::export(&config).unwrap();
     ActivityProgress::export(&config).unwrap();
+    crate::secondary_recovery::RecoveryReaderEvidence::export(&config).unwrap();
+    crate::secondary_recovery::RecoveryReaderRole::export(&config).unwrap();
     crate::maintenance::MaintenanceClassification::export(&config).unwrap();
     crate::maintenance::MaintenanceClassificationIssue::export(&config).unwrap();
     crate::maintenance::MaintenanceDirection::export(&config).unwrap();

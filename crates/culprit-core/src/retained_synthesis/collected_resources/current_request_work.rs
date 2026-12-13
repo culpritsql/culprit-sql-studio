@@ -15,15 +15,15 @@ pub fn current_request_work(capture: &EvidenceCapture) -> Result<CollectedCurren
     }
     let input = CapturedState::new(capture, SnapshotDataset::CurrentRequestWork)?;
     input.database()?;
-    let observations = input.rows()?.into_iter().cloned().collect::<Vec<_>>();
-    let outcome = input.outcome(observations.len())?;
+
+    let outcome = input.outcome()?;
     let snapshot = CurrentRequestWorkSnapshot {
         profile,
         source: input.coverage.source.clone(),
         context: result.read_context(capture.source(), native),
         coverage: input.coverage.clone(),
         result: result.clone(),
-        observations,
+        observations: input.into_rows().into_iter().cloned().collect(),
     };
     let mut report = culprit_core::analysis::current_request_work::explain(&snapshot, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
