@@ -7,7 +7,7 @@ use crate::{Blocking, BlockingReport, ChangeEvent, Finding, JobExecutionProjecti
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantMechanism};
 use culprit_model::{
-    ComponentVersion, EngineId, LocalizedText, MeasurementScope, ResolvedEngine,
+    ComponentVersion, EngineId, LocalizedText, ResolvedEngine,
     catalog::Setting,
     coverage::SourceOutcome,
     engine_access::EngineAccess,

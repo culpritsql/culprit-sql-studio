@@ -2,7 +2,7 @@
 use crate::common::assert_recorded_workload_note;
 use culprit_checks::history::trends::{self, Counters};
 use culprit_core::analysis::history::{self, Preparation, counters as snapshot_counters};
-use culprit_core::{CountBaseline, EscalationBaseline, SnapshotDraft as Snapshot};
+use culprit_core::{EscalationBaseline, SnapshotDraft as Snapshot, signals::setting_baseline};
 use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{MeasurementScope, changes::Period, identity::DatabaseIdentity, time::MeasurementPeriod};
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
@@ -166,11 +166,11 @@ fn every_counter_baseline_checks_database_identity_itself() {
         default_value: None,
         scope: "database".into(),
     });
-    assert!(CountBaseline::from_setting(&old, &same, "counter").is_some());
+    assert!(setting_baseline(&old, &same, "counter").is_some());
     assert!(EscalationBaseline::from_scan(&old, &same).is_some());
     assert!(culprit_core::ContentionBaseline::from_scan(&old, &same).is_some());
     same.bind_identity(DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "second.example", 5432, None));
-    assert!(CountBaseline::from_setting(&old, &same, "counter").is_none());
+    assert!(setting_baseline(&old, &same, "counter").is_none());
     assert!(EscalationBaseline::from_scan(&old, &same).is_none());
     assert!(culprit_core::ContentionBaseline::from_scan(&old, &same).is_none());
     assert!(!old.same_database(&same));
@@ -344,7 +344,7 @@ fn public_comparisons_reject_a_scan_whose_identity_names_another_database() {
 
 #[test]
 fn typed_count_baselines_distinguish_resets_from_unexplained_shrinking_counters() {
-    use culprit_core::CountBaseline;
+    use culprit_model::resources::CountBaseline;
     use culprit_model::time::ResetMarker;
     let before = snapshot("db.example", "2026-10-10T00:00:00Z", 100.0, 10.0).workload_measurement().unwrap();
     let mut after = snapshot("db.example", "2026-10-11T00:00:00Z", 200.0, 20.0).workload_measurement().unwrap();

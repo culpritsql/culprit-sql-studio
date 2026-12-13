@@ -100,6 +100,14 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Bind one finding to its original measurement. Engines whose checks
+    /// combine several fields declare those inputs with the check.
+    fn supplies_setting_evidence(&self, setting: &crate::telemetry::SettingObservation, subject: &str) -> bool {
+        use culprit_model::MeasurementScope;
+        setting.name == subject
+            && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database)
+    }
+
     /// Only settings in a native, public measurement population may be shared.
     /// An owner without a settings source admits no user-supplied setting names.
     fn recognizes_public_setting(&self, _scope: &str, _name: &str) -> bool {
@@ -129,6 +137,12 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Optional native actions for the replication populations this owner can report.
     fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
         Default::default()
+    }
+
+    /// Headerless settings require an explicit owner. Current captures use the
+    /// acquisition's native format or a declared read before considering this path.
+    fn legacy_setting_projection(&self) -> Option<super::LegacySettingProjection> {
+        None
     }
 
     /// Create the native projector for one authenticated set of retained catalogs.

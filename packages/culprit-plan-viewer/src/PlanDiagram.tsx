@@ -24,11 +24,12 @@ import {
   serverName,
   t,
   uncostedSteps,
+  type PlanQueryIdentity,
 } from "./host.js";
 import { NodeDetails } from "./NodeDetails.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Plan, PlanInsight, PlanNode, QueryStat } from "./types.js";
+import type { Plan, PlanInsight, PlanNode } from "./types.js";
 
 const CARD_W = 196;
 
@@ -152,7 +153,7 @@ function nodeReadsValue(n: PlanNode): number | null {
   return n.runtime?.logical_reads ?? n.rows_read ?? null;
 }
 
-export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: QueryStat | null; focus?: number | null; onPick: (id: number) => void }) {
+export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: PlanQueryIdentity | null; focus?: number | null; onPick: (id: number) => void }) {
   const shares = useMemo(() => planShares(plan, query), [plan, query]);
   const focused = allNodes(plan.root).find((n) => n.id === focus);
   const note = shares.basis === "cost" && focused ? findingNoShareReason(plan, focused, query) ?? shares.note : shares.note;
@@ -209,7 +210,7 @@ export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: 
 
 export function PlanDiagram(props: {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   focus?: number | null;
   marks?: Map<number, Mark>;
   selectedId?: number | null;

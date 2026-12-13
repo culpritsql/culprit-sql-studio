@@ -1,8 +1,9 @@
 //! Select bounded, earlier observations. Each source owner checks its own counter populations.
 use super::{ResolvedEngine, ScanHistory, Snapshot};
-use crate::{ContentionBaseline, EscalationBaseline, SizeBaseline, operations};
+use crate::{ContentionBaseline, EscalationBaseline, operations};
 use culprit_checks::history::baselines::{CounterWindow, MAX_COUNTER_READS, UnchangedCounters};
 use culprit_model::period::epoch;
+use culprit_model::resources::SizeBaseline;
 use std::borrow::Cow;
 
 const MAX_BASELINE_READS: usize = 32;
@@ -50,7 +51,7 @@ pub fn growth_baseline(history: &impl ScanHistory, current: &Snapshot) -> Option
         .filter_map(|scan| history.snapshot(&scan.id))
         .filter(|p| epoch(&p.taken_at).is_some_and(|t| t <= cutoff))
         .find(|p| p.same_database(current) && !p.tables.is_empty())
-        .and_then(|p| SizeBaseline::from_scan(&p))
+        .and_then(|p| crate::signals::size_baseline(&p))
 }
 
 /// Counter comparison remains independent of the selected plan or workload population.

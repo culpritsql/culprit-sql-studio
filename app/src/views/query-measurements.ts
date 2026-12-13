@@ -1,4 +1,4 @@
-import type { QueryStat } from "../gen/QueryStat";
+import type { QueryStat } from "../lib/report-workload";
 import { type EngineAdapters, firstAvailable } from "../lib/engine-adapters";
 import * as sources from "./query-readers";
 import { bytes, duration } from "../lib/format";

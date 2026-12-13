@@ -380,12 +380,14 @@ mod admitted_policy_tests {
     #[test]
     fn large_key_query_lookup_uses_the_admitted_grammar() {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-        let mut fk =
-            crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES).foreign_keys.remove(0);
-        fk.table = "orders".into();
-        fk.columns = vec!["customer_id".into()];
+        let fk = snapshot
+            .foreign_keys
+            .iter()
+            .find(|key| key.schema == "shop" && key.table == "orders" && key.columns == ["customer_id"])
+            .expect("the SQL Server fixture owns this key")
+            .clone();
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
-        query.text = "SELECT * FROM “orders” WHERE customer_id = 1".into();
+        query.text = "SELECT * FROM [orders] WHERE customer_id = 1".into();
         query.plan = None;
         snapshot.workload.as_mut().unwrap().queries.truncate(1);
         let roster = culprit_portable_roster::builtin_roster();
@@ -398,6 +400,13 @@ mod admitted_policy_tests {
             through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::CLICKHOUSE), plans)
                 .is_empty()
         );
+        let mssql = access(culprit_portable_roster::engine_ids::MSSQL);
+        let mut foreign = fk.clone();
+        foreign.schema = "public".into();
+        assert!(through_foreign_key_in(&snapshot, &foreign, mssql, plans).is_empty());
+        snapshot.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM “orders” WHERE customer_id = 1".into();
+        assert!(through_foreign_key_in(&snapshot, &fk, mssql, plans).is_empty());
+        assert!(through_foreign_key_in(&snapshot, &foreign, mssql, plans).is_empty());
     }
 
     #[test]

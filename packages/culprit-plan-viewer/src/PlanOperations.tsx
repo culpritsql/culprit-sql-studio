@@ -15,9 +15,10 @@ import {
   rows,
   shortPredicate,
   t,
+  type PlanQueryIdentity,
 } from "./host.js";
 import { OpIcon } from "./OpIcon.js";
-import type { Plan, PlanNode, QueryStat } from "./types.js";
+import type { Plan, PlanNode } from "./types.js";
 
 type SortKey = "cost" | "subtree" | "est" | "act" | "error" | "runs" | "read" | "time" | "issues";
 
@@ -51,7 +52,7 @@ export function PlanOperations({
   onSelect,
 }: {
   plan: Plan;
-  query?: QueryStat | null;
+  query?: PlanQueryIdentity | null;
   focus?: number | null;
   selectedId: number | null;
   onSelect: (id: number) => void;

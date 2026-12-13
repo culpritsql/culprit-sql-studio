@@ -11,6 +11,7 @@ use super::{Verdict, Words};
 
 const MIB: f64 = 1024.0 * 1024.0;
 
+#[derive(Clone)]
 pub struct DefaultPartition<'a> {
     pub table: &'a TableStat,
     pub parent: &'a str,
@@ -22,7 +23,7 @@ pub struct DefaultPartition<'a> {
 pub fn default_partition(table: &TableStat, heap_bytes: Option<f64>) -> Option<DefaultPartition<'_>> {
     let parent = table.partition_of.as_deref()?;
     let storage = table.storage.as_ref()?;
-    if !storage.is_default_partition() {
+    if !storage.parsed_options().partition_bounds().any(|bound| bound.eq_ignore_ascii_case("default")) {
         return None;
     }
     let rows = table.rows.or(storage.planner_rows).unwrap_or(0.0);

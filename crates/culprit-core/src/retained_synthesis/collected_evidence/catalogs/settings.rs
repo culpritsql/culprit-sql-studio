@@ -78,22 +78,10 @@ pub(crate) fn project_with_owner(
     if let Some(setting) = declared_setting(original, value, &engine, false)? {
         return setting.ok_or(Issue::PartialCatalog);
     }
-    match engine.as_str() {
-        "mssql" => {
-            if !matches!(
-                value.namespace.as_str(),
-                "sys.databases"
-                    | "sys.database_scoped_configurations"
-                    | "sys.configurations"
-                    | "sys.database_query_store_options"
-            ) {
-                return Err(Issue::PartialCatalog);
-            }
-            value.to_mssql_setting().ok_or(Issue::PartialCatalog)
-        }
-        "yugabyte" => value.to_yugabyte_setting().ok_or(Issue::PartialCatalog),
-        _ => Err(Issue::UnqualifiedCatalogScope),
-    }
+    let project = crate::engines::native_spec_for_id(&engine)
+        .legacy_setting_projection()
+        .ok_or(Issue::UnqualifiedCatalogScope)?;
+    project(value).ok_or(Issue::PartialCatalog)
 }
 
 fn declared_setting(

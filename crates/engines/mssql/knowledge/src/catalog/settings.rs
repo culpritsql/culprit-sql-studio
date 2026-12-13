@@ -6,6 +6,8 @@ use culprit_model::{
     ids::valid_evidence_key,
 };
 
+pub(crate) const QUERY_STORE_PREFIX: &str = "query_store_options.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsCatalog {
     Database,
@@ -42,6 +44,42 @@ impl SettingsCatalog {
             Self::Pool => MeasurementScope::Pool,
             Self::Database | Self::Scoped | Self::QueryStore => MeasurementScope::Database,
         }
+    }
+
+    /// Recover an ordinary settings catalog only after the caller has admitted
+    /// its SQL Server capture. Old snapshots grouped rows under settings and
+    /// Query Store rows under database settings. Neither can change scope.
+    pub fn recorded(source: &str, namespace: &str, scope: MeasurementScope) -> Option<Self> {
+        [Self::Database, Self::Scoped, Self::Server, Self::QueryStore].into_iter().find(|catalog| {
+            catalog.namespace() == namespace
+                && catalog.scope() == scope
+                && (catalog.source() == source
+                    || source == read_sources::catalog::SETTINGS.id
+                    || (*catalog == Self::QueryStore && source == Self::Database.source()))
+        })
+    }
+
+    /// The server catalog reports configured and effective values separately.
+    /// Pool measurements have their own context and cannot act as ordinary settings.
+    pub fn application(
+        self,
+        name: &str,
+        configured: Option<&str>,
+        effective: Option<&str>,
+        default_value: Option<&str>,
+    ) -> Option<Setting> {
+        let value = if self == Self::Server { effective? } else { configured? };
+        let scope = match self.scope() {
+            MeasurementScope::Server => "server",
+            MeasurementScope::Database => "database",
+            _ => return None,
+        };
+        Some(Setting {
+            name: if self == Self::QueryStore { format!("{QUERY_STORE_PREFIX}{name}") } else { name.to_owned() },
+            value: value.to_owned(),
+            default_value: default_value.map(str::to_owned),
+            scope: scope.into(),
+        })
     }
 }
 
@@ -84,42 +122,8 @@ impl SettingRow {
     }
 
     pub fn application(&self) -> Option<Setting> {
-        application(
-            self.catalog.namespace(),
-            self.catalog.scope(),
-            &self.name,
-            self.value.as_deref(),
-            self.value_in_use.as_deref(),
-            self.default_value(),
-        )
+        self.catalog.application(&self.name, self.value.as_deref(), self.value_in_use.as_deref(), self.default_value())
     }
-}
-
-/// Apply the same effective-value rule to live native rows and retained settings.
-pub fn application(
-    namespace: &str,
-    scope: MeasurementScope,
-    name: &str,
-    configured: Option<&str>,
-    effective: Option<&str>,
-    default_value: Option<&str>,
-) -> Option<Setting> {
-    let value = if namespace == SettingsCatalog::Server.namespace() { effective? } else { configured? };
-    let scope = match scope {
-        MeasurementScope::Server => "server",
-        MeasurementScope::Database => "database",
-        _ => return None,
-    };
-    Some(Setting {
-        name: if namespace == SettingsCatalog::QueryStore.namespace() {
-            format!("query_store_options.{name}")
-        } else {
-            name.to_owned()
-        },
-        value: value.to_owned(),
-        default_value: default_value.map(str::to_owned),
-        scope: scope.into(),
-    })
 }
 
 /// A database-scoped read can return new settings on a newer server. Publish
@@ -128,7 +132,7 @@ pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
     if scope != "database" {
         return false;
     }
-    if let Some(field) = name.strip_prefix("query_store_options.") {
+    if let Some(field) = name.strip_prefix(QUERY_STORE_PREFIX) {
         return crate::query_store::options::fields().any(|(key, _)| key == field);
     }
     name == culprit_model::catalog::REPLICA_SETTING || DATABASE_FIELDS.contains(&name) || SCOPED_FIELDS.contains(&name)
