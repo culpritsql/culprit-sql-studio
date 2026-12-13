@@ -5,13 +5,14 @@ use crate::resources::performance::{
     MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
     MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, MssqlResourceGovernorCounterKind, MssqlResourceGovernorCounterSet,
     PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
-    PerformanceCounterFamily, PerformanceCounterProfile,
+    PerformanceCounterProfile,
 };
 use crate::row::NativeRow;
 use crate::row::{optional_counter, optional_text};
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_model::time::canonical_time;
 use culprit_model::{NativeIdentity, ObservationBounds};
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 use std::collections::BTreeMap;
 
 pub async fn read<R: SqlServerSession>(

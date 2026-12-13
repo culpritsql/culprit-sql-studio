@@ -13,12 +13,13 @@ use culprit_model::{
 };
 use culprit_mssql::resources::performance::{
     MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE,
-    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PerformanceCounterFamily,
+    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY,
 };
 use culprit_mssql::resources::performance::{
     PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub use crate::fixture_admission::cases::ResourceGovernorCounterCase;

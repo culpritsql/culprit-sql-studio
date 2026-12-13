@@ -11,6 +11,8 @@ pub(crate) type ConfiguredLogRateReport =
     culprit_mssql_portable::reports::capacity::ConfiguredLogRateReport<culprit_protocol::NativeReadContext>;
 pub(crate) type HyperscaleLogComponentReport =
     culprit_mssql_portable::reports::capacity::HyperscaleLogComponentReport<culprit_protocol::NativeReadContext>;
+pub(crate) type PerformanceCounterReport =
+    culprit_mssql_portable::reports::performance::PerformanceCounterReport<culprit_protocol::ObservationReadContext>;
 pub(crate) type PoolSettingsReport = culprit_mssql_portable::reports::capacity::PoolSettingsReport<
     culprit_protocol::CollectionTarget,
     culprit_protocol::ObservationReadContext,

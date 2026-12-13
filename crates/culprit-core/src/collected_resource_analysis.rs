@@ -286,7 +286,7 @@ pub struct CollectedHyperscaleLogComponentAnalysis {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedPerformanceCounterAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: Box<crate::PerformanceCounterReport>,
+    pub report: Box<culprit_mssql::resources::performance::report::PerformanceCounterReport>,
 }
 
 /// An independent original shared-instance point; no selected-database pressure or current-owner inference.
