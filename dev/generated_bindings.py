@@ -388,6 +388,8 @@ def binding_owners():
             MssqlColumnstoreRowgroup
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
             SharedResourceReadScope
+            CurrentExecutionProfileAnswer OutputGrantRetentionAnswer WorkerStarvationAnswer
+            RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead

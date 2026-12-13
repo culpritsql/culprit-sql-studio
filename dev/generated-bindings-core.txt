@@ -57,7 +57,7 @@ Confidence.ts
 ConnectionOutcomeSnapshot.ts
 ConnectionSecurity.ts ConnectionSecurityInfo.ts ContentionBaseline.ts
 CurrentExecutionPrerequisite.ts
-CurrentExecutionProfileAnswer.ts CurrentExecutionProfileReport.ts
+CurrentExecutionProfileReport.ts
 CurrentRequestWorkProfile.ts
 CurrentRequestWorkSnapshot.ts DashboardLive.ts DataIoAccounting.ts
 DeclaredSample.ts
@@ -123,7 +123,7 @@ ObservedScanAttempt.ts OpenTransaction.ts
 NativeDetail.ts ReportSection.ts SectionSet.ts SharedDetail.ts OriginalObservationVerdict.ts
 OutboxEntry.ts OutboxStatus.ts OutputBlockingCase.ts
 OutputBlockingDependency.ts OutputBlockingEvidence.ts
-OutputBlockingReport.ts OutputGrantRetentionAnswer.ts OutputGrantRetentionReport.ts
+OutputBlockingReport.ts OutputGrantRetentionReport.ts
 OutputGrantRetentionStatus.ts
 PageServerReadEntry.ts PageServerReadEntryIdentity.ts
 PageServerReadReport.ts
@@ -158,8 +158,8 @@ RecordedChangeCaptureHistories.ts RecordedExecutionFocus.ts RecordedExecutionLoo
 RecordedManagedInstanceResourceRead.ts RecordedOperationalRead.ts RecordedPerformanceCounters.ts
 RecordedPoolSettingsRead.ts RecordedProviderAcquisition.ts RecordedQueryHistoryRead.ts
 RecordedSourceAcquisition.ts RecoveryReaderEvidence.ts
-RecoveryReaderRole.ts ReferenceCoverage.ts RelationalInputAnswer.ts
-RelationalInputGap.ts RelationalInputSelection.ts Replica.ts ReplicaCondition.ts ReplicaRole.ts
+RecoveryReaderRole.ts ReferenceCoverage.ts
+Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationCondition.ts ReplicationEntry.ts ReplicationFact.ts ReplicationField.ts ReplicationFieldGroup.ts
 ReplicationGauge.ts ReplicationIncident.ts
 ReplicationObservation.ts
@@ -217,7 +217,6 @@ WindowMemoryClerkPoint.ts WindowMemoryGrantKind.ts WindowMemoryGrantPoint.ts
 WindowPublishedAnalysis.ts WindowPublishedChange.ts WindowPublishedFinding.ts
 WindowReplicationPoint.ts WindowResourceCapture.ts WindowSchemaCatalog.ts
 WindowSpillPoint.ts WindowStoragePoint.ts WindowTelemetry.ts WindowWaitDelta.ts WindowWaitInterval.ts
-WorkerStarvationAnswer.ts
 Workload.ts WorkloadDependency.ts
 clickhouse-observation-sources.json
 source-ids.json
