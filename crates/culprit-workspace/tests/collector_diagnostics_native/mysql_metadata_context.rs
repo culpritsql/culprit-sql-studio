@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::telemetry::MysqlQuestion;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},

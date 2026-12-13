@@ -2,6 +2,7 @@
 //! all go through them.
 
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use std::path::PathBuf;
 use std::sync::Arc;
 

@@ -4,6 +4,7 @@ use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::plan::digest;
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::RecipePurpose;
 
 pub(super) fn policy(
     recipe_id: &str,

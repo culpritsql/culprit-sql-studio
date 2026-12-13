@@ -6,6 +6,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     plan::digest,
 };
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
     collector_fleet::DiagnosticAnalysisIssue,

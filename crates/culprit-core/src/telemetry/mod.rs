@@ -467,8 +467,8 @@ pub use read_metrics::{
     ReadWorkMetrics, ReadWorkSummary,
 };
 pub use recipes::{
-    FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission, RecipeDescriptor, RecipePurpose, RecipeSelector,
-    RecipeSubject, recipe_catalog_is_valid,
+    FocusedRecipeKind, MAX_TELEMETRY_RECIPES, RecipeAdmission, RecipeDescriptor, RecipeSelector, RecipeSubject,
+    recipe_catalog_is_valid,
 };
 pub use replication::{
     AvailabilityGroupContext, AvailabilityReplicaContext, AvailabilityReplicaSample, GeoReplicationSample,

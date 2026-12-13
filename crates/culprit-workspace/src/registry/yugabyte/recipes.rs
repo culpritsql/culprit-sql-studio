@@ -7,6 +7,7 @@ use culprit_core::{
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_protocol::CatalogDefinitionKind;
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::RecipePurpose;
 use culprit_yugabyte_provider::{PageRead as Recipe, SchemaRead, YugabyteProvider, activity_budget, progress_budget};
 
 #[derive(Clone, Copy)]

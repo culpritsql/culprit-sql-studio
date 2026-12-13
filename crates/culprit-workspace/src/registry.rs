@@ -404,6 +404,7 @@ mod tests {
 mod builtin_safety_tests {
     use culprit_model::plan::digest;
     use culprit_protocol::CollectionSubject;
+    use culprit_protocol::RecipePurpose;
 
     use super::*;
     use culprit_core::telemetry::*;

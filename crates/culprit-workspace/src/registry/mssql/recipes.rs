@@ -1,6 +1,7 @@
 //! The installed SQL Server catalog owns selection, declarations and advertising for each native reader.
 
 use culprit_protocol::CollectionSubject;
+use culprit_protocol::RecipePurpose;
 mod profiles;
 use super::builtin_safety;
 use culprit_core::telemetry::*;

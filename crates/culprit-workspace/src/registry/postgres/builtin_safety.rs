@@ -5,6 +5,7 @@ use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_provider::safety::{self, GuardedRead};
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::RecipePurpose;
 
 #[cfg(test)]
 pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[

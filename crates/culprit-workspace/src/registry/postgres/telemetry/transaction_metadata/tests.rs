@@ -17,6 +17,7 @@ use culprit_postgres_provider::native_test_support::cache_rows::cache_row_at;
 use culprit_postgres_provider::native_test_support::inspection::{
     self as native_activity, Context, transaction::observe_point,
 };
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef,

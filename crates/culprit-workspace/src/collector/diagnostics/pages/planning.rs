@@ -4,6 +4,7 @@ use culprit_model::locate_error;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::DiagnosticAnalysisStatus;
 use culprit_protocol::PageInvestigation;
+use culprit_protocol::RecipePurpose;
 
 pub(in crate::collector::diagnostics) fn qualify(
     route: RetainedRoute<'_>,

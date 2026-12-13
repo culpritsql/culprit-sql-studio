@@ -18,6 +18,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, FleetCollectionEvent, FleetSummary, MonitoringGapReason, NativeReadContext,
     SourcePartition, SourceShutdown, TelemetryStream,

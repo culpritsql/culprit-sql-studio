@@ -2,9 +2,10 @@
 use super::{
     CollectionBudget, ComponentVersion, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
     DiagnosticInvestigationIntent, DiagnosticSharedOwner, NativeReadSettlement, ReadWorkMetrics, RecipeCostReceipt,
-    RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipePurpose, RecipeSelector, Result,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, hash, invalid, valid_key,
+    RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector, Result, SourceReadExecutionScope,
+    SourceReadFocus, SourceReadQuestion, hash, invalid, valid_key,
 };
+use culprit_protocol::RecipePurpose;
 
 impl RecipeCostReceipt {
     /// Validate bounded identity and accounting only. This does not authenticate or approve the native artifact.

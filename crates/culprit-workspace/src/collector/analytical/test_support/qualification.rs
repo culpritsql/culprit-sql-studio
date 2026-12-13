@@ -10,6 +10,7 @@ use culprit_core::telemetry::MssqlQuestion;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::RecipeQualificationGap;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, NativeSourceReadScope, SourceShutdown, TelemetryStream,

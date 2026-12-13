@@ -3,13 +3,14 @@ use super::{
     activity, blocking, events, galera, group_replication, paged::Recipe, progress, runtime_distributions,
     settings_profile, thread_pool,
 };
-use crate::read_request::{ReadDeclaration, ReadKind, ReadPurpose};
+use crate::read_request::{ReadDeclaration, ReadKind};
 use crate::reads::{
     acquire::{native_failures, session_memory},
     native,
 };
 use crate::resource_discovery::InstanceRead;
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::RecipePurpose;
 
 #[derive(Clone, Copy)]
 enum Acquisition {
@@ -92,15 +93,15 @@ impl Acquisition {
 struct Registration {
     id: &'static str,
     version: u32,
-    purpose: ReadPurpose,
+    purpose: RecipePurpose,
     acquisition: Acquisition,
 }
 impl Registration {
     const fn baseline(id: &'static str, acquisition: Acquisition) -> Self {
-        Self { id, version: 1, purpose: ReadPurpose::Baseline, acquisition }
+        Self { id, version: 1, purpose: RecipePurpose::Baseline, acquisition }
     }
     const fn investigation(id: &'static str, acquisition: Acquisition) -> Self {
-        Self { id, version: 1, purpose: ReadPurpose::Investigation, acquisition }
+        Self { id, version: 1, purpose: RecipePurpose::Investigation, acquisition }
     }
     fn declaration(&self) -> ReadDeclaration {
         ReadDeclaration {

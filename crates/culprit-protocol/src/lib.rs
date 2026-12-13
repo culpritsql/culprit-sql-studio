@@ -108,7 +108,7 @@ pub mod monitor;
 pub mod reports;
 
 pub use admission::{
-    CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, CurrentRecoveryTarget,
+    CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, CurrentRecoveryTarget, RecipePurpose,
     RecipeQualificationGap, RecoveryLabel, RecoveryTransport, SavedAdmissionTarget, ScanRecoveryRoute,
     ScanRecoveryStatus, SourceAdmissionRoute, SourceAdmissionStart,
 };

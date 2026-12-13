@@ -1,11 +1,12 @@
 //! Source-owned safety admission is not a claim of measured database work or portable cost.
 use super::{
     CollectionDescription, Deserialize, DiagnosticScope, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt,
-    RecipeCostScope, RecipeDescriptor, RecipePurpose, RecipeSelector, Result, Serialize, SourceReadExecutionScope,
-    SourceReadQuestion, TS,
+    RecipeCostScope, RecipeDescriptor, RecipeSelector, Result, Serialize, SourceReadExecutionScope, SourceReadQuestion,
+    TS,
 };
 use crate::telemetry::valid_key;
 use culprit_model::{error_detail::CollectionStop, plan::digest, valid_digest};
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticEvidenceRef};
 
 /// Structural policy identity only. The selected trusted registration must compare the exact source policy;

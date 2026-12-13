@@ -5,6 +5,7 @@ use super::{
 };
 use crate::telemetry::valid_key;
 use culprit_model::identity::SharedResourceKind;
+use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
 pub const MAX_TELEMETRY_RECIPES: usize = 128;
@@ -140,15 +141,6 @@ impl RecipeAdmission {
             Self::Measured(receipt) => receipt.is_valid() && receipt.component == *component,
         }
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum RecipePurpose {
-    Baseline,
-    Investigation,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
