@@ -16,7 +16,6 @@ CapturedManagedInstanceResourceRead.ts CapturedOperationalRead.ts CapturedPoolSe
 CapturedPosition.ts CapturedQueryHistoryRead.ts CapturedQueryHistoryRow.ts CapturedReadRef.ts
 CapturedRecordReference.ts CapturedSnapshotOrigin.ts CapturedSnapshotPosition.ts CapturedSourceAcquisition.ts
 CapturedStreamRows.ts CatalogObjectRef.ts Category.ts CategoryCount.ts
-Changes.ts
 CleanupHolder.ts
 CleanupSnapshot.ts
 CollectedBackupHistoryAnalysis.ts
@@ -40,7 +39,7 @@ CollectedSourceOverheadAnalysis.ts CollectedStatementGrantAnalysis.ts CollectedS
 CollectedStorageAnalysis.ts CollectedSuspectPageHistoryAnalysis.ts CollectedTableFullTextAnalysis.ts
 CollectedTableMemoryAnalysis.ts CollectedTableTemporalAnalysis.ts CollectedTaskSpaceAnalysis.ts
 CollectedTempdbMetadataMemoryAnalysis.ts CollectedTuningAnalysis.ts CollectedWaitCounterAnalysis.ts
-CollectedWindowComparison.ts CollectedWindowSection.ts
+CollectedWindowSection.ts
 CollectionDescription.ts CollectionRequest.ts
 CollectionResource.ts CollectionSelection.ts CollectionStatus.ts
 CollectorCaptureOutcome.ts CollectorConnectionDescription.ts
