@@ -96,6 +96,23 @@ pub fn client_is_settled(
         && templates.iter().all(|template| template.failures == 0)
 }
 
+/// A cost receipt must describe real, finished work. Native settlement is checked by its owner.
+pub fn client_cost_fits(
+    connection: Option<&ReadConnectionWork>,
+    active_tasks: u32,
+    untracked_tasks: u32,
+    templates: &[ReadQueryMetrics],
+    budget: &culprit_protocol::CollectionBudget,
+) -> bool {
+    budget.validate().is_ok()
+        && valid_client_work(connection, templates)
+        && client_is_settled(connection, active_tasks, untracked_tasks, templates)
+        && !templates.is_empty()
+        && templates.iter().all(|metric| metric.completed_tasks > 0)
+        && client_task_count(active_tasks, untracked_tasks, templates) <= u64::from(budget.max_queries)
+        && client_charged_bytes(templates).is_some_and(|bytes| bytes <= u64::from(budget.total_bytes))
+}
+
 pub fn restrict_read_templates(templates: &[ReadQueryMetrics]) -> Vec<ReadQueryMetrics> {
     templates
         .iter()

@@ -1,4 +1,4 @@
-//! Unit coverage for `restrict_read_templates` without coupling to Core's summary envelope.
+//! Qualification and disclosure of measured client work independent of native session evidence.
 use crate::restrict_read_templates;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_protocol::{CollectionStop, ReadQueryMetrics, ReadStopCount};
@@ -71,4 +71,39 @@ fn restrict_read_templates_replaces_available_statements_and_preserves_counters_
     assert!(encoded.contains(&available.template_id));
     // Input slice remains untouched.
     assert!(input[0].statement.is_available());
+}
+
+#[test]
+fn cost_accepts_only_positive_settled_work_within_both_limits() {
+    let metric = |name| ReadQueryMetrics {
+        failures: 0,
+        timeouts: 0,
+        stop_causes: vec![],
+        ..sample_metric(name, DefinitionPayload::from_redacted_text("SELECT 1".into()))
+    };
+    let mut measured = [metric("first"), metric("second")];
+    let budget = culprit_protocol::CollectionBudget {
+        max_queries: 6,
+        total_bytes: 2048,
+        page_bytes: 1024,
+        ..Default::default()
+    };
+    let accepts =
+        |active, untracked, rows: &[ReadQueryMetrics]| crate::client_cost_fits(None, active, untracked, rows, &budget);
+    assert!(accepts(0, 0, &measured));
+    assert!(!accepts(1, 0, &measured));
+    assert!(!accepts(0, 1, &measured));
+    assert!(!accepts(0, 0, &[]));
+    measured[0].completed_tasks = 0;
+    assert!(!accepts(0, 0, &measured));
+    measured[0].completed_tasks = 4;
+    assert!(!accepts(0, 0, &measured));
+    measured[0] = metric("first");
+    for charge in ["1025".to_string(), u64::MAX.to_string(), "unknown".to_string()] {
+        measured[0].charged_value_bytes = charge;
+        assert!(!accepts(0, 0, &measured));
+    }
+    measured[0] = metric("first");
+    measured[0].unconfirmed_cancellations = 1;
+    assert!(!accepts(0, 0, &measured));
 }

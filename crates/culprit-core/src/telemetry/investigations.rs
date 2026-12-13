@@ -12,7 +12,6 @@ mod admission;
 mod execution;
 mod retained;
 mod scope;
-pub use admission::qualification_component_is_valid;
 pub use execution::{DiagnosticExecutionBinding, DiagnosticSharedOwner};
 pub use scope::RecipeCostScope;
 
