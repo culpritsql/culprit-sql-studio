@@ -160,4 +160,4 @@ async fn cancelled_caller_starts_no_copy_source_work_and_keeps_the_owned_writer_
     .await;
 }
 
-use culprit_core::Provider as _;
+use culprit_core::ProviderReads as _;

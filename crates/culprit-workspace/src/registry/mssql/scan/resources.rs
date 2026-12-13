@@ -2,7 +2,7 @@
 use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, extend, route_probe, scan_options};
 use culprit_core::{
-    Provider, ResourceSample, TelemetryProvider,
+    ProviderReads, ResourceSample, TelemetryProvider,
     telemetry::{
         CollectionRead, CollectionRequest, CollectionSelection, NativeResourceReplicaRole, ResourceSampleRecord,
         SettingNature, SourceCompletion, TelemetryRecord,

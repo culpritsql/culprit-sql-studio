@@ -2,7 +2,7 @@ use culprit_portable_roster::engine_ids;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, QueryProgress, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, Provider, ProviderReads, QueryProgress, SnapshotDraft as Snapshot};
 use culprit_model::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_model::{
     Roster, ServerInfo,

@@ -132,4 +132,4 @@ async fn retirement_between_frozen_pages_closes_the_owner_without_a_final_native
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
-use culprit_core::Provider as _;
+use culprit_core::ProviderReads as _;

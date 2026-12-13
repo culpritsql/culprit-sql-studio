@@ -18,7 +18,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 
 use super::super::MssqlBinding;
-use culprit_core::{Provider, TelemetryProvider, source_id, telemetry::*};
+use culprit_core::{ProviderReads, TelemetryProvider, source_id, telemetry::*};
 use culprit_model::{
     CaptureIdentity,
     identity::{SharedResourceIdentity, SharedResourceKind},

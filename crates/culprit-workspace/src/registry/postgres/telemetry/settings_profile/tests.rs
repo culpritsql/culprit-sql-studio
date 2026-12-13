@@ -528,4 +528,4 @@ async fn a_tighter_row_cap_cannot_turn_a_native_prefix_into_a_completed_settings
 mod statement_counters;
 mod stream;
 
-use culprit_core::Provider as _;
+use culprit_core::ProviderReads as _;

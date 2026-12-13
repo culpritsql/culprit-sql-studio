@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{Check, Finding, LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_core::{Check, Finding, LiveState, Provider, ProviderReads, SnapshotDraft as Snapshot};
 use culprit_model::{
     AuthKind, Capability, EngineId, Environment, ServerInfo,
     error::{Error, ErrorCode, Result},

@@ -11,7 +11,7 @@ use crate::{
     conn::Pool,
     read::{NativeRead, ReadError, ReadSession},
 };
-pub(crate) use admission::{admit_pool_resources, admit_resources};
+pub(crate) use admission::admit_resources;
 use culprit_model::Result;
 #[cfg(test)]
 use culprit_model::resources::DataIoAccounting;

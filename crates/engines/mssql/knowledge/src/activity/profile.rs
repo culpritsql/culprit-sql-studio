@@ -1,4 +1,6 @@
 //! A measured approval binds the observed source. Built-in approvals also require the tested native platform.
+pub type ActivityBinding = ActivityReadApproval<std::sync::Arc<dyn culprit_protocol::text_query::ReadBinding>>;
+
 #[derive(Clone)]
 pub enum ActivityReadApproval<G> {
     Measured(G),
@@ -29,7 +31,7 @@ pub fn supports_builtin_blocking(
 
 impl<G: culprit_protocol::text_query::ReadBinding + Clone + 'static> ActivityReadApproval<G> {
     /// Preserve the original approval while sharing only its binding operations with a pending frame.
-    pub fn binding(&self) -> ActivityReadApproval<std::sync::Arc<dyn culprit_protocol::text_query::ReadBinding>> {
+    pub fn binding(&self) -> ActivityBinding {
         match self {
             Self::Measured(guard) => ActivityReadApproval::Measured(std::sync::Arc::new(guard.clone())),
             Self::Builtin(guard) => ActivityReadApproval::Builtin(std::sync::Arc::new(guard.clone())),
