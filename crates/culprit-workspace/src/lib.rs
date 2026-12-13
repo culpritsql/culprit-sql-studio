@@ -672,8 +672,6 @@ impl Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(Result<culprit_core::ProviderCall<PopulationReports>>, connection::SavedRoute)> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
-        let options = provider_reads::scan_options(options)?;
-        let options = options.as_ref();
         let connections = self.connections();
         connections.require_current_route(route)?;
         let name = route.name.as_str();

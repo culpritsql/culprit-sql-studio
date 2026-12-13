@@ -5,7 +5,6 @@ use culprit_clickhouse_knowledge::{
 };
 use culprit_model::{
     Coverage, Result, UtcInstant, message,
-    resources::{PopulationIntent, ScanRequestSummary},
     snapshot::{SnapshotBase, SnapshotBaseFields},
     snapshot_options::SnapshotOptions,
 };
@@ -76,7 +75,7 @@ pub(crate) async fn acquire(
             duration_ms: started.elapsed().as_secs_f64() * 1000.0,
             server: identity::server(&owner),
             identity: Some(target),
-            scan_request: Some(request_summary(options)),
+            scan_request: Some(options.summary()),
             workload: None,
             tables,
             columns,
@@ -101,20 +100,4 @@ pub(crate) async fn acquire(
         coverage,
     )?;
     ClickHouseAcquisition::new(base, workload, points)
-}
-
-fn request_summary(options: &SnapshotOptions) -> ScanRequestSummary {
-    ScanRequestSummary {
-        window_minutes: options.window_minutes,
-        top_queries: options.top_queries,
-        plans: options.plans,
-        population: PopulationIntent::Default,
-        collect_shared_resources: options.collect_shared_resources,
-        collect_request_memory: options.collect_request_memory,
-        collect_memory_failures: options.collect_memory_failures,
-        collect_native_failures: options.collect_native_failures,
-        collect_session_memory: options.collect_session_memory,
-        collect_page_wait_targets: options.collect_page_wait_targets,
-        collect_task_space: options.collect_task_space,
-    }
 }

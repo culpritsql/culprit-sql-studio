@@ -139,7 +139,7 @@ fn qs_definition_row(sql: &str) -> NativeRow {
 
 #[tokio::test]
 async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity_for_every_exact_group() {
-    let options = SnapshotOptions { window_minutes: 60, top_queries: 1, plans: 0, ..Default::default() };
+    let options = SnapshotOptions { top_queries: 1, plans: 0, ..Default::default() }.with_window_minutes(60).unwrap();
     let window = azure_window_row();
     let final_window = replace(&window, &[("window_clock", Val::Text("2020-01-01T07:01:00.0000002Z".into()))]);
     let layout = extend(

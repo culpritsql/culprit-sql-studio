@@ -32,7 +32,7 @@ fn component_attachment_requires_exactly_one_explicit_original_and_a_local_outbo
     );
     assert_eq!(parsed.captured.hyperscale_log_components_capture.as_deref(), Some("original"));
     assert!(!parsed.snapshot_options().collect_shared_resources);
-    assert_eq!(parsed.snapshot_options().window_minutes, 360);
+    assert_eq!(parsed.snapshot_options().window_in_minutes(), 360);
 }
 #[tokio::test]
 async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without_outbox_or_provider() {

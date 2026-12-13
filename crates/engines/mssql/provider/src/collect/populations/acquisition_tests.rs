@@ -39,7 +39,7 @@ fn lengths(definition: &Rec) -> Rec {
     )
 }
 fn options() -> SnapshotOptions {
-    SnapshotOptions { window_minutes: 60, top_queries: 1, plans: 0, ..Default::default() }
+    SnapshotOptions { top_queries: 1, plans: 0, ..Default::default() }.with_window_minutes(60).unwrap()
 }
 fn replies(final_window: ReadResult<Vec<Rec>>, final_catalog: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     let definition = definition_row("SELECT 1");

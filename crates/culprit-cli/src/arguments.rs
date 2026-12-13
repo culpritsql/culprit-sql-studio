@@ -6,7 +6,7 @@ use clap::{
 };
 use culprit_core::{PublishedResourceCursor, t};
 use culprit_model::REDACTED_PLACEHOLDER;
-use culprit_workspace::window::WindowMinutes;
+use culprit_model::window::WindowMinutes;
 use std::error::Error;
 
 use crate::Cli;

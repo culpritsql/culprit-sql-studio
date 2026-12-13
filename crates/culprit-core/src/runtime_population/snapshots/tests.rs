@@ -26,7 +26,7 @@ fn batch() -> PopulationSnapshots {
             })
             .into(),
     };
-    let options = SnapshotOptions { window_minutes: 60, ..Default::default() };
+    let options = SnapshotOptions::default().with_window_minutes(60).unwrap();
     requested.options = Some(options.clone());
     requested.runtime_populations = Some(catalog.clone());
     let mut workload = requested.workload.take().unwrap();

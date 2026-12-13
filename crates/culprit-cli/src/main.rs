@@ -112,11 +112,11 @@ pub(crate) fn resolve_window_minutes(
     window_days: Option<u32>,
 ) -> culprit_core::Result<Option<u32>> {
     let parsed = window
-        .map(culprit_workspace::window::WindowMinutes::from_minutes)
+        .map(culprit_model::window::WindowMinutes::from_minutes)
         .transpose()
         .map_err(culprit_core::Error::invalid)?;
     culprit_workspace::window::resolve_parsed(parsed, window_days)
-        .map(|resolved| resolved.map(culprit_workspace::window::WindowMinutes::minutes))
+        .map(|resolved| resolved.map(culprit_model::window::WindowMinutes::minutes))
         .map_err(culprit_core::Error::invalid)
 }
 
@@ -1000,7 +1000,7 @@ mod tests {
                 .unwrap();
         let options = scan.snapshot_options();
         assert_eq!(options.workload_population, Some(NativeIdentity::new("7")));
-        assert_eq!(options.window_minutes, 360);
+        assert_eq!(options.window_in_minutes(), 360);
         assert_eq!(options.top_queries, 20);
         assert_eq!(options.plans, 3);
         assert!(scan.full);
@@ -1056,7 +1056,7 @@ mod tests {
         let scan = scan_args(&["--collect-shared-resources", "--window", "6h", "--top", "20", "--plans", "3"]).unwrap();
         let options = scan.snapshot_options();
         assert!(options.collect_shared_resources);
-        assert_eq!(options.window_minutes, 360);
+        assert_eq!(options.window_in_minutes(), 360);
         assert_eq!(options.top_queries, 20);
         assert_eq!(options.plans, 3);
     }
@@ -1066,7 +1066,7 @@ mod tests {
         let options = scan_args(&["--collect-request-memory", "--window", "6h"]).unwrap().snapshot_options();
         assert!(options.collect_request_memory);
         assert!(!options.collect_shared_resources);
-        assert_eq!(options.window_minutes, 360);
+        assert_eq!(options.window_in_minutes(), 360);
         let options =
             scan_args(&["--collect-request-memory", "--collect-shared-resources"]).unwrap().snapshot_options();
         assert!(options.collect_request_memory && options.collect_shared_resources);
@@ -1081,7 +1081,7 @@ mod tests {
         let options = scan_args(&["--collect-memory-failures", "--window", "6h"]).unwrap().snapshot_options();
         assert!(options.collect_memory_failures);
         assert!(!options.collect_shared_resources && !options.collect_request_memory);
-        assert_eq!(options.window_minutes, 360);
+        assert_eq!(options.window_in_minutes(), 360);
     }
 
     #[test]
@@ -1095,7 +1095,7 @@ mod tests {
         assert!(
             !options.collect_request_memory && !options.collect_page_wait_targets && !options.collect_shared_resources
         );
-        assert_eq!(options.window_minutes, 360);
+        assert_eq!(options.window_in_minutes(), 360);
     }
 
     #[test]

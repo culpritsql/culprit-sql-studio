@@ -47,7 +47,7 @@ async fn native_child_only_psp_relationships_preserve_original_runtime_populatio
         let native=RecordedRuntime::new(ReadSession::application(pool.clone()));
         let original=native.rows();
         let mut reader = crate::query_store::Reader::new(native);
-        let result = from_query_store(&mut reader,&SnapshotOptions{window_minutes:60,plans:10,top_queries:200,..Default::default()}).await;
+        let result = from_query_store(&mut reader,&SnapshotOptions { plans:10,top_queries:200,..Default::default() }.with_window_minutes(60).unwrap()).await;
         assert_eq!(reader.close().await,SourceShutdown::Quiescent);
         drop(reader);
         let result = result.unwrap();

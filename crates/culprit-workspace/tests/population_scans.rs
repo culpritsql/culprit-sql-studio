@@ -193,7 +193,7 @@ fn snapshots_from(json: &str) -> PopulationSnapshots {
     PopulationSnapshots { requested, populations, catalog: Some(catalog) }
 }
 fn options() -> SnapshotOptions {
-    SnapshotOptions { window_minutes: 60, ..Default::default() }
+    SnapshotOptions::default().with_window_minutes(60).unwrap()
 }
 
 fn workspace(
