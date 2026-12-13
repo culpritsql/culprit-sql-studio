@@ -220,20 +220,46 @@ async fn a_group_disappearing_before_final_verification_retires_the_original_pop
 fn period_comparisons_and_unpartitioned_layouts_use_the_same_native_population_rule() {
     let population = Population::ReplicaGroup(7);
     for sql in [
-        super::super::period_sql::totals_sql("'2020-01-01'", "'2020-01-02'", "'2020-01-03'", population),
-        super::super::period_sql::per_plan_sql("'2020-01-01'", "'2020-01-02'", "'2020-01-03'", population),
+        culprit_mssql_knowledge::query_store::reads::period_sql::totals_sql(
+            "'2020-01-01'",
+            "'2020-01-02'",
+            "'2020-01-03'",
+            population,
+        ),
+        culprit_mssql_knowledge::query_store::reads::period_sql::per_plan_sql(
+            "'2020-01-01'",
+            "'2020-01-02'",
+            "'2020-01-03'",
+            population,
+        ),
     ] {
         assert!(sql.contains("AND rs.replica_group_id=7 AND"));
         assert!(sql.contains("SELECT rs.replica_group_id"));
         assert!(sql.contains("GROUP BY replica_group_id"));
     }
-    let coverage = super::super::period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", population).unwrap();
+    let coverage = culprit_mssql_knowledge::query_store::reads::period_sql::coverage_sql(
+        "'2020-01-01'",
+        "'2020-01-02'",
+        population,
+    )
+    .unwrap();
     assert!(coverage.contains("EXISTS (SELECT 1 FROM sys.query_store_runtime_stats rs"));
     assert!(coverage.contains("rs.runtime_stats_interval_id=i.runtime_stats_interval_id AND rs.replica_group_id=7"));
-    let unpartitioned_coverage =
-        super::super::period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", Population::Unpartitioned).unwrap();
+    let unpartitioned_coverage = culprit_mssql_knowledge::query_store::reads::period_sql::coverage_sql(
+        "'2020-01-01'",
+        "'2020-01-02'",
+        Population::Unpartitioned,
+    )
+    .unwrap();
     assert!(!unpartitioned_coverage.contains("sys.query_store_runtime_stats rs"));
-    assert!(super::super::period_sql::coverage_sql("'2020-01-01'", "'2020-01-02'", Population::AllGroups).is_err());
+    assert!(
+        culprit_mssql_knowledge::query_store::reads::period_sql::coverage_sql(
+            "'2020-01-01'",
+            "'2020-01-02'",
+            Population::AllGroups
+        )
+        .is_err()
+    );
     let unpartitioned = runtime::summary_sql(
         false,
         false,

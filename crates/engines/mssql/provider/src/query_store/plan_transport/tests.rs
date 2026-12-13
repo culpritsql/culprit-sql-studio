@@ -1,6 +1,7 @@
 use super::*;
 use crate::query_store::payload::Payload;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_mssql_knowledge::query_store::reads::plan_transport::Transfer;
 use flate2::{Compression, write::GzEncoder};
 use std::io::Write;
 

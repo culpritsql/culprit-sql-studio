@@ -4,7 +4,6 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_model::Result;
-pub(crate) use culprit_mssql_knowledge::query_store::reads::plan_transport::Transfer;
 use culprit_mssql_knowledge::query_store::reads::plan_transport::{COMPRESS_FROM_BYTES, ENCODED_COLUMN};
 use culprit_protocol::CollectionBudget;
 use flate2::bufread::GzDecoder;

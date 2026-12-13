@@ -9,6 +9,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_mssql_knowledge::query_store::reads::waits;
 
 fn runtime(group: Option<i64>, query: i64, plan: i64) -> Rec {
     replace(

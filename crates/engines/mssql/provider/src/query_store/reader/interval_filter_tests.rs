@@ -37,7 +37,7 @@ fn window_with_ids(ids: &[i64]) -> Rec {
 async fn selected_waits(metadata: Rec) -> Call {
     let mut reader = Reader::new(FakeRead::new(vec![Ok(vec![layout_row()]), Ok(vec![metadata]), Ok(vec![])]));
     reader.waits(60, Some(&["42".into()])).await.unwrap();
-    let mut call = reader.session().calls.pop().unwrap();
+    let mut call = reader.fixture_session_mut().calls.pop().unwrap();
     assert!(call.sql.contains(&format!("@ids xml=CONVERT(xml,@P{})", call.parameters.len())));
     assert!(matches!(call.parameters.pop(), Some(Parameter::Text(value)) if value == r#"<ids><id id="42"/></ids>"#));
     call

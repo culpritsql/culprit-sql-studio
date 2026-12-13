@@ -16,9 +16,10 @@ use crate::{
 };
 pub(crate) mod populations;
 use culprit_mssql_knowledge::catalog::{
-    database_properties::{DatabasePosture, DatabasePropertiesRead},
+    database_properties::DatabasePropertiesRead,
     indexes::MssqlIndexedViewCatalog,
     projection::{CatalogRows, ProjectedIndex},
+    reads::{database_properties::collect_posture, indexes::lifetime::usage_counted_since},
 };
 use culprit_mssql_knowledge::scan::MssqlAcquisition;
 use culprit_mssql_knowledge::scan_workload::Workload;
@@ -301,41 +302,13 @@ async fn collect_plan_cache(
     Ok(part)
 }
 
-/// Returns `Some(created)` only when database creation is strictly newer than the measured server start.
-fn created_since_server_start(started_at: Option<&str>, created: String) -> Result<Option<String>> {
-    let created_at = chrono::DateTime::parse_from_rfc3339(&created).map_err(|_| crate::read::invalid_data())?;
-    let started_at = started_at
-        .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
-        .ok_or_else(crate::read::invalid_data)?;
-    Ok((created_at.timestamp() > started_at.timestamp()).then_some(created))
-}
-
-/// The latest this database's index usage counters may have started, when later than the server's start (the age every
-/// counter has otherwise): a database restored or created since then starts its counters with it (sys.databases'
-/// create_date), and one with AUTO_CLOSE on starts them again each time it opens, so as far as anyone knows, now.
-async fn usage_counted_since(client: &mut impl NativeRead, probe: &Probe) -> Result<Option<String>> {
-    use crate::read::{boolean, text};
-    let r = crate::read::one(
-        client,
-        &crate::database_identity::catalog::bind(&format!(
-            "SELECT is_auto_close_on AS auto_close, CONVERT(varchar(19), DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), create_date), 126) + 'Z' AS created FROM sys.databases WHERE {}",
-            crate::database_identity::catalog::predicate("")
-        )),
-    )
-    .await?;
-    if boolean(&r, "auto_close")? {
-        return Ok(Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()));
-    }
-    created_since_server_start(probe.started_at.as_deref(), text(&r, "created")?)
-}
-
 async fn collect_index_usage_lifetime(
     client: &mut impl NativeRead,
     probe: &Probe,
     indexes: &mut [ProjectedIndex],
     outcome: &mut Outcome,
 ) {
-    let since = match usage_counted_since(client, probe).await {
+    let since = match usage_counted_since(client, probe.started_at.as_deref(), chrono::Utc::now).await {
         Ok(since) => since,
         Err(_) => {
             outcome.note(sources::INDEXES.name, culprit_model::message!("provider.mssql.index_usage.lifetime_unknown"));
@@ -722,36 +695,8 @@ pub(super) async fn acquire(
     Ok(MssqlAcquisition { base, originals, followup_coverage, workloads: workloads.into_readings() })
 }
 
-async fn collect_posture(
-    client: &mut ReadSession,
-    probe: &Probe,
-    properties: Option<&DatabasePropertiesRead>,
-) -> Option<DatabasePosture> {
-    let last_integrity_check_days =
-        properties.filter(|read| read.read_complete).and_then(|read| read.observation.as_deref()).and_then(|props| {
-            culprit_mssql_knowledge::catalog::database_properties::integrity_check_age_days(
-                props,
-                probe.is_azure_sql_database(),
-            )
-        });
-
-    let unencrypted_sessions = if probe.can_read_dmvs() {
-        client
-            .query(culprit_mssql_knowledge::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL, vec![], 2)
-            .await
-            .ok()
-            .and_then(|rows| rows.first().and_then(|row| crate::read::integer(row, "unencrypted_sessions").ok()))
-            .and_then(|count| u64::try_from(count).ok())
-    } else {
-        None
-    };
-
-    DatabasePosture::observed(unencrypted_sessions, last_integrity_check_days)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::created_since_server_start;
 
     #[tokio::test]
     async fn readable_probe_collects_settings_and_reads_query_store_workload_to_completion() {
@@ -916,7 +861,10 @@ mod tests {
         let original = Rec::of(&[("auto_close", Val::Int(0)), ("created", Val::Text("2020-01-01T06:00:00Z".into()))]);
         let mut native = FakeRead::new(vec![Ok(vec![original.clone()])]);
         assert_eq!(
-            super::usage_counted_since(&mut native, &probe).await.unwrap().as_deref(),
+            super::usage_counted_since(&mut native, probe.started_at.as_deref(), chrono::Utc::now)
+                .await
+                .unwrap()
+                .as_deref(),
             Some("2020-01-01T06:00:00Z")
         );
         assert_eq!(native.calls.len(), 1);
@@ -958,20 +906,33 @@ mod tests {
         }
     }
 
-    #[test]
-    fn created_since_server_start_only_reports_databases_created_after_server_boot() {
-        let server_boot = Some("2026-03-10T12:00:00Z");
-        // Created before server boot -> counters reset at server boot, so None.
-        assert_eq!(created_since_server_start(server_boot, "2026-01-01T00:00:00Z".into()).unwrap(), None);
-        // Created at the exact server boot second -> None.
-        assert_eq!(created_since_server_start(server_boot, "2026-03-10T12:00:00Z".into()).unwrap(), None);
-        // Restored/created after server boot -> returns database creation timestamp.
-        assert_eq!(
-            created_since_server_start(server_boot, "2026-03-12T08:30:00Z".into()).unwrap(),
-            Some("2026-03-12T08:30:00Z".into()),
-        );
-        assert!(created_since_server_start(None, "2026-01-01T00:00:00Z".into()).is_err());
+    #[tokio::test]
+    async fn database_posture_requires_one_visible_nonnegative_session_count() {
+        use crate::{
+            resources::test_support::FakeRead,
+            value::{Rec, Val},
+        };
+        let mut probe = crate::probe::tests::probe(3, false);
+        let row = |value| Rec::of(&[("unencrypted_sessions", value)]);
+        let zero = row(Val::Int(0));
+        for (rows, expected) in [
+            (vec![zero.clone()], Some(0)),
+            (vec![], None),
+            (vec![zero.clone(), zero.clone()], None),
+            (vec![row(Val::Int(-1))], None),
+            (vec![row(Val::Null)], None),
+        ] {
+            let mut reader = FakeRead::new(vec![Ok(rows)]);
+            let observed = super::collect_posture(&mut reader, &probe, None).await;
+            assert_eq!(observed.and_then(|posture| posture.unencrypted_sessions), expected);
+            assert_eq!(reader.calls.len(), 1);
+        }
+        probe.can_view_database_state = Some(false);
+        let mut reader = FakeRead::new(vec![]);
+        assert!(super::collect_posture(&mut reader, &probe, None).await.is_none());
+        assert!(reader.calls.is_empty());
     }
+
     #[tokio::test]
     async fn a_shared_resource_read_populates_both_snapshot_consumers_and_coverage() {
         use crate::resources::{

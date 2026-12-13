@@ -1,4 +1,5 @@
 //! Catalog indexes retain native column identities and distinguish absent usage rows from unsupported counters.
+pub mod lifetime;
 use crate::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexSnapshot, mssql_index_rows_are_consistent,
 };
