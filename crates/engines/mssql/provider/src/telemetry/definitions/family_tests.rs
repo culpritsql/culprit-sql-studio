@@ -1,7 +1,7 @@
 //! Native family facts use the existing referenced-definition reader and exact original child lifetime.
 use crate::{
     query_store::tests::{definition_row, runtime_row, summary_row, variant_definition_row},
-    read::ReadResult,
+    read::{Parameter, ReadResult},
     resources::test_support::{FakeRead, replace},
     telemetry::{
         history_tests::{description_rows, history_reader, pressure},

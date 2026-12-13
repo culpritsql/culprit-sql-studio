@@ -1,9 +1,7 @@
 //! A fixture oracle selects only its exact original Query Store identity; it is not a new source or binder.
 use super::*;
-use crate::{
-    query_store::{catalog_sql, decode},
-    read::Parameter,
-};
+use crate::{query_store::catalog_sql, read::Parameter};
+use culprit_mssql_knowledge::query_store::identity::plan_identity;
 
 const SELECTED_ROWS: usize = 2;
 
@@ -68,7 +66,7 @@ pub(super) async fn read(
         Some(sql.trim()),
         "the selected Query Store body must match the original statement after its native parameter prefix"
     );
-    let identity = decode::plan_identity(row).unwrap().expect("one complete native Query Store identity");
+    let identity = plan_identity(row).unwrap().expect("one complete native Query Store identity");
     assert!(identity.is_valid());
     if let Some(expected) = expected {
         assert_eq!(&identity, expected, "the complete original native Query Store identity must remain unchanged");
