@@ -7,16 +7,13 @@ use crate::{
 use culprit_model::Result;
 #[cfg(test)]
 use culprit_mssql_knowledge::backup_history::MAX_ROWS;
-use culprit_mssql_knowledge::backup_history::{
-    BackupHistoryFrame,
-    reads::{self, Capture},
-};
+use culprit_mssql_knowledge::backup_history::{BackupHistoryFrame, reads::Capture};
 use culprit_protocol::CollectionBudget;
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(requested, reads::bounded_budget(requested))
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::BACKUP_HISTORY, requested)
 }
 pub type BackupHistoryCapture = Box<dyn NativeFrozenCapture<Frame = BackupHistoryFrame, Work = SourceReadMetrics>>;
 

@@ -11,7 +11,7 @@ use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 
 pub fn collection_budget(caller: &CollectionBudget) -> CollectionBudget {
-    ReadSession::budget_including_setup(caller, bounded_budget(caller))
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::EXTENDED_EVENTS, caller)
 }
 
 pub type ExtendedEventsCapture =

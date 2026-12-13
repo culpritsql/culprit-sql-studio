@@ -10,10 +10,7 @@ use std::sync::Arc;
 
 pub type TaskSpaceCapture = Box<dyn NativeFrozenCapture<Frame = TaskSpaceRead, Work = SourceReadMetrics>>;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::read::ReadSession::budget_including_setup(
-        requested,
-        culprit_mssql_knowledge::scan::areas::task_space::bounded_budget(requested),
-    )
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::TASK_SPACE, requested)
 }
 pub(crate) fn open(
     pool: Arc<Pool>,

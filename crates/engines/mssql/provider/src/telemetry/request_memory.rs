@@ -10,10 +10,7 @@ use std::sync::Arc;
 
 pub type GrantCapture = Box<dyn NativeFrozenCapture<Frame = GrantRead, Work = SourceReadMetrics>>;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::read::ReadSession::budget_including_setup(
-        requested,
-        culprit_mssql_knowledge::scan::areas::request_memory::bounded_budget(requested),
-    )
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::REQUEST_MEMORY, requested)
 }
 pub(crate) fn open(
     pool: Arc<Pool>,

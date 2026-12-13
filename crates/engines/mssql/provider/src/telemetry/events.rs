@@ -23,34 +23,12 @@ use culprit_read::NativeHistoryCapture;
 use std::sync::Arc;
 type EventPage = CollectionReadFields<DeadlockEvent, String>;
 
-const SHARED_EVENT_ROWS: u32 = 50;
-const SHARED_READER_QUERIES: u32 = 8;
-const SHARED_QUERIES: u32 = SHARED_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
-const DATABASE_READER_QUERIES: u32 = 12;
-const DATABASE_QUERIES: u32 = DATABASE_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
-const SHARED_TOTAL_BYTES: u32 = 16 * 1024 * 1024;
-const SHARED_STATEMENT_TIMEOUT_MS: u32 = 1_000;
-const SHARED_TOTAL_TIMEOUT_MS: u32 = 15_000;
-
 pub fn shared_budget(requested: &CollectionBudget) -> CollectionBudget {
-    event_budget(requested, SHARED_QUERIES)
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::SHARED_DEADLOCKS, requested)
 }
 pub fn database_budget(requested: &CollectionBudget) -> CollectionBudget {
-    event_budget(requested, DATABASE_QUERIES)
+    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::DATABASE_DEADLOCKS, requested)
 }
-fn event_budget(requested: &CollectionBudget, query_limit: u32) -> CollectionBudget {
-    CollectionBudget {
-        page_rows: requested.page_rows.min(SHARED_EVENT_ROWS),
-        max_snapshot_rows: requested.max_snapshot_rows.min(SHARED_EVENT_ROWS),
-        max_pages: requested.max_pages.min(SHARED_EVENT_ROWS),
-        total_bytes: requested.total_bytes.min(SHARED_TOTAL_BYTES),
-        max_queries: requested.max_queries.min(query_limit),
-        statement_timeout_ms: requested.statement_timeout_ms.min(SHARED_STATEMENT_TIMEOUT_MS),
-        total_timeout_ms: requested.total_timeout_ms.min(SHARED_TOTAL_TIMEOUT_MS),
-        ..requested.clone()
-    }
-}
-
 pub struct DeadlockSelection(EventRequest);
 impl DeadlockSelection {
     pub fn new(
