@@ -9,7 +9,7 @@ use crate::resources::reads::history::{Window, managed_instance as native};
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{SqlServerSession, StreamQuery};
 use culprit_model::time::ObservationBounds;
-use culprit_model::{Error, ErrorCode, SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{Error, ErrorCode, Result, SharedResourceIdentity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 pub struct ManagedInstanceSelection {
