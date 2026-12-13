@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::CapturedActivity;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, NativeActivityIdentity,
     coverage::StateSourceCoverage,

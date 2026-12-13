@@ -1,4 +1,5 @@
 use super::{borrowed, references, request, source};
+use crate::telemetry::CapturedActivity;
 use crate::telemetry::{
     ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, CollectionDescription,
     DiagnosticActivityRow, ExportedRecord, SourceObservation, TelemetryRecord, observe_diagnostic_activity,

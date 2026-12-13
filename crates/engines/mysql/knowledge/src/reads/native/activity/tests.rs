@@ -183,7 +183,7 @@ fn native_thread_default_schema_is_retained_independently_of_a_current_statement
             ],
         );
         let point = decode_point(&row, "session-default");
-        let native = &point.session;
+        let native = &point.session_context;
         assert_eq!(native.default_database.as_deref(), Some("session-default"));
         assert_eq!(native.request_schema.as_deref(), current.then_some("statement-default"));
         assert_eq!(point.database.as_deref(), Some(if current { "statement-default" } else { "session-default" }));
@@ -210,7 +210,7 @@ fn internal_and_unknown_native_thread_classes_are_retained_without_becoming_clie
             ],
         );
         let point = decode_point(&row, "shop");
-        let native = &point.session;
+        let native = &point.session_context;
         assert!(!native.is_client_thread(point.command.as_deref()));
         assert_eq!(native.thread_type.as_deref(), Some(kind));
         assert_eq!(native.thread_name.as_deref(), Some(name));
@@ -222,7 +222,7 @@ fn null_default_schema_or_native_class_remains_unknown_and_does_not_borrow_the_r
     let row = row_with(1, "Query", true, &[("db", Value::Null), ("thread_name", Value::Null)]);
     let point = decode_point(&row, "shop");
     assert_eq!(point.database.as_deref(), Some("shop"));
-    let native = &point.session;
+    let native = &point.session_context;
     assert!(native.default_database.is_none() && native.thread_name.is_none());
     assert_eq!(native.request_schema.as_deref(), Some("shop"));
     assert!(!native.is_client_thread(point.command.as_deref()));

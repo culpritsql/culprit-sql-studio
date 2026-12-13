@@ -8,7 +8,6 @@ use crate::telemetry::valid_key;
 use culprit_model::ObservationBounds;
 use culprit_model::error::Error;
 use culprit_mssql::operations::compiler_receipts::CompilerInput;
-use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -20,12 +19,6 @@ use culprit_mssql::request_work::compiler::{CompilerGatewayFacts, MAX_COMPILER_G
 
 pub type CompilerWaiterObservation =
     culprit_mssql::request_work::compiler::CompilerWaiterObservation<ActivityObservation>;
-
-impl culprit_mssql::request_work::compiler::CompilationWaitRequest for ActivityObservation {
-    fn waiting_for_compilation(&self) -> bool {
-        self.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::CompilationAdmission))
-    }
-}
 
 pub fn compiler_gateway_facts(row: &crate::Observation) -> Result<CompilerGatewayFacts<'_>> {
     let crate::ObservationBody::CounterSet(counters) = &row.body else {

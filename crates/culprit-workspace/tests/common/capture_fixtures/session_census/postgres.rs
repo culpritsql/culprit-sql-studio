@@ -3,13 +3,14 @@ use super::{
     ActivityCensusRead, ActivityObservation, CollectionDescription, SessionNativeContext, SourceObservation,
     TelemetryRecord,
 };
-use culprit_core::telemetry::{ActivitySessionContext, ActivityWait, PostgresSessionContext};
+use culprit_core::telemetry::{ActivitySessionContext, ActivityWait};
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{ActivityKey, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity, coverage::StateSourceCoverage, identity::SessionLifecycle,
 };
 use culprit_model::{DatabaseIdentity, MeasurementScope};
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::{ActivityBlockingStatus, ActivitySnapshotDescription};
 use culprit_protocol::{ActivityPopulation, activity::ActivityCounters};
@@ -80,7 +81,7 @@ pub(super) fn shared_labels() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 last_request_end_age_ms: None,
                 client_library: None,
                 client_process_id: None,
-                native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+                native: Some(Box::new(SessionNativeContext::Postgres(BackendSample {
                     database_oid: Some("42".into()),
                     database_name: Some("db".into()),
                     backend_type: Some("client backend".into()),

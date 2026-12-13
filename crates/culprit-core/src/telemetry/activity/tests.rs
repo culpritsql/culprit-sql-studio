@@ -2,6 +2,7 @@ use super::{
     ActivityEvidence, ActivityObservation, ActivitySessionContext, ActivityWait, DefinitionPayload,
     SessionNativeContext,
 };
+use crate::telemetry::CapturedActivity;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity};
 use culprit_mssql::activity::session_context::{MssqlSessionContext, MssqlSessionTimeTokens};
@@ -98,6 +99,29 @@ pub(crate) fn request(id: &str) -> ActivityObservation {
         statement_maintenance: None,
     }
 }
+#[test]
+fn captured_session_preserves_optional_context_and_the_original_request_evidence() {
+    use culprit_mssql::request_work::participant::RequestObservation;
+    let mut row = request("19");
+    let bytes = serde_json::to_vec(&row).unwrap();
+    let fields = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+    assert!(fields.get("session_context").is_none());
+    assert!(fields.get("statement_identity").is_none());
+    assert!(fields.get("statement_maintenance").is_none());
+    assert_eq!(fields["request_counters"]["logical_reads"], "0");
+    assert_eq!(serde_json::from_slice::<ActivityObservation>(&bytes).unwrap(), row);
+
+    native_session_context(&mut row, "Running", MSSQL_LOGIN);
+    let bytes = serde_json::to_vec(&row).unwrap();
+    let restored = serde_json::from_slice::<ActivityObservation>(&bytes).unwrap();
+    assert_eq!(row, restored);
+    assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
+    assert!(restored.has_established_session());
+    let mut connecting = restored;
+    connecting.session_context.as_mut().unwrap().lifecycle = culprit_model::identity::SessionLifecycle::Connecting;
+    assert!(!connecting.has_established_session());
+}
+
 fn idle(id: &str) -> ActivityObservation {
     let mut row = request(id);
     row.key.request = None;

@@ -1,5 +1,6 @@
 //! Bind the native worker point to its original read and the admitted generation authority.
 use super::{CollectionDescription, SnapshotDataset};
+use crate::telemetry::CapturedActivity;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityObservation, DiagnosticOriginalCondition, SnapshotCaptureHeader, SourceObservation, SourceReadQuestion,
@@ -8,31 +9,11 @@ use crate::telemetry::{
 use culprit_model::ActivityScopeBasis;
 use culprit_mssql::operations::queues::QueueKind;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
-use culprit_protocol::{ActivityWaitClass, ActivityWaitOwner};
+use culprit_protocol::ActivityWaitClass;
 
 pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerRequest<ActivityObservation>;
 pub type MssqlWorkerStarvationPoint =
     culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<ActivityObservation>;
-impl culprit_mssql::request_work::workers::WorkerRequestObservation for ActivityObservation {
-    type BlockingOwner = ActivityWaitOwner;
-
-    fn has_session_generation_authority(&self) -> bool {
-        self.has_session_generation_authority_for_profile(crate::engines::native_policy::mssql())
-    }
-
-    fn is_worker_queue_wait(&self) -> bool {
-        self.wait.as_ref().is_some_and(|wait| wait.class == Some(ActivityWaitClass::WorkerQueue))
-    }
-
-    fn lock_owners(&self) -> &[ActivityWaitOwner] {
-        if self.waiting_on_lock == Some(true) {
-            self.wait.as_ref().map_or(&[], |wait| wait.owners.as_slice())
-        } else {
-            &[]
-        }
-    }
-}
-
 pub fn worker_point_fits_source(point: &MssqlWorkerStarvationPoint, source: &CollectionDescription) -> bool {
     let SourceObservation::Snapshot {
         snapshot,

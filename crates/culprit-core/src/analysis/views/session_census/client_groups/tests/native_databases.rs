@@ -2,9 +2,10 @@ use super::{
     ActivityCensusRead, ActivityCounters, ActivityObservation, ActivityScopeBasis, NativeActivityIdentity,
     SessionLifecycle, SessionNativeContext, SourceObservation, read, report, t, value, with_rows,
 };
-use crate::telemetry::{ActivitySessionContext, PostgresSessionContext};
+use crate::telemetry::ActivitySessionContext;
 use culprit_model::EngineId;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
+use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::ActivityPopulation;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::reports::session_census_report::SessionClientDatabase;
@@ -30,7 +31,7 @@ fn postgres_read() -> ActivityCensusRead {
         last_request_end_age_ms: None,
         client_library: None,
         client_process_id: None,
-        native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+        native: Some(Box::new(SessionNativeContext::Postgres(BackendSample {
             database_oid: Some("42".into()),
             database_name: Some("backend-db".into()),
             backend_type: Some("client backend".into()),
@@ -65,7 +66,7 @@ fn mysql_read() -> ActivityCensusRead {
     }));
     read
 }
-fn postgres(row: &mut ActivityObservation) -> &mut PostgresSessionContext {
+fn postgres(row: &mut ActivityObservation) -> &mut BackendSample {
     let Some(SessionNativeContext::Postgres(native)) =
         row.session_context.as_deref_mut().unwrap().native.as_deref_mut()
     else {

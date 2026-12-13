@@ -265,7 +265,7 @@ mod tests {
             open_transactions: None,
             session_counters: ActivityCounters::default(),
             request_counters: Some(ActivityCounters::default()),
-            session: None,
+            session_context: None,
             key: ActivityKey {
                 session: NativeActivityIdentity { id: "51".into(), generation: "2026-01-01T00:00:00Z".into() },
                 request: Some(NativeActivityIdentity { id: "0".into(), generation: "2026-01-01T00:00:01Z".into() }),

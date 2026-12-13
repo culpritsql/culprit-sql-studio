@@ -76,7 +76,7 @@ fn record_using(
     };
     let session_context = super::session_context::decode(row, &key, idle, no_current_request)?.map(Box::new);
     let mut observation = MssqlActivityPoint {
-        session: session_context,
+        session_context,
         waiting_on_lock,
         blocking_status: ActivityBlockingStatus::Known,
         key,

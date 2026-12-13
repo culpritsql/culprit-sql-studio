@@ -3,6 +3,7 @@ use super::{
     ActivityObservation, ActivityRequestFocus, ActivityScopeBasis, ActivityWaitFocus, CollectionDescription,
     CollectionStop, DiagnosticEvidenceRef, DiagnosticFocus, ObservationBounds, Result,
 };
+use crate::telemetry::CapturedActivity;
 use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal};
 use culprit_model::error::Error;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;

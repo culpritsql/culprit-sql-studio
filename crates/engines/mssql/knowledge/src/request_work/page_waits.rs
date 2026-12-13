@@ -34,7 +34,9 @@ pub trait PageWaitRequest: RequestObservation {
     fn observed_wait_resources(&self) -> &[ObservedWaitResource];
 }
 
-impl PageWaitRequest for crate::activity::MssqlActivityPoint {
+impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::activity::ActivityLock> PageWaitRequest
+    for crate::request_work::participant::RequestPoint<N, L>
+{
     fn is_idle(&self) -> bool {
         self.idle
     }

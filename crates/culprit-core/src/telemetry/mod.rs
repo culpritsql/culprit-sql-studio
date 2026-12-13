@@ -199,8 +199,7 @@ mod tuning;
 mod wait_semantics;
 mod yugabyte;
 pub use activity::{
-    ActivityEvidence, ActivityObservation, ActivitySessionContext, ActivityWait, PostgresSessionContext,
-    SessionNativeContext,
+    ActivityEvidence, ActivityObservation, ActivitySessionContext, ActivityWait, CapturedActivity, SessionNativeContext,
 };
 pub use activity_frame::{ActivityFrameEvidence, ActivityFrameRow};
 pub use blocking::ActivityBlockingFocusResult;

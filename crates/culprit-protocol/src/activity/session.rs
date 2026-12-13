@@ -24,6 +24,8 @@ pub struct ActivitySessionContext<Native> {
 
 /// Engine-specific consistency rules for the facts observed together in one session row.
 pub trait NativeSessionDetails: Sized {
+    /// Native details can only establish a generation for the selected owner.
+    fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool;
     fn is_valid_in(&self, context: &ActivitySessionContext<Self>, key: &ActivityKey, idle: bool) -> bool;
     fn has_established_generation(&self, _key: &ActivityKey) -> bool {
         false
@@ -62,12 +64,11 @@ impl<Native: NativeSessionDetails> ActivitySessionContext<Native> {
         context: Option<&Self>,
         key: &ActivityKey,
         profile: &culprit_model::Profile,
-        fits_engine: impl FnOnce(&Native, &culprit_model::EngineId) -> bool,
     ) -> bool {
         Self::generation_is_established(
             context,
             key,
-            |native| fits_engine(native, profile.id),
+            |native| native.fits_engine(profile.id),
             || {
                 profile.has_established_session_generation(
                     &key.session.id,

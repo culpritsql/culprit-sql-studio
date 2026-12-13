@@ -506,7 +506,7 @@ mod tests {
             open_transactions: Some(0),
             session_counters: ActivityCounters::default(),
             request_counters: Some(ActivityCounters::default()),
-            session: None,
+            session_context: None,
             key: ActivityKey {
                 session: NativeActivityIdentity { id: "61".into(), generation: "native-login-1".into() },
                 request: Some(NativeActivityIdentity { id: "0".into(), generation: "native-request-1".into() }),

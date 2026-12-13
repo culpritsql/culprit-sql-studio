@@ -3,7 +3,6 @@ use super::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, ActivityRequestFocus};
 use culprit_model::ObservationBounds;
-use culprit_model::wait_resources::ObservedWaitResource;
 #[cfg(test)]
 use culprit_model::wait_resources::WaitResourceKind;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -15,24 +14,6 @@ pub use writers::{PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterOb
 
 pub type PageWaitObservation = culprit_mssql::request_work::page_waits::PageWaitObservation<ActivityObservation>;
 pub type PageWaitSnapshot = culprit_mssql::request_work::page_waits::PageWaitSnapshot<ActivityObservation>;
-
-impl culprit_mssql::request_work::page_waits::PageWaitRequest for ActivityObservation {
-    fn is_idle(&self) -> bool {
-        self.idle
-    }
-
-    fn native_wait_type(&self) -> Option<&str> {
-        self.wait.as_ref().and_then(|wait| wait.native_type.as_deref())
-    }
-
-    fn native_wait_elapsed_ms(&self) -> Option<&str> {
-        self.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref())
-    }
-
-    fn observed_wait_resources(&self) -> &[ObservedWaitResource] {
-        self.wait.as_ref().map_or(&[], |wait| wait.identified_resources.as_slice())
-    }
-}
 
 /// The shared target must come from this exact capture. It cannot change the affected request's database.
 pub fn page_wait_fits_source(page: &PageWaitObservation, source: &CollectionDescription) -> bool {

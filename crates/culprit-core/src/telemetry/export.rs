@@ -200,7 +200,7 @@ fn validate_activity(row: &ActivityObservation, source: &CollectionDescription) 
     require_rule(source.observation.activity().is_some(), || {
         locate_error!(invalid_page(), "telemetry.export.activity_source_present")
     })?;
-    require_rule(row.native_locks_fit_source(source), || {
+    require_rule(source.accepts_activity_locks(row), || {
         locate_error!(invalid_page(), "telemetry.export.activity_locks_match_source")
     })?;
     match &source.observation {
@@ -221,7 +221,7 @@ fn validate_activity(row: &ActivityObservation, source: &CollectionDescription) 
             return Err(locate_error!(invalid_page(), "telemetry.export.activity_source_shape_supported"));
         }
     }
-    require_rule(row.fits_source_scope(source), || {
+    require_rule(source.accepts_activity_scope(row), || {
         locate_error!(invalid_page(), "telemetry.export.activity_row_matches_scope")
     })?;
     Ok(())

@@ -1,5 +1,6 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
 
+use crate::telemetry::CapturedActivity;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,

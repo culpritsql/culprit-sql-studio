@@ -1,5 +1,6 @@
 //! Structural consistency of one original Activity frame. Storage/recovery authenticates its receipts separately.
 use super::{ActivityObservation, CollectionDescription, Error, Result, TelemetryRecord, activity::ActivityIndex};
+use crate::telemetry::CapturedActivity;
 use culprit_model::{ActivityKey, NativeActivityIdentity, error_detail::CollectionStop};
 use culprit_protocol::{ActivitySnapshotDescription, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,8 +44,8 @@ impl<'a> ActivityFrameEvidence<'a> {
         let context = source.activity_read_context().map_err(|_| culprit_model::locate_error!(context_error()))?;
         let scope = source.captured_range().map_err(|_| culprit_model::locate_error!(context_error()))?.scope_id;
         for row in rows {
-            if !row.observation.native_locks_fit_source(source)
-                || !row.observation.fits_source_scope(source)
+            if !source.accepts_activity_locks(row.observation)
+                || !source.accepts_activity_scope(row.observation)
                 || row.reference.is_some_and(|reference| reference.source_scope_id != scope)
             {
                 return Err(culprit_model::locate_error!(context_error()));

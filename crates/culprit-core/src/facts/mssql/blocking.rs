@@ -1,5 +1,6 @@
 //! Authenticate the parent selection before a native blocking lookup and bind the returned participant closure to that parent.
 
+use crate::telemetry::CapturedActivity;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
     telemetry::*,
