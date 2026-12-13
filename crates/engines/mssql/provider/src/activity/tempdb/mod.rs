@@ -1,8 +1,6 @@
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::tempdb::*;
 
 use super::ActivityReader;
-#[cfg(test)]
-use super::rows;
 use crate::read::{NativeRead, Parameter, optional_counter};
 use crate::value::Rec;
 use culprit_mssql_knowledge::request_work::task_space::{NativeTaskSpace as TaskSpaceObservation, TaskRequestContext};

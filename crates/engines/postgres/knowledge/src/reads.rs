@@ -1,6 +1,8 @@
 //! PostgreSQL read declarations over a bounded transport. Credentials, connections
 //! and cancellation remain with the driver that lends each session.
+pub mod activity;
 pub mod catalog;
+pub mod focused;
 pub mod freshness;
 pub mod locks;
 pub mod native;

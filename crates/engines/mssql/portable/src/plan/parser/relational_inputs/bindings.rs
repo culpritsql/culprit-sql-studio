@@ -1,10 +1,10 @@
 //! A closed original SQL/Object map. Expanded views, synonyms, functions and ambiguous access paths cannot supply
 //! another scope's variable kind merely because its Table or Alias has the same spelling.
+use super::super::names::{identifier, optional_identifier};
 use super::{LocalName, Node};
 use crate::plan::sql::{
     MssqlRelationName, MssqlRelationReference, mssql_redacted_relational_references, mssql_relational_references,
 };
-use culprit_model::sql::lexer::identifier_parts;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) enum Namespace<'a> {
@@ -119,18 +119,6 @@ impl NativeObject {
             Namespace::Unknown => false,
         }
     }
-}
-
-fn optional_identifier(object: Node<'_, '_>, name: &str) -> Option<Option<String>> {
-    match object.attribute(name) {
-        Some(value) => identifier(value).map(Some),
-        None => Some(None),
-    }
-}
-
-fn identifier(value: &str) -> Option<String> {
-    let mut parts = identifier_parts(value)?;
-    (parts.len() == 1).then(|| parts.remove(0))
 }
 
 #[cfg(test)]
