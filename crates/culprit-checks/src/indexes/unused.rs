@@ -171,7 +171,7 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
 pub(super) fn cases<'a>(
     base: &'a SnapshotBase,
     profile: &'static culprit_model::Profile,
-    facts: &CatalogFacts<'_>,
+    reading: CounterReading,
     catalog: &CatalogReview<'a>,
     cleanup: impl Fn(usize) -> IndexCleanup,
 ) -> Vec<Decision<IndexCase<UnreadIndexes<'a>>>> {
@@ -208,10 +208,10 @@ pub(super) fn cases<'a>(
                 .filter_map(|i| {
                     Some((catalog.rows[*i].age_days(since)?, fields.indexes[*i].created_at_latest.as_deref()?))
                 })
-                .filter(|(age, _)| facts.usage.watched_days.is_none_or(|days| *age < days))
+                .filter(|(age, _)| catalog.usage.watched_days.is_none_or(|days| *age < days))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            let days = youngest.map(|(age, _)| age).or(facts.usage.watched_days);
-            let writes_a_day = writes.zip(facts.reading.days).map(|(count, rate_days)| count / rate_days);
+            let days = youngest.map(|(age, _)| age).or(catalog.usage.watched_days);
+            let writes_a_day = writes.zip(reading.days).map(|(count, rate_days)| count / rate_days);
             let severity =
                 if size >= 1024.0 * 1024.0 * 1024.0 || writes_a_day.is_some_and(|count| count >= UPKEEP_A_DAY) {
                     Severity::Medium
@@ -221,7 +221,7 @@ pub(super) fn cases<'a>(
             let foreign_keys =
                 group.iter().filter_map(|i| Some((&fields.indexes[*i], catalog.backing_foreign_key(*i)?))).collect();
             let value = UnreadIndexes {
-                period: facts.reading.period,
+                period: reading.period,
                 taken_at: since,
                 cleanup: group.iter().copied().map(&cleanup).collect(),
                 table_kind: row.and_then(|table| table.kind.as_deref()),

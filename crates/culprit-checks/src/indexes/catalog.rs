@@ -1,6 +1,7 @@
 //! Catalog key comparisons over the recorded access shape and observation window.
 use culprit_model::catalog::{ForeignKey, IndexFilterFacts, IndexStat};
 use culprit_model::{EngineOwners, IndexState, Profile, format::epoch_seconds};
+use std::sync::OnceLock;
 
 /// Both an index and the counters watching it must have existed for a week before absence is evidence.
 const MIN_INDEX_DAYS: f64 = 7.0;
@@ -210,7 +211,7 @@ pub struct CatalogReview<'a> {
     pub(crate) taken_at: &'a str,
     pub(crate) profile: &'a Profile,
     foreign_keys: &'a [ForeignKey],
-    covered: Vec<(usize, usize)>,
+    covered: OnceLock<Vec<(usize, usize)>>,
 }
 
 impl<'a> CatalogReview<'a> {
@@ -221,21 +222,24 @@ impl<'a> CatalogReview<'a> {
         taken_at: &'a str,
         profile: &'a Profile,
     ) -> Self {
-        let covered = redundant(&rows, usage, taken_at, profile.supports_vacuum_and_not_valid_constraints());
-        Self { rows, usage, taken_at, profile, foreign_keys, covered }
+        Self { rows, usage, taken_at, profile, foreign_keys, covered: OnceLock::new() }
     }
 
+    /// The four catalog diagnoses share one comparison for this observation.
+    /// Checking the scan identity and coverage comes before that quadratic pass.
     pub fn covered(&self) -> &[(usize, usize)] {
-        &self.covered
+        self.covered.get_or_init(|| {
+            redundant(&self.rows, self.usage, self.taken_at, self.profile.supports_vacuum_and_not_valid_constraints())
+        })
     }
 
     pub fn overlapping(&self) -> Vec<(usize, usize)> {
-        overlapping(&self.rows, self.usage, self.taken_at, &self.covered)
+        overlapping(&self.rows, self.usage, self.taken_at, self.covered())
     }
 
     pub(crate) fn unused(&self) -> Vec<usize> {
         let required = self.profile.foreign_key_requires_backing_index();
-        unused(&self.rows, self.usage, self.taken_at, &self.covered, |position| {
+        unused(&self.rows, self.usage, self.taken_at, self.covered(), |position| {
             required && self.backing_foreign_key(position).is_some()
         })
     }

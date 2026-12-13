@@ -20,6 +20,7 @@ pub(crate) fn index_subject_key(index: &IndexStat) -> String {
     format!("{}.{}.{}", index.schema, index.table, index.name)
 }
 
+use culprit_checks::indexes::AdmittedCatalog;
 use culprit_checks::indexes::catalog::{KeyLayout, SearchIndex, Usage};
 
 fn layout(index: &IndexStat) -> KeyLayout<'_> {
@@ -98,18 +99,23 @@ pub(crate) fn counter_reading(snapshot: &Snapshot, access: EngineAccess) -> culp
     }
 }
 
-pub(super) fn catalog_contribution(
+pub(super) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
+    let snapshot = source.wire();
+    Ok(culprit_model::SectionProvenance {
+        engine: source.engine().id(),
+        scan_id: Some(snapshot.id.clone()),
+        database: snapshot.identity.clone(),
+        taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at)?,
+    })
+}
+
+fn catalog_contribution(
     source: crate::ResolvedSnapshot<'_>,
 ) -> kit::Result<kit::Contributed<culprit_checks::indexes::CatalogFacts<'_>>> {
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
     let reading = counter_reading(snapshot, access);
-    let origin = culprit_model::SectionProvenance {
-        engine: source.engine().id(),
-        scan_id: Some(snapshot.id.clone()),
-        database: snapshot.identity.clone(),
-        taken_at: culprit_model::UtcInstant::parse(&snapshot.taken_at)?,
-    };
+    let origin = catalog_origin(source)?;
     Ok(kit::Contributed::new(
         origin,
         culprit_checks::indexes::CatalogFacts {
@@ -121,27 +127,31 @@ pub(super) fn catalog_contribution(
     ))
 }
 
-pub(crate) fn catalog_checks<'a>(
+pub(crate) fn admitted_catalog<'a>(
     source: crate::ResolvedSnapshot<'a>,
-    base: &'a culprit_model::SnapshotBase,
-) -> kit::Result<[culprit_checks::indexes::CatalogCheck<'a>; 3]> {
+    scan: &Scan<'a>,
+) -> kit::Result<AdmittedCatalog<'a>> {
+    if !std::ptr::eq(scan.engine().spec(), source.engine().spec()) {
+        return Err(culprit_model::EngineRefusal::InvalidSource.into());
+    }
+    AdmittedCatalog::admit(scan, &catalog_contribution(source)?)
+}
+
+pub(crate) fn catalog_checks<'a>(catalog: &AdmittedCatalog<'a>) -> [culprit_checks::indexes::CatalogCheck<'a>; 3] {
     use culprit_checks::indexes::{CatalogCheck, CatalogRule};
-    let facts = catalog_contribution(source)?;
-    Ok([
-        CatalogCheck::bind(base, facts.clone(), CatalogRule::Duplicate, super::duplicate_index_declaration().id),
+    [
+        CatalogCheck::bind(catalog.clone(), CatalogRule::Duplicate, super::duplicate_index_declaration().id),
         CatalogCheck::bind(
-            base,
-            facts.clone(),
+            catalog.clone(),
             CatalogRule::Overlapping,
             crate::analysis::index_health::overlapping_index_declaration().id,
         ),
         CatalogCheck::bind(
-            base,
-            facts,
+            catalog.clone(),
             CatalogRule::OverIndexed,
             crate::analysis::index_health::over_indexed_declaration().id,
         ),
-    ])
+    ]
 }
 
 pub(crate) fn catalog_check(
@@ -150,8 +160,7 @@ pub(crate) fn catalog_check(
     rule: culprit_checks::indexes::CatalogRule,
     declaration: CheckDecl,
 ) -> kit::Result<Vec<Finding>> {
-    let check =
-        culprit_checks::indexes::CatalogCheck::bind(scan.base(), catalog_contribution(source)?, rule, declaration.id);
+    let check = culprit_checks::indexes::CatalogCheck::bind(admitted_catalog(source, scan)?, rule, declaration.id);
     Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
 }
 
@@ -173,7 +182,7 @@ pub(crate) fn run_registered(
 
 #[cfg(test)]
 mod tests {
-    use super::{CheckEngines, EngineAccess, Scan, Snapshot, catalog_checks, run_registered};
+    use super::{CheckEngines, EngineAccess, Scan, Snapshot, admitted_catalog, catalog_checks, run_registered};
     use crate::analysis::{index_health, indexes};
     use culprit_check_kit as kit;
     use culprit_check_kit::Contributions;
@@ -299,9 +308,17 @@ mod tests {
         let access = EngineAccess::admitted(resolved.engine());
         let plans = CheckEngines::Admitted(&roster).plans();
 
-        let [duplicate, overlap, over_indexed] = catalog_checks(resolved, inputs.base()).unwrap();
+        assert!(admitted_catalog(resolved, &another).is_err());
+        let admitted = admitted_catalog(resolved, &scan).unwrap();
+        let size = scan.base().fields().indexes.len();
+        assert!(admitted.covered_or_rebuilt([0, size].into_iter()).is_err());
+        let mut incomplete = snapshot.clone();
+        assert!(incomplete.indexes.pop().is_some());
+        let incomplete = crate::ResolvedSnapshot::resolve(&incomplete, &roster).unwrap();
+        assert!(admitted_catalog(incomplete, &scan).is_err());
+        let [duplicate, overlap, over_indexed] = catalog_checks(&admitted);
         let filtered = indexes::bind_filtered(resolved, inputs.base());
-        let unused = indexes::bind_unused(resolved, inputs.base()).unwrap();
+        let unused = indexes::bind_unused(resolved, admitted).unwrap();
         let foreign_key = indexes::bind_foreign_keys(resolved, inputs.base()).unwrap();
         let scans = index_health::bind(resolved, inputs.base()).unwrap();
         let missing = crate::analysis::checks::mssql::missing_index::bind(resolved, inputs.base());

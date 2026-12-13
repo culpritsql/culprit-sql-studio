@@ -137,11 +137,12 @@ fn analyze_with_native_signals(
 fn snapshot_checks<'a>(inputs: &'a ScanInputs<'a>, scan: &Scan<'a>) -> Result<Vec<Box<dyn Check + 'a>>> {
     let source = inputs.source();
     use checks::{index_health, indexes, maintenance};
-    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(source, scan.base())?;
+    let catalog = indexes::diagnosis::admitted_catalog(source, scan)?;
+    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(&catalog);
     let snapshot = source.wire();
     let mut result: Vec<Box<dyn Check + 'a>> = vec![
         Box::new(indexes::bind_filtered(source, scan.base())),
-        Box::new(indexes::bind_unused(source, scan.base())?),
+        Box::new(indexes::bind_unused(source, catalog)?),
         Box::new(duplicate),
         Box::new(indexes::bind_foreign_keys(source, scan.base())?),
         Box::new(overlap),
