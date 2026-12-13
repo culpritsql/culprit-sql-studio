@@ -2,24 +2,17 @@
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
 
 use super::{MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::source_read::{invalid, receipts::verify_export};
+use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
-    DiagnosticSignal, ExportedRecord, ObjectDefinitionFact, SnapshotDataset, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, retained_plan_proofs_match,
+    CollectionDescription, ExportedRecord, ObjectDefinitionFact, SnapshotDataset, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, retained_plan_proofs_match,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
-use culprit_model::{
-    identity::{FocusedRequestBinding, FocusedRequestMembership},
-    workload::StatementOrigin,
-};
 use culprit_mssql::source_read::relational_input::{
     RelationalInputAnswer, RelationalInputGap, RelationalInputSelection,
 };
-use culprit_mssql::{plan_cache::runtime::CachedStatementContext, request_work::original::MssqlCurrentRequestPlan};
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::ActivityCondition;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl SourceReadFocus {
@@ -70,23 +63,10 @@ impl SourceReadFocus {
                 else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
-                if definition.source != culprit_mssql::plan_capture::cache::RETAINED_PLANS_SOURCE
-                    || !retained_plan_proofs_match(retained, source)
-                    || !retained.context.matches_locator(context)
-                {
+                if !retained_plan_proofs_match(retained, source) {
                     return Err(culprit_model::locate_error!(invalid()));
                 }
-                if retained.context.identity.key()? == context.identity.key()?
-                    && retained.context.query_hash == context.query_hash
-                {
-                    RelationalInputSelection::Observed {
-                        observation: Box::new((*reference).clone()),
-                        input_proof: retained.relational_input_proof.as_ref().map(|proof| Box::new(proof.clone())),
-                        retained_plan_available: retained.batch_plan.payload.is_available(),
-                    }
-                } else {
-                    RelationalInputSelection::IncarnationChanged
-                }
+                RelationalInputSelection::from_retained(context, reference, retained)?
             }
             _ => return Err(culprit_model::locate_error!(invalid())),
         };
@@ -118,120 +98,6 @@ impl SourceReadFocus {
         }) if observation.as_ref() == &answer.work && context.as_ref() == &answer.current_cache
             && observed_from == &answer.cache_observed_from && observed_until == &answer.cache_observed_until)
     }
-}
-
-impl SourceReadFocus {
-    /// Only an already adverse original episode can acquire this context question. A TVP type, cached plan,
-    /// estimate, or another query's current-work record cannot enroll an incident.
-    pub(in crate::telemetry::source_read) fn from_current_work(
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<Self>> {
-        if !episode.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).is_some()
-            || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
-            || !matches!(&episode.report, Some(DiagnosticReport::CurrentRequestWork { observation }) if observation == reference)
-        {
-            return Ok(None);
-        }
-        let Some(point) = current_plan_point(source, &row.record) else { return Ok(None) };
-        if !episode.matches_current_request_work_focus(point.focus)
-            || verify_export(source, reference, row).is_err()
-            || point.context.origin != StatementOrigin::Application
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let focus = Self {
-            basis: Box::new(point.focus.parent.clone()),
-            target: episode.scope.target.clone(),
-            question: SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
-            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan {
-                observation: Box::new(reference.clone()),
-                context: Box::new(point.context.clone()),
-                observed_from: point.from.into(),
-                observed_until: point.until.into(),
-            }),
-        };
-        if !focus.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(Some(focus))
-    }
-    pub(in crate::telemetry::source_read) fn matches_current_plan_input<'a>(
-        &self,
-        original_source: &CollectionDescription,
-        original_row: &ExportedRecord,
-        source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
-    ) -> bool {
-        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan {
-            observation,
-            context,
-            observed_from,
-            observed_until,
-        }) = &self.prerequisite
-        else {
-            return false;
-        };
-        let TelemetryRecord::Activity(original) = &original_row.record else { return false };
-        let mut rows = rows.into_iter();
-        let Some((reference, row)) = rows.next() else { return false };
-        if rows.next().is_some() || reference != observation.as_ref() {
-            return false;
-        }
-        let record = TelemetryRecord::Operational(row.clone());
-        let Some(point) = current_plan_point(source, &record) else { return false };
-        point.context == context.as_ref()
-            && point.from == observed_from
-            && point.until == observed_until
-            && point.focus.matches_parent(original_source, original, &self.basis)
-            && self.matches_original(original_source, original_row)
-            && reference.validate_canonical_record(source, &record).is_ok()
-    }
-}
-
-pub(in crate::telemetry::source_read) struct CurrentPlanPoint<'a> {
-    pub focus: &'a ActivityRequestFocus,
-    pub context: &'a CachedStatementContext,
-    pub from: &'a str,
-    pub until: &'a str,
-}
-pub(in crate::telemetry::source_read) fn current_plan_point<'a>(
-    source: &'a CollectionDescription,
-    record: &'a TelemetryRecord,
-) -> Option<CurrentPlanPoint<'a>> {
-    let Some((CurrentRequestWorkProfile::MssqlRequest, snapshot, result)) =
-        source.observation.current_request_work_result()
-    else {
-        return None;
-    };
-    let TelemetryRecord::Operational(crate::Observation {
-        body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
-                point,
-            ))),
-        ..
-    }) = record
-    else {
-        return None;
-    };
-    let MssqlCurrentRequestPlan::Observed { context, observed_from, observed_until, .. } = &point.work.current_plan
-    else {
-        return None;
-    };
-    if !crate::telemetry::mssql_request_work_fits_source(point, source)
-        || snapshot.records != 1
-        || snapshot.coverage_state().ok()? != culprit_model::coverage::SourceState::Collected
-        || result.binding != FocusedRequestBinding::Matched
-        || result.membership != FocusedRequestMembership::Observed
-    {
-        return None;
-    }
-    Some(CurrentPlanPoint { focus: result.focus.as_deref()?, context, from: observed_from, until: observed_until })
 }
 
 #[cfg(test)]

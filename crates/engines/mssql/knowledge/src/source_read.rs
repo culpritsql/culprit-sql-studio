@@ -1,5 +1,6 @@
 //! SQL Server source-question declaration and shared worker authority.
 use culprit_model::{i18n::Message, message};
+pub mod current_work;
 pub mod execution_profile;
 pub mod logical;
 pub mod output_grant;

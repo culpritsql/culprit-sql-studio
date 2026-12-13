@@ -1,20 +1,17 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
-use super::{MssqlPrerequisite, TelemetryRecord};
-use crate::telemetry::source_read::{invalid, receipts::verify_export};
+use super::MssqlPrerequisite;
+use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DiagnosticEpisode, DiagnosticReport,
-    DiagnosticSignal, ExportedRecord, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    execution_profile_fits_source,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, ExportedRecord, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, execution_profile_fits_source,
 };
 use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
-use culprit_model::workload::StatementOrigin;
 use culprit_mssql::request_work::execution_profile::{CurrentExecutionProfileEvidence, MssqlParallelExchangeWait};
-use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
+use culprit_mssql::source_read::{current_work::valid_work_receipt, execution_profile::CurrentExecutionProfileAnswer};
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,22 +28,23 @@ pub struct CurrentExecutionPrerequisite {
 }
 
 impl CurrentExecutionPrerequisite {
+    pub(super) fn exchange(request: &ActivityRequestFocus) -> Option<MssqlParallelExchangeWait> {
+        request
+            .original
+            .wait
+            .as_ref()
+            .and_then(|wait| wait.native_type.as_deref())
+            .and_then(MssqlParallelExchangeWait::from_native)
+    }
+
     pub(in crate::telemetry::source_read) fn is_valid(&self) -> bool {
         let Self { observation, request, observed_until, exchange_wait } = self;
-        observation.is_valid()
-            && observation.stream == TelemetryStream::OperationalSamples
-            && matches!(&observation.native_key,NativeRecordIdentity::Operational{source,..} if source==crate::source_id::MSSQL_CURRENT_REQUEST_WORK)
+        valid_work_receipt(observation)
             && request.is_valid()
             && CurrentRequestWorkProfile::MssqlRequest.accepts_focus(request)
             && request.database_writable.is_some()
             && request.partition.native_epoch().is_some()
-            && request
-                .original
-                .wait
-                .as_ref()
-                .and_then(|wait| wait.native_type.as_deref())
-                .and_then(MssqlParallelExchangeWait::from_native)
-                == *exchange_wait
+            && Self::exchange(request) == *exchange_wait
             && ObservationBounds::new(&request.original_observed_at, observed_until).is_some()
     }
 }
@@ -146,92 +144,4 @@ impl SourceReadFocus {
             _ => None,
         }
     }
-    pub(in crate::telemetry::source_read) fn from_current_execution_work(
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<Self>> {
-        if !episode.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if episode.lifecycle == DiagnosticLifecycle::Resolved
-            || episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).is_some()
-            || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
-            || !matches!(&episode.report,Some(DiagnosticReport::CurrentRequestWork{observation}) if observation==reference)
-        {
-            return Ok(None);
-        }
-        let Some(point) = super::relational_input::current_plan_point(source, &row.record) else { return Ok(None) };
-        // Independent LongRunning adversity +the exact complete CurrentWork binding justify one shared
-        // serial-or-parallel execution question. A native exchange wait is context, not the admission gate.
-        let exchange_wait = point
-            .focus
-            .original
-            .wait
-            .as_ref()
-            .and_then(|wait| wait.native_type.as_deref())
-            .and_then(MssqlParallelExchangeWait::from_native);
-        if !episode.matches_current_request_work_focus(point.focus)
-            || verify_export(source, reference, row).is_err()
-            || !current_request_origin_is_eligible(point.context.origin)
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let observed_until = source
-            .observation
-            .snapshot()
-            .ok_or_else(|| culprit_model::locate_error!(invalid()))?
-            .observed_until
-            .clone();
-        let focus = Self {
-            basis: Box::new(point.focus.parent.clone()),
-            target: episode.scope.target.clone(),
-            question: SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
-            prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
-                CurrentExecutionPrerequisite {
-                    observation: Box::new(reference.clone()),
-                    request: Box::new(point.focus.clone()),
-                    observed_until,
-                    exchange_wait,
-                },
-            )),
-        };
-        if !focus.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(Some(focus))
-    }
-    pub(in crate::telemetry::source_read) fn matches_execution_profile_input<'a>(
-        &self,
-        original_source: &CollectionDescription,
-        original_row: &ExportedRecord,
-        source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
-    ) -> bool {
-        let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentExecutionRequest(
-            CurrentExecutionPrerequisite { observation, request, observed_until, .. },
-        )) = &self.prerequisite
-        else {
-            return false;
-        };
-        let TelemetryRecord::Activity(original) = &original_row.record else { return false };
-        let mut rows = rows.into_iter();
-        let Some((reference, row)) = rows.next() else { return false };
-        if rows.next().is_some() || reference != observation.as_ref() {
-            return false;
-        }
-        let record = TelemetryRecord::Operational(row.clone());
-        let Some(point) = super::relational_input::current_plan_point(source, &record) else { return false };
-        point.focus == request.as_ref()
-            && current_request_origin_is_eligible(point.context.origin)
-            && point.focus.matches_parent(original_source, original, &self.basis)
-            && source.observation.snapshot().is_some_and(|snapshot| &snapshot.observed_until == observed_until)
-    }
-}
-
-/// The original user-request contract admits selected operator observation; an unknown cache/module
-/// origin grants no parameter/type proof. Explicit internal and Culprit work remain outside this question.
-fn current_request_origin_is_eligible(origin: StatementOrigin) -> bool {
-    matches!(origin, StatementOrigin::Application | StatementOrigin::Unknown)
 }
