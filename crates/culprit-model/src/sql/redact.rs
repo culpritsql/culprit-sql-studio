@@ -2299,12 +2299,23 @@ impl FindingProseLabels {
         self.0.insert(projected.clone(), projected);
     }
 
-    pub fn include_file(&mut self, token: &crate::RedactionToken) {
-        let label = token.as_str().to_owned();
-        self.0.insert(label.clone(), label);
+    /// Only a subject-bound file receipt can preserve a private path's issued alias.
+    /// Missing evidence still withholds the original path.
+    pub fn include_file(&mut self, raw: &str, token: Option<&crate::RedactionToken>) {
+        if raw.contains(['/', '\\']) {
+            self.0.insert(raw.to_owned(), crate::shareable_stamped_name(raw, token));
+        }
+        if let Some(token) = token {
+            let label = token.as_str().to_owned();
+            self.0.insert(label.clone(), label);
+        }
     }
 
     pub fn redact_prose(&self, text: &str) -> String {
+        // Typed arguments are whole values, including names with spaces and embedded quotes.
+        if let Some(projected) = self.projected_display_name(text) {
+            return projected.to_owned();
+        }
         redact_prose_checked_inner(text, ProseSource::User, false, Some(self)).unwrap_or_else(|_| "…".into())
     }
 

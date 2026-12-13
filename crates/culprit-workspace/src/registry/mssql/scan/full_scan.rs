@@ -1,6 +1,6 @@
 //! Composed full-scan qualification against an owned database on disposable loopback SQL Server.
 use super::super::MssqlBinding;
-use culprit_core::{Provider, SnapshotDraft as Snapshot};
+use culprit_core::{ProviderReads, SnapshotDraft as Snapshot};
 use culprit_model::{catalog::ConstraintKind, coverage::SourceState, snapshot_options::SnapshotOptions};
 use culprit_mssql_provider::{native_test_support::FullScanFixture, sources};
 use culprit_protocol::SourceShutdown;

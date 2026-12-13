@@ -14,7 +14,6 @@ mod cleanup;
 #[cfg(feature = "native-test-support")]
 pub use cleanup::control_fixture::{CleanupActor, CleanupControlWork, CleanupFixture};
 mod counter_capture;
-mod database_observation;
 #[cfg(test)]
 mod scripted_profile;
 pub use counter_capture::CounterCapture;
@@ -35,7 +34,6 @@ mod missing_indexes;
 use culprit_mssql_knowledge::session::clock as native_clock;
 pub use missing_indexes::MissingIndexCapture;
 pub(crate) use missing_indexes::open as open_missing_indexes;
-const MAX_BUFFERED_FAMILY_ROWS: usize = 10_000;
 mod query_plan;
 pub use cleanup::CleanupCapture;
 pub(crate) use cleanup::open as open_cleanup;
@@ -120,9 +118,10 @@ mod description;
 mod discovery;
 pub(crate) use discovery::discover;
 mod events;
+#[cfg(test)]
+use culprit_mssql_knowledge::operations::reads::point;
 pub(crate) use events::open as open_deadlocks;
 pub use events::{DeadlockCapture, DeadlockSelection};
-mod point;
 mod resources;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use resources::readonly_history_fixture;

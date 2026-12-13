@@ -1,4 +1,5 @@
 //! Selected database counter and suspect-page points both retain the original local database authority.
+pub mod reads;
 use crate::{
     dataset::MssqlDataset,
     resources::performance::PerformanceRead,

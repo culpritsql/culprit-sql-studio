@@ -18,7 +18,7 @@ pub(crate) struct Input {
     last_analyzer: Option<ComponentVersion>,
     previous_analyzer: Option<ComponentVersion>,
     // Workspace-only. Never passed to Core, persisted or carried across a detach.
-    finding_ingress: Option<crate::redaction_ingress::RedactionIngress>,
+    finding_ingress: Option<Arc<crate::redaction_ingress::RedactionIngress>>,
 }
 
 #[derive(Default)]
@@ -222,18 +222,14 @@ impl From<Report> for Input {
 }
 
 impl Input {
-    /// A saved owner authorizes both the snapshot and the findings that a fresh replay produces.
-    pub(crate) fn bind_saved_owner(&mut self, ingress: Option<crate::redaction_ingress::RedactionIngress>) {
-        self.bind_redaction_tokens(ingress.as_ref());
-        self.finding_ingress = ingress;
-    }
-
-    /// Only stamps derived at this boundary may authorize a replay. Wire metadata, including a
-    /// claimed shared copy, cannot establish where any identity token was minted.
-    pub(crate) fn bind_redaction_tokens(&mut self, ingress: Option<&crate::redaction_ingress::RedactionIngress>) {
+    /// Reissue stamps for this input and its derived finding IDs together. Both sides
+    /// of a digest can share the same scope without copying a key or exposing it to checks.
+    pub(crate) fn bind_redaction(&mut self, ingress: Option<Arc<crate::redaction_ingress::RedactionIngress>>) {
         self.detach_redaction_tokens();
-        let Some(ingress) = ingress else { return };
-        crate::redaction_ingress::stamp_input(&mut self.snapshot, &mut self.retained.baselines, ingress);
+        if let Some(ingress) = ingress {
+            crate::redaction_ingress::stamp_input(&mut self.snapshot, &mut self.retained.baselines, &ingress);
+            self.finding_ingress = Some(ingress);
+        }
     }
 
     /// Detached files cannot establish that their tokens were minted in this workspace.
@@ -383,7 +379,7 @@ fn run_with<T>(
 ) -> culprit_model::error::Result<(Report, T)> {
     let mut report = analyze(*input.snapshot)?;
     if let Some(ingress) = input.finding_ingress {
-        crate::redaction_ingress::stamp_finding_ids(&mut report, &ingress);
+        crate::redaction_ingress::stamp_report_ids(&mut report, &ingress);
     }
     if let Some(p) = &mut report.provenance {
         p.origin = input.origin;

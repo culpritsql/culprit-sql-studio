@@ -1,4 +1,5 @@
 //! Native subject resolution is shared by current-state capture and its final consistency check.
+pub mod observation;
 use crate::database_identity::acquisition::DatabaseAcquisition;
 use crate::database_identity::profile;
 use crate::resources::log_rates::ConfiguredLogRateLimits;

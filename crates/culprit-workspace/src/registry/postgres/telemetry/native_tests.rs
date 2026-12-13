@@ -689,4 +689,4 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
     assert!(captured.identity.qualifiers.contains_key("stats_since"));
 }
 
-use culprit_core::Provider as _;
+use culprit_core::ProviderReads as _;

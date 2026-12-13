@@ -1,7 +1,13 @@
 use super::*;
 use crate::query_store::payload::Payload;
+use crate::{
+    read::Parameter,
+    value::{Rec, Val},
+};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_mssql_knowledge::query_store::reads::plan_transport::Transfer;
+use culprit_mssql_knowledge::query_store::reads::plan_transport::{
+    COMPRESS_FROM_BYTES, ENCODED_COLUMN, PlanColumn, Transfer,
+};
 use flate2::{Compression, write::GzEncoder};
 use std::io::Write;
 
@@ -26,7 +32,7 @@ fn wire_row(column: &str, value: Val, size: usize) -> Rec {
 
 fn restore(row: &mut Rec, limit: usize) -> Result<()> {
     let parameters = [Parameter::Text("<ids/>".into()), Parameter::Integer(limit as i64)];
-    Decoder::for_columns(row.columns().map(|(name, _)| name), &parameters)?.unwrap().decode(row)
+    PlanColumn::for_columns(row.columns().map(|(name, _)| name), &parameters)?.unwrap().restore(row, inflate)
 }
 
 #[test]

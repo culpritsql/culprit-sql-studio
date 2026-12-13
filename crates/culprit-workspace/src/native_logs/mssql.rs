@@ -5,7 +5,8 @@ use culprit_core::{ImportedNativeEvents, events::ChangeEvent};
 use culprit_model::plan::{NativeLogLimits, digest};
 use culprit_model::{
     events::{EventKind, EventSource},
-    format, message,
+    i18n::MessageValue,
+    message,
 };
 use culprit_mssql_portable::plan::ImportedEventDeadlock;
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
@@ -44,8 +45,8 @@ fn project_batch(
                         MssqlExtendedEventKind::Attention { .. } => message!("native_logs.mssql.attention.title"),
                         MssqlExtendedEventKind::ErrorReported { number, severity, .. } => message!(
                             "native_logs.mssql.error.title",
-                            number = number.to_string(),
-                            severity = format::count(severity as f64)
+                            number = MessageValue::Digits(number.to_string()),
+                            severity = MessageValue::Count(severity as f64)
                         ),
                         MssqlExtendedEventKind::DeadlockReport { .. } => message!("native_logs.mssql.deadlock.title"),
                     },

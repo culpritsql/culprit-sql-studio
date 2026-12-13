@@ -13,6 +13,7 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
+from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
     RustNames, RustSources, after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end,
@@ -5418,6 +5419,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_family_fact_ownership(root, rust)
     verify_mysql_native_ownership(root, rust)
     verify_family_read_ownership(root, rust)
+    verify_pgwire_drivers(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_retired_engine_entries(root)

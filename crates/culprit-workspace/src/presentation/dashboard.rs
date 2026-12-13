@@ -1,6 +1,8 @@
 //! One dashboard projection for CLI and agent readers.
-use super::mask::{IdentityMasker, is_timestamp, is_timestamp_scan_id, mask_finding_id, mask_finding_id_str};
-use culprit_core::{Dashboard, Finding, ItemKind, Tile, TileKey, TileMetric, TileStatus};
+use super::mask::{
+    IdentityMasker, is_timestamp, is_timestamp_scan_id, mask_finding_id_for_redaction, mask_finding_id_str,
+};
+use culprit_core::{Dashboard, ItemKind, Report, Tile, TileKey, TileMetric, TileStatus};
 use culprit_model::{ResolvedEngine, error::Result, t};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use std::collections::BTreeMap;
@@ -43,22 +45,38 @@ fn project_signal(key: TileKey, id: &mut String, masker: &IdentityMasker<'_>) {
     *id = masker.mask(kind, id);
 }
 
+/// Keep the report's own issued links through a live refresh. A file without
+/// saved-owner provenance must retain its detached aliases even in a saved directory.
+pub struct DashboardIdentities {
+    finding_ids: BTreeMap<String, String>,
+    owned: bool,
+}
+
+impl DashboardIdentities {
+    pub fn from_report(report: &Report) -> Self {
+        let masker = IdentityMasker::for_report(report);
+        let finding_ids = report
+            .findings
+            .iter()
+            .map(|finding| (finding.id.to_string(), mask_finding_id_for_redaction(finding, &masker)))
+            .collect();
+        Self { finding_ids, owned: report.snapshot.redaction_stamps.is_some() }
+    }
+}
+
 pub fn project(
     dashboard: &mut Dashboard,
     engine: ResolvedEngine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-    findings: Option<&[Finding]>,
+    identities: &DashboardIdentities,
 ) -> Result<()> {
     if policy.allows_original() {
         return Ok(());
     }
-    let known: BTreeMap<String, String> = findings
-        .into_iter()
-        .flatten()
-        .map(|f| (f.id.to_string(), mask_finding_id(f, policy, masker).to_string()))
-        .collect();
-    let known_ref = (!known.is_empty()).then_some(&known);
+    let detached = IdentityMasker::unstamped();
+    let masker = if identities.owned { masker } else { &detached };
+    let known_ref = Some(&identities.finding_ids);
     dashboard.product = super::disclosure::sanitize_product_label(&dashboard.product, engine);
     dashboard.database = masker.mask_if(policy, SensitiveKind::DatabaseName, &dashboard.database);
     if !is_timestamp(&dashboard.taken_at) {
@@ -161,7 +179,7 @@ mod tests {
                 .collect();
         }
 
-        project(&mut dashboard, owner, policy, &masker, None).unwrap();
+        project(&mut dashboard, owner, policy, &masker, &DashboardIdentities::from_report(&report)).unwrap();
         assert_eq!(dashboard.taken_at, captured);
         for (key, _, _, valid) in cases {
             let events = &dashboard.tile(key).unwrap().items;
@@ -213,10 +231,11 @@ mod tests {
                 owner == &culprit_portable_roster::engine_ids::POSTGRES
             }
         }
-        project(&mut granted, owner, SqlDisclosure::at_publication(owner, &Grant), &masker, None).unwrap();
+        let identities = DashboardIdentities::from_report(&report);
+        project(&mut granted, owner, SqlDisclosure::at_publication(owner, &Grant), &masker, &identities).unwrap();
         assert_eq!(granted, dashboard);
 
-        project(&mut dashboard, owner, SqlDisclosure::redacted(owner), &masker, Some(&report.findings)).unwrap();
+        project(&mut dashboard, owner, SqlDisclosure::redacted(owner), &masker, &identities).unwrap();
         let tile = dashboard.tile(TileKey::Findings).unwrap();
         assert_eq!(tile.title, TileKey::Findings.label());
         assert_eq!(tile.metrics.iter().filter(|m| m.key == "high").count(), 1);

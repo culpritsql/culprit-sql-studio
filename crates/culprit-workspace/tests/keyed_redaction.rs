@@ -21,29 +21,28 @@ use culprit_workspace::{
 struct ReplayProvider(Snapshot);
 
 #[async_trait]
-impl Provider for ReplayProvider {
+impl culprit_core::ProviderReads for ReplayProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&self.0.server.engine).unwrap()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.0.server.clone())
     }
-
     async fn acquire(&self, connection: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         let mut s = self.0.clone();
         s.connection = connection.into();
         culprit_core::SnapshotAcquisition::from_snapshot(s)
     }
+}
 
+#[async_trait]
+impl Provider for ReplayProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::invalid("unused"))
     }
-
     async fn live(&self) -> Result<LiveState> {
         Err(Error::invalid("unused"))
     }
-
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("unused"))
     }
@@ -406,6 +405,54 @@ fn an_external_digest_cannot_assert_its_own_shared_tokens() {
     assert!(RedactionToken::parse(host).is_ok());
     assert_ne!(host, &forged);
     assert!(!serde_json::to_string(&first).unwrap().contains(&forged));
+}
+
+#[tokio::test]
+async fn digest_links_follow_verified_ownership_and_the_detached_directory() {
+    use std::{collections::BTreeSet, path::Path};
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = provisioned_workspace(
+        &home.path().join("workspace"),
+        Arc::new(Memory::default()),
+        fixture_snapshot_with_canaries("digest-link"),
+        false,
+    );
+    let scan = crate::observed::run(&ws, culprit_core::ProviderReadKind::Scan, async |operation| {
+        ws.scan("shop", &SnapshotOptions::default(), operation).await
+    })
+    .await
+    .unwrap();
+    let saved = ws.reports().directory("shop").unwrap().join(format!("{}.json", scan.snapshot.id));
+    let imported = home.path().join("source.json");
+    std::fs::copy(&saved, &imported).unwrap();
+    let links = |report: Option<&Path>, since: Option<&Path>| {
+        let digest = ws
+            .reports()
+            .digest(culprit_workspace::DigestOptions { name: Some("shop"), report, since, top: 100, top_queries: 5 })
+            .unwrap();
+        let ids = digest
+            .findings
+            .into_iter()
+            .filter(|finding| finding.check == "duplicate-index")
+            .map(|finding| finding.id)
+            .collect::<BTreeSet<_>>();
+        assert!(ids.len() >= 2);
+        for id in &ids {
+            assert!(culprit_model::RedactionToken::parse(id.strip_prefix("duplicate-index:").unwrap()).is_ok());
+        }
+        ids
+    };
+    let owned = links(None, None);
+    let explicit = links(Some(&saved), None);
+    let detached = links(Some(&imported), None);
+    assert!(owned.is_disjoint(&explicit));
+    assert!(owned.is_disjoint(&detached));
+    assert!(explicit.is_disjoint(&detached));
+    // A user-supplied previous scan forces a detached comparison even if the
+    // current scan's owner is verified and the baseline claims the same owner.
+    assert_eq!(links(None, Some(&imported)), explicit);
+    assert_eq!(links(None, None), owned);
 }
 
 #[tokio::test]
@@ -824,6 +871,7 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
         ws.reports().select_at("shop", &report_id, never_select).err().unwrap(),
         ws.reports().at("shop", &report_id).err().unwrap(),
         ws.agent_read("shop").unwrap().identity_masker().err().unwrap(),
+        ws.agent_read("shop").unwrap().audit_statement("SELECT 1", &[]).err().unwrap(),
     ] {
         assert_eq!(error.code, ErrorCode::PermissionDenied);
         assert_eq!(error.message, culprit_model::t!("engine.secrets.redaction_key_unavailable"));

@@ -41,6 +41,7 @@ mod compiler_gateways;
 mod conn;
 #[cfg(test)]
 mod database_identity;
+#[cfg(test)]
 mod database_properties;
 pub mod deadlocks;
 mod foreign_keys;
@@ -71,6 +72,7 @@ pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRea
 pub use native_failures::ExtendedEventsCapture;
 pub use read::qualification::AdmitQualificationPhase;
 pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
+#[cfg(test)]
 mod numa_nodes;
 #[cfg(test)]
 mod oom_events;
@@ -131,6 +133,7 @@ pub use telemetry::{
     GrantCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
     ResourceHistorySelection, TaskSpaceCapture, WorkerCapture, require_retained_cache_budget,
 };
+#[cfg(test)]
 mod tempdb_metadata_memory;
 #[cfg(any(test, feature = "native-test-support"))]
 mod test_support;

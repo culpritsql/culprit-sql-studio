@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    read::{Parameter, ReadError, ReadResult, ReadSession},
+    read::{NativeRead, Parameter, ReadError, ReadResult, ReadSession},
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
@@ -93,18 +93,12 @@ fn reader_with_replies(
     family: MssqlChangeCaptureFamily,
     budget: &CollectionBudget,
     generation: Option<u64>,
-) -> (ChangeCaptureReader<Reader>, Arc<Trace>) {
+) -> (FrozenReader<Reader, Capture>, Arc<Trace>) {
     let bounded = bounded_budget(budget);
     let trace = Arc::new(Trace::default());
     let native = FakeRead::new(rows).with_query_limit(bounded.max_queries);
     let io = Reader { native, trace: trace.clone(), generation };
-    (
-        ChangeCaptureReader {
-            io,
-            capture: Capture::new(family, bounded.max_snapshot_rows, "fixture.invalid".into(), 1433),
-        },
-        trace,
-    )
+    (FrozenReader::bind(io, Capture::new(family, bounded.max_snapshot_rows, "fixture.invalid".into(), 1433)), trace)
 }
 
 #[tokio::test]

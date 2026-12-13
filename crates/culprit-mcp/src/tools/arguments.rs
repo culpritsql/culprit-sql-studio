@@ -281,7 +281,7 @@ impl EngineAdmission {
         let classification = classify(statement, engine);
         if let Some(audit) = self.0 {
             audit
-                .send(AuditFields::Statement(source.audit_statement(text, indexes)))
+                .send(AuditFields::Statement(source.audit_statement(text, indexes)?))
                 .map_err(|_| culprit_model::error_detail::CollectionStop::Cancelled.error())?;
         }
         Ok((statement, classification))

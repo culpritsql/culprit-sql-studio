@@ -1,6 +1,6 @@
 //! One held native Activity reader. A selected census population shares enrichment and presentation facts.
-pub type ActivityApproval =
-    crate::activity::profile::ActivityReadApproval<Arc<dyn culprit_protocol::text_query::ReadBinding>>;
+pub mod live;
+pub use crate::activity::profile::ActivityBinding as ActivityApproval;
 
 pub mod blocking;
 pub mod capture;
@@ -33,7 +33,6 @@ use culprit_protocol::activity::{ActivityDetailStatus, ActivityWaitOwner};
 use culprit_protocol::activity::{ActivityFrameParticipant, ActivityIndex as NativeActivityIndex};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 const DETAIL_METADATA_ALLOWANCE: u32 = 4096;
 pub use crate::activity::reads::{ActivityContext, IdentityDetail, page_server_reads, sql};

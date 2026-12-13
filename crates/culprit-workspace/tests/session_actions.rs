@@ -58,13 +58,23 @@ impl Default for State {
 
 struct NativeAction(Arc<State>);
 #[async_trait]
-impl Provider for NativeAction {
+impl culprit_core::ProviderReads for NativeAction {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
+    async fn probe(&self) -> Result<ServerInfo> {
+        Err(unused())
+    }
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        Err(unused())
+    }
+}
+
+#[async_trait]
+impl Provider for NativeAction {
     fn session_actions(&self) -> Vec<SessionAction> {
         if self.0.supported.load(Ordering::Acquire) {
             vec![SessionAction::Cancel, SessionAction::Terminate]
@@ -102,12 +112,6 @@ impl Provider for NativeAction {
         self.0.uncertain.store(self.0.uncertain_after_signal.load(Ordering::Acquire), Ordering::Release);
         // This is a recorded dispatch after precheck, never an atomic native generation-CAS claim.
         Ok(SessionActionOutcome::SignalSent)
-    }
-    async fn probe(&self) -> Result<ServerInfo> {
-        Err(unused())
-    }
-    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
-        Err(unused())
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(unused())

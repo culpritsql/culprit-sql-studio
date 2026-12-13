@@ -421,7 +421,7 @@ impl CollectedScan {
         crate::redaction_ingress::stamp_input(&mut snapshot, &mut age_inputs, ingress);
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
         let mut report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
-        crate::redaction_ingress::stamp_finding_ids(&mut report, ingress);
+        crate::redaction_ingress::stamp_report_ids(&mut report, ingress);
         Ok(PreparedScan { dir, report, previous, changes })
     }
 }

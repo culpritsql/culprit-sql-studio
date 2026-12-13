@@ -60,7 +60,7 @@ fn failure() -> Error {
         .with_detail(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit))
 }
 #[async_trait]
-impl Provider for FixtureProvider {
+impl culprit_core::ProviderReads for FixtureProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
@@ -136,7 +136,6 @@ impl Provider for FixtureProvider {
         }
         self.state.progress.lock().unwrap().clone().ok_or_else(|| Error::internal("no progress fixture"))
     }
-
     async fn recorded_changes_in(
         &self,
         _: &str,
@@ -147,6 +146,10 @@ impl Provider for FixtureProvider {
         }
         Ok(vec![])
     }
+}
+
+#[async_trait]
+impl Provider for FixtureProvider {
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Err(Error::internal("unused"))
     }

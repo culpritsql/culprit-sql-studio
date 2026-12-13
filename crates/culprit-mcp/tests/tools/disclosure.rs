@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::ProviderReads;
 use culprit_model::{
     AuthKind, ServerInfo,
     error::Result,
@@ -19,13 +20,14 @@ const FIX_CONNECTION: &str = "local-orders";
 const UNBOUND_FIX_SQL: &str = "SELECT $label$fixture_literal$label$";
 
 #[derive(Clone, Copy, PartialEq)]
-enum LivePause {
+enum ReadPause {
+    Replay,
     Provider,
     Shutdown,
 }
 
 struct ReadGate {
-    live_pause: LivePause,
+    pause_at: ReadPause,
     started: mpsc::Sender<()>,
     resume: Mutex<mpsc::Receiver<()>>,
 }
@@ -43,7 +45,7 @@ struct LiveReplay {
 }
 
 #[async_trait]
-impl Provider for LiveReplay {
+impl culprit_core::ProviderReads for LiveReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -53,24 +55,28 @@ impl Provider for LiveReplay {
     async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.inner.acquire(name, options).await
     }
+    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
+        Ok(None)
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        // Live has already validated the native route. Finalization still precedes MCP publication.
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Shutdown) {
+            gate.pause();
+        }
+        self.inner.source_shutdown()
+    }
+}
+
+#[async_trait]
+impl Provider for LiveReplay {
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.inner.run(sql, limit).await
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         Ok(self.inner.report.snapshot.workload.as_ref().unwrap().query(QUERY_ID).unwrap().plan.clone().unwrap())
     }
-    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
-        Ok(None)
-    }
-    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        // Live has already validated the native route. Finalization still precedes MCP publication.
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Shutdown) {
-            gate.pause();
-        }
-        self.inner.source_shutdown()
-    }
     async fn live(&self) -> Result<LiveState> {
-        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.live_pause == LivePause::Provider) {
+        if let Some(gate) = self.gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Provider) {
             gate.pause();
         }
         let mut live = self.inner.live().await?;
@@ -102,9 +108,13 @@ fn disclosure_fixture_with_plan(tag: &str, gate: Option<Arc<ReadGate>>, edit: im
     edit(query.plan.as_mut().unwrap());
     let saved = Arc::new(saved);
     let replay = saved.clone();
+    let replay_gate = gate.as_ref().filter(|gate| gate.pause_at == ReadPause::Replay).cloned();
     let factory: culprit_workspace::ProviderFactory =
         Arc::new(move |_, _| Ok(Box::new(LiveReplay { inner: Replay { report: replay.clone() }, gate: gate.clone() })));
-    let f = fixture_with_factory(tag, Some(factory));
+    let f = fixture_configured(tag, Some(factory), |ws| match replay_gate {
+        Some(gate) => ws.with_check(gate),
+        None => ws,
+    });
     reports::save_for_connection(&f.ws, CONNECTION, &saved).unwrap();
     f
 }
@@ -126,9 +136,16 @@ fn assert_no_literals(response: &Value) {
     }
 }
 
-struct UnboundFix;
+#[derive(Default)]
+struct UnboundFix {
+    runs: std::sync::atomic::AtomicUsize,
+}
 
 impl UnboundFix {
+    fn runs(&self) -> usize {
+        self.runs.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn check_id() -> culprit_model::CheckId {
         culprit_model::CheckId::parse("test.unbound-fix").unwrap()
     }
@@ -152,6 +169,7 @@ impl culprit_core::Check for UnboundFix {
         _: culprit_model::engine_access::EngineAccess,
         _: culprit_model::engine_access::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let check = Self::check_id();
         let finding = culprit_model::finding::Finding {
             id: culprit_model::FindingId::new(&check, "orders").unwrap(),
@@ -198,8 +216,9 @@ fn expected_plugin_finding_id(
     format!("finding:{token}")
 }
 
-fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
-    let f = fixture_configured(tag, None, |ws| ws.with_check(Arc::new(UnboundFix)));
+fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding, Arc<UnboundFix>) {
+    let check = Arc::new(UnboundFix::default());
+    let f = fixture_configured(tag, None, |ws| ws.with_check(check.clone()));
     f.ws.connections()
         .add(NewConnection {
             name: FIX_CONNECTION.into(),
@@ -214,12 +233,12 @@ fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding) {
     reports::save_for_connection(&f.ws, FIX_CONNECTION, &report).unwrap();
     let finding = report.findings.into_iter().find(|f| f.check == "test.unbound-fix").unwrap();
     assert_eq!(finding.fix.as_ref().unwrap().sql, Some(culprit_model::SuggestedSql::user_statement(UNBOUND_FIX_SQL)));
-    (f, finding)
+    (f, finding, check)
 }
 
 #[tokio::test]
 async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
-    let (f, finding) = unbound_fix_fixture("unbound-fix");
+    let (f, finding, _) = unbound_fix_fixture("unbound-fix");
     let server = server(&f, Options::default());
     let id = finding.id.as_str();
     let list_args = json!({"connection": FIX_CONNECTION, "limit": 100});
@@ -294,15 +313,48 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
 }
 
 #[tokio::test]
+async fn copied_report_cannot_issue_or_resolve_the_saved_owners_finding_links() {
+    let (f, finding, _) = unbound_fix_fixture("detached-finding-links");
+    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let server = server(&f, Options::default());
+    let owner = f.ws.agent_read(FIX_CONNECTION).unwrap();
+    let public_id = expected_plugin_finding_id(&owner.identity_masker().unwrap(), finding.id.as_str());
+    let args = json!({"connection": FIX_CONNECTION, "id": &public_id});
+    let owned = success(&server, "finding", args.clone()).await;
+    assert_eq!(owned["id"], public_id);
+
+    // Keep the content and file location identical. The copy has no saved-route provenance.
+    let directory = f.ws.reports().directory(FIX_CONNECTION).unwrap();
+    let saved = reports::latest(&directory, None).unwrap().unwrap();
+    reports::save(&directory, &saved).unwrap();
+    let list = success(&server, "findings", json!({"connection": FIX_CONNECTION, "limit": 100})).await;
+    let detached_id = format!("finding:{}", culprit_model::REDACTED_PLACEHOLDER);
+    assert!(list["findings"].as_array().unwrap().iter().any(|entry| entry["id"] == detached_id));
+    assert!(!list.to_string().contains(&public_id));
+    let (failed, error) = call(&server, "finding", args).await;
+    assert!(failed, "{error}");
+    let detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &detached_id})).await;
+    assert_eq!(detail["id"], detached_id);
+    let export =
+        success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": &detached_id})).await;
+    assert!(export["markdown"].as_str().unwrap().contains(&detached_id));
+    assert!(!export.to_string().contains(&public_id));
+}
+
+#[tokio::test]
 async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
-    let (f, finding) = unbound_fix_fixture("unbound-dashboard-fix");
+    let (f, finding, check) = unbound_fix_fixture("unbound-dashboard-fix");
     let server = server(&f, Options::default());
     let args = json!({"connection": FIX_CONNECTION, "live": false});
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Query).unwrap();
+    let runs = check.runs();
     let full = success(&server, "dashboard", args.clone()).await;
+    assert_eq!(check.runs(), runs + 1, "one replay selects the full dashboard");
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
+    let runs = check.runs();
     let stats = success(&server, "dashboard", args).await;
+    assert_eq!(check.runs(), runs + 1, "redaction must use the same selected findings");
     let findings = |reply: &Value| {
         reply["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "findings").unwrap().clone()
     };
@@ -712,7 +764,7 @@ async fn paused_read(
         tool,
         tag,
         options,
-        LivePause::Shutdown,
+        ReadPause::Shutdown,
         |ws| {
             ws.set_agent_access(CONNECTION, initial).unwrap();
         },
@@ -727,23 +779,23 @@ async fn gated_read(
     tool: &str,
     tag: &str,
     options: Options,
-    live_pause: LivePause,
+    pause_at: ReadPause,
     setup: impl FnOnce(&Workspace),
     edit: impl FnOnce(&Workspace) + Send + 'static,
 ) -> ((bool, Value), bool) {
     let (started, reached) = mpsc::channel();
     let (resume, receiver) = mpsc::channel();
-    let gate = Arc::new(ReadGate { live_pause, started, resume: Mutex::new(receiver) });
+    let pause_at = if tool == "query" { ReadPause::Replay } else { pause_at };
+    let gate = Arc::new(ReadGate { pause_at, started, resume: Mutex::new(receiver) });
     let f = disclosure_fixture(&format!("{tag}-{tool}"), Some(gate.clone()));
-    let (s, args) = if tool == "query" {
-        let workspace = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-            .with_check(gate.clone());
-        (CulpritMcp::new(Arc::new(workspace), options), json!({"connection":CONNECTION,"query_id":QUERY_ID}))
+    let s = server(&f, options);
+    let args = if tool == "query" {
+        json!({"connection":CONNECTION,"query_id":QUERY_ID})
     } else {
-        (server(&f, options), json!({"connection":CONNECTION}))
+        json!({"connection":CONNECTION})
     };
     setup(&f.ws);
-    let writer = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let writer = f.reopen(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let change = std::thread::spawn(move || match reached.recv_timeout(Duration::from_secs(10)) {
         Ok(()) => {
             edit(&writer);
@@ -846,7 +898,7 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
             tool,
             "duplicate-id",
             Options::default(),
-            LivePause::Shutdown,
+            ReadPause::Shutdown,
             |ws| {
                 ws.set_agent_access("replay-hidden", AgentAccess::Query).unwrap();
                 let path = ws.paths().connections_file();
@@ -879,7 +931,7 @@ async fn identity_refusals_hide_whether_the_old_alias_was_reassigned_during_live
                 tool,
                 "moved-during-read",
                 Options::default(),
-                LivePause::Provider,
+                ReadPause::Provider,
                 |_| {},
                 move |ws| {
                     ws.connections().rename(CONNECTION, "original-source").unwrap();
@@ -1960,7 +2012,7 @@ fn deadlock_advice_sql(body: &Value) -> &str {
 }
 
 #[async_trait]
-impl Provider for CanarySweepProvider {
+impl culprit_core::ProviderReads for CanarySweepProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -1969,17 +2021,6 @@ impl Provider for CanarySweepProvider {
     }
     async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.inner.acquire(name, options).await
-    }
-    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.inner.run(sql, limit).await
-    }
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let mut plan = self.inner.explain(sql, mode).await?;
-        plan.edit_portable(|plan_fields| {
-            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
-            Ok(())
-        })?;
-        Ok(plan)
     }
     async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
         self.inner.stored_plan(query_id, plan_id).await
@@ -2095,33 +2136,6 @@ impl Provider for CanarySweepProvider {
             active_sessions: Some(1.0),
             notes: vec!["CANARY_ENGINE_ERR_WAIT_NOTE_canary_secret_login_9214".into()],
         })
-    }
-    async fn live(&self) -> Result<LiveState> {
-        let mut live = self.inner.live().await?;
-        live.notes = vec!["CANARY_ENGINE_ERR_LIVE_NOTE_3319".into()];
-        live.sessions = [
-            json!({
-                "id": "9876542",
-                "state": "running",
-                "user": "canary_secret_login_9214",
-                "host": "canary_secret_host_6352.internal",
-                "application": "canary_secret_app_5109",
-                "sql": SQL,
-            }),
-            json!({
-                "id": "9876543",
-                "state": "waiting",
-                "blocked_by": "9876542",
-                "user": "canary_secret_login_9214",
-                "host": "canary_secret_host_6352.internal",
-                "application": "canary_secret_app_5109",
-                "sql": SQL,
-            }),
-        ]
-        .map(|row| serde_json::from_value(row).unwrap())
-        .into();
-        live.blocking = culprit_core::blocking::analyze_in(self.engine().spec(), &live.sessions, &[], &[]);
-        Ok(live)
     }
     async fn deadlocks_in(
         &self,
@@ -2266,6 +2280,48 @@ impl Provider for CanarySweepProvider {
         .detail("CANARY_ENGINE_ERR_EVENT_DETAIL_3319");
         ev.by = Some("canary_secret_login_9214".into());
         Ok(vec![ev])
+    }
+}
+
+#[async_trait]
+impl Provider for CanarySweepProvider {
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.inner.run(sql, limit).await
+    }
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        let mut plan = self.inner.explain(sql, mode).await?;
+        plan.edit_portable(|plan_fields| {
+            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
+            Ok(())
+        })?;
+        Ok(plan)
+    }
+    async fn live(&self) -> Result<LiveState> {
+        let mut live = self.inner.live().await?;
+        live.notes = vec!["CANARY_ENGINE_ERR_LIVE_NOTE_3319".into()];
+        live.sessions = [
+            json!({
+                "id": "9876542",
+                "state": "running",
+                "user": "canary_secret_login_9214",
+                "host": "canary_secret_host_6352.internal",
+                "application": "canary_secret_app_5109",
+                "sql": SQL,
+            }),
+            json!({
+                "id": "9876543",
+                "state": "waiting",
+                "blocked_by": "9876542",
+                "user": "canary_secret_login_9214",
+                "host": "canary_secret_host_6352.internal",
+                "application": "canary_secret_app_5109",
+                "sql": SQL,
+            }),
+        ]
+        .map(|row| serde_json::from_value(row).unwrap())
+        .into();
+        live.blocking = culprit_core::blocking::analyze_in(self.engine().spec(), &live.sessions, &[], &[]);
+        Ok(live)
     }
 }
 
@@ -2971,7 +3027,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
         report_path: PathBuf,
     }
     #[async_trait]
-    impl Provider for CorruptDuringLive {
+    impl culprit_core::ProviderReads for CorruptDuringLive {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
@@ -2981,17 +3037,21 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
+        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+            self.inner.stored_plan(query_id, plan_id).await
+        }
+    }
+
+    #[async_trait]
+    impl Provider for CorruptDuringLive {
         async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
             self.inner.run(sql, limit).await
         }
         async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
             self.inner.explain(sql, mode).await
         }
-        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
-            self.inner.stored_plan(query_id, plan_id).await
-        }
         async fn live(&self) -> Result<LiveState> {
-            // Corrupt the saved report after `dashboard_on` read it, so the follow-up `source.report` fails.
+            // Corrupt only after the dashboard has admitted its source for this request.
             std::fs::write(&self.report_path, b"{corrupt json").unwrap();
             self.inner.live().await
         }
@@ -3008,11 +3068,30 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let dir = f.ws.reports().directory(CONNECTION).unwrap();
     let report_id = f.ws.reports().history(CONNECTION).unwrap()[0].id.clone();
-    *path_slot.lock().unwrap() = Some(dir.join(format!("{report_id}.json")));
+    let path = dir.join(format!("{report_id}.json"));
+    *path_slot.lock().unwrap() = Some(path.clone());
 
     let s = server(&f, Options::default());
-    let (failed, body) = call(&s, "dashboard", json!({ "connection": CONNECTION, "live": true })).await;
-    assert!(failed, "dashboard on Stats must not swallow saved-report read errors: {body}");
+    let args = |live: bool| json!({"connection": CONNECTION, "live": live});
+    let saved = success(&s, "dashboard", args(false)).await;
+    let observed = success(&s, "dashboard", args(true)).await;
+    assert_eq!(std::fs::read(path).unwrap(), b"{corrupt json", "the live read must exercise the mutation");
+    assert_eq!(observed["report_id"], saved["report_id"]);
+    assert_eq!(observed["database"], saved["database"]);
+    let findings = |value: &Value| {
+        value["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == "findings").unwrap().clone()
+    };
+    let selected = findings(&saved);
+    assert!(selected["items"].as_array().unwrap().iter().any(|item| item["finding_id"].is_string()));
+    assert_eq!(findings(&observed), selected, "refresh must publish the original finding links");
+
+    // A later request must read the damaged saved input and fail before using live data.
+    for live in [false, true] {
+        let (failed, body) = call(&s, "dashboard", args(live)).await;
+        assert!(failed, "dashboard on Stats must not swallow saved-report read errors: {body}");
+        assert_eq!(body["error"]["code"], "invalid_input", "{body}");
+        assert!(body.get("tiles").is_none());
+    }
 }
 
 #[tokio::test]
@@ -3024,7 +3103,7 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         period_calls: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl Provider for CountingChangesProvider {
+    impl culprit_core::ProviderReads for CountingChangesProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
@@ -3034,17 +3113,8 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
-        async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-            self.inner.run(sql, limit).await
-        }
-        async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-            self.inner.explain(sql, mode).await
-        }
         async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
             self.inner.stored_plan(query_id, plan_id).await
-        }
-        async fn live(&self) -> Result<LiveState> {
-            self.inner.live().await
         }
         async fn period_stats(
             &self,
@@ -3054,6 +3124,19 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         ) -> Result<Option<culprit_model::changes::PeriodData>> {
             self.period_calls.fetch_add(1, Ordering::SeqCst);
             Ok(None)
+        }
+    }
+
+    #[async_trait]
+    impl Provider for CountingChangesProvider {
+        async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+            self.inner.run(sql, limit).await
+        }
+        async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+            self.inner.explain(sql, mode).await
+        }
+        async fn live(&self) -> Result<LiveState> {
+            self.inner.live().await
         }
     }
 
@@ -3091,7 +3174,7 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
         progress_calls: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl Provider for CountingProgressProvider {
+    impl culprit_core::ProviderReads for CountingProgressProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
@@ -3101,14 +3184,26 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
         async fn acquire(&self, name: &str, options: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
             self.inner.acquire(name, options).await
         }
+        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
+            self.inner.stored_plan(query_id, plan_id).await
+        }
+        async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
+            self.progress_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(culprit_core::QueryProgress::unobserved(
+                session,
+                self.inner.engine().id(),
+                "2026-10-11T12:00:00Z".into(),
+            ))
+        }
+    }
+
+    #[async_trait]
+    impl Provider for CountingProgressProvider {
         async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
             self.inner.run(sql, limit).await
         }
         async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
             self.inner.explain(sql, mode).await
-        }
-        async fn stored_plan(&self, query_id: &str, plan_id: &str) -> Result<Option<Plan>> {
-            self.inner.stored_plan(query_id, plan_id).await
         }
         async fn live(&self) -> Result<LiveState> {
             self.live_calls.fetch_add(1, Ordering::SeqCst);
@@ -3125,14 +3220,6 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
                 .unwrap(),
             ];
             Ok(live)
-        }
-        async fn query_progress(&self, session: &str, _with_plan: bool) -> Result<culprit_core::QueryProgress> {
-            self.progress_calls.fetch_add(1, Ordering::SeqCst);
-            Ok(culprit_core::QueryProgress::unobserved(
-                session,
-                self.inner.engine().id(),
-                "2026-10-11T12:00:00Z".into(),
-            ))
         }
     }
 
@@ -3203,7 +3290,7 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
             }
             if let Some(q) = snap.workload.as_mut().and_then(|w| w.queries.first_mut()) {
                 q.text =
-                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret'"
+                    "SELECT id FROM canary_lint_db_qualifier.public.orders WHERE note = 'canary_lint_literal_secret' /* canary_lint_comment_secret */"
                         .into();
             }
         }
@@ -3227,26 +3314,32 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
     let s_clean = server(&clean, Options::default());
     let s_canary = server(&canary, Options::default());
 
-    // Probing a column named after the planted 3-part DB qualifier must NOT change lint output on Stats.
-    let probe_sql = "ALTER TABLE public.orders DROP COLUMN canary_lint_db_qualifier;";
-    let (clean_failed, clean_probe) =
-        call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
-    let (canary_failed, canary_probe) =
-        call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
-    assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
-    assert_eq!(
-        clean_probe["findings"], canary_probe["findings"],
-        "lint_sql findings on Stats must not depend on masked snapshot properties"
-    );
-    assert_eq!(
-        clean_probe["error"], canary_probe["error"],
-        "lint_sql error text on Stats must not depend on masked snapshot properties"
-    );
-    let serialized = canary_probe.to_string();
-    for secret in
-        ["canary_lint_db_secret", "canary_lint_host_secret", "canary_lint_default_secret", "canary_lint_literal_secret"]
-    {
-        assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+    // Qualifiers, literal values and comments never establish a column reference.
+    for name in ["canary_lint_db_qualifier", "canary_lint_literal_secret", "canary_lint_comment_secret"] {
+        let probe_sql = format!("ALTER TABLE public.orders DROP COLUMN {name};");
+        let (clean_failed, clean_probe) =
+            call(&s_clean, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+        let (canary_failed, canary_probe) =
+            call(&s_canary, "lint_sql", json!({ "connection": "pg-lint", "sql": probe_sql })).await;
+        assert_eq!(clean_failed, canary_failed, "lint_sql error status changed when masked canary was planted");
+        assert_eq!(
+            clean_probe["findings"], canary_probe["findings"],
+            "lint_sql findings on Stats must not depend on masked snapshot properties"
+        );
+        assert_eq!(
+            clean_probe["error"], canary_probe["error"],
+            "lint_sql error text on Stats must not depend on masked snapshot properties"
+        );
+        let serialized = canary_probe.to_string();
+        for secret in [
+            "canary_lint_db_secret",
+            "canary_lint_host_secret",
+            "canary_lint_default_secret",
+            "canary_lint_literal_secret",
+            "canary_lint_comment_secret",
+        ] {
+            assert!(!serialized.contains(secret), "lint_sql on Stats leaked `{secret}`: {serialized}");
+        }
     }
 
     // Ordinary schema/table/column/index lint findings match between Stats and Query on the demo snapshot.

@@ -93,15 +93,26 @@ pub fn details(previous: bool, policy: QueryPolicy) -> String {
     format!("{body}{}", policy.hints())
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WaitScope {
     Database,
     Server,
     ElasticPool,
 }
+impl WaitScope {
+    pub fn for_scan(azure_sql_database: bool) -> Self {
+        if azure_sql_database { Self::Database } else { Self::Server }
+    }
+    pub(crate) fn view_name(self) -> &'static str {
+        match self {
+            Self::Database => "sys.dm_db_wait_stats",
+            Self::Server | Self::ElasticPool => "sys.dm_os_wait_stats",
+        }
+    }
+}
 pub fn waits_sql(scope: WaitScope) -> String {
     let pool = matches!(scope, WaitScope::ElasticPool);
-    let view = if matches!(scope, WaitScope::Database) { "sys.dm_db_wait_stats" } else { "sys.dm_os_wait_stats" };
+    let view = scope.view_name();
     let top = if pool { "/* culprit */ TOP (@P1) " } else { "" };
     let order = if pool { "ORDER BY wait_type " } else { "" };
     format!(

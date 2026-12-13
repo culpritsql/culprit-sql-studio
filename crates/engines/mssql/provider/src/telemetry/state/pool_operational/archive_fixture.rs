@@ -177,7 +177,7 @@ pub(super) fn pool_subject() -> CollectionSubject {
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn pool_operational_fixture(
     total: u32,
-    shutdown: SourceShutdown,
+    shutdown: culprit_protocol::SourceShutdown,
 ) -> Result<(CollectionSubject, CollectionBudget, crate::MssqlProvider)> {
     let subject = pool_subject();
     let budget = bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() });

@@ -26,7 +26,7 @@ use culprit_model::{
     derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRole, DerivedCausalRoleKind},
     error::Result,
     identity::FocusedRequestMembership,
-    key, t,
+    t,
 };
 use culprit_mssql_provider::native_test_support::{self, AG_REDO_STREAM_ROWS, AgRedoBlockingFixture, SourceEndpoint};
 use culprit_protocol::{

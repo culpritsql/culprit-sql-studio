@@ -9,7 +9,6 @@ use crate::collector::{
     synthesis::{SynthesisInput, SynthesisRequest},
 };
 use culprit_core::Provider;
-use culprit_core::blocking::*;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MetadataLockContextReceipt;
 use culprit_evidence::original_projection::OriginalProjection;
@@ -19,7 +18,6 @@ use culprit_model::{
     derived_diagnosis::DerivedAttributionStatus,
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
-    key,
 };
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
@@ -390,7 +388,12 @@ fn verify_gold(
     {
         return Err(invalid());
     }
-    if !incident.entry.reasons.contains(&culprit_model::t!("view.metadata_queue.issue.pending_native")) {
+    if !incident
+        .entry
+        .reasons
+        .iter()
+        .any(|reason| reason == &culprit_model::t!("view.metadata_queue.issue.pending_native"))
+    {
         return Err(invalid());
     }
     Ok(())

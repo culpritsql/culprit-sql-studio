@@ -13,7 +13,7 @@ pub(super) fn open_reader(
     port: u16,
 ) -> Result<OperationalCapture> {
     subject::is_shared(subject)?;
-    Ok(Box::new(OperationalReader::new(reader, subject.clone(), budget.clone(), host, port, None)))
+    Ok(Box::new(FrozenReader::bind(reader, Capture::new(subject.clone(), budget.clone(), host, port, None))))
 }
 
 pub(super) struct NativeOperational {

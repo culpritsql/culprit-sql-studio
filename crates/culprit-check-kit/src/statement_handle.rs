@@ -3,8 +3,8 @@ use culprit_model::engine_access::{CheckPlans, PlanView};
 use culprit_model::plan::{NativePlanFacts, NodeKind, PlanWire};
 use culprit_model::sql::lexer::opaque_identifier_spans;
 use culprit_model::sql::{
-    cte_write_target_for_grammar, is_session_statement, main_statement, statement_body, table_aliases_for_grammar,
-    tables_in_for_grammar,
+    cte_write_target_for_grammar, is_session_statement, main_statement, references_table_for_grammar, statement_body,
+    table_aliases_for_grammar, tables_in_for_grammar,
 };
 use culprit_model::workload::QueryStat;
 use culprit_model::{Profile, i18n::LabelPosition, t};
@@ -74,6 +74,9 @@ pub fn capitalize(s: &str) -> String {
 }
 
 pub fn mentions_word(text: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
     let lower = text.to_ascii_lowercase();
     let mut start = 0;
     while let Some(pos) = lower[start..].find(word) {
@@ -89,27 +92,41 @@ pub fn mentions_word(text: &str, word: &str) -> bool {
     false
 }
 
-/// With an opaque name, only a relation the lexer can identify supplies evidence.
-pub fn touches_table<P, C, V, W, T, F: NativePlanFacts>(
-    q: &QueryStat<P, C, V, W, T>,
-    plan: Option<&PlanWire<F>>,
-    qualified: &str,
-    table: &str,
-    grammar: &GrammarProfile,
-) -> bool {
-    if let Some(plan) = plan {
-        return plan.nodes().iter().any(|node| {
-            node.object.as_deref().is_some_and(|object| {
-                let object = object.to_ascii_lowercase().replace(['[', ']', '"'], "");
-                object == qualified || object.ends_with(&format!(".{qualified}")) || object == table
-            })
-        });
+/// Bind the target once for all statements in a snapshot. A bare table name in
+/// SQL text is evidence only when the catalog identifies a single target.
+pub struct TableTarget {
+    database: String,
+    schema: String,
+    table: String,
+    unambiguous: bool,
+}
+
+impl TableTarget {
+    pub fn new(database: &str, schema: &str, table: &str, unambiguous: bool) -> Self {
+        Self { database: database.to_owned(), schema: schema.to_owned(), table: table.to_owned(), unambiguous }
     }
-    if !mentions_word(&q.text, table) {
-        return false;
+
+    pub fn touched_by<P, C, V, W, T, F: NativePlanFacts>(
+        &self,
+        query: &QueryStat<P, C, V, W, T>,
+        plan: Option<&PlanWire<F>>,
+        grammar: &GrammarProfile,
+    ) -> bool {
+        if let Some(plan) = plan {
+            return plan.nodes().iter().any(|node| {
+                node.object.as_deref().is_some_and(|object| names_table(object, &self.schema, &self.table))
+            });
+        }
+        mentions_word(&query.text, &self.table.to_ascii_lowercase())
+            && references_table_for_grammar(
+                &query.text,
+                grammar,
+                &self.database,
+                &self.schema,
+                &self.table,
+                self.unambiguous,
+            )
     }
-    let Ok(opaque) = opaque_identifier_spans(&q.text, grammar) else { return false };
-    opaque.is_empty() || tables_in_for_grammar(&q.text, grammar).iter().any(|name| name == qualified || name == table)
 }
 
 /// Whether an object name as an engine writes it (`[app].[orders]`, `"public"."orders"`, `db.dbo.orders`, `orders`)
@@ -280,8 +297,18 @@ pub fn app_queries_with_profile<'a, P, C, V, W, T>(
     profile: &Profile,
     base_monitoring: impl Fn(&str) -> bool + 'a,
 ) -> impl Iterator<Item = &'a QueryStat<P, C, V, W, T>> {
+    indexed_app_queries(queries, profile, base_monitoring).map(|(_, query)| query)
+}
+
+/// Retain positions in the original workload for native contributions and parallel
+/// display projections. A filtered catalog statement never shifts another query's evidence.
+pub fn indexed_app_queries<'a, P, C, V, W, T>(
+    queries: &'a [QueryStat<P, C, V, W, T>],
+    profile: &Profile,
+    base_monitoring: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = (usize, &'a QueryStat<P, C, V, W, T>)> {
     let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
-    queries.iter().filter(move |q| !is_monitoring_with(&q.text, |text| base_monitoring(text), || policy))
+    queries.iter().enumerate().filter(move |(_, q)| !is_monitoring_with(&q.text, &base_monitoring, || policy))
 }
 
 /// "a read from Orders", "an UPDATE of Users" — a short handle for a query in titles.
@@ -477,6 +504,7 @@ mod tests {
     fn word_matching() {
         assert!(mentions_word("SELECT * FROM [dbo].[Orders] m", "orders"));
         assert!(!mentions_word("SELECT * FROM OrdersArchive", "orders"));
+        assert!(!mentions_word("SELECT * FROM orders", ""));
     }
 
     #[test]

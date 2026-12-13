@@ -391,3 +391,17 @@ fn the_existing_caller_budget_still_pays_setup_before_file_acquisition() {
         CollectionStop::QueryLimit
     );
 }
+
+#[tokio::test]
+async fn retry_cancellation_retires_the_completed_operational_frame() {
+    let mut script = replies(3, true);
+    script.insert(FINAL_PLATFORM, Err(ReadError::Stopped(CollectionStop::Cancelled)));
+    let mut source = file_source(script, &budget());
+    source.observe().await.unwrap();
+    let error = source.observe().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+    let attempts = source.query_count();
+    assert!(source.verify().await.is_err());
+    assert_eq!(source.query_count(), attempts);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}

@@ -33,10 +33,7 @@ impl TelemetryProvider for CursorProvider {
 }
 
 #[async_trait]
-impl Provider for CursorProvider {
-    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
-        Some(self)
-    }
+impl culprit_core::ProviderReads for CursorProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MYSQL)).unwrap()
     }
@@ -45,6 +42,13 @@ impl Provider for CursorProvider {
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         unreachable!()
+    }
+}
+
+#[async_trait]
+impl Provider for CursorProvider {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
+        Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
         unreachable!()

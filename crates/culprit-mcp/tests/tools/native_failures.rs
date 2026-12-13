@@ -52,38 +52,25 @@ impl NativeFailure {
 }
 
 #[async_trait]
-impl Provider for NativeFailure {
+impl culprit_core::ProviderReads for NativeFailure {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.native.engine()
     }
-
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.fixture_snapshot().server)
     }
-
-    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        self.native.explain(sql, mode).await
-    }
-
     async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
         self.native.query_progress(session, with_plan).await
     }
-
     async fn last_actual_plan(
         &self,
         request: &culprit_protocol::RetainedActualPlanRequest,
     ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
         self.native.last_actual_plan(request).await
     }
-
-    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
-        self.native.explain_recorded(statement).await
-    }
-
     async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
         self.native.stored_plan(query, plan).await
     }
-
     async fn deadlocks_in(
         &self,
         hours: f64,
@@ -91,14 +78,6 @@ impl Provider for NativeFailure {
     ) -> Result<culprit_model::deadlock::DeadlockReport> {
         self.native.deadlocks_in(hours, engine).await
     }
-
-    async fn live(&self) -> Result<LiveState> {
-        if self.forward_live {
-            return self.native.live().await;
-        }
-        Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
-    }
-
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         let mut snapshot = self.fixture_snapshot();
         let mut coverage = Coverage::default();
@@ -114,17 +93,30 @@ impl Provider for NativeFailure {
         coverage.append_to(&mut snapshot);
         culprit_core::SnapshotAcquisition::from_snapshot(snapshot)
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        self.native.source_shutdown()
+    }
+}
 
+#[async_trait]
+impl Provider for NativeFailure {
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        self.native.explain(sql, mode).await
+    }
+    async fn explain_recorded(&self, statement: culprit_protocol::RecordedStatement<'_>) -> Result<Plan> {
+        self.native.explain_recorded(statement).await
+    }
+    async fn live(&self) -> Result<LiveState> {
+        if self.forward_live {
+            return self.native.live().await;
+        }
+        Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
+    }
     async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
         self.native.statement_types(sql).await
     }
-
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         self.native.run(sql, limit).await
-    }
-
-    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        self.native.source_shutdown()
     }
 }
 
@@ -165,10 +157,11 @@ fn fixture_native(
     let dir = std::env::temp_dir().join(format!("culprit-mcp-native-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let secrets = Arc::new(Memory::default());
     let ws = Workspace::create_in(
         dir.join("workspace"),
-        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-        std::sync::Arc::new(culprit_workspace::secrets::Memory::default()),
+        Arc::new(culprit_portable_roster::builtin_roster()),
+        secrets.clone(),
     )
     .unwrap()
     .with_provider(
@@ -192,7 +185,7 @@ fn fixture_native(
             ..Default::default()
         })
         .unwrap();
-    Fixture { ws: Arc::new(ws), dir }
+    Fixture { ws: Arc::new(ws), dir, secrets }
 }
 
 fn sqlite_source(tag: &str) -> Fixture {
@@ -339,13 +332,20 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
     ] {
         let dir = std::env::temp_dir().join(format!("culprit-mcp-race-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let secrets =
-            Arc::new(ReassignOnGet { dir: dir.clone(), memory: Memory::default(), observed: AtomicBool::new(false) });
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        let keys = Arc::new(Memory::default());
+        Workspace::create_in(&dir, roster.clone(), keys.clone()).unwrap();
+        let secrets = Arc::new(ReassignOnGet {
+            dir: dir.clone(),
+            keys,
+            credentials: Memory::default(),
+            observed: AtomicBool::new(false),
+        });
         let never_open = Arc::new(|_: &ConnectionSpec, _| -> Result<Box<dyn Provider>> {
             panic!("a provider opened after the admitted route moved")
         });
         let ws = Arc::new(
-            Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            Workspace::open_in(&dir, roster)
                 .with_secrets(secrets.clone())
                 .unwrap()
                 .with_provider(
@@ -371,7 +371,7 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
                 .unwrap();
             ws.set_agent_access(name, AgentAccess::Query).unwrap();
         }
-        let fixture = Fixture { dir, ws };
+        let fixture = Fixture { dir, ws, secrets: secrets.clone() };
         let (failed, body) = call(&server(&fixture, Options::default()), tool, args).await;
         assert!(secrets.observed.load(Ordering::SeqCst), "{tag}: {body}");
         assert!(failed, "{tag}: {body}");
@@ -382,25 +382,31 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
 
 struct ReassignOnGet {
     dir: PathBuf,
-    memory: Memory,
+    keys: Arc<Memory>,
+    credentials: Memory,
     observed: AtomicBool,
 }
 
 impl SecretStore for ReassignOnGet {
     fn get(&self, account: &str) -> Result<Option<Secret>> {
+        // Change the route during password resolution, after the audit fingerprint was sealed.
+        if let Some(key) = self.keys.get(account)? {
+            return Ok(Some(key));
+        }
         assert!(!self.observed.swap(true, Ordering::SeqCst));
-        let ws = Workspace::open_in(&self.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        let ws = Workspace::open_in(&self.dir, Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_secrets(self.keys.clone())?;
         ws.connections().rename("replay-demo", "original")?;
         ws.connections().rename("replacement", "replay-demo")?;
-        self.memory.get(account)
+        self.credentials.get(account)
     }
 
     fn set(&self, account: &str, secret: &Secret) -> Result<()> {
-        self.memory.set(account, secret)
+        self.credentials.set(account, secret)
     }
 
     fn delete(&self, account: &str) -> Result<()> {
-        self.memory.delete(account)
+        self.credentials.delete(account)
     }
 }
 

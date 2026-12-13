@@ -1,4 +1,5 @@
 use super::*;
+use crate::read::Parameter;
 use crate::{
     live::tests::support::{authority, platform, session, signalled, target},
     resources::test_support::{FakeRead, replace},
@@ -134,12 +135,12 @@ async fn fresh_native_prelogin_or_missing_establishment_withholds_kill_even_for_
         ]);
         assert!(terminate(&mut reader).await.is_err());
         assert_eq!(reader.calls.len(), 3);
-        assert!(reader.calls[2].sql.contains(ESTABLISHED_SESSION_SQL));
+        let sql = &reader.calls[2].sql;
+        assert!(sql.contains(ESTABLISHED_SESSION_SQL));
+        assert!(sql.contains("CONVERT(date,s.login_time)<>CONVERT(date,'19000101',112)"));
+        assert!(sql.contains("LOWER(s.status) NOT IN(N'dormant',N'preconnect')"));
         no_kill(&reader);
     }
-    let sql = target_sql();
-    assert!(sql.contains("CONVERT(date,s.login_time)<>CONVERT(date,'19000101',112)"));
-    assert!(sql.contains("LOWER(s.status) NOT IN(N'dormant',N'preconnect')"));
     assert!(guarded_kill(42).contains(ESTABLISHED_SESSION_SQL), "the final native race guard repeats the same policy");
 }
 
@@ -252,6 +253,7 @@ async fn an_equal_native_tuple_on_a_replaced_control_connection_cannot_authorize
 #[tokio::test]
 async fn boxed_native_owner_checks_and_dispatch_fit_the_same_eight_query_budget() {
     use crate::instance::test_support::{epoch, metadata};
+    use culprit_mssql_knowledge::local_source::Context;
     let database = replace(&crate::activity::database_context::tests::row(3), &[("replica_id", Val::Null)]);
     let mut original = FakeRead::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![database.clone()])]);
     let context = Context::read(&mut original, "fixture.invalid", 1433).await.unwrap();
