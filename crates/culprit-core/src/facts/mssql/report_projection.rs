@@ -2,13 +2,13 @@
 use super::{MssqlFact, ReadableSecondaryRecoveryAnswer, ReadableSecondaryRecoveryReport};
 use culprit_model::i18n::ReportText;
 use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};
-use culprit_mssql::request_work::original::MssqlCurrentRequestPlan;
 
 pub(crate) trait MssqlReportFact {
     fn native_failure_descriptor(&self)
     -> Option<crate::analysis::views::native_failures::NativeFailureDescriptor<'_>>;
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
@@ -54,46 +54,19 @@ impl MssqlReportFact for MssqlFact {
 
     fn request_work_entry(
         &self,
+        context: &culprit_protocol::NativeReadContext,
     ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
-        use crate::analysis::current_request_work::build_entry;
-        use culprit_model::{Error, locate_error, t};
-        use culprit_mssql::request_work::{self as request_work, PlanReading, RequestWorkReader};
         let Self::CurrentRequestWork(row) = self else {
-            return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
+            return Err(culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
+                "view.current_request_work.invalid"
+            ))));
         };
-        let work = &row.work;
-        let plan = match &work.current_plan {
-            MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan } => {
-                PlanReading::Observed {
-                    from: observed_from,
-                    until: observed_until,
-                    generation: &context.identity.plan_generation,
-                    compiled: &context.identity.created_without_offset,
-                    available: plan.is_available(),
-                }
-            }
-            MssqlCurrentRequestPlan::Unavailable { reason } => PlanReading::Unavailable { reason: *reason },
-        };
-        let details = request_work::details(RequestWorkReader {
-            elapsed_ms: work.elapsed_ms,
-            cpu_ms: work.cpu_ms,
-            reads: &work.reads,
-            writes: &work.writes,
-            logical_reads: &work.logical_reads,
-            rows_returned: &work.rows_returned,
-            plan,
-        });
-        Ok(build_entry(
+        culprit_checks::views::current_request_work::entry(
+            context,
+            row.as_ref(),
             row.key()?,
-            row.observed_at.clone(),
-            row.actor.clone(),
-            row.database.clone(),
-            row.scope,
-            row.statement_identity.clone(),
-            row.statement.clone(),
-            None,
-            details,
-        ))
+            culprit_mssql::request_work::details(&row.work),
+        )
     }
 
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {

@@ -150,6 +150,7 @@ pub fn details(progress: &PostgresCopyProgress) -> RequestWorkDetails {
         ReportText::from(message!("view.current_request_work.copy.entry.table"))
     };
     RequestWorkDetails {
+        title: None,
         explanation,
         metrics,
         investigation: ReportText::from(message!("view.current_request_work.copy.investigate")),

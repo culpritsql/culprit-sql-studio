@@ -28,21 +28,6 @@ pub enum MssqlCurrentPlanUnavailable {
     NotCollected,
 }
 
-pub enum PlanReading<'a> {
-    Observed { from: &'a str, until: &'a str, generation: &'a str, compiled: &'a str, available: bool },
-    Unavailable { reason: MssqlCurrentPlanUnavailable },
-}
-
-pub struct RequestWorkReader<'a> {
-    pub elapsed_ms: Option<i32>,
-    pub cpu_ms: Option<i32>,
-    pub reads: &'a Option<String>,
-    pub writes: &'a Option<String>,
-    pub logical_reads: &'a Option<String>,
-    pub rows_returned: &'a Option<String>,
-    pub plan: PlanReading<'a>,
-}
-
 pub fn not_observed() -> String {
     t!("view.current_request_work.mssql.not_observed")
 }
@@ -56,12 +41,12 @@ pub fn limitations() -> Vec<ReportText> {
     ]
 }
 
-pub fn details(work: RequestWorkReader<'_>) -> RequestWorkDetails {
+pub fn details(work: &original::MssqlCurrentRequestWork) -> RequestWorkDetails {
     let mut metrics = counter_metrics([
-        (key!("view.current_request_work.mssql.metric.reads"), work.reads),
-        (key!("view.current_request_work.mssql.metric.writes"), work.writes),
-        (key!("view.current_request_work.mssql.metric.logical_reads"), work.logical_reads),
-        (key!("view.current_request_work.mssql.metric.rows"), work.rows_returned),
+        (key!("view.current_request_work.mssql.metric.reads"), &work.reads),
+        (key!("view.current_request_work.mssql.metric.writes"), &work.writes),
+        (key!("view.current_request_work.mssql.metric.logical_reads"), &work.logical_reads),
+        (key!("view.current_request_work.mssql.metric.rows"), &work.rows_returned),
     ]);
     for (label, value) in [
         (key!("view.current_request_work.mssql.metric.elapsed"), work.elapsed_ms),
@@ -75,23 +60,26 @@ pub fn details(work: RequestWorkReader<'_>) -> RequestWorkDetails {
     if [work.elapsed_ms, work.cpu_ms].into_iter().flatten().any(|value| value < 0) {
         words.push(message!("view.current_request_work.mssql.negative_time"));
     }
-    words.push(match work.plan {
-        PlanReading::Observed { from, until, generation, compiled, available } => {
+    words.push(match &work.current_plan {
+        original::MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan } => {
             metrics.extend([
                 Metric::said_text(
                     key!("view.current_request_work.mssql.metric.plan_generation"),
-                    format::digits(generation.to_owned()),
+                    format::digits(context.identity.plan_generation.clone()),
                 ),
-                Metric::said_text(key!("view.current_request_work.mssql.metric.compiled"), compiled),
+                Metric::said_text(
+                    key!("view.current_request_work.mssql.metric.compiled"),
+                    &context.identity.created_without_offset,
+                ),
             ]);
             message!(
                 "view.current_request_work.mssql.plan",
-                from = MessageValue::Timestamp(from.to_owned()),
-                until = MessageValue::Timestamp(until.to_owned()),
-                payload = MessageValue::keyword(if available { "available" } else { "other" })
+                from = MessageValue::Timestamp(observed_from.clone()),
+                until = MessageValue::Timestamp(observed_until.clone()),
+                payload = MessageValue::keyword(if plan.is_available() { "available" } else { "other" })
             )
         }
-        PlanReading::Unavailable { reason } => message!(
+        original::MssqlCurrentRequestPlan::Unavailable { reason } => message!(
             "view.current_request_work.mssql.plan_unavailable",
             reason = MessageValue::keyword(match reason {
                 MssqlCurrentPlanUnavailable::NotObserved => "other",
@@ -104,6 +92,7 @@ pub fn details(work: RequestWorkReader<'_>) -> RequestWorkDetails {
         ),
     });
     RequestWorkDetails {
+        title: None,
         explanation: Message::paragraph(words).into(),
         metrics,
         investigation: ReportText::from(message!("view.current_request_work.mssql.investigate")),

@@ -248,6 +248,8 @@ impl RequestWorkEvidence for CurrentRequestWork {
 
     fn point_in(&self, _context: &culprit_protocol::NativeReadContext) -> Option<RequestWorkPoint<'_>> {
         self.is_valid().then_some(RequestWorkPoint {
+            scope: self.scope.into(),
+            statement: &self.statement,
             database: &self.database,
             actor: &self.actor,
             statement_identity: &self.statement_identity,

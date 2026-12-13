@@ -1,10 +1,9 @@
 //! Native event counters describe the selected request's work, without deriving spill cost or resource limits.
 
 use crate::telemetry::*;
-use culprit_check_kit::request_work::RequestWorkDetails;
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis,
-    identity::{FocusedRequestBinding, FocusedRequestMembership, NativeIdentity},
+    ActivityScopeBasis,
+    identity::{FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
 };
 use culprit_model::{Error, Result, locate_error, t};
@@ -19,7 +18,7 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
         return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
     }
     let entries: Vec<CurrentRequestWorkEntry> =
-        snapshot.observations.iter().map(crate::Observation::request_work_entry).collect::<Result<_>>()?;
+        snapshot.observations.iter().map(|row| row.request_work_entry(&snapshot.context)).collect::<Result<_>>()?;
     let mut limitations = vec![ReportText::from(message!("view.current_request_work.limit.point"))];
     if snapshot.profile == CurrentRequestWorkProfile::MysqlStatementEvent {
         limitations.extend(mysql::limitations());
@@ -81,35 +80,6 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
                 _ => t!("view.current_request_work.summary.independent"),
             },
         },
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_entry(
-    observation_key: String,
-    observed_at: String,
-    actor: ActivityKey,
-    database: String,
-    scope: ActivityScopeBasis,
-    statement_identity: NativeIdentity,
-    statement: DefinitionPayload,
-    title: Option<String>,
-    details: RequestWorkDetails,
-) -> CurrentRequestWorkEntry {
-    let title = title.unwrap_or_else(|| t!("view.current_request_work.entry.title", session = &actor.session.id));
-    CurrentRequestWorkEntry {
-        observation_key,
-        observed_at,
-        actor,
-        database,
-        scope,
-        statement_identity,
-        statement,
-        title,
-        explanation: details.explanation,
-        metrics: details.metrics,
-        investigation: details.investigation,
-        verify: details.verify,
     }
 }
 

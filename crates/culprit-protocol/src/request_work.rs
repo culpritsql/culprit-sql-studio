@@ -136,6 +136,8 @@ impl RequestOrigin<'_> {
 /// from the original point, independent of presentation text and of the enclosing wire variant.
 pub struct RequestWorkPoint<'a> {
     pub database: &'a str,
+    pub scope: ActivityScopeBasis,
+    pub statement: &'a DefinitionPayload,
     pub actor: &'a ActivityKey,
     pub statement_identity: &'a NativeIdentity,
     pub observed_at: &'a str,
@@ -145,6 +147,18 @@ pub trait RequestWorkEvidence {
     const ENGINE: culprit_model::EngineId;
 
     fn point_in(&self, context: &NativeReadContext) -> Option<RequestWorkPoint<'_>>;
+}
+
+impl<'a> RequestWorkPoint<'a> {
+    /// Retain the selected native scope and statement only for the database that supplied them.
+    pub fn for_database<W: RequestWorkEvidence>(context: &NativeReadContext, work: &'a W) -> Option<Self> {
+        let database = context.target.database()?;
+        if database.engine != W::ENGINE {
+            return None;
+        }
+        let point = work.point_in(context)?;
+        (database.database == point.database).then_some(point)
+    }
 }
 
 /// Native request work before the host attaches the original receipt and a wire record.
@@ -205,13 +219,9 @@ impl FocusedRequestOutcome {
         context: &NativeReadContext,
         work: &W,
     ) -> bool {
-        let Some(database) = context.target.database() else { return false };
-        if database.engine != W::ENGINE {
-            return false;
-        }
-        let Some(point) = work.point_in(context) else { return false };
-        database.database == point.database
-            && self.matches_point(original, context, point.actor, Some(point.statement_identity), point.observed_at)
+        RequestWorkPoint::for_database(context, work).is_some_and(|point| {
+            self.matches_point(original, context, point.actor, Some(point.statement_identity), point.observed_at)
+        })
     }
 
     pub fn matches_point(

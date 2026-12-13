@@ -103,7 +103,6 @@ ParallelWorkerCounts.ts
 PlanHistory.ts PlanIndexUse.ts
 PopulationSnapshots.ts PostgresAnswer.ts
 PostgresCopyWorkObservation.ts
-PostgresPrerequisite.ts
 Pressure.ts
 ProviderAcquisitionReport.ts
 ProviderIncident.ts ProviderIncidentSource.ts
@@ -163,7 +162,6 @@ TimescaleJobStatistics.ts TimescaleJobTimestamp.ts TimescaleJobViewCapability.ts
 TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
 TimescaleReportedJobState.ts TransactionActivity.ts
-TransactionMetadataContinuation.ts
 TuningAdvice.ts TuningFact.ts TuningObservation.ts
 TuningRecommendation.ts
 VerificationBasis.ts WaitClass.ts
