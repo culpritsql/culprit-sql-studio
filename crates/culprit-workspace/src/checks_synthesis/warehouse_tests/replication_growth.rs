@@ -233,6 +233,77 @@ fn sustained_pressure_requires_two_material_observations_of_the_same_queue() {
     assert!(spike.confirmed(&baseline, &smaller).next().is_none());
 }
 
+async fn default_channel_lag(minute: u8, lag: u64) -> EvidenceCapture {
+    use crate::capture_fixtures::replication::{ReplicationCase, replication_evidence};
+    use culprit_core::telemetry::{SnapshotCaptureHeader, mysql_channel_observation};
+    use culprit_model::{
+        NativeIdentity,
+        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    };
+    use culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE;
+
+    let (mut source, _) = replication_evidence(ReplicationCase::MySqlPurgedGtids);
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
+    let from = format!("2020-01-01T12:{minute:02}:00Z");
+    let until = format!("2020-01-01T12:{minute:02}:01Z");
+    snapshot.observed_from.clone_from(&from);
+    snapshot.observed_until.clone_from(&until);
+    execution.observed_from.clone_from(&from);
+    execution.observed_until.clone_from(&until);
+
+    let scope = MeasurementScope::Server;
+    let channel = mysql_channel_observation(NativeCounterSet {
+        identity: NativeIdentity::new(serde_json::to_string("").unwrap()),
+        scope,
+        properties: [
+            ("channel", ""),
+            ("io_running", "Yes"),
+            ("sql_running", "Yes"),
+            ("source_host", "source.fixture.invalid"),
+        ]
+        .map(|(key, value)| (key.into(), value.into()))
+        .into(),
+        counters: [
+            ("configured-delay", 0, CounterUnit::Seconds, "sql_delay"),
+            ("source-port", 3306, CounterUnit::Count, "source_port"),
+            ("source-server-id", 13, CounterUnit::Count, "source_server_id"),
+            ("lag-seconds", lag, CounterUnit::Seconds, "seconds_behind_source"),
+        ]
+        .map(|(key, value, unit, native)| NativeCounterSample::gauge(key, value, unit, scope, CHANNEL_SOURCE, native))
+        .into(),
+        ratios: vec![],
+        ratio_gaps: vec![],
+    })
+    .unwrap();
+    let fixture = ReadOnlyFixture::capture_at(
+        source,
+        vec![TelemetryRecord::Replication(channel)],
+        u64::from(minute),
+        &from,
+        &until,
+    )
+    .await;
+    hydrate(&Warehouse::open(fixture, false).await, EvidenceFamily::ReplicationSamples).await
+}
+
+#[tokio::test]
+async fn the_default_channel_keeps_its_native_label_recipe_in_saved_changes() {
+    let previous = default_channel_lag(1, 0).await;
+    let current = default_channel_lag(2, 30).await;
+    let report = policy(false).synthesize_captures(&current, &[&previous], RECORDED_AT, &display()).unwrap();
+    report.validate().unwrap();
+    let [growth] = report.changes.as_slice() else { panic!("expected exactly one channel increase") };
+    assert_eq!(growth.inputs.len(), 2);
+    assert_eq!(growth.change.title.source(), Some(&MysqlReplicationGauge::ChannelLag.change("", 0, 30)));
+}
+
 #[tokio::test]
 async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_options_without_another_read() {
     use culprit_evidence::original_projection::OriginalProjection;
