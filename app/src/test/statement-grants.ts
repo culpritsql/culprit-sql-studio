@@ -1,3 +1,4 @@
+import type { CollectionDescription } from "../gen/CollectionDescription";
 import type { Snapshot } from "../gen/Snapshot";
 import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import type { StatementGrantSnapshot } from "../gen/StatementGrantSnapshot";
@@ -24,7 +25,7 @@ export function statementGrant(plan = "0x0102", text = ORIGINAL_CACHED_SQL): Sta
   };
 }
 
-export function statementGrantRead(observations = [statementGrant()]): StatementGrantSnapshot {
+export function statementGrantRead(observations = [statementGrant()]): StatementGrantSnapshot<CollectionDescription> {
   return {
     capture: { observation_id: "cached-grant-read-a", revision: { outbox_id: "owned-outbox", owner_epoch: "7", sequence: "12" } },
     description: {
@@ -40,7 +41,7 @@ export function statementGrantRead(observations = [statementGrant()]): Statement
   };
 }
 
-export function statementGrantReference(read: StatementGrantSnapshot, row = read.observations[0]!): StatementGrantReference {
+export function statementGrantReference(read: StatementGrantSnapshot<CollectionDescription>, row = read.observations[0]!): StatementGrantReference {
   return { snapshot_key: "b".repeat(64), observation_key: "c".repeat(64), capture: structuredClone(read.capture), identity: structuredClone(row.context.identity) };
 }
 

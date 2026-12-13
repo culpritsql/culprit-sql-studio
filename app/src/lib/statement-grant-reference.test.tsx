@@ -188,3 +188,11 @@ test("a matching foreign database and member cannot supply a SQL Server cached s
   snapshot.server.engine = "postgres";
   expect(originalStatementGrant(snapshot, statementGrantReference(read))).toBeNull();
 });
+
+test("a local-resource header cannot turn a selected grant entry into snapshot-wide evidence", () => {
+  const read = statementGrantRead();
+  const observation = read.description.observation;
+  if (observation.kind !== "snapshot") throw new Error("grant snapshot fixture");
+  observation.data.header = { kind: "local-resource", data: { database_writable: true } };
+  expect(originalStatementGrant(statementGrantSnapshot([read]), statementGrantReference(read))).toBeNull();
+});

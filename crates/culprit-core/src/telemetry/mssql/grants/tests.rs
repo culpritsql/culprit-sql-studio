@@ -1,8 +1,8 @@
-use super::{
-    CaptureIdentity, CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition,
-    StateSnapshotDescription, StatementGrantSnapshot,
+use super::StatementGrantSnapshot;
+use crate::telemetry::{
+    CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription,
 };
-use crate::telemetry::NativeDataset;
+use culprit_model::CaptureIdentity;
 use culprit_model::{
     NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
@@ -16,6 +16,7 @@ use culprit_mssql::plan_cache::runtime::CachedStatementContext;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::SourcePartition;
 
 fn row(generation: &str) -> StatementGrantStatistics {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();

@@ -163,6 +163,7 @@ fn export_engine_declarations() {
     crate::query_store::compilation::MssqlCompilationStage::export(&config).unwrap();
     crate::query_store::compilation::MssqlCompilationTimings::export(&config).unwrap();
     crate::query_store::compilation::MssqlQueryCompilation::export(&config).unwrap();
+    crate::plan_cache::grants::StatementGrantSnapshot::<()>::export(&config).unwrap();
     crate::plan_cache::grants::StatementGrantStatistics::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryMemoryFocus::export(&config).unwrap();
     crate::plan_cache::memory::CacheEntryStatement::export(&config).unwrap();

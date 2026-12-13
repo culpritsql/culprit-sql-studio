@@ -1,6 +1,10 @@
 //! Native statement-cache grant and usage counts retain their original handle and nullable measurements.
 
-use super::runtime::CachedStatementContext;
+use super::runtime::{
+    CachedStatementContext,
+    read::{valid_cache_capture, valid_cache_target},
+};
+use crate::read_sources::activity::STATEMENT_GRANTS;
 use culprit_model::{
     CaptureIdentity, Counter, Result, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
@@ -9,6 +13,18 @@ use culprit_model::{
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+mod snapshot;
+
+/// Independent original reads are retained separately, including source coverage and native observation bounds.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct StatementGrantSnapshot<Source> {
+    /// Caller-owned read identity, distinct from native member/epoch authority. Archive reads use their capture ID.
+    pub capture: CaptureIdentity,
+    pub description: Source,
+    pub observations: Vec<StatementGrantStatistics>,
+}
 
 /// A hash-selected statement-cache read retains its own capture identity, original authority and coverage.
 #[derive(Debug)]
@@ -24,7 +40,7 @@ impl StatementGrantRead {
         context: culprit_protocol::NativeReadContext,
         rows: Option<Vec<StatementGrantStatistics>>,
     ) -> culprit_model::Result<Self> {
-        let source = crate::read_sources::activity::STATEMENT_GRANTS.id.to_owned();
+        let source = STATEMENT_GRANTS.id.to_owned();
         let coverage = match &rows {
             // Hash-selected entries can never exhaust the entire plan cache.
             Some(rows) => {
@@ -33,8 +49,9 @@ impl StatementGrantRead {
             None => culprit_model::StateSourceCoverage::not_applicable(source),
         };
         let observations = rows.unwrap_or_default();
-        if !valid_key(&capture.observation_id)
+        if !valid_cache_capture(&capture)
             || !context.is_valid()
+            || !valid_cache_target(&context.target)
             || !matches!(context.partition, culprit_protocol::SourcePartition::InstanceLocal { .. })
             || !coverage.is_valid()
             || !valid_entries(&observations, coverage.records, true)
@@ -47,13 +64,13 @@ impl StatementGrantRead {
 
 /// One original cache read, carrying both the capture key and the namespace for comparing entries across reads.
 pub struct RetainedGrantRead<'a> {
-    pub capture: &'a CaptureIdentity,
-    pub snapshot_key: String,
-    pub scope_key: String,
-    pub source_scope_id: String,
-    pub qualified: bool,
-    pub coverage: &'a StateSourceCoverage,
-    pub observations: &'a [StatementGrantStatistics],
+    pub(crate) capture: &'a CaptureIdentity,
+    pub(crate) snapshot_key: String,
+    pub(crate) scope_key: String,
+    pub(crate) source_scope_id: String,
+    pub(crate) qualified: bool,
+    pub(crate) coverage: &'a StateSourceCoverage,
+    pub(crate) observations: &'a [StatementGrantStatistics],
 }
 
 impl<'a> RetainedGrantRead<'a> {
