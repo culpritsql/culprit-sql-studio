@@ -2,6 +2,7 @@
 
 pub mod advice;
 pub mod blocking_explanations;
+pub mod digest;
 pub mod jobs;
 pub mod provider_acquisition;
 pub mod source_overhead;

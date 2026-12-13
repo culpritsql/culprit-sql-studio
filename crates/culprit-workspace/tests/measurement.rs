@@ -338,7 +338,7 @@ fn public_comparisons_reject_a_scan_whose_identity_names_another_database() {
     let access = culprit_model::engine_access::EngineAccess::admitted(engine);
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     let digest = culprit_core::analysis::digest_in(&report, None, 5, 5, access, plans).unwrap();
-    assert!(!digest.comparison(&after).allows_comparison());
+    assert!(!after.digest_comparison(&digest).allows_comparison());
 }
 
 #[test]

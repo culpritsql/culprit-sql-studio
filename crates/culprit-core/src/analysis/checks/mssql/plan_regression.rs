@@ -4,6 +4,7 @@ use crate::analysis::checks::queries::*;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{evidence::severity_for_recent_time, settings::parse_epoch_seconds};
+use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::{
     Capability,
     finding::{Category, CheckInfo},
@@ -56,7 +57,7 @@ fn run(
         .map(|finding| {
             let baseline = finding.facts.plan_change.as_ref().and_then(|change| {
                 let (mean_ms, at) = diagnosis.baseline(&finding.subject.name, change)?;
-                Some(crate::PlanBaseline { query: finding.subject.name.clone(), mean_ms, observed_until: at.into() })
+                Some(PlanBaseline { query: finding.subject.name.clone(), mean_ms, observed_until: at.into() })
             });
             let mut finding = Finding::from(finding);
             finding.facts.plan_baseline = baseline;

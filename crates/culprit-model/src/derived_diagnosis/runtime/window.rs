@@ -1,7 +1,7 @@
 //! Recombine disjoint, authenticated fragments. The caller establishes the source, native
 //! query identity and interval membership before any arithmetic, and binds the selected
 //! plan to its original definition after ranking.
-use culprit_model::{
+use crate::{
     Result,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, runtime::RuntimeSummary},
     error_detail::DeliveryProblem,
@@ -125,10 +125,7 @@ fn plans<'a, R: Clone + 'a>(
     Ok(output)
 }
 fn optional_sum(values: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
-    values.into_iter().try_fold(0.0, |sum, value| {
-        let total = sum + value?;
-        total.is_finite().then_some(total)
-    })
+    values.into_iter().try_fold(0.0, |sum, value| super::finite_sum(Some(sum), value))
 }
 
 fn endpoint<'a>(values: impl IntoIterator<Item = Option<&'a str>>, order: Ordering) -> Result<Option<String>> {
@@ -139,8 +136,7 @@ fn endpoint<'a>(values: impl IntoIterator<Item = Option<&'a str>>, order: Orderi
             complete = false;
             continue;
         };
-        let at = chrono::DateTime::parse_from_rfc3339(value)
-            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+        let at = super::time(value)?;
         if selected.as_ref().is_none_or(|(known, _)| at.cmp(known) == order) {
             selected = Some((at, value));
         }
@@ -157,7 +153,7 @@ pub fn admit_limit(limits: &mut Vec<CollectedAnalysisLimitation>, next: Collecte
 #[cfg(test)]
 mod tests {
     use super::{endpoint, plans};
-    use culprit_model::{
+    use crate::{
         derived_diagnosis::CollectedAnalysisLimit,
         identity::{NativePlanIdentity, NativeQueryIdentity},
         workload::PlanVariant,
@@ -216,6 +212,7 @@ mod tests {
 
     #[test]
     fn an_unknown_endpoint_cannot_hide_a_malformed_timestamp() {
+        assert!(endpoint([Some("2025-01-03T07:00:00.0010000001Z")], Ordering::Greater).is_err());
         let valid = Some("2025-01-03T07:00:00Z");
         assert_eq!(endpoint([None, valid], Ordering::Less).unwrap(), None);
         assert!(endpoint([None, Some("invalid")], Ordering::Greater).is_err());

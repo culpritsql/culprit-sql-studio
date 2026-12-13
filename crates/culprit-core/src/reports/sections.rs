@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod coverage;
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 pub struct SectionSet(Vec<ReportSection>);

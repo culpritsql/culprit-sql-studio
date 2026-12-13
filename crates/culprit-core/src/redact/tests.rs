@@ -5,6 +5,7 @@ use super::{
 };
 use crate::SnapshotDraft;
 use culprit_model::plan::is_measurement;
+use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::sql::{
     ProseSource, redact_expression_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
 };
@@ -1686,7 +1687,7 @@ fn f67_missing_plan_provenance_enables_every_admitted_grammar() {
     let mut baseline_collision = finding.clone();
     baseline_collision.facts.recommended_plan =
         Some(culprit_model::finding::FindingPlanRecommendation { plan: "other-plan".into(), cpu_saved_share: None });
-    baseline_collision.facts.plan_baseline = Some(crate::PlanBaseline {
+    baseline_collision.facts.plan_baseline = Some(PlanBaseline {
         query: "another-query".into(),
         mean_ms: 20.0,
         observed_until: "2020-01-01T00:00:00Z".into(),
@@ -1715,11 +1716,8 @@ fn f67_queries_and_timings_without_bound_plan_text_require_every_admitted_gramma
     let query_id = bare_query.queries[0].id.clone();
     let mut baseline_only = bare_query.clone();
     baseline_only.queries.clear();
-    baseline_only.facts.plan_baseline = Some(crate::PlanBaseline {
-        query: query_id.clone(),
-        mean_ms: 20.0,
-        observed_until: "2020-01-01T00:00:00Z".into(),
-    });
+    baseline_only.facts.plan_baseline =
+        Some(PlanBaseline { query: query_id.clone(), mean_ms: 20.0, observed_until: "2020-01-01T00:00:00Z".into() });
 
     let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == query_id).unwrap();
     query.plan_history = Some(crate::PlanHistory {
@@ -1785,7 +1783,7 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     let workload = snapshot.workload.as_mut().unwrap();
     let other = workload.queries.len();
     workload.queries.push(baseline);
-    finding.facts.plan_baseline = Some(crate::PlanBaseline {
+    finding.facts.plan_baseline = Some(PlanBaseline {
         query: "unbound-baseline".into(),
         mean_ms: 20.0,
         observed_until: "2020-01-01T00:00:00Z".into(),

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_trait::async_trait;
-use culprit_core::{Digest, LiveState, Provider, Report, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, Provider, Report, SnapshotDraft as Snapshot};
+use culprit_model::reports::digest::Digest;
 use culprit_model::{
     AuthKind, ServerInfo, Severity,
     error::{Error, Result},
@@ -96,7 +97,7 @@ fn escalation(report: &Report) -> &culprit_core::Finding {
     report.findings.iter().find(|f| f.id == ID).expect("the escalation finding")
 }
 
-fn digest_escalation(digest: &Digest) -> &culprit_core::DigestFinding {
+fn digest_escalation(digest: &Digest) -> &culprit_model::reports::digest::DigestFinding {
     let mut rows = digest.findings.iter().filter(|finding| finding.check == "lock-escalations");
     let finding = rows.next().expect("the escalation in the digest");
     assert!(rows.next().is_none());
