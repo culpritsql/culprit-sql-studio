@@ -65,7 +65,7 @@ DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts Diag
 DiagnosticInputQualification.ts DiagnosticInvestigationEvent.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
 DiagnosticOriginalCondition.ts DiagnosticPopulation.ts DiagnosticRecoveryProof.ts
-DiagnosticReport.ts DiagnosticRevision.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
+DiagnosticReport.ts DiagnosticScope.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
 ElapsedTimeExplanation.ts EngineFact.ts
 EscalationBaseline.ts

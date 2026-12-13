@@ -228,6 +228,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     RecipeSubject
     CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
     CollectorConnectionObservation CollectorConnectionOriginalEvidence
+    DiagnosticRevision
     HeadKind
 """.split())
 
