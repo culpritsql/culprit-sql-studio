@@ -32,7 +32,7 @@ fn fixture_digest(report: &Report, previous: Option<&Report>, top: usize, top_qu
     let view = digest_view(&source).unwrap();
     let prior = previous.map(|p| digest_view(&resolve_report(p, roster).unwrap()).unwrap());
     let digest = view.digest(prior.as_ref(), top, top_queries, engine, plans).unwrap();
-    with_details_in(&source, &view, digest, None, previous).unwrap()
+    with_details_in(&source, &view, digest, previous).unwrap()
 }
 
 fn save(paths: &Paths, at: &str, population: Option<NativeIdentity>) -> (PathBuf, Report) {
@@ -554,7 +554,7 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let source = resolve_report(&report, roster).unwrap();
     let view = digest_view(&source).unwrap();
     let expected = view.since(&prior_digest, top, top_queries, engine, plans).unwrap();
-    let expected = with_details_in(&source, &view, expected, None, None).unwrap();
+    let expected = with_details_in(&source, &view, expected, None).unwrap();
     let actual = service
         .digest(crate::DigestOptions {
             name: None,
