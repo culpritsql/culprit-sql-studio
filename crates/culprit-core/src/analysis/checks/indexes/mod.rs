@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{
-    app_queries_in, check_query_plan, counter_days_for_rate, counters_may_be_reset_in, counters_measure_a_day_in,
+    check_query_plan, counter_days_for_rate, counters_may_be_reset_in, counters_measure_a_day_in,
     create_filtered_index_sql_in, drop_large_includes_in, fits_index_filter, large_includes_in, query_impact,
     severity_for_impact, severity_for_time_of, since_phrase_in, supports_online_index_in, writes_per_day,
 };

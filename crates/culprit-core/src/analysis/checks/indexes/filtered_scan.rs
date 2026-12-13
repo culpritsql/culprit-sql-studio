@@ -2,14 +2,13 @@
 
 use super::{
     Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, IndexWriteCost, QueryStat, Severity,
-    Snapshot, app_queries_in, check_query_plan, index_write_cost, large_includes_in, lower_set, predicate_columns,
+    Snapshot, check_query_plan, diagnosis, index_write_cost, large_includes_in, lower_set, predicate_columns,
     query_impact, severity_for_time_of, supports_online_index_in, widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_checks::indexes::filtered_scan as portable;
-use culprit_model::catalog::IndexStat as PortableIndex;
+use crate::analysis::support::indexed_app_queries;
+use culprit_checks::indexes::{filter_groups::ScanGroup, filtered_scan as portable};
 use culprit_model::t;
-use culprit_model::workload::QueryStat as PortableQuery;
 
 const ID: &str = "filtered-scan";
 
@@ -35,8 +34,6 @@ check!(
     kit = run,
     evidence = &[Evidence::IndexCatalog, Evidence::Query(culprit_check_kit::evidence::requirements::QueryMeasure::Plans)],
 );
-
-pub(crate) type ScanGroup<'a> = culprit_checks::indexes::filter_groups::ScanGroup<'a, QueryStat>;
 
 /// The filtered-scan findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
@@ -67,20 +64,11 @@ pub(crate) fn scan_groups_in<'s>(
     access: culprit_model::engine_access::EngineAccess,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
-    scan_groups_for(snapshot, access, app_queries_in(snapshot, access), plans)
-}
-
-fn scan_groups_for<'s>(
-    snapshot: &'s Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    queries: impl Iterator<Item = &'s QueryStat>,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Vec<ScanGroup<'s>> {
     use culprit_checks::indexes::filter_groups::{self, PlanReading};
-    let reading = queries.filter_map(|query| {
+    let reading = indexed_app_queries(snapshot, access.profile()).filter_map(|(position, query)| {
         let plan = check_query_plan(query, plans)?.wire().portable();
         let share = query_impact(snapshot, &[query])?.share;
-        Some(PlanReading { query, plan, share })
+        Some(PlanReading { position, query, plan, share })
     });
     let profile = access.profile();
     filter_groups::select(
@@ -192,10 +180,7 @@ pub(crate) fn relation_target(snapshot: &Snapshot, name: &culprit_model::PlanRel
 
 /// A disabled index that would lead with the scan's columns ([`leading_index`]'s rule): the fix is to bring it back,
 /// not to build its twin.
-pub(crate) fn disabled_leading_index<'a, Q>(
-    snapshot: &'a Snapshot,
-    g: &culprit_checks::indexes::filter_groups::ScanGroup<'_, Q>,
-) -> Option<&'a IndexStat> {
+pub(crate) fn disabled_leading_index<'a>(snapshot: &'a Snapshot, g: &ScanGroup<'_>) -> Option<(usize, &'a IndexStat)> {
     let cols = predicate_columns(&g.predicate);
     let wanted: &[String] = if g.keys.len() > cols.equality.len() + cols.range.len().min(1) {
         &g.keys
@@ -204,7 +189,7 @@ pub(crate) fn disabled_leading_index<'a, Q>(
     } else {
         &cols.equality
     };
-    snapshot.indexes.iter().find(|i| {
+    snapshot.indexes.iter().enumerate().find(|(_, i)| {
         let existing = i.key_names();
         i.schema.eq_ignore_ascii_case(&g.schema)
             && i.can_seek(&cols.equality)
@@ -265,76 +250,40 @@ pub(crate) fn bind_filtered<'a>(
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
     let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    portable::FilteredCheck::bind(base, PreparedFilter { snapshot, access, plans, base }, declared_id())
+    portable::FilteredCheck::bind(base, PreparedFilter { snapshot, access, plans }, declared_id())
 }
-
-type PortableGroup<'a> = culprit_checks::indexes::filter_groups::ScanGroup<'a, PortableQuery>;
 
 struct PreparedFilter<'a> {
     snapshot: &'a Snapshot,
     access: culprit_model::engine_access::EngineAccess,
     plans: culprit_model::engine_access::CheckPlans<'a>,
-    base: &'a culprit_model::SnapshotBase,
-}
-
-impl<'a> PreparedFilter<'a> {
-    fn native_query(&self, query: &PortableQuery) -> Option<&'a QueryStat> {
-        let position = self.base.queries().iter().position(|row| std::ptr::eq(row, query))?;
-        self.snapshot.queries().get(position)
-    }
-
-    fn native_queries(&self, queries: &[&PortableQuery]) -> Option<Vec<&'a QueryStat>> {
-        queries.iter().map(|query| self.native_query(query)).collect()
-    }
 }
 
 impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
-    fn groups(&self) -> Vec<PortableGroup<'a>> {
+    fn groups(&self) -> Vec<ScanGroup<'a>> {
         scan_groups_in(self.snapshot, self.access, Some(self.plans))
-            .into_iter()
-            .filter_map(|group| {
-                let queries = group
-                    .queries
-                    .into_iter()
-                    .map(|(query, node)| {
-                        let position = self.snapshot.queries().iter().position(|row| std::ptr::eq(row, query))?;
-                        Some((self.base.queries().get(position)?, node))
-                    })
-                    .collect::<Option<_>>()?;
-                Some(PortableGroup {
-                    schema: group.schema,
-                    table: group.table,
-                    keys: group.keys,
-                    predicate: group.predicate,
-                    rows: group.rows,
-                    queries,
-                })
-            })
-            .collect()
     }
 
-    fn plan(&self, query: &PortableQuery) -> Option<&'a culprit_model::plan::PortablePlan> {
-        Some(check_query_plan(self.native_query(query)?, Some(self.plans))?.wire().portable())
-    }
-
-    fn impact(&self, queries: &[&PortableQuery]) -> Option<portable::QueryImpact> {
-        let impact = query_impact(self.snapshot, &self.native_queries(queries)?)?;
+    fn impact(&self, group: &ScanGroup<'_>) -> Option<portable::QueryImpact> {
+        let queries = diagnosis::native_queries(self.snapshot, group.positions())?;
+        let impact = query_impact(self.snapshot, &queries)?;
         Some(portable::QueryImpact { share: impact.share, per_day_ms: impact.per_day_ms })
     }
 
-    fn severity(&self, queries: &[&PortableQuery], time_ms: f64, share: f64) -> Severity {
-        self.native_queries(queries)
+    fn severity(&self, group: &ScanGroup<'_>, time_ms: f64, share: f64) -> Severity {
+        diagnosis::native_queries(self.snapshot, group.positions())
             .map_or(Severity::Low, |queries| severity_for_time_of(self.snapshot, &queries, time_ms, share))
     }
 
-    fn history(&self, query: &PortableQuery) -> bool {
-        self.native_query(query).is_some_and(|query| crate::analysis::query_is_history(self.snapshot, query))
+    fn history(&self, position: usize) -> bool {
+        self.snapshot
+            .queries()
+            .get(position)
+            .is_some_and(|query| crate::analysis::query_is_history(self.snapshot, query))
     }
 
-    fn disabled(&self, group: &PortableGroup<'_>) -> Option<&'a PortableIndex> {
-        let row = disabled_leading_index(self.snapshot, group)?;
-        let position = self.snapshot.indexes.iter().position(|index| std::ptr::eq(row, index))?;
-        self.base.fields().indexes.get(position)
+    fn disabled(&self, group: &ScanGroup<'_>) -> Option<usize> {
+        disabled_leading_index(self.snapshot, group).map(|(position, _)| position)
     }
 
     fn relation_target(&self, relation: &culprit_model::PlanRelationName) -> Option<(String, String)> {
@@ -363,15 +312,8 @@ impl<'a> portable::Measurements<'a> for PreparedFilter<'a> {
         target.create_index(profile, online, keys, include, None)
     }
 
-    fn restore(&self, index: &PortableIndex, include: &[String]) -> Fix {
-        let restored = self
-            .base
-            .fields()
-            .indexes
-            .iter()
-            .position(|row| std::ptr::eq(row, index))
-            .and_then(|position| self.snapshot.indexes.get(position));
-        restored.map_or_else(
+    fn restore(&self, position: usize, include: &[String]) -> Fix {
+        self.snapshot.indexes.get(position).map_or_else(
             || Fix { summary: t!("view.plan_advice.index.definitions_unavailable"), sql: None, cost: None },
             |index| widen_fix_in(self.snapshot, self.access, index, include),
         )

@@ -179,8 +179,8 @@ fn collect_plan_scan_inputs(
     let report = scope.report;
     crate::analysis::indexes::scan_groups_in(s, scope.engine, plans)
         .into_iter()
-        .map(|g| {
-            let group_queries: Vec<&QueryStat> = g.queries.iter().map(|(q, _)| *q).collect();
+        .filter_map(|g| {
+            let group_queries = diagnosis::native_queries(s, g.positions())?;
             let finding_id = scope.link(filtered_scan_finding_id(&g));
             let absorbed_by_finding_id = if finding_id.is_none() {
                 report
@@ -188,15 +188,15 @@ fn collect_plan_scan_inputs(
                     .iter()
                     .find(|f| {
                         f.facts.refine_role == Some(culprit_model::finding::FindingRole::MissingIndex)
-                            && g.queries
-                                .iter()
-                                .all(|(q, node)| f.queries.iter().any(|r| r.id == q.id && r.plan_node == Some(*node)))
+                            && g.queries.iter().all(|scan| {
+                                f.queries.iter().any(|r| r.id == scan.query_id && r.plan_node == Some(scan.node.id))
+                            })
                     })
                     .map(|f| f.id.to_string())
             } else {
                 None
             };
-            let disabled = crate::analysis::indexes::disabled_leading_index(s, &g);
+            let disabled = crate::analysis::indexes::disabled_leading_index(s, &g).map(|(_, index)| index);
             let sql = match disabled {
                 Some(i) => crate::analysis::indexes::widen_fix_in(s, scope.engine, i, &[]).sql,
                 None => scope.create_index(&g.schema, &g.table, &g.keys),
@@ -207,7 +207,7 @@ fn collect_plan_scan_inputs(
             let table_rows = scope.catalog.rows(&g.schema, &g.table);
             let writes = writes_per_day(s, &g.schema, &g.table);
             let write_cost = scope.write_cost(&g.schema, &g.table);
-            PlanScanCandidateInput {
+            Some(PlanScanCandidateInput {
                 schema: g.schema,
                 table: g.table,
                 keys: g.keys,
@@ -223,7 +223,7 @@ fn collect_plan_scan_inputs(
                 write_cost,
                 finding_id,
                 absorbed_by_finding_id,
-            }
+            })
         })
         .collect()
 }

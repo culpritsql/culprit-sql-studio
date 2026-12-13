@@ -77,7 +77,10 @@ pub(crate) fn bind_unused<'a>(
             let covered = redundant_indexes_in(snapshot, access);
             let plans = crate::CheckEngines::Admitted(source.roster()).plans();
             let scans = scan_groups_in(snapshot, access, Some(plans));
-            let rebuilt = scans.iter().filter_map(|group| disabled_leading_index(snapshot, group)).collect::<Vec<_>>();
+            let rebuilt = scans
+                .iter()
+                .filter_map(|group| disabled_leading_index(snapshot, group).map(|(_, index)| index))
+                .collect::<Vec<_>>();
             for (position, index) in snapshot.indexes.iter().enumerate() {
                 if covered.iter().any(|(covered, _)| {
                     covered.schema == index.schema && covered.table == index.table && covered.name == index.name

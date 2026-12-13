@@ -111,7 +111,7 @@ impl Readings<'_> {
             proof.indexable_scans = scan_groups_in(snapshot, engine, Some(self.plans))
                 .iter()
                 .flat_map(|group| &group.queries)
-                .filter_map(|(candidate, step)| (candidate.id == query.id).then_some(*step))
+                .filter_map(|scan| (scan.position == position).then_some(scan.node.id))
                 .collect();
             proof.key_lookups = key_lookups(snapshot, query, input, engine, self.plans, self.policies);
             proof.material_index_work = index_work_is_material(snapshot, &[query]);
