@@ -674,10 +674,9 @@ impl AgentRead<'_> {
         id: &str,
         missing: Error,
     ) -> Result<Option<(Report, usize)>> {
-        let masker = self.identity_masker()?;
         let allows_original = self.access() == AgentAccess::Query;
         self.select_saved_report(window_minutes, report_id, |view| {
-            view.finding_index_with_masker(id, allows_original, masker).ok_or(missing)
+            if allows_original { view.finding_index(id) } else { view.finding_index_as_published(id) }.ok_or(missing)
         })
     }
 
