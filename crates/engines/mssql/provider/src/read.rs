@@ -17,11 +17,13 @@ use output::Output;
 pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
 
+use culprit_model::Result;
 #[cfg(test)]
-use culprit_model::ErrorCode;
-use culprit_model::{Error, Result};
+use culprit_model::{Error, ErrorCode};
 pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
-pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult, one};
+#[cfg(any(test, feature = "native-test-support"))]
+pub(crate) use culprit_mssql_knowledge::session::one;
+pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};

@@ -19,6 +19,7 @@ pub use native_plan::PostgresPlan;
 mod progress;
 mod read;
 pub(crate) mod rows {
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_pgwire::rows::Row;
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) use culprit_pgwire::rows::tagged;

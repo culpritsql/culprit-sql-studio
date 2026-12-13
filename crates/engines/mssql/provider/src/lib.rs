@@ -25,6 +25,7 @@ mod cached_definitions;
 mod cached_payload;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_runtime;
+#[cfg(any(test, feature = "native-test-support"))]
 mod cached_statements;
 #[cfg(test)]
 mod cdc {
@@ -52,7 +53,9 @@ mod full_text_populations;
 mod grants;
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 mod index_operations;
+#[cfg(any(test, feature = "native-test-support"))]
 mod indexes;
+#[cfg(any(test, feature = "native-test-support"))]
 mod instance;
 mod jobs;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
@@ -64,6 +67,7 @@ pub use telemetry::{
 };
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
+#[cfg(any(test, feature = "native-test-support"))]
 mod local_source;
 #[cfg(test)]
 mod memory_clerks;
@@ -135,6 +139,7 @@ mod statement;
 mod statement_origin;
 mod statistics;
 mod storage_io;
+#[cfg(any(test, feature = "native-test-support"))]
 mod tables;
 #[cfg(test)]
 mod task_space;
