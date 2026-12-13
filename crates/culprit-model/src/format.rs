@@ -108,13 +108,18 @@ pub fn days(days: f64) -> String {
 
 /// Seconds since the epoch for an RFC 3339 or query-log timestamp (UTC offsets honoured).
 pub fn epoch_seconds(text: &str) -> Option<f64> {
+    let dt = timestamp(text)?;
+    Some(dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1_000_000_000.0)
+}
+
+pub(crate) fn timestamp(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     use chrono::Datelike;
     let t = text.trim();
     let dt = if let Ok(dt) = crate::parse_utc_instant(t) { dt } else { parse_log_timestamp(t)? };
     if !(1..=9999).contains(&dt.year()) {
         return None;
     }
-    Some(dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1_000_000_000.0)
+    Some(dt)
 }
 
 fn parse_log_timestamp(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {

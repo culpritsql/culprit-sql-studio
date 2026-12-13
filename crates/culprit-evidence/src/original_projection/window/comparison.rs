@@ -4,7 +4,7 @@ use super::{PreparedPopulation, invalid};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
     Result,
-    changes::{self, ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods},
+    changes::{self, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods},
     derived_diagnosis::{CollectedQueryPopulation, runtime::CapturedTotals},
     locate_error,
     native_counters::MAX_EXACT_COUNT,
@@ -58,11 +58,8 @@ impl PeriodSelection {
 
         let first = time(&observed.from)?;
         let end = time(&observed.until)?;
-        let requested = changes::resolve(
-            &ChangeRequest::default(),
-            (first.timestamp_millis() as f64 / 1000.0, end.timestamp_millis() as f64 / 1000.0),
-        )?;
         let boundaries = native_boundaries(inputs, first, end)?;
+        let requested = changes::resolve_native_default(first, end)?;
         let recent = nearest(&boundaries, 1..count, &requested.1.start)?;
         let baseline = nearest(&boundaries, 0..recent, &requested.0.start)?;
         let before = PublishedResourceWindow {

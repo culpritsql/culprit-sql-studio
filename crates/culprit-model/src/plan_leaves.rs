@@ -86,10 +86,13 @@ pub struct Period {
 
 impl Period {
     pub fn hours(&self) -> f64 {
-        match (crate::format::epoch_seconds(&self.start), crate::format::epoch_seconds(&self.end)) {
-            (Some(a), Some(b)) if b > a => (b - a) / 3600.0,
-            _ => 0.0,
-        }
+        // Subtract instants before converting the elapsed time. Rounding epoch seconds can
+        // otherwise promote an interval just short of an hour into a rate measurement.
+        let (Some(start), Some(end)) = (crate::format::timestamp(&self.start), crate::format::timestamp(&self.end))
+        else {
+            return 0.0;
+        };
+        (end - start).to_std().map_or(0.0, |span| span.as_secs_f64() / 3600.0)
     }
 }
 
