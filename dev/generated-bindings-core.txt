@@ -137,11 +137,6 @@ PageServerReadEntry.ts PageServerReadEntryIdentity.ts
 PageServerReadExplanation.ts PageServerReadReport.ts
 PageTaskHolderBound.ts PageTaskHolderExplanation.ts
 PageTaskHolderFocus.ts PageTaskHolderReport.ts
-PageWaitActivityReference.ts PageWaitBlockingBasis.ts
-PageWaitBlockingContext.ts PageWaitBlockingIssue.ts PageWaitBlockingParticipation.ts PageWaitExplanation.ts
-PageWaitRecordedIncident.ts
-PageWaitRecordedRequest.ts PageWaitReport.ts
-PageWaitTaskReference.ts
 PageWaitWriterExplanation.ts PageWaitWriterFocus.ts PageWaitWriterReport.ts
 PageWaitWriterRequest.ts
 ParallelWorkerCounts.ts
@@ -162,7 +157,6 @@ QueryCosts.ts QueryDefinition.ts
 QueryHint.ts QueryHistoryFragment.ts
 QueryProgress.ts QueryRef.ts QueryRuntimeFragmentEntry.ts
 QueryRuntimeFragmentMetric.ts QueryRuntimeFragmentReport.ts QueryStat.ts
-QueryStoreScope.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts QueryWaitFragmentEntry.ts
 QueryWaitFragmentReport.ts
 ReadPhaseAccounting.ts
@@ -221,8 +215,8 @@ TimescaleJobViewState.ts TimescaleJobsMetadata.ts TimescaleMaterialization.ts
 TimescaleMaterializationObjective.ts TimescaleRelationLabel.ts TimescaleReportedJobProcedure.ts
 TimescaleReportedJobState.ts TransactionActivity.ts
 TransactionMetadataContinuation.ts
-TuningAdvice.ts TuningExplanation.ts TuningFact.ts TuningObservation.ts
-TuningRecommendation.ts TuningReport.ts Verification.ts
+TuningAdvice.ts TuningFact.ts TuningObservation.ts
+TuningRecommendation.ts Verification.ts
 VerificationBasis.ts VerifiedFinding.ts VerifyStatus.ts WaitClass.ts
 WaitCounterSnapshot.ts
 WaitMechanism.ts WaitSample.ts WaitStat.ts

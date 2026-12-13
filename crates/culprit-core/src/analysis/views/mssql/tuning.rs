@@ -1,12 +1,12 @@
 //! Bind retained native tuning observations to the owner's pure tuning interpreter.
 use crate::{
-    TuningReport,
     facts::{EngineFact, MssqlFact},
     telemetry::{TuningFact, TuningObservation},
 };
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::workload_advice::tuning::report::{self as owner, TuningDetail, TuningRow};
+use culprit_mssql_portable::reports::tuning::TuningReport;
 
 pub fn explain(observations: &[&TuningObservation], sources: &[SourceOutcome]) -> Result<TuningReport> {
     owner::check_row_limit(observations.len())?;

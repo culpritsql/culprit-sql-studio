@@ -6,6 +6,11 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
+use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
+use culprit_mssql_portable::reports::page_waits::{
+    PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
+};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use serde_json::json;
 mod holders;

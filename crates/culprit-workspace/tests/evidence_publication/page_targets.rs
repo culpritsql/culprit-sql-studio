@@ -4,6 +4,7 @@ use culprit_core::telemetry::{
 };
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::plan::digest;
+use culprit_mssql::request_work::page_waits::PageTargetScope;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 use serde_json::{Value, json};
 

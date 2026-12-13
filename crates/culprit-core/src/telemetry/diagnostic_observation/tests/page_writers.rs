@@ -10,15 +10,18 @@ use super::{
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
-    MAX_DIAGNOSTIC_INPUTS, MAX_PAGE_WAIT_WRITER_CANDIDATES, MappedPageTarget, MssqlPageWriteAccess,
-    MssqlPageWritePlanProof, PageHeaderFacts, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
-    PageWaitObject, PageWaitRecheck, PageWaitTargetKind, PageWaitWriterCandidate, PageWaitWriterFocus,
-    PageWaitWriterObservation, PageWriteOperation, PageWriterRelation, PageWriterTargetState, RecipeSelector,
-    analyze_diagnostic_page_writers, plan_page_wait_writer_focus, supports_page_wait_writers,
+    MAX_DIAGNOSTIC_INPUTS, MAX_PAGE_WAIT_WRITER_CANDIDATES, MssqlPageWriteAccess, MssqlPageWritePlanProof,
+    PageWaitAddress, PageWaitRecheck, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation,
+    PageWriteOperation, PageWriterRelation, PageWriterTargetState, RecipeSelector, analyze_diagnostic_page_writers,
+    plan_page_wait_writer_focus, supports_page_wait_writers,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::page_waits::{
+    PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
+};
 use culprit_protocol::ActivityWaitOwner;
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;

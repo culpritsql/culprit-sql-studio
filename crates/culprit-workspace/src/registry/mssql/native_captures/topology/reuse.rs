@@ -12,7 +12,7 @@ use culprit_protocol::SourceShutdown;
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
-fn quiet_report(original: &super::super::Captured) -> Result<culprit_core::PageWaitReport> {
+fn quiet_report(original: &super::super::Captured) -> Result<crate::reports::mssql::PageWaitReport> {
     require_readable_capture(original)?;
     let snapshot = original.source()?.observation.snapshot().ok_or_else(|| invalid("original source absent"))?;
     if snapshot.records != 0

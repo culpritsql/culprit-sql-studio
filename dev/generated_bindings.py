@@ -34,6 +34,14 @@ PLANS = frozenset(name + ".ts" for name in """
 """.split())
 NATIVE_PLAN = {
     "mssql": frozenset(name + ".ts" for name in """
+        QueryStoreScope TuningExplanation TuningReport
+        MappedPageTarget PageHeaderFacts PageTargetIdentityBasis PageTargetScope PageTaskHolderTargetCheck
+        PageWaitActivityReference PageWaitBlockingBasis PageWaitBlockingContext PageWaitBlockingIssue
+        PageWaitBlockingParticipation PageWaitExplanation PageWaitObject PageWaitRecordedIncident
+        PageWaitRecordedRequest PageWaitReport PageWaitTargetKind PageWaitTaskReference
+        BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryProfile
+        MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware MssqlBackupType
+        MssqlMsdbBackup
         TaskAllocationActivity TaskSpaceCurrentRequest TaskSpaceExplanation TaskSpaceIdentity TaskSpaceReport
         MssqlTableMemoryMetadata TableMemoryOrigin TableMemoryReport
         CachedStatementIdentity CompletedSpillEntry CompletedSpillReference CompletedSpillReport
@@ -314,8 +322,8 @@ def binding_owners():
             TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation
-            ActivityRequestSelector MappedPageTarget MssqlPageTaskWait PageHeaderFacts PageIndexOperationRelation PageIndexOperations PageTargetIdentityBasis PageTargetScope PageWaitAddress PageWaitObject PageWaitRecheck PageWaitRelation PageWaitRequestState PageWaitResolution PageWaitTargetKind PageWaitObservation PageWaitSnapshot
-            MssqlPageTaskHolder MssqlPageTaskHolderPoint MssqlPageTaskIdentity PageTaskHolderObservation PageTaskHolderRelation PageTaskHolderTargetCheck
+            ActivityRequestSelector MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitRelation PageWaitRequestState PageWaitResolution PageWaitObservation PageWaitSnapshot
+            MssqlPageTaskHolder MssqlPageTaskHolderPoint MssqlPageTaskIdentity PageTaskHolderObservation PageTaskHolderRelation
             MssqlPageWriteAccess MssqlPageWritePlanProof PageWriteOperation PageWaitWriterCandidate PageWaitWriterObservation PageWriterRelation PageWriterTargetState
             CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
             CompilationBaseline CompilationCounterPoint
@@ -356,9 +364,9 @@ def binding_owners():
             MssqlIndexedViewCatalog MssqlMissingIndexSnapshot MssqlPartitionBoundary MssqlPartitionCompression MssqlStatisticsSnapshot
             MssqlStoredIndexOptions MssqlTableFullText MssqlTableSizeSource MssqlTableSnapshot MssqlTableStorageConfiguration
             MssqlTableTemporalConfiguration
-            BackupHistoryEntry BackupHistoryReport MssqlAzureSqlBackup MssqlBackupFlags MssqlBackupHistoryObservation
-            MssqlBackupHistoryProfile MssqlBackupHistoryScope MssqlBackupLsns MssqlBackupRecord MssqlBackupSoftware
-            MssqlBackupType MssqlMsdbBackup
+            MssqlBackupHistoryObservation
+
+
             MssqlColumnstoreRowgroup
             MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
             SharedResourceReadScope

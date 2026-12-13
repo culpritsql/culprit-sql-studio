@@ -1,8 +1,9 @@
 use super::{
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, SourceState, WaitResourceKind,
-    explain, observation, source, t,
+    PageWaitRelation, PageWaitRequestState, PageWaitResolution, SourceState, WaitResourceKind, explain, observation,
+    source, t,
 };
-use crate::PageWaitExplanation;
+use culprit_mssql::request_work::page_waits::report::PageWaitExplanation;
+use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 
 fn position_message(followed: bool) -> String {
     if followed { t!("view.page_waits.leaf.followed") } else { t!("view.page_waits.leaf.end") }
@@ -36,7 +37,10 @@ fn recorded_leaf_links_distinguish_the_observed_end_without_identifying_a_writer
             assert_eq!(entry.verify, t!("view.page_waits.verify"));
             assert_eq!(entry.request_key, row.request.key);
             assert_eq!(entry.resource, row.resource);
-            assert_eq!(entry.blocking, crate::PageWaitBlockingParticipation::unavailable());
+            assert_eq!(
+                entry.blocking,
+                culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation::unavailable()
+            );
             assert!(entry.recorded_request.is_none());
             assert!(report.recorded_incident.is_none());
             assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.ownership")));
@@ -172,7 +176,10 @@ fn ended_or_changed_requesters_keep_only_the_recorded_leaf_position_and_original
         assert!(entry.explanation.contains(&culprit_model::i18n::t(message, &[])));
         assert_eq!(entry.request_key, original.key);
         assert_eq!(entry.resource, row.resource);
-        assert_eq!(entry.blocking, crate::PageWaitBlockingParticipation::unavailable());
+        assert_eq!(
+            entry.blocking,
+            culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation::unavailable()
+        );
         assert!(entry.recorded_request.is_none());
         assert!(report.recorded_incident.is_none());
         let rendered = serde_json::to_string(&report).unwrap();

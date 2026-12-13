@@ -271,7 +271,7 @@ fn append_replication_fields(text: &mut String, fields: &[culprit_check_kit::rep
     }
 }
 
-pub fn tuning(report: &culprit_core::TuningReport) -> String {
+pub fn tuning(report: &culprit_mssql_portable::reports::tuning::TuningReport) -> String {
     let title = report.title.render();
     let summary = report.summary.render();
     let limitations = report.limitations.iter().map(|message| message.render()).collect::<Vec<_>>();
@@ -808,7 +808,7 @@ mod tests {
     use culprit_mysql_portable::reports::RuntimeDistributionReport;
 
     use super::*;
-    use culprit_core::PageWaitReport;
+    use crate::reports::mssql::PageWaitReport;
     use culprit_model::i18n::ReportText;
 
     #[test]
@@ -1312,7 +1312,7 @@ mod tests {
             summary: "one original waiter".into(),
             recorded_incident: None,
             limitations: vec![ReportText::display_only("an observed waiter is not a transient latch owner")],
-            entries: vec![culprit_core::PageWaitExplanation {
+            entries: vec![crate::reports::mssql::PageWaitExplanation {
                 recorded_request: None,
                 task: None,
                 observation_key: "native-key".into(),
@@ -1332,7 +1332,7 @@ mod tests {
                     native: culprit_model::identity::NativeIdentity::new("5:1:42"),
                 },
                 title: "memory-page wait".into(),
-                blocking: culprit_core::PageWaitBlockingParticipation::unavailable(),
+                blocking: crate::reports::mssql::PageWaitBlockingParticipation::unavailable(),
                 explanation: ReportText::display_only("private detailed explanation"),
                 investigation: ReportText::display_only("resource investigation"),
                 verify: ReportText::display_only("equivalent load"),

@@ -492,11 +492,11 @@ fn tuning_uses_the_existing_archive_route_and_selects_only_its_typed_stream() {
 
 #[test]
 fn tuning_text_uses_existing_source_qualification_and_bounded_titles_without_payload_bodies() {
-    use culprit_core::{QueryStoreScope, TuningExplanation, TuningReport};
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         i18n::Message,
     };
+    use culprit_mssql_portable::reports::tuning::{QueryStoreScope, TuningExplanation, TuningReport};
     let entry = TuningExplanation {
         source: "native-source".into(),
         observation_key: "forced:3:9:unknown".into(),

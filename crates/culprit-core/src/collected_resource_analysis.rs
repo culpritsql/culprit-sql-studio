@@ -57,7 +57,7 @@ export_bindings!(
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
 pub struct CollectedBackupHistoryAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::BackupHistoryReport>,
+    pub report: Box<culprit_mssql::backup_history::BackupHistoryReport>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
@@ -73,9 +73,9 @@ pub struct CollectedTableFullTextAnalysis {
 }
 
 use crate::{
-    MemoryParticipantsReport, PageWaitReport, RetainedFailureReport, StatementWorkReport,
-    collected_analysis::CollectedEvidenceContext,
+    MemoryParticipantsReport, RetainedFailureReport, StatementWorkReport, collected_analysis::CollectedEvidenceContext,
 };
+use culprit_mssql::request_work::page_waits::report::PageWaitReport;
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_mysql_portable::reports::RuntimeDistributionReport;
 use serde::Serialize;
@@ -242,7 +242,7 @@ pub struct CollectedConfiguredLogRateAnalysis {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct CollectedTuningAnalysis {
     pub context: CollectedEvidenceContext,
-    pub report: crate::TuningReport,
+    pub report: culprit_mssql_portable::reports::tuning::TuningReport,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

@@ -266,27 +266,94 @@ impl AutomaticTuningReason {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum QueryStoreScope {
-    /// The source positively established an unpartitioned native Query Store layout.
-    Local,
-    ReplicaGroup {
-        id: String,
-    },
-    #[default]
-    Unknown,
+pub use culprit_mssql_portable::reports::tuning::QueryStoreScope;
+
+pub trait QueryStorePolicy {
+    fn is_valid(&self) -> bool;
+
+    fn qualifies(
+        &self,
+        catalog: &culprit_model::workload::RuntimePopulationCatalog,
+        population: Option<&culprit_model::NativeIdentity>,
+    ) -> bool;
+
+    fn force_command(&self, action: PlanCommand, query: &str, plan: &str) -> Option<culprit_model::AdviceSql>;
 }
 
-impl QueryStoreScope {
-    pub fn is_valid(&self) -> bool {
+impl QueryStorePolicy for QueryStoreScope {
+    fn is_valid(&self) -> bool {
         match self {
             Self::Local | Self::Unknown => true,
             Self::ReplicaGroup { id } => canonical_id(id),
         }
     }
+    fn qualifies(
+        &self,
+        catalog: &culprit_model::workload::RuntimePopulationCatalog,
+        population: Option<&culprit_model::NativeIdentity>,
+    ) -> bool {
+        if catalog.source != "query_store" || !catalog.is_valid() || !self.is_valid() {
+            return false;
+        }
+        match self {
+            Self::Local => !catalog.partitioned && population.is_none(),
+            Self::ReplicaGroup { id } => {
+                let identity = culprit_model::NativeIdentity::new(id);
+                catalog.partitioned && population == Some(&identity) && catalog.contains(&identity)
+            }
+            Self::Unknown => false,
+        }
+    }
+    fn force_command(&self, action: PlanCommand, query: &str, plan: &str) -> Option<culprit_model::AdviceSql> {
+        let command = match action {
+            PlanCommand::Force => Command::Force(plan),
+            PlanCommand::Unforce => Command::Unforce(plan),
+        };
+        render_command(self, command, query)
+    }
+}
+
+pub(super) trait ScopeManagement {
+    fn can_manage(
+        &self,
+        fields: &culprit_model::SnapshotBaseFields,
+        workload: Option<&culprit_model::workload::Workload>,
+    ) -> bool;
+
+    fn can_target_plan(&self, query: &str, plan: &str) -> bool;
+
+    fn clear_hints(&self, query: &str) -> Option<culprit_model::AdviceSql>;
+}
+
+impl ScopeManagement for QueryStoreScope {
+    fn can_manage(
+        &self,
+        fields: &culprit_model::SnapshotBaseFields,
+        workload: Option<&culprit_model::workload::Workload>,
+    ) -> bool {
+        read_write(fields)
+            && workload.is_some_and(|work| {
+                work.kind() == Some(culprit_model::WorkloadKind::IntervalHistory)
+                    && work.population_catalog.as_ref().is_some_and(|catalog| {
+                        catalog.has_complete_membership() && self.qualifies(catalog, work.population.as_ref())
+                    })
+            })
+    }
+    fn can_target_plan(&self, query: &str, plan: &str) -> bool {
+        !matches!(self, Self::Unknown) && self.is_valid() && canonical_id(query) && canonical_id(plan)
+    }
+    fn clear_hints(&self, query: &str) -> Option<culprit_model::AdviceSql> {
+        render_command(self, Command::ClearHints, query)
+    }
+}
+
+fn render_command(scope: &QueryStoreScope, command: Command<'_>, query: &str) -> Option<culprit_model::AdviceSql> {
+    let group = match scope {
+        QueryStoreScope::Local => None,
+        QueryStoreScope::ReplicaGroup { id } => Some(id.as_str()),
+        QueryStoreScope::Unknown => return None,
+    };
+    command.advice(query, group)
 }
 
 #[cfg(test)]
@@ -309,65 +376,6 @@ mod query_store_scope_tests {
         }
         assert!(QueryStoreScope::Local.is_valid());
         assert!(QueryStoreScope::Unknown.is_valid());
-    }
-}
-
-impl QueryStoreScope {
-    pub fn qualifies(
-        &self,
-        catalog: &culprit_model::workload::RuntimePopulationCatalog,
-        population: Option<&culprit_model::NativeIdentity>,
-    ) -> bool {
-        if catalog.source != "query_store" || !catalog.is_valid() || !self.is_valid() {
-            return false;
-        }
-        match self {
-            Self::Local => !catalog.partitioned && population.is_none(),
-            Self::ReplicaGroup { id } => {
-                let identity = culprit_model::NativeIdentity::new(id);
-                catalog.partitioned && population == Some(&identity) && catalog.contains(&identity)
-            }
-            Self::Unknown => false,
-        }
-    }
-
-    pub(super) fn can_manage(
-        &self,
-        fields: &culprit_model::SnapshotBaseFields,
-        workload: Option<&culprit_model::workload::Workload>,
-    ) -> bool {
-        read_write(fields)
-            && workload.is_some_and(|work| {
-                work.kind() == Some(culprit_model::WorkloadKind::IntervalHistory)
-                    && work.population_catalog.as_ref().is_some_and(|catalog| {
-                        catalog.has_complete_membership() && self.qualifies(catalog, work.population.as_ref())
-                    })
-            })
-    }
-
-    pub(super) fn can_target_plan(&self, query: &str, plan: &str) -> bool {
-        !matches!(self, Self::Unknown) && self.is_valid() && canonical_id(query) && canonical_id(plan)
-    }
-
-    pub fn force_command(&self, action: PlanCommand, query: &str, plan: &str) -> Option<culprit_model::AdviceSql> {
-        let command = match action {
-            PlanCommand::Force => Command::Force(plan),
-            PlanCommand::Unforce => Command::Unforce(plan),
-        };
-        self.command(command, query)
-    }
-
-    pub(super) fn clear_hints(&self, query: &str) -> Option<culprit_model::AdviceSql> {
-        self.command(Command::ClearHints, query)
-    }
-
-    fn command(&self, command: Command<'_>, query: &str) -> Option<culprit_model::AdviceSql> {
-        let group = match self {
-            Self::Local => None,
-            Self::ReplicaGroup { id } => Some(id.as_str()),
-            Self::Unknown => return None,
-        };
-        command.advice(query, group)
     }
 }
 

@@ -45,13 +45,8 @@ async fn missing_warehouse_rows_do_not_erase_native_failure_or_scope_context() {
     assert_eq!(analysis.report.entries.len(), 3);
     assert!(!analysis.context.read_gaps.is_empty());
     assert!(analysis.report.sources.iter().all(|source| source.state == SourceState::Partial));
-    assert!(
-        analysis
-            .report
-            .entries
-            .iter()
-            .any(|entry| entry.scope == Some(culprit_core::QueryStoreScope::ReplicaGroup { id: "7".into() }))
-    );
+    assert!(analysis.report.entries.iter().any(|entry| entry.scope
+        == Some(culprit_mssql_portable::reports::tuning::QueryStoreScope::ReplicaGroup { id: "7".into() })));
 }
 
 #[tokio::test]
@@ -131,7 +126,7 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
             _ => None,
         })
         .unwrap();
-    assert_eq!(original_forcing.plan_scope, culprit_core::QueryStoreScope::Local);
+    assert_eq!(original_forcing.plan_scope, culprit_mssql_portable::reports::tuning::QueryStoreScope::Local);
     assert_eq!(original_forcing.forcing.as_deref(), Some("MANUAL"));
     assert_eq!(original_forcing.reset, culprit_model::time::ResetMarker::Unknown);
     let (plan_source, plan_records) = parameter_evidence(ParameterEvidenceCase::AccessMismatch);

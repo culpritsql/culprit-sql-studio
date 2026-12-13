@@ -5,6 +5,7 @@ use super::{
 };
 use crate::analysis::views::mssql::page_waits::tests::index_operations;
 use culprit_model::t;
+use culprit_mssql::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql::request_work::page_waits::{PageIndexOperationRelation, PageIndexOperations, PageWaitTargetKind};
 
 fn end_of_leaf() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {

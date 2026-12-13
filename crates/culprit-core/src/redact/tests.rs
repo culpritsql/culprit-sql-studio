@@ -2183,7 +2183,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
     let drop_table = drop_ix.table.clone();
     snapshot.indexes.push(drop_ix);
     snapshot.tuning = Some(crate::TuningAdvice {
-        plan_scope: crate::QueryStoreScope::Local,
+        plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
         forced_plans: vec![
             crate::ForcedPlan {
                 query_id: "7001".into(),
@@ -2204,7 +2204,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
             crate::QueryHint {
                 hint_id: "8001".into(),
                 query_id: "7001".into(),
-                scope: crate::QueryStoreScope::Local,
+                scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
                 hint: "OPTION (MAXDOP 1)".into(),
                 failures: 4.0,
                 last_failure_reason: Some("QUERY_HINT_ERROR".into()),
@@ -2212,7 +2212,7 @@ fn tuning_failure_reason_keeps_known_code_and_withholds_other_text_on_redaction(
             crate::QueryHint {
                 hint_id: "8002".into(),
                 query_id: "7002".into(),
-                scope: crate::QueryStoreScope::Local,
+                scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
                 hint: "OPTION (RECOMPILE)".into(),
                 failures: 5.0,
                 last_failure_reason: Some("Secret hint failure on tenant_vault_77".into()),

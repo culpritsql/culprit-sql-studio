@@ -15,6 +15,7 @@ use crate::{
     value::Rec,
 };
 use culprit_model::{NativeActivityIdentity, Result};
+use culprit_mssql_knowledge::request_work::page_waits::MappedPageIdentity;
 use culprit_mssql_knowledge::{
     activity::MssqlActivityPoint,
     request_work::page_waits::{MappedPageTarget, PageTargetIdentityBasis, PageTargetScope, PageWaitTargetKind},
