@@ -3,6 +3,7 @@
 use crate::telemetry::*;
 use culprit_model::NativeActivityIdentity;
 use culprit_model::{format, t};
+use culprit_mssql::activity::session_context::census::recent::RecentSession;
 use culprit_protocol::reports::session_census_report::{
     SessionCensusClientGroup, SessionCensusClientGroups, SessionCensusField as Field, SessionClientDatabase,
     SessionClientGroupKey,
@@ -19,8 +20,7 @@ pub(super) struct ClientReports {
 struct ClientSession<'a> {
     facts: SessionFacts<'a>,
     requests: u32,
-    recent: Option<recent::SessionContext<'a>>,
-    request_connections: BTreeSet<&'a str>,
+    recent: Option<RecentSession<'a>>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -181,27 +181,21 @@ fn consistent_session<'a>(
     let first = rows.next()?.observation;
     let facts = SessionFacts::from_row(first)?;
     let mut requests = u32::from(first.key.request.is_some());
-    let original_recent = recent::SessionContext::from_row(first);
-    let mut recent_consistent = true;
-    let mut request_connections = BTreeSet::new();
-    retain_request_connection(first, &mut request_connections);
+    let mut recent = session_recency(first);
     for row in rows {
         if SessionFacts::from_row(row.observation).as_ref() != Some(&facts) {
             return None;
         }
-        recent_consistent &= recent::SessionContext::from_row(row.observation) == original_recent;
+        recent = recent.and_then(|session| session.combine(session_recency(row.observation)?));
         requests += u32::from(row.observation.key.request.is_some());
-        retain_request_connection(row.observation, &mut request_connections);
     }
-    Some(ClientSession { facts, requests, recent: original_recent.filter(|_| recent_consistent), request_connections })
+    Some(ClientSession { facts, requests, recent })
 }
-fn retain_request_connection<'a>(row: &'a ActivityObservation, connections: &mut BTreeSet<&'a str>) {
-    if let Some(SessionNativeContext::Mssql(native)) =
-        row.session_context.as_deref().and_then(|context| context.native.as_deref())
-        && let Some(connection) = native.request_connection_id.as_deref()
-    {
-        connections.insert(connection);
-    }
+
+fn session_recency(row: &ActivityObservation) -> Option<RecentSession<'_>> {
+    let context = row.session_context.as_deref()?;
+    let SessionNativeContext::Mssql(native) = context.native.as_deref()? else { return None };
+    Some(native.recent_session(context.last_request_end_age_ms.as_deref(), row.client.as_ref(), &row.session_counters))
 }
 
 fn entry(key: SessionClientGroupKey, group: Group<'_, '_>, details: GroupDetails) -> SessionCensusClientGroup {
@@ -277,7 +271,10 @@ fn entry(key: SessionClientGroupKey, group: Group<'_, '_>, details: GroupDetails
         ),
     ]);
     if matches!(details, GroupDetails::Recent) {
-        fields.extend(recent::fields(&group.sessions));
+        RecentSession::append_group_fields(
+            &mut fields,
+            group.sessions.iter().filter_map(|session| session.recent.as_ref()),
+        );
     }
     SessionCensusClientGroup { key, observed_sessions, observed_requests: group.requests, limitations, fields }
 }
