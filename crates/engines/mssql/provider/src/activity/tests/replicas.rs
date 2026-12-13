@@ -124,8 +124,8 @@ impl NativeRead for Reconnecting {}
 #[tokio::test]
 async fn reconnecting_to_the_same_native_member_and_process_cannot_reuse_an_earlier_reader_authority() {
     let base = reader(replies(metadata(42)), IdentityDetail::AzureDatabase);
-    let mut owner =
-        ActivityReader::new(Reconnecting { inner: base.io, after: 2 }, base.options, "fixture.invalid".into(), 1433);
+    let (inner, options) = base.fixture_parts();
+    let mut owner = ActivityReader::new(Reconnecting { inner, after: 2 }, options, "fixture.invalid".into(), 1433);
     let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(owner.query_count(), 3);
@@ -153,13 +153,13 @@ async fn reconnecting_during_boxed_authority_acquisition_stops_before_projection
         Ok(vec![crate::activity::database_context::tests::row(3)]),
     ];
     let base = reader(native, IdentityDetail::Endpoint);
-    let mut owner =
-        ActivityReader::new(Reconnecting { inner: base.io, after: 2 }, base.options, "fixture.invalid".into(), 1433);
+    let (inner, options) = base.fixture_parts();
+    let mut owner = ActivityReader::new(Reconnecting { inner, after: 2 }, options, "fixture.invalid".into(), 1433);
     let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(owner.query_count(), 2, "ownership loss cannot start database projection or replacement baseline work");
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
-    assert_eq!(owner.io.inner.closed, 1);
+    assert_eq!(owner.session().inner.closed, 1);
 }
 
 #[tokio::test]
@@ -168,11 +168,11 @@ async fn terminal_authority_and_replica_baseline_cancellation_preserve_source_fe
         let mut native = replies(metadata(42));
         native[stage] = Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         let mut owner = reader(native, IdentityDetail::AzureDatabase);
-        owner.io.shutdown = SourceShutdown::Unconfirmed;
+        owner.fixture_session_mut().shutdown = SourceShutdown::Unconfirmed;
         let error = crate::activity::census::capture(&mut owner, None).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(owner.query_count(), stage as u32 + 1);
         assert_eq!(owner.close().await, SourceShutdown::Unconfirmed);
-        assert_eq!(owner.io.closed, 1);
+        assert_eq!(owner.session().closed, 1);
     }
 }

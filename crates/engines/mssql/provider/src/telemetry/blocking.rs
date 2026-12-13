@@ -37,9 +37,9 @@ pub(crate) fn open(
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
     let reader = match &profile {
         Some(approval) => {
-            ActivityReader::open_profiled_collection(pool, options, host, port, approval.guard().clone())?
+            crate::activity::open_profiled_collection(pool, options, host, port, approval.guard().clone())?
         }
-        None => ActivityReader::open_collection(pool, options, host, port)?,
+        None => crate::activity::open_collection(pool, options, host, port)?,
     };
     Ok(Box::new(BlockingReader { reader, lookup, original: None, profile }))
 }
@@ -56,7 +56,13 @@ impl<R: NativeRead> NativeFrozenCapture for BlockingReader<R> {
     type Work = SourceReadMetrics;
 
     async fn observe(&mut self) -> Result<BlockingRead> {
-        let read = self.reader.capture_focused_blocking_with_profile(&self.lookup, self.profile.as_ref()).await?;
+        let read = self
+            .reader
+            .capture_focused_blocking_with_profile(
+                &self.lookup,
+                self.profile.as_ref().map(crate::activity::ActivityApproval::binding).as_ref(),
+            )
+            .await?;
         self.original = Some(read.frame.context.clone());
         Ok(read)
     }
@@ -71,7 +77,7 @@ impl<R: NativeRead> NativeFrozenCapture for BlockingReader<R> {
         self.reader.query_count()
     }
     fn read_metrics(&self) -> Option<SourceReadMetrics> {
-        self.reader.source_metrics()
+        self.reader.session().source_metrics()
     }
     async fn close(&mut self) -> SourceShutdown {
         self.reader.close().await

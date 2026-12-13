@@ -96,12 +96,12 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     // The owning reader survives interrupted borrowed futures, errors and panic until this confirmed close.
     let shutdown = reader.close().await;
     actors.clear();
-    let quiet = reader.io.is_quiet().await;
+    let quiet = reader.fixture_session_mut().is_quiet().await;
     let saved = save_cost_receipt(
         directory,
         "session-census-native-source",
         &json!({
-            "scope":reader.io.scope(),"accounting":reader.io.report(),"source_queries":reader.query_count(),
+            "scope":reader.session().scope(),"accounting":reader.session().report(),"source_queries":reader.query_count(),
             "owned_idle_session_count":identities.len(),"owned_exact_native_generations":identities,
             "setup_identity_queries":OWNED_IDLE_SESSIONS,"setup_outside_source_measurement":true,
             "captured_context":outcome.as_ref().ok().and_then(|result|result.as_ref().ok()).map(|read|&read.context),
@@ -133,9 +133,9 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     if !quiet? {
         return Err(CollectionStop::CancellationUnconfirmed.error());
     }
-    let metrics = reader.source_metrics().ok_or_else(invalid_data)?;
+    let metrics = reader.session().source_metrics().ok_or_else(invalid_data)?;
     let metadata_template =
-        digest(sql::metadata(IdentityDetail::Endpoint, reader.request_page_server_read_capability).as_bytes());
+        digest(sql::metadata(IdentityDetail::Endpoint, reader.fixture_page_server_capability()).as_bytes());
     if !metrics.client.templates.iter().any(|template| {
         template.template_id == metadata_template
             && template.completed_tasks == 1

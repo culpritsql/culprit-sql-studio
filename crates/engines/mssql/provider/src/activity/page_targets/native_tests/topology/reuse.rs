@@ -33,7 +33,7 @@ async fn observe(reader: &mut ActivityReader, address: Option<PageAddress>) -> R
         return Err(invalid("native rebuild control has no qualified original database"));
     }
     let rows = reader
-        .io
+        .fixture_session_mut()
         .query(LOCATORS, vec![Parameter::Integer((LOCKED_TARGETS + 1) as i64)], LOCKED_TARGETS + 1)
         .await
         .map_err(ReadError::into_error)?;
@@ -180,7 +180,7 @@ impl RebuildReader {
     pub async fn close(mut self) -> RebuildSettlement {
         let queries = self.reader.query_count();
         let shutdown = Box::pin(self.reader.close()).await;
-        RebuildSettlement { queries, shutdown, metrics: self.reader.source_metrics() }
+        RebuildSettlement { queries, shutdown, metrics: self.reader.session().source_metrics() }
     }
 }
 
@@ -194,7 +194,7 @@ impl super::super::owned_page::PageFixture<'_> {
             .map_err(|_| CollectionStop::CancellationUnconfirmed.error())??;
         Box::pin(fixture.start_holder_gate_with_statement(LOCK_PAGES)).await?;
         let pool = fixture.pool.as_ref().ok_or_else(|| invalid("native fixture pool missing"))?.clone();
-        let reader = ActivityReader::open_collection(
+        let reader = crate::activity::open_collection(
             pool,
             ReadOptions {
                 identity: IdentityDetail::Endpoint,

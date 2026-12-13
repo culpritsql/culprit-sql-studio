@@ -59,7 +59,8 @@ pub(super) async fn locate(
         Parameter::Integer(native_id(&tree.partition)?),
         Parameter::Integer(native_id(&tree.hobt)?),
     ];
-    let rows = reader.io.query(LOCATOR, parameters, LOOKAHEAD).await.map_err(ReadError::into_error)?;
+    let rows =
+        reader.fixture_session_mut().query(LOCATOR, parameters, LOOKAHEAD).await.map_err(ReadError::into_error)?;
     decode(database, tree, &rows)
 }
 

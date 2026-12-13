@@ -77,7 +77,7 @@ async fn original_module_and_same_request_plan_use_the_shared_parser_and_one_ind
     assert_eq!(proof.bindings[0].input.provenance, RelationalInputProvenance::NativeParameterMetadata);
     let MssqlExecutionProfiles::Observed { operators, .. } = &point.profiles else { panic!() };
     assert_eq!(operators.node(0).unwrap().relational_input, Some(proof.bindings[0].input));
-    let calls = &reader.io.inner.calls;
+    let calls = &reader.session().inner.calls;
     assert!(calls[6].sql.contains("st.objectid AS module_object_id"));
     assert_eq!(calls[6].sql, calls[9].sql);
     let (Parameter::Text(selected), Parameter::Text(rechecked)) = (&calls[6].parameters[0], &calls[9].parameters[0])
@@ -141,7 +141,7 @@ async fn missing_truncated_foreign_or_changed_original_header_never_mints_a_type
                 );
             }
         }
-        assert_eq!(reader.io.trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
+        assert_eq!(reader.session().trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -169,7 +169,7 @@ async fn reused_missing_or_unconfirmed_plan_sql_verification_stops_before_final_
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         }
         assert_eq!(reader.query_count(), 12);
-        assert_eq!(reader.io.trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
+        assert_eq!(reader.session().trace.reads_requiring_replacement.load(Ordering::SeqCst), 0);
         assert_eq!(
             reader.close().await,
             if defect == "unconfirmed" { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
@@ -188,7 +188,7 @@ async fn ordinary_current_work_never_requests_module_columns_or_spends_profile_v
     reader.read_current_request_work(origin.as_origin()).await.unwrap();
     assert_eq!(reader.query_count(), 10);
     {
-        let calls = reader.io.trace.calls.lock().unwrap();
+        let calls = reader.session().trace.calls.lock().unwrap();
         assert!(
             calls
                 .iter()

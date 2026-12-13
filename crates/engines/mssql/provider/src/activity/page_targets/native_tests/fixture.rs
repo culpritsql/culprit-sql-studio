@@ -1,6 +1,6 @@
 #[cfg(test)]
 use crate::{
-    activity::{ActivityReader, IdentityDetail, ReadOptions, page_targets::PageWaitCapture},
+    activity::{IdentityDetail, ReadOptions, page_targets::PageWaitCapture},
     index_operations,
 };
 use crate::{
@@ -245,7 +245,7 @@ impl Fixture {
     }
     #[cfg(test)]
     pub async fn inspect(&self) -> Result<(PageWaitCapture, crate::SourceReadMetrics)> {
-        let mut reader = ActivityReader::open(
+        let mut reader = crate::activity::open(
             self.pool.as_ref().unwrap().clone(),
             ReadOptions {
                 budget: CollectionBudget {
@@ -262,7 +262,7 @@ impl Fixture {
         )?;
         let captured = reader.capture_page_wait_targets().await;
         let shutdown = reader.close().await;
-        let metrics = reader.source_metrics();
+        let metrics = reader.session().source_metrics();
         if captured.is_err() || shutdown != SourceShutdown::Quiescent {
             eprintln!(
                 "owned page capture failure: error={:?},shutdown={shutdown:?},metrics={}",

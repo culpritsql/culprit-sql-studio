@@ -53,7 +53,7 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
     let started = Instant::now();
     let (mut reader, mut frame) = loop {
         assert!(started.elapsed() < Duration::from_secs(12), "the fixture never established a sustained blocker");
-        let mut reader = ActivityReader::open(pool.clone(), options(), "127.0.0.1".into(), port).unwrap();
+        let mut reader = crate::activity::open(pool.clone(), options(), "127.0.0.1".into(), port).unwrap();
         let frame = reader.observe_baseline().await.and_then(crate::activity::ActivityBaseline::into_complete).unwrap();
         let established = frame
             .records
