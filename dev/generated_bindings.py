@@ -271,6 +271,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     MetadataQueueCascade MetadataQueueEvidence MetadataQueueReport
     CapturedReadRef CapturedStreamRows CapturedPosition CapturedRecordReference CapturedSnapshotOrigin
     CapturedSnapshotPosition BlockingReport MaintenanceBlockingReport
+    StatementWorkReport StatementWorkEntry TemporaryWorkExplanation
     HeadKind
 """.split())
 
