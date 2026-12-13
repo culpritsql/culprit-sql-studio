@@ -1,5 +1,6 @@
 //! Complete acquired Showplan statements with the SQL Server codec, rules and presentation hooks.
-use crate::plan_cache::definitions::scope::{self as definitions, OriginalDefinitions};
+use super::stored::{Definition, StoredStatement};
+use crate::plan_cache::definitions::scope::OriginalDefinitions;
 use culprit_model::{
     Result,
     plan::{ParsedPlan, PlanRegistration, PlanWire},
@@ -64,58 +65,51 @@ pub fn parse_cached_definition_plan(
     definition: &crate::plan_cache::definitions::MssqlCachedDefinition,
     source: &impl OriginalDefinitions,
 ) -> Result<MssqlPlan> {
-    if !definitions::cached_plan_proofs_match(definition, source) {
-        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
-    }
-    definitions::require_source(source, definitions::CACHED)?;
-    if !definition.is_valid() {
-        return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
-    }
-    let mut plan = parse_bound_definition_plan(
-        &definition.context,
-        definition.module_parameters.as_ref(),
-        &definition.statement,
-        &definition.estimated_plan,
-        definition.relational_input_proof.as_ref(),
-    )?;
-    set_current_type_schema(&mut plan, definition.current_type_schema.clone().map(Box::new))?;
-    Ok(plan)
+    Definition::Cached(definition).bind(source)?.parse()
 }
 
 pub fn parse_retained_definition_plan(
     definition: &crate::plan_cache::definitions::MssqlRetainedPlanDefinition,
     source: &impl OriginalDefinitions,
 ) -> Result<MssqlPlan> {
-    if !definitions::retained_plan_proofs_match(definition, source) {
-        return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+    Definition::Retained(definition).bind(source)?.parse()
+}
+
+impl StoredStatement<'_> {
+    pub fn parse(&self) -> Result<MssqlPlan> {
+        let (context, statement) = self.statement();
+        let (_, payload) = self.plan();
+        let definition = self.definition();
+        let (parameters, inputs, schema) = match definition {
+            Definition::Cached(row) => {
+                (row.module_parameters.as_ref(), row.relational_input_proof.as_ref(), &row.current_type_schema)
+            }
+            Definition::Retained(row) => {
+                (row.module_parameters.as_ref(), row.relational_input_proof.as_ref(), &row.current_type_schema)
+            }
+        };
+        let mut plan = parse_bound_definition_plan(context, parameters, statement, payload, inputs)?;
+        if let Definition::Retained(row) = definition
+            && let Some(proof) = &row.parameter_context_proof
+        {
+            plan.edit_portable(|plan| culprit_mssql_portable::plan::restore_parameter_context(plan, &proof.context))?;
+        }
+        set_current_type_schema(&mut plan, schema.clone().map(Box::new))?;
+        if matches!(definition, Definition::Retained(_)) {
+            clear_unrecorded_times(&mut plan)?;
+        }
+        Ok(plan)
     }
-    definitions::require_source(source, definitions::RETAINED)?;
-    if !definition.is_valid() {
-        return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
-    }
-    let mut plan = parse_bound_definition_plan(
-        &definition.context,
-        definition.module_parameters.as_ref(),
-        &definition.statement,
-        &definition.batch_plan,
-        definition.relational_input_proof.as_ref(),
-    )?;
-    if let Some(proof) = &definition.parameter_context_proof {
-        plan.edit_portable(|plan| culprit_mssql_portable::plan::restore_parameter_context(plan, &proof.context))?;
-    }
-    set_current_type_schema(&mut plan, definition.current_type_schema.clone().map(Box::new))?;
-    clear_unrecorded_times(&mut plan)?;
-    Ok(plan)
 }
 
 fn parse_bound_definition_plan(
     statement: &crate::plan_cache::runtime::CachedStatementContext,
     module_parameters: Option<&crate::plan_cache::definitions::MssqlModuleParameters>,
     statement_payload: &crate::plan_cache::definitions::MssqlCachedPayload,
-    plan_payload: &crate::plan_cache::definitions::MssqlCachedPayload,
+    plan_payload: &culprit_model::plan::DefinitionPayload,
     proof: Option<&crate::plan_cache::definitions::MssqlRelationalInputProof>,
 ) -> Result<MssqlPlan> {
-    let culprit_model::plan::DefinitionPayload::Available { text: xml, .. } = &plan_payload.payload else {
+    let culprit_model::plan::DefinitionPayload::Available { text: xml, .. } = plan_payload else {
         return Err(culprit_model::Error::invalid(culprit_model::t!("collection.invalid_source")));
     };
     let text = match &statement_payload.payload {

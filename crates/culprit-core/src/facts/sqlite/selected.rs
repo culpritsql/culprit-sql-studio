@@ -29,8 +29,44 @@ pub fn snapshot_dataset(dataset: FileDataset) -> Option<SnapshotDataset> {
     })
 }
 
-pub fn bind_rows(rows: Vec<SelectedRow>) -> Result<Vec<TelemetryRecord>> {
-    rows.into_iter().map(bind_row).collect()
+/// A file snapshot has one source. The selected native declaration supplies its name and dataset together.
+pub struct SelectedPageBinding;
+
+impl<R> crate::read_adapter::PageBinding<R> for SelectedPageBinding
+where
+    R: culprit_read::NativePagedCapture<
+            Header = selected::SelectedHeader,
+            Row = SelectedRow,
+            Settings = std::convert::Infallible,
+        >,
+{
+    fn description(&self, header: &selected::SelectedHeader) -> Result<CollectionDescription> {
+        let dataset = snapshot_dataset(header.read.dataset).ok_or_else(invalid)?;
+        Ok(CollectionDescription {
+            partition: culprit_protocol::SourcePartition::Target,
+            target: header.database.clone().into(),
+            source: header.read.source.into(),
+            continuity: culprit_model::time::SourceContinuity::Unverified,
+            observation: SourceObservation::paged(crate::telemetry::PagedSnapshotDescription {
+                dataset,
+                observed_from: header.observed_from.as_str().into(),
+                sources: vec![header.read.source.into()],
+            }),
+        })
+    }
+
+    fn record(
+        &self,
+        row: SelectedRow,
+        header: &selected::SelectedHeader,
+        _: &CollectionDescription,
+    ) -> Result<crate::read_adapter::SnapshotRecord> {
+        Ok(crate::read_adapter::SnapshotRecord {
+            source: header.read.source.into(),
+            record: bind_row(row)?,
+            complete_scope: true,
+        })
+    }
 }
 
 fn bind_row(row: SelectedRow) -> Result<TelemetryRecord> {

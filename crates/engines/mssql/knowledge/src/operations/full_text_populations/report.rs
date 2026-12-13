@@ -27,7 +27,7 @@ pub struct FullTextPopulationRead<'a> {
 }
 
 impl<'a> FullTextPopulationRead<'a> {
-    pub fn from_original(
+    pub(crate) fn from_original(
         context: NativeReadContext,
         target: &'a MssqlFullTextPopulationTarget,
         metadata: &'a MssqlFullTextPopulationMetadata,
@@ -48,27 +48,31 @@ impl<'a> FullTextPopulationRead<'a> {
     }
 
     pub fn contains(&self, point: &MssqlFullTextPopulation) -> bool {
-        point.fits_original(&self.context, self.target, self.metadata)
+        self.coverage.admits_row()
+            && point.position <= self.coverage.records
+            && point.fits_original(&self.context, self.target, self.metadata)
     }
 
-    pub fn explain(
+    pub fn explain<'row>(
         self,
-        mut points: Vec<(&str, &MssqlFullTextPopulation)>,
+        observations: impl IntoIterator<Item = Result<(&'row str, &'row MssqlFullTextPopulation)>>,
         read_complete: bool,
     ) -> Result<FullTextPopulationReport> {
-        let count = points.len();
-        if count > self.coverage.records as usize || read_complete && count != self.coverage.records as usize {
-            return Err(locate_error!(invalid()));
-        }
+        let mut points = Vec::new();
         let mut positions = BTreeSet::new();
-        for (key, point) in &points {
-            if !self.contains(point)
-                || point.key()? != *key
+        for observation in observations {
+            let (key, point) = observation?;
+            if points.len() >= self.coverage.records as usize
+                || !self.contains(point)
+                || point.key()? != key
                 || !positions.insert(point.position)
-                || !matches!(self.coverage.state, SourceState::Collected | SourceState::Partial)
             {
                 return Err(locate_error!(invalid()));
             }
+            points.push((key, point));
+        }
+        if read_complete && points.len() != self.coverage.records as usize {
+            return Err(locate_error!(invalid()));
         }
         let Self { context, target, metadata, coverage } = self;
         let missing = !read_complete || points.len() != coverage.records as usize;

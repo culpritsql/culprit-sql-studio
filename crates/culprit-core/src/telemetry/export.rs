@@ -9,22 +9,24 @@ use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
 use culprit_mssql::query_store::page_server_reads::matches_declaration;
-use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{IncidentDatabaseSelector, TelemetryStream};
 
 impl TelemetryRecord {
-    pub(super) fn for_export(&self, source: &CollectionDescription, profile: &culprit_model::Profile) -> Result<Self> {
+    pub(super) fn into_export(
+        mut self,
+        source: &CollectionDescription,
+        profile: &culprit_model::Profile,
+    ) -> Result<Self> {
         require_rule(source.observation.collection().streams().contains(&self.stream()), || {
             locate_error!(invalid_page(), "telemetry.export.stream_allowed")
         })?;
         require_rule(self.definition_payloads().all(|field| field.payload.is_valid()), || {
             locate_error!(invalid_page(), "telemetry.export.definition_payloads_valid")
         })?;
-        crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)?;
-        let mut record = self.clone();
-        record.normalize_for_source(source, profile)?;
-        require_rule(record.is_valid(), || locate_error!(invalid_page(), "telemetry.export.normalized_record_valid"))?;
-        Ok(record)
+        crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, &self)?;
+        self.normalize_for_source(source, profile)?;
+        require_rule(self.is_valid(), || locate_error!(invalid_page(), "telemetry.export.normalized_record_valid"))?;
+        Ok(self)
     }
 
     fn normalize_for_source(&mut self, source: &CollectionDescription, profile: &culprit_model::Profile) -> Result<()> {
@@ -40,15 +42,7 @@ impl TelemetryRecord {
                 if let DefinitionPayload::Available { text, .. } = &row.plan {
                     row.plan = crate::telemetry::plan_for_profile(text, profile);
                 }
-                require_rule(row.id == row.identity.definition_id(source)?, || {
-                    locate_error!(invalid_page(), "telemetry.export.plan_definition_id_matches")
-                })?;
-                require_rule(
-                    row.query_definition_id.as_ref().is_none_or(|id| {
-                        row.identity.query.definition_id(source).is_ok_and(|expected| *id == expected)
-                    }),
-                    || locate_error!(invalid_page(), "telemetry.export.plan_query_definition_id_matches"),
-                )?;
+                row.require_source(source)?;
             }
             Self::ResourceSample(row) => row.normalize_for_source(source)?,
             Self::Activity(row) => {
@@ -74,14 +68,7 @@ impl TelemetryRecord {
                     source.observation.accepts_snapshot_record(TelemetryStream::ObjectDefinitions, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
                 )?;
-                if let ObjectDefinitionFact::Statement(statement) = &row.fact {
-                    require_rule(statement.matches_source(source)?, || {
-                        locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
-                    })?;
-                }
-                require_rule(row.fact.native_plan_proofs_match(source), || {
-                    locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match")
-                })?;
+                validate_definition_source(&row.fact, source)?;
             }
             Self::WaitCounter(row) => {
                 require_rule(row.fits_source(source), || {
@@ -253,10 +240,27 @@ impl TelemetryRecord {
         crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)?;
         match self {
             Self::Operational(row) => validate_operational(row, source),
-            Self::ObjectDefinition(row) => validate_catalog_dataset(&row.fact, source),
+            Self::PlanDefinition(plan) => plan.require_source(source),
+            Self::ObjectDefinition(row) => {
+                validate_definition_source(&row.fact, source)?;
+                validate_catalog_dataset(&row.fact, source)
+            }
             Self::DerivedFinding(row) => row.require_advice_owner(&source.target.engine()),
             _ => Ok(()),
         }
+    }
+}
+
+fn validate_definition_source(fact: &ObjectDefinitionFact, source: &CollectionDescription) -> Result<()> {
+    match fact {
+        ObjectDefinitionFact::Statement(statement) => require_rule(statement.matches_source(source)?, || {
+            locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
+        }),
+        ObjectDefinitionFact::RetainedPlan(plan) => plan.definition.require_source(source),
+        ObjectDefinitionFact::Engine(_) => require_rule(fact.native_plan_proofs_match(source), || {
+            locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match")
+        }),
+        ObjectDefinitionFact::NativeCatalog(_) => Ok(()),
     }
 }
 
@@ -343,12 +347,12 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
         (
             SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription { dataset, .. },
-                header: Some(SnapshotCaptureHeader::SourceRead(header)),
+                header: Some(SnapshotCaptureHeader::SourceRead(_)),
                 ..
             }
             | SourceObservation::PagedSnapshot {
                 snapshot: PagedSnapshotDescription { dataset, .. },
-                header: Some(PagedCaptureHeader::SourceRead(header)),
+                header: Some(PagedCaptureHeader::SourceRead(_)),
                 ..
             },
             _,
@@ -359,7 +363,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             require_rule(question.accepts_dataset(*dataset), || {
                 locate_error!(invalid_page(), "telemetry.export.operational_source_read_dataset_matches")
             })?;
-            require_rule(question.accepts_operational(source, row, &header.execution)?, || {
+            require_rule(question.accepts_operational(source, row)?, || {
                 locate_error!(invalid_page(), "telemetry.export.operational_source_read_row_matches")
             })?;
         }

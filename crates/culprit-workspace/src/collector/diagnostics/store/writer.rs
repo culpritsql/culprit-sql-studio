@@ -97,7 +97,7 @@ impl Files {
         let existing = self
             .journal
             .with_conn(|conn| stored::existing_step(conn, &input.parent.capture.observation_id, &update.step_id))?;
-        let replay_digest = update.replay_digest()?;
+        let replay_digest = replay_digest(&update)?;
         let retry = if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != replay_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));

@@ -156,6 +156,21 @@ fn observe(
 }
 
 #[test]
+fn an_empty_baseline_still_requires_an_analysis_clock() {
+    let (source, input, _) = frame(1, vec![], true);
+    for invalid_at in ["", "not-a-clock", "2020-01-01"] {
+        assert!(
+            observe_diagnostic_activity(&source, &input, &[], None, &ActivityPolicy::default(), invalid_at).is_err()
+        );
+    }
+    let empty =
+        observe_diagnostic_activity(&source, &input, &[], None, &ActivityPolicy::default(), "2020-01-01T01:00:00Z")
+            .unwrap();
+    assert!(empty.revisions.is_empty());
+    assert!(empty.checkpoint.episodes.is_empty());
+}
+
+#[test]
 fn native_wait_signals_keep_the_original_tag_and_require_the_recording_engine() {
     use culprit_model::{OwnerVisitor, OwnerWalkError};
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
@@ -332,7 +347,7 @@ fn client_output_requires_a_producer_even_for_a_well_formed_activity_envelope() 
     let mut episode = client_output_episode(culprit_portable_roster::engine_ids::POSTGRES, 5432, "Client: ClientWrite");
     episode.scope.target =
         DatabaseIdentity::file(culprit_portable_roster::engine_ids::SQLITE, "app", "/sample/app.db".into()).into();
-    let scope_id = crate::telemetry::identity::activity_receipt_scope_id(&episode.scope).unwrap();
+    let scope_id = episode.scope.receipt_scope_id().unwrap();
     episode.first.source_scope_id = scope_id.clone();
     episode.latest.source_scope_id = scope_id;
     episode.id = episode.expected_id().unwrap();
@@ -341,6 +356,37 @@ fn client_output_requires_a_producer_even_for_a_well_formed_activity_envelope() 
         observe_lookups(|| culprit_portable_roster::builtin_roster().admit_value(&episode)),
         (Err(ValueAdmissionError::InvalidValue), 1, 1, 0)
     );
+}
+
+#[test]
+fn an_activity_receipt_cannot_be_reassigned_by_recomputing_the_episode_id() {
+    use culprit_model::ValueAdmissionError;
+    use culprit_model::lookup_observer::observe_policy as observe_lookups;
+
+    for row in [actor(), lock_wait_actor()] {
+        let observed = observe(&frame(1, vec![row], true), None);
+        let original = &observed.checkpoint.episodes[0];
+        let mut population = original.clone();
+        population.scope.population =
+            DiagnosticPopulation::Activity { population: ActivityPopulation::DefaultDatabaseConnections };
+        let mut generation = original.clone();
+        generation.scope.native_epoch = Some("different-generation".into());
+        let mut scope = original.clone();
+        scope.scope.measurement_scope = MeasurementScope::Node;
+        let mut non_activity = original.clone();
+        non_activity.scope.population =
+            DiagnosticPopulation::Source { source: DiagnosticSourceKind::Cleanup, range: TelemetryRange::Current };
+
+        for mut changed in [population, generation, scope, non_activity] {
+            changed.id = changed.expected_id().unwrap();
+            assert_ne!(original.id, changed.id);
+            assert_eq!(observe_lookups(|| changed.is_valid()), (false, 0, 0, 0));
+            assert_eq!(
+                observe_lookups(|| culprit_portable_roster::builtin_roster().admit_value(&changed)),
+                (Err(ValueAdmissionError::InvalidValue), 0, 0, 0)
+            );
+        }
+    }
 }
 
 #[test]
@@ -438,6 +484,38 @@ fn recovery_keeps_original_evidence_and_pending_analysis_and_recurrence_is_a_new
     let active =
         recurrence.checkpoint.episodes.iter().find(|episode| episode.lifecycle == DiagnosticLifecycle::Active).unwrap();
     assert_ne!(active.id, episode.id);
+}
+
+#[test]
+fn revision_construction_cannot_rewrite_the_start_regress_the_clock_or_reopen_a_resolved_episode() {
+    let first = observe(&frame(1, vec![actor()], true), None);
+    let later = observe(&frame(3, vec![actor()], true), Some(&first.checkpoint));
+    let before = &later.checkpoint.episodes[0];
+    assert!(super::DiagnosticRevision::between(Some(before), before.clone(), "not-a-clock").is_err());
+    let rejected = |original: &DiagnosticEpisode, changed: DiagnosticEpisode| {
+        assert!(changed.is_valid(), "each proposed episode must be individually admissible");
+        assert!(super::DiagnosticRevision::between(Some(original), changed, "2020-01-01T01:00:00Z").is_err());
+    };
+    let mut rewritten = before.clone();
+    rewritten.first_seen_at = "2020-01-01T00:02:00Z".into();
+    rejected(before, rewritten);
+    let mut regressed = before.clone();
+    regressed.latest = first.checkpoint.episodes[0].latest.clone();
+    regressed.last_seen_at = before.first_seen_at.clone();
+    rejected(before, regressed);
+    let mut freshened = before.clone();
+    freshened.last_seen_at = "2020-01-01T00:04:00Z".into();
+    rejected(before, freshened);
+
+    let closed = observe(&frame(4, vec![], true), Some(&later.checkpoint));
+    let resolved = &closed.checkpoint.episodes[0];
+    let mut reopened = resolved.clone();
+    reopened.lifecycle = DiagnosticLifecycle::Active;
+    reopened.recovery = None;
+    rejected(resolved, reopened);
+    let mut rewritten_peak = resolved.clone();
+    rewritten_peak.peak = Some(before.first.clone());
+    rejected(resolved, rewritten_peak);
 }
 
 #[test]
@@ -588,14 +666,18 @@ fn focus_frame(
     let (mut source, mut input, _) = frame(2, vec![], true);
     source.target = focus.participant().target.clone();
     source.partition = focus.participant().partition.clone();
-    source.source = "page-wait-targets".into();
+    source.source = crate::source_id::PAGE_WAIT_TARGETS.into();
     source.observation = SourceObservation::engine_snapshot(
         StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             observed_from: "2020-01-01T00:02:00Z".into(),
             observed_until: "2020-01-01T00:02:02Z".into(),
             records: pages.len() as u32,
-            sources: vec![StateSourceCoverage::observed("page-wait-targets".into(), pages.len() as u32, false)],
+            sources: vec![StateSourceCoverage::observed(
+                crate::source_id::PAGE_WAIT_TARGETS.into(),
+                pages.len() as u32,
+                false,
+            )],
         },
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
@@ -637,6 +719,29 @@ fn focus_frame(
 }
 
 #[test]
+fn an_empty_focused_checkpoint_requires_a_valid_clock_and_the_current_controller() {
+    let first = observe(&frame(1, vec![actor()], true), None);
+    let (source, input, _) = focus_frame(
+        first.focuses[0].1.page_wait().unwrap().clone(),
+        PageWaitRequestState::Missing,
+        PageWaitRelation::Unqualified,
+        vec![],
+    );
+    let mut previous = first.checkpoint;
+    previous.episodes.clear();
+    let analyze = |checkpoint: &DiagnosticCheckpoint, at: &str| {
+        analyze_diagnostic_page_wait(&source, &input, &[], checkpoint, at, None, None)
+    };
+    let valid_at = "2020-01-01T01:00:00Z";
+    let update = analyze(&previous, valid_at).unwrap();
+    assert!(update.revisions.is_empty());
+    assert_eq!(update.checkpoint.input, input);
+    assert!(analyze(&previous, "not-a-clock").is_err());
+    previous.controller_version += 1;
+    assert!(analyze(&previous, valid_at).is_err());
+}
+
+#[test]
 fn a_focused_missing_actor_preserves_the_original_incident_and_records_an_unresolved_history() {
     let first = observe(&frame(1, vec![actor()], true), None);
     let focused = focus_frame(
@@ -645,9 +750,16 @@ fn a_focused_missing_actor_preserves_the_original_incident_and_records_an_unreso
         PageWaitRelation::Unqualified,
         vec![],
     );
-    let update =
-        analyze_diagnostic_page_wait(&focused.0, &focused.1, &[], &first.checkpoint, "2020-01-01T01:00:00Z", None)
-            .unwrap();
+    let update = analyze_diagnostic_page_wait(
+        &focused.0,
+        &focused.1,
+        &[],
+        &first.checkpoint,
+        "2020-01-01T01:00:00Z",
+        None,
+        None,
+    )
+    .unwrap();
     assert!(update.checkpoint.episodes.is_empty(), "terminal historical evidence remains in its immutable revision");
     assert_eq!(update.revisions.len(), 1);
     let episode = &update.revisions[0].episode;
@@ -735,7 +847,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     request.session_counters.logical_reads = Some("99".into());
     let page = PageWaitObservation {
         task_wait: None,
-        source: "page-wait-targets".into(),
+        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
         observed_from: "2020-01-01T00:02:00Z".into(),
         observed_until: "2020-01-01T00:02:01Z".into(),
         request,
@@ -756,9 +868,16 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
         .iter()
         .map(|(reference, observation)| DiagnosticFocusRow { reference, observation })
         .collect::<Vec<_>>();
-    let update =
-        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z", None)
-            .unwrap();
+    let update = analyze_diagnostic_page_wait(
+        &focused.0,
+        &focused.1,
+        &rows,
+        &first.checkpoint,
+        "2020-01-01T01:00:00Z",
+        None,
+        None,
+    )
+    .unwrap();
     let episode = &update.checkpoint.episodes[0];
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Partial);
     assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
@@ -769,8 +888,16 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     substituted.request.statement_identity = Some(NativeIdentity::new("different-statement"));
     let rows = [DiagnosticFocusRow { reference: &focused.2[0].0, observation: &substituted }];
     assert!(
-        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z", None)
-            .is_err()
+        analyze_diagnostic_page_wait(
+            &focused.0,
+            &focused.1,
+            &rows,
+            &first.checkpoint,
+            "2020-01-01T01:00:00Z",
+            None,
+            None
+        )
+        .is_err()
     );
 }
 
@@ -833,9 +960,17 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
     ));
     let checkpoint = TelemetryRecord::DiagnosticCheckpoint(part);
     assert!(
-        checkpoint.for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok()
+        checkpoint
+            .clone()
+            .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .is_ok()
     );
-    assert!(revision.for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok());
+    assert!(
+        revision
+            .clone()
+            .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .is_ok()
+    );
 
     let mut seen = std::collections::BTreeSet::new();
     for (record, source, expected) in [
@@ -849,7 +984,8 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         (&revision, &missing_scope, "telemetry.export.revision_scope_matches"),
     ] {
         let error = record
-            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .clone()
+            .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
         let rule = error.diagnostic().unwrap().locator().unwrap();

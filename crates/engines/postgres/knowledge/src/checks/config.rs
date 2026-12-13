@@ -17,7 +17,7 @@ use culprit_model::{
     span::span_words,
     t,
     waits::WaitClass,
-    workload::{PER_DAY_MIN_HOURS, Workload},
+    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS, Workload},
 };
 
 use crate::settings::cohort::PostgresConfigurationAdvice;
@@ -26,10 +26,6 @@ use culprit_postgres_portable::advice_fragments as frag;
 
 fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|name| base.setting(name).map(|setting| setting.value.as_str()))
-}
-
-fn number(base: &SnapshotBase, name: &str) -> Option<f64> {
-    value(base, &[name])?.trim().parse().ok()
 }
 
 fn is_on(value: &str) -> bool {
@@ -41,6 +37,51 @@ fn days_between(from: &str, to: &str) -> Option<f64> {
     let end = format::epoch_seconds(to)?;
     let days = (end - start) / 86_400.0;
     (days.is_finite() && days >= 0.0).then_some(days)
+}
+
+/// Change in the same statement counter, qualified by both scan clocks and reset markers.
+#[derive(Clone, Copy)]
+pub struct EvictionWindow<'s> {
+    from: &'s str,
+    rounds: u64,
+    days: f64,
+}
+
+impl<'s> EvictionWindow<'s> {
+    fn observed(base: &'s SnapshotBase, workload: &Workload, now: culprit_model::Counter) -> Option<Self> {
+        let fields = base.fields();
+        let before = fields.evictions_before.as_ref()?;
+        let identity = fields.identity.as_ref()?;
+        if identity.engine != fields.server.engine || identity.database != fields.server.database {
+            return None;
+        }
+        let current =
+            culprit_model::MeasurementContext::workload(identity.clone(), workload, fields.taken_at.as_str(), None);
+        let rounds = before.continued_delta(now, &current)?;
+        let from = before.reference.taken_at.as_str();
+        let days = days_between(from, fields.taken_at.as_str())?;
+        (days >= RATE_MIN_HOURS / 24.0).then_some(Self { from, rounds, days })
+    }
+
+    fn entries_per_day(self, per_round: f64) -> f64 {
+        self.rounds as f64 * per_round / self.days
+    }
+}
+
+fn statement_evictions(base: &SnapshotBase) -> Option<Case<'_>> {
+    let workload = base.fields().workload.as_ref()?;
+    if !workload.is_cumulative() || workload.kind() != Some(culprit_model::WorkloadKind::StatementStats) {
+        return None;
+    }
+    let rounds = workload.eviction_rounds.filter(|count| count.get() > 0)?;
+    let since = EvictionWindow::observed(base, workload, rounds);
+    let evicted = Evictions::of(base, rounds, since);
+    let quiet = evicted.quiet_days(evicted.raised_room());
+    if since.is_some_and(|window| window.rounds == 0 && window.days >= quiet) {
+        return None;
+    }
+    let severity = evictions_severity(base, &evicted, since);
+    Some(Case::StatementsEvicted { evicted, since, severity })
 }
 
 /// What PostgreSQL's settings establish, one finding each.
@@ -59,7 +100,7 @@ pub enum Case<'s> {
     /// pg_stat_statements ran out of room: its evictions, and the rounds since the scan the count is read against.
     StatementsEvicted {
         evicted: Evictions,
-        since: Option<(&'s str, f64, f64)>,
+        since: Option<EvictionWindow<'s>>,
         severity: Severity,
     },
     /// shared_buffers this small beside this much data; `slow_io`: this database's measured I/O time is real.
@@ -119,31 +160,7 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
         out.push(Case::StatementsNotTracked);
     }
 
-    if let Some(rounds) = number(base, crate::statements::EVICTIONS_SETTING).filter(|d| *d > 0.0) {
-        // The rounds since the scan the count is read against (the oldest of Culprit's scans a day or more back, else
-        // the previous one), an hour or more ago, when it's the same count (no reset since): what goes on now, where
-        // the lifetime count can't clear after the fix.
-        let since = fields
-            .evictions_before
-            .as_ref()
-            .filter(|b| !b.restarted)
-            .and_then(|b| {
-                Some((
-                    b.taken_at.as_str(),
-                    (rounds - b.count).max(0.0),
-                    days_between(b.taken_at.as_str(), fields.taken_at.as_str())?,
-                ))
-            })
-            .filter(|(_, _, days)| *days >= 1.0 / 24.0);
-        // Long enough without a round: the table has had room since, whatever the count says about before. After the
-        // limit was raised, that is as long as the room it added takes to fill (`Evictions::quiet_days`).
-        let evicted = Evictions::of(base, rounds, since);
-        let quiet = evicted.quiet_days(evicted.raised_room());
-        if !since.is_some_and(|(_, new, days)| new == 0.0 && days >= quiet) {
-            let severity = evictions_severity(base, &evicted, since);
-            out.push(Case::StatementsEvicted { evicted, since, severity });
-        }
-    }
+    out.extend(statement_evictions(base));
 
     let shared = value(base, &["shared_buffers"]).and_then(bytes);
     let data = data_bytes(base);
@@ -212,10 +229,10 @@ fn evidence<'s>(
             let count = |value| MetricEvidence { key: None, value: MetricValue::Number { value, unit: Unit::Count } };
             let mut metrics = vec![numeric(
                 catalog_key!("check.config.statements_evicted.metric.rounds"),
-                evicted.rounds,
+                evicted.rounds.get() as f64,
                 Unit::Count,
             )];
-            metrics.extend(recent_rounds(*since).map(|(_, new, _)| count(new)));
+            metrics.extend(recent_rounds(*since).map(|window| count(window.rounds as f64)));
             metrics.push(count(evicted.entries));
             ("pg_stat_statements.max", metrics)
         }
@@ -403,7 +420,7 @@ fn data_bytes(base: &SnapshotBase) -> f64 {
 /// rounds. A limit above its default may have been raised after some of the rounds: then the default's 5% is the floor.
 #[derive(Clone, Copy)]
 pub struct Evictions {
-    rounds: f64,
+    rounds: culprit_model::Counter,
     max: Option<f64>,
     default: Option<f64>,
     raised_from: Option<f64>,
@@ -420,23 +437,21 @@ pub struct Evictions {
 
 impl Evictions {
     /// `since`: the scan the count is read against (when it was taken, the rounds since, the days between).
-    fn of(base: &SnapshotBase, rounds: f64, since: Option<(&str, f64, f64)>) -> Evictions {
-        let max = number(base, "pg_stat_statements.max").filter(|m| *m > 0.0);
-        let default = base
-            .setting("pg_stat_statements.max")
-            .and_then(|s| s.default_value.as_deref())
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|d| *d > 0.0);
+    fn of(base: &SnapshotBase, rounds: culprit_model::Counter, since: Option<EvictionWindow<'_>>) -> Evictions {
+        let setting = crate::settings::server_setting(&base.fields().settings, "pg_stat_statements.max");
+        let positive_limit = |value: &str| value.trim().parse::<i32>().ok().filter(|n| *n > 0).map(f64::from);
+        let max = setting.and_then(|s| positive_limit(&s.value));
+        let default = setting.and_then(|s| s.default_value.as_deref()).and_then(positive_limit);
         let raised_from = default.zip(max).filter(|(d, m)| d < m).map(|(d, _)| d);
         // From a full table, so 5% of the limit; without the limit only the floor of 10 a round is known.
         let per_round = raised_from.or(max).map_or(10.0, per_round_at);
-        let entries = rounds * per_round;
+        let entries = rounds.get() as f64 * per_round;
         // Evictions since its statistics were reset, as a rate over that same window: a burst long ago isn't today's.
         let all = base.fields().workload.as_ref().and_then(|w| w.rate_per_day(entries));
         // What Culprit's scans measured over a day or more of them, where they saw rounds: what goes on now.
-        let scans = since
-            .filter(|(_, new, days)| *new > 0.0 && *days >= SCANS_DAY)
-            .map(|(_, new, days)| new * per_round / days);
+        let scans = recent_rounds(since)
+            .filter(|window| window.days >= SCANS_DAY)
+            .map(|window| window.entries_per_day(per_round));
         let (per_day, since_reset) = match scans {
             Some(now) => (Some(now), all),
             None => (all, None),
@@ -481,18 +496,18 @@ fn per_round_at(limit: f64) -> f64 {
 /// How serious the evictions are: Medium where this database's statements fill the table (it holds more than a quarter
 /// of the limit) and it loses a thousand entries a day or more, now (over Culprit's scans) or over the count's window
 /// where the limit wasn't raised since.
-fn evictions_severity(base: &SnapshotBase, evicted: &Evictions, since: Option<(&str, f64, f64)>) -> Severity {
+fn evictions_severity(base: &SnapshotBase, evicted: &Evictions, since: Option<EvictionWindow<'_>>) -> Severity {
     let mine = base.fields().workload.as_ref().map(|w| w.query_count).filter(|n| *n > 0.0);
     let fills = mine.zip(evicted.max).is_some_and(|(n, limit)| n * 4.0 > limit);
-    let losing = match since.filter(|(_, new, _)| *new > 0.0) {
-        Some((_, new, days)) => new * evicted.per_round / days >= 1000.0,
+    let losing = match recent_rounds(since) {
+        Some(window) => window.entries_per_day(evicted.per_round) >= 1000.0,
         None => evicted.raised_from.is_none() && evicted.per_day.is_some_and(|d| d >= 1000.0),
     };
     if fills && losing { Severity::Medium } else { Severity::Low }
 }
 
-fn recent_rounds(since: Option<(&str, f64, f64)>) -> Option<(&str, f64, f64)> {
-    since.filter(|(_, new, _)| *new > 0.0)
+fn recent_rounds(since: Option<EvictionWindow<'_>>) -> Option<EvictionWindow<'_>> {
+    since.filter(|window| window.rounds > 0)
 }
 
 /// The finding about pg_stat_statements' evictions.
@@ -502,10 +517,12 @@ fn statements_evicted_words<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     taken_at: &str,
     evicted: &Evictions,
-    since: Option<(&str, f64, f64)>,
+    since: Option<EvictionWindow<'_>>,
 ) -> Words {
     let Evictions { rounds, max, default, raised_from, per_round, entries, per_day: entries_per_day, since_reset } =
         *evicted;
+    let exact_rounds = rounds;
+    let rounds = rounds.get() as f64;
     let over_scans = since_reset.is_some();
     let room = max.map_or(20_000.0, |m| (m * 2.0).max(20_000.0));
     let change =
@@ -521,7 +538,9 @@ fn statements_evicted_words<P, C, V, W>(
     let max_said = max.map(|m| format!("{m:.0}")).unwrap_or_default();
     let per_day = workload.and_then(|w| w.per_day_measured(entries)).filter(|_| !over_scans);
     // The rounds since Culprit's scan: (rounds, entries, when), and the sentence that says them.
-    let recent = recent_rounds(since).map(|(taken_at, new, days)| {
+    let recent = recent_rounds(since).map(|window| {
+        let EvictionWindow { from: taken_at, rounds, days } = window;
+        let new = rounds as f64;
         let new_entries = new * per_round;
         let when = format::when_phrase(taken_at);
         let beside = evicted.beside();
@@ -637,7 +656,7 @@ fn statements_evicted_words<P, C, V, W>(
         "check.config.statements_evicted.verify.rescan",
         span = span,
         days = format!("{:.0}", quiet.ceil()),
-        rounds = format!("{rounds:.0}")
+        rounds = exact_rounds.to_string()
     )];
     match entries_per_day {
         _ if quiet <= 20.0 / 24.0 => {}
@@ -799,6 +818,7 @@ mod tests {
                 min_logged_ms: None,
                 history_inputs: Vec::new(),
                 counter_set: None,
+                eviction_rounds: None,
                 source_label: None,
             }),
             query_families: Vec::new(),

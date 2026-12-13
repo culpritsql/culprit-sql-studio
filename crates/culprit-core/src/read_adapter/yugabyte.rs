@@ -79,10 +79,6 @@ where
         };
         Ok(SnapshotRecord { source: source.into(), record, complete_scope: true })
     }
-
-    fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
-        match settings {}
-    }
 }
 
 fn object(source: &str, fact: ObjectDefinitionFact) -> Result<TelemetryRecord> {
@@ -215,26 +211,20 @@ where
         _: &OperationalHeader,
         _: &CollectionDescription,
     ) -> Result<SnapshotRecord> {
-        let source = row.source.as_str();
-        let point = match row.record {
-            OperationalRow::Counters(set) => {
-                Observation::sample(source, set.key()?, ObservationBody::CounterSet(Box::new(set)))
-            }
-            OperationalRow::Termination(event) => Observation::sample(
-                source,
-                event.key()?,
-                ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(
-                    culprit_yugabyte_knowledge::evidence::YugabyteFact::Termination(Box::new(event)),
-                )),
-            ),
-        };
-        Ok(SnapshotRecord {
-            source: row.source,
-            complete_scope: row.complete_scope,
-            record: TelemetryRecord::Operational(point),
+        row.bind(|source, record| {
+            let point = match record {
+                OperationalRow::Counters(set) => {
+                    Observation::sample(source, set.key()?, ObservationBody::CounterSet(Box::new(set)))
+                }
+                OperationalRow::Termination(event) => Observation::sample(
+                    source,
+                    event.key()?,
+                    ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(
+                        culprit_yugabyte_knowledge::evidence::YugabyteFact::Termination(Box::new(event)),
+                    )),
+                ),
+            };
+            Ok(TelemetryRecord::Operational(point))
         })
-    }
-    fn settings(&self, settings: Infallible) -> Result<NativeSettingsContext> {
-        match settings {}
     }
 }

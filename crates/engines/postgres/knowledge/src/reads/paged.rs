@@ -8,6 +8,7 @@ use super::{
     statement_profile,
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
+use crate::settings::cohort::PostgresSettingsContext;
 use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, SharedResourceIdentity};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SnapshotRecheck, SnapshotScope,
@@ -45,12 +46,24 @@ const OWNER_BRACKETED_SNAPSHOT_QUERIES: u32 = 6;
 
 impl PageRequest {
     pub async fn metadata(&self, io: &mut impl QueryRead) -> Result<Metadata> {
+        self.require_owner()?;
         match self.recipe {
             Recipe::Replication => metadata::activity(io, &self.host, self.port).await,
             Recipe::Operational => metadata::operational(io, &self.host, self.port).await,
             _ => metadata::read(io, &self.host, self.port).await,
         }
     }
+    fn require_owner(&self) -> Result<()> {
+        if self.owner.id() != crate::ID {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        Ok(())
+    }
+
+    fn settings(&self, version: u32) -> Option<PostgresSettingsContext> {
+        matches!(self.recipe, Recipe::Settings).then(|| PostgresSettingsContext::new(version.to_string()))
+    }
+
     fn verify_profile_native(&self, metadata: &Metadata) -> Result<()> {
         if metadata.version / 10_000 != 18 {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
@@ -125,6 +138,7 @@ impl PageRequest {
         meta: Metadata,
         profile: Option<&dyn ReadBinding>,
     ) -> Result<(PageHeader, PageStatement, PageObservation)> {
+        self.require_owner()?;
         let acquisition = self.acquire(io, &meta, profile).await?;
         let instance = if matches!(self.recipe, Recipe::InstanceOperational) {
             Some(native::instance::read(io, meta.version).await?.identity)
@@ -160,8 +174,7 @@ impl PageRequest {
             },
             target,
             read: self.recipe,
-            database_oid: meta.database_oid_string(),
-            version: meta.version,
+            settings: self.settings(meta.version),
             standby: meta.standby,
             sources: rows::sources(self.recipe, &meta),
             execution,
@@ -201,7 +214,11 @@ impl PageObservation {
             .collect()
     }
 
-    pub async fn recheck(&self, io: &mut impl QueryRead, after: Metadata) -> Result<SnapshotRecheck<u32>> {
+    pub async fn recheck(
+        &self,
+        io: &mut impl QueryRead,
+        after: Metadata,
+    ) -> Result<SnapshotRecheck<PostgresSettingsContext>> {
         let before = &self.metadata;
         let recipe = self.request.recipe;
         let same_metadata = if matches!(recipe, Recipe::Replication) {
@@ -230,11 +247,7 @@ impl PageObservation {
         };
         let observed_until = execution.as_ref().map_or(after.at.clone(), |context| context.observed_until.clone());
         Ok(SnapshotRecheck {
-            settings_context: self
-                .acquisition
-                .as_ref()
-                .filter(|_| matches!(recipe, Recipe::Settings))
-                .map(|_| after.version),
+            settings_context: self.acquisition.as_ref().and_then(|_| self.request.settings(after.version)),
             execution,
             unchanged: same_metadata && same_instance,
             observed_until,

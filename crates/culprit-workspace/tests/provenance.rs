@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use culprit_core::analysis::history::{Preparation, counters};
 use culprit_core::{
     ContentionBaseline, EscalationBaseline, LiveState, Provider, SnapshotDraft as Snapshot,
-    signals::{setting_baseline, size_baseline},
+    analysis::history::eviction_comparison, signals::size_baseline,
 };
 use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
 use culprit_model::{
@@ -386,13 +386,7 @@ fn workload_history_keeps_distinct_ids_with_the_same_rounded_time_and_excludes_o
 #[test]
 fn eviction_and_operational_comparisons_retain_their_actual_source_point() {
     let mut previous = point("first.invalid", "2026-10-10T00:00:00Z", "20261010T000000.123Z", 1.0);
-    previous.settings.retain(|s| s.name != "pg_stat_statements.dealloc");
-    previous.settings.push(Setting {
-        name: "pg_stat_statements.dealloc".into(),
-        value: "4".into(),
-        default_value: None,
-        scope: "database".into(),
-    });
+    previous.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(4));
     previous.set_counters(vec![OperationalCounter {
         kind: OperationalCounterKind::StandbyConflicts,
         subject: "standby".into(),
@@ -403,16 +397,10 @@ fn eviction_and_operational_comparisons_retain_their_actual_source_point() {
         before: None,
     }]);
     let mut current = point("first.invalid", "2026-10-11T00:00:00Z", "20261011T000000.456Z", 3.0);
-    current.settings.retain(|s| s.name != "pg_stat_statements.dealloc");
-    current.settings.push(Setting {
-        name: "pg_stat_statements.dealloc".into(),
-        value: "7".into(),
-        default_value: None,
-        scope: "database".into(),
-    });
+    current.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(7));
     current.set_counters(previous.counters().cloned().collect());
     current.counters_mut().next().unwrap().count = 2.0;
-    current.evictions_before = Some(setting_baseline(&previous, &current, "pg_stat_statements.dealloc").unwrap());
+    current.evictions_before = Some(eviction_comparison(&previous, &current).unwrap());
     culprit_core::operations::compare(&previous, &mut current);
     let refs = current.baseline_references();
     for purpose in [BaselinePurpose::Evictions, BaselinePurpose::Operations] {

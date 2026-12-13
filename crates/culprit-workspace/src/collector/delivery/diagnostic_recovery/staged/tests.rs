@@ -130,7 +130,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
     };
     assert!(validate_original_transition(&before, &current).is_ok());
     type ChangeRevision = fn(&mut DiagnosticRevision);
-    let mutations: [(ChangeRevision, &str); 6] = [
+    let mutations: [(ChangeRevision, &str); 7] = [
         (
             |revision| revision.previous_revision = None,
             "delivery.staged_diagnostics.original_previous_revision_matches",
@@ -149,6 +149,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
             "delivery.staged_diagnostics.original_signal_matches",
         ),
         (|revision| revision.episode.first_seen_at.clear(), "delivery.staged_diagnostics.original_first_seen_matches"),
+        (|revision| revision.episode.last_seen_at.clear(), "delivery.staged_diagnostics.original_last_seen_advances"),
     ];
     for (mutate, rule) in mutations {
         let mut changed = current.clone();

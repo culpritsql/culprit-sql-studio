@@ -110,11 +110,13 @@ fn failed_continuation_enrollment_cannot_leave_an_orphan() {
     let pending = crate::telemetry::SourceReadStage { focus, state: SourceReadStageState::Pending };
     assert!(pending.is_valid());
     let mut empty = SourceReadStages::new();
+    assert!(!empty.needs_admission(&pending.focus, DiagnosticLifecycle::Active));
     assert!(empty.enroll(pending.clone(), DiagnosticLifecycle::Active).is_err());
     assert!(empty.is_empty());
     assert!(empty.is_valid());
 
     let mut with_first = episode.source_reads;
+    assert!(with_first.needs_admission(&pending.focus, DiagnosticLifecycle::Active));
     with_first.enroll(pending, DiagnosticLifecycle::Active).unwrap();
     assert!(with_first.is_valid());
     assert_eq!(with_first.len(), 2);

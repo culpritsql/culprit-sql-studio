@@ -146,12 +146,8 @@ async fn constraints(client: &mut impl QueryRead) -> culprit_model::Result<Vec<C
 }
 
 async fn advice_settings(client: &mut impl QueryRead) -> culprit_model::Result<Vec<Setting>> {
-    use crate::reads::native::settings::parameter;
-    use crate::settings::cohort::PostgresSettingRow;
-    let rows = crate::settings::ADVICE
-        .acquire(1_000, |sql, names, limit| async move { client.query_array_rows(&sql, parameter(names), limit).await })
-        .await?;
-    rows.into_iter().map(|row| row.to_postgres_setting().ok_or_else(crate::reads::native::invalid)).collect()
+    let rows = crate::reads::native::settings::observations(client, crate::settings::ADVICE).await?;
+    rows.iter().map(|row| crate::settings::cohort::project(row).ok_or_else(crate::reads::native::invalid)).collect()
 }
 
 async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_model::Result<Vec<FileIo>> {

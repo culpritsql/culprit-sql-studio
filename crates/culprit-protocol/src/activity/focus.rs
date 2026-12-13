@@ -83,6 +83,47 @@ impl<Row> ActivityRequestFocus<Row> {
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
+    /// The caller authenticates the row and its receipt. A later lookup cannot provide
+    /// a missing epoch, native generation or original statement token.
+    pub fn from_original(
+        source: &impl ActivityFocusSource,
+        original: &RequestPoint<N, L>,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<Option<Self>>
+    where
+        RequestPoint<N, L>: Clone,
+    {
+        let parent = source.original_activity().ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
+        let native = parent.snapshot;
+        let (target, partition) = source.target_partition();
+        if !native.is_valid() || parent.scope_id != reference.source_scope_id {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else { return Ok(None) };
+        if !N::profile_for_engine(&target.engine())
+            .is_some_and(|profile| original.has_session_generation_authority_for_profile(profile))
+            || !partition.is_qualified()
+            || !matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+        {
+            return Ok(None);
+        }
+        let focus = Self {
+            parent: reference.clone(),
+            target: target.clone(),
+            partition: partition.clone(),
+            database_writable: native.database_writable,
+            source: parent.source.to_owned(),
+            epoch: epoch.clone(),
+            original_observed_at: native.at.clone(),
+            original: original.clone(),
+            statement_identity: statement.clone(),
+        };
+        if !focus.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(Some(focus))
+    }
+
     pub fn request_origin(&self) -> RequestOrigin<'_> {
         RequestOrigin {
             target: &self.target,
@@ -97,6 +138,16 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
     /// The current read's native owner cannot fill a missing original member.
     pub fn matches_original_scope(&self, context: &NativeReadContext) -> bool {
         self.is_valid() && self.request_origin().matches_scope(context)
+    }
+
+    /// Unlike a later execution, a saved basis must identify the exact original
+    /// acquisition, including the native member, role and the time of this request.
+    pub fn matches_original_capture(&self, parent: &DiagnosticEvidenceRef, context: &NativeReadContext) -> bool {
+        self.parent == *parent
+            && self.target == context.target
+            && self.matches_original_scope(context)
+            && culprit_model::ObservationBounds::new(&context.observed_from, &context.observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.original_observed_at))
     }
 
     /// A shared follow-up needs the original native member; a database route cannot confer shared authority.

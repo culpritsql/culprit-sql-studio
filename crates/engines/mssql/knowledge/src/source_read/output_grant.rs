@@ -2,33 +2,16 @@
 use super::operational::{distinct_rows, native_key};
 use crate::request_work::{
     memory::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint},
-    participant::RequestObservation,
+    participant::MssqlRequestFocus,
 };
-use culprit_model::{ObservationBounds, Result, SourceState, waits::WaitMechanism};
+use culprit_model::{Result, SourceState, waits::WaitMechanism};
+use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
-    TelemetryStream, activity::ActivityWait, request_work::RequestOrigin,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
+    activity::{ActivityLock, ActivityRequestFocus, ActivityWait, RequestPoint, RequestSession},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-/// Coordinates supplied by the authenticated activity observation. Original and
-/// observed waits have independent clocks and may both lack a duration.
-pub struct OutputRequest<'a> {
-    pub receipt: &'a DiagnosticEvidenceRef,
-    pub origin: RequestOrigin<'a>,
-    pub elapsed_ms: Option<&'a str>,
-}
-
-impl OutputRequest<'_> {
-    fn fits_context(&self, context: &NativeReadContext) -> bool {
-        self.origin.target == &context.target
-            && self.origin.partition == &context.partition
-            && self.origin.database_writable == context.database_writable
-            && ObservationBounds::new(&context.observed_from, &context.observed_until)
-                .is_some_and(|bounds| bounds.contains(self.origin.observed_at))
-    }
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -53,22 +36,23 @@ pub struct OutputGrantRetentionAnswer {
 impl OutputGrantRetentionAnswer {
     /// The host authenticates the result envelope and supplies every original row.
     /// GrantPoint assigns roles using the native request generation and point clock.
-    pub fn from_grants<Request: RequestObservation, Native>(
-        request: OutputRequest<'_>,
-        basis_context: NativeReadContext,
-        result: &DiagnosticCaptureRef,
-        result_context: &NativeReadContext,
-        source_state: SourceState,
-        grants: &[(&DiagnosticEvidenceRef, &ExecutionGrantObservation<Request>)],
-        wait: impl FnOnce(&Request) -> Option<&ActivityWait<Native>>,
+    pub fn from_grants<N: RequestSession, L: ActivityLock>(
+        read: SnapshotReceipts,
+        request: &ActivityRequestFocus<RequestPoint<N, L>>,
+        grants: &[(&DiagnosticEvidenceRef, &ExecutionGrantObservation<RequestPoint<N, L>>)],
     ) -> Result<Self> {
         let invalid = || culprit_model::locate_error!(CollectionStop::InvalidPage.error());
-        if !request.fits_context(&basis_context) {
+        let SnapshotReceipts { basis, basis_context, result, result_context, source_state } = read;
+        if !request.matches_original_capture(&basis, &basis_context) {
             return Err(invalid());
         }
-        let point =
-            GrantPoint::new(request.origin, &result_context.observed_from, &result_context.observed_until, None)
-                .ok_or_else(invalid)?;
+        let point = GrantPoint::new(
+            request.request_origin(),
+            &result_context.observed_from,
+            &result_context.observed_until,
+            None,
+        )
+        .ok_or_else(invalid)?;
         let subject = point.subject_index(grants.iter().map(|(_, grant)| *grant))?;
         let mut peers = Vec::with_capacity(grants.len().saturating_sub(1));
         for (index, (receipt, grant)) in grants.iter().enumerate() {
@@ -81,38 +65,35 @@ impl OutputGrantRetentionAnswer {
                 peers.push((*receipt).clone());
             }
         }
-        let subject_wait = subject.and_then(|index| grants[index].1.request.as_ref()).and_then(wait);
+        let subject_wait = subject.and_then(|index| grants[index].1.request.as_ref()).and_then(|row| row.wait.as_ref());
         let answer = Self {
-            basis: request.receipt.clone(),
+            basis,
             basis_context,
-            result: result.clone(),
-            result_context: result_context.clone(),
+            result,
+            result_context,
             source_state,
             subject: subject.map(|index| grants[index].0.clone()),
             peers,
-            original_wait_ms: request.elapsed_ms.map(str::to_owned),
+            original_wait_ms: request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.clone()),
             observed_output_wait_ms: output_wait_ms(subject_wait).map(str::to_owned),
         };
         answer.is_valid().then_some(answer).ok_or_else(invalid)
     }
 
-    pub fn matches_request(&self, request: OutputRequest<'_>) -> bool {
-        request.receipt == &self.basis
-            && request.fits_context(&self.basis_context)
-            && request.elapsed_ms == self.original_wait_ms.as_deref()
+    pub fn matches_request<N: RequestSession, L: ActivityLock>(
+        &self,
+        request: &ActivityRequestFocus<RequestPoint<N, L>>,
+    ) -> bool {
+        request.output_memory_wait().is_some()
+            && request.matches_original_capture(&self.basis, &self.basis_context)
+            && request.original.wait.as_ref().and_then(|wait| wait.elapsed_ms.as_deref())
+                == self.original_wait_ms.as_deref()
     }
 
     pub fn is_valid(&self) -> bool {
-        let Ok(scope) = LocalResourceReadScope::from_context(&self.result_context) else { return false };
         let records = self.peers.len() + usize::from(self.subject.is_some());
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && self.result_context.target.engine() == crate::ID
-            && scope.matches_original_context(&self.basis_context)
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.peers.len() < MAX_REQUEST_MEMORY_OBSERVATIONS
             && (self.subject.is_some() || self.peers.is_empty() && self.observed_output_wait_ms.is_none())
             && distinct_rows(

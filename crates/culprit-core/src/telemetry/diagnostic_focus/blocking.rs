@@ -6,6 +6,7 @@ use crate::telemetry::{
 };
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_protocol::diagnostic_revision::FocusResult;
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use std::collections::BTreeSet;
@@ -36,39 +37,30 @@ pub fn analyze_diagnostic_blocking(
     checkpoint.apply(
         [&result.focus.parent],
         |before| before.analysis.needs_work() && before.matches_blocking_focus(&result.focus),
-        |next| {
+        |_| {
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
                 && let Some(waiter) = frame.row(&result.focus.original.key).and_then(|row| row.reference)
             {
-                next.report = Some(DiagnosticReport::Blocking {
+                let report = DiagnosticReport::Blocking {
                     observation: waiter.clone(),
                     participants: rows
                         .iter()
                         .filter(|row| row.reference != waiter)
                         .map(|row| row.reference.clone())
                         .collect(),
-                });
-                let explained = frame.has_complete_owner_context(result);
-                next.analysis =
-                    if explained { DiagnosticAnalysisStatus::Analyzed } else { DiagnosticAnalysisStatus::Partial };
-                next.issue = (!explained).then_some(if result.closure.is_limited() {
+                };
+                if frame.has_complete_owner_context(result) {
+                    return Ok(FocusResult::analyzed(report));
+                }
+                let issue = if result.closure.is_limited() {
                     DiagnosticAnalysisIssue::BudgetExhausted
                 } else {
                     DiagnosticAnalysisIssue::EvidenceUnavailable
-                });
-            } else {
-                next.analysis = DiagnosticAnalysisStatus::Partial;
-                next.issue = Some(match result.binding {
-                    FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged => {
-                        DiagnosticAnalysisIssue::NativeContextGone
-                    }
-                    _ => DiagnosticAnalysisIssue::EvidenceUnavailable,
-                });
+                };
+                return Ok(FocusResult::partial(Some(report), issue));
             }
-            // All rows describe this later bounded read. Disappearance/reuse at its final guard cannot resolve
-            // the original incident, and an unqualified original is never upgraded by current native authority.
-            Ok(())
+            Ok(FocusResult::missing_detail(result.binding))
         },
     )
 }

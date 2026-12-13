@@ -10,7 +10,7 @@ use culprit_mssql::{
 
 use culprit_mssql_portable::reports::{columnstore::MssqlColumnstoreTarget, full_text::MssqlFullTextPopulationTarget};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use culprit_model::time::ObservationBounds;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -55,12 +55,7 @@ pub(crate) trait MssqlCaptureFact {
         source: &CollectionDescription,
         result: &ActivityRequestMemoryFocusResult,
     ) -> bool;
-    fn fits_restricted_source_read(
-        &self,
-        source: &CollectionDescription,
-        dataset: SnapshotDataset,
-        execution: &NativeReadContext,
-    ) -> bool;
+    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
 }
 
@@ -76,20 +71,16 @@ impl MssqlCaptureFact for MssqlFact {
             }
             Self::SuspectPagesScope { .. } => suspect_page_context(source).is_ok(),
             Self::DatabasePerformanceCountersScope { .. } => database_performance_context(source).is_ok(),
-            Self::BackupHistoryScope { .. } => backup_history_context(source).is_ok(),
+            Self::BackupHistoryScope { .. }
+            | Self::TableMemoryScope { .. }
+            | Self::ColumnstoreRowgroupsScope { .. }
+            | Self::FullTextPopulationsScope { .. } => source.selected_mssql_read().is_ok(),
             Self::MssqlAgentJobsScope { metadata } => agent_metadata_matches_source(metadata, source, snapshot),
             Self::MssqlPoolSettingsScope { .. } => {
                 mssql_pool_settings_membership(source).is_ok() && source.is_partition_qualified()
             }
             Self::MssqlReplicationScope { .. } => {
                 source.replication_topology_scope().is_ok() && source.is_partition_qualified()
-            }
-            Self::TableMemoryScope { .. } => table_memory_context(source).is_ok() && source.is_partition_qualified(),
-            Self::ColumnstoreRowgroupsScope { .. } => {
-                columnstore_rowgroup_context(source).is_ok() && source.is_partition_qualified()
-            }
-            Self::FullTextPopulationsScope { .. } => {
-                full_text_population_context(source).is_ok() && source.is_partition_qualified()
             }
             _ => self.focused_partition_is_consistent(source, snapshot),
         }
@@ -160,33 +151,16 @@ impl MssqlCaptureFact for MssqlFact {
                 }
                 _ => Ok(Some(false)),
             },
-            Self::TableMemoryScope { .. } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlTableMemory(point))) => {
-                    Ok(Some(table_memory_point_fits_source(point, source)))
-                }
-                _ => Ok(Some(false)),
-            },
-            Self::ColumnstoreRowgroupsScope { .. } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlColumnstoreRowgroup(point))) => {
-                    Ok(Some(columnstore_point_fits_source(point, source)))
-                }
-                _ => Ok(Some(false)),
-            },
-            Self::FullTextPopulationsScope { .. } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlFullTextPopulation(point))) => {
-                    Ok(Some(full_text_point_fits_source(point, source)))
-                }
-                _ => Ok(Some(false)),
-            },
+            Self::BackupHistoryScope { .. }
+            | Self::TableMemoryScope { .. }
+            | Self::ColumnstoreRowgroupsScope { .. }
+            | Self::FullTextPopulationsScope { .. } => Ok(Some(matches!(
+                &row.body, ObservationBody::Engine(EngineFact::Mssql(point))
+                if source.selected_mssql_read().is_ok_and(|read| read.contains(point))
+            ))),
             Self::DatabasePerformanceCountersScope { .. } => match &row.body {
                 ObservationBody::CounterSet(sample) if database_performance_candidate(sample) => {
                     Ok(Some(database_performance_sample_fits_source(sample, source)))
-                }
-                _ => Ok(Some(false)),
-            },
-            Self::BackupHistoryScope { .. } => match &row.body {
-                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlBackupHistory(point))) => {
-                    Ok(Some(backup_history_point_fits_source(point, source)))
                 }
                 _ => Ok(Some(false)),
             },
@@ -229,24 +203,14 @@ impl MssqlCaptureFact for MssqlFact {
         }
     }
 
-    fn fits_restricted_source_read(
-        &self,
-        source: &CollectionDescription,
-        dataset: SnapshotDataset,
-        execution: &NativeReadContext,
-    ) -> bool {
+    fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool {
         match (dataset, self) {
             (
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 Self::ExecutionGrant(grant),
-            ) => {
-                crate::telemetry::request_memory_acquisition_context(source).is_ok_and(|context| context == *execution)
-                    && grant.fits_context(execution)
-                    && crate::telemetry::request_grant_fits_source(grant, source)
-                    && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
-                        .is_some_and(|bounds| bounds.contains(&grant.observed_at))
-                    && source.target.database().is_some_and(|database| grant.fits_database_capture(&database.database))
-            }
+            ) => source
+                .bound_read_snapshot(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
+                .is_some_and(|(_, header)| grant.fits_output_read(&header.execution, &source.target)),
             (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
                 point.verified_window().is_some_and(|window| source.matches_recovery(&window))
             }
@@ -280,10 +244,10 @@ impl MssqlCaptureFact for MssqlFact {
             }
             Self::MssqlWorkerStarvation(point) => worker_point_fits_source(point, source),
             Self::MssqlCurrentExecutionProfile(point) => execution_profile_fits_source(point, source),
-            Self::MssqlTableMemory(point) => table_memory_point_fits_source(point, source),
-            Self::MssqlColumnstoreRowgroup(point) => columnstore_point_fits_source(point, source),
-            Self::MssqlFullTextPopulation(point) => full_text_point_fits_source(point, source),
-            Self::MssqlBackupHistory(point) => backup_history_point_fits_source(point, source),
+            Self::MssqlTableMemory(_)
+            | Self::MssqlColumnstoreRowgroup(_)
+            | Self::MssqlFullTextPopulation(_)
+            | Self::MssqlBackupHistory(_) => source.selected_mssql_read().is_ok_and(|read| read.contains(self)),
             Self::ConfiguredLogRateLimits(point) => {
                 source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
                     && source.snapshot_read_context().is_ok_and(|context| point.matches_context(&context))

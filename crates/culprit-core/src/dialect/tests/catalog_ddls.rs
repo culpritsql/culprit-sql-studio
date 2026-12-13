@@ -44,6 +44,63 @@ fn base_table(schema: &str, name: &str) -> TableStat {
 }
 
 #[test]
+fn schema_export_keeps_case_distinct_columns_primary_keys_and_references_with_their_own_table() {
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+    let engine = EngineAccess::admitted(crate::test_support::engine(
+        &culprit_portable_roster::builtin_roster(),
+        &snapshot.server.engine,
+    ));
+    let mut index = snapshot.indexes[0].clone();
+    index.base.is_primary_key = true;
+    index.base.definition = None;
+    index.base.schema = "public".into();
+    snapshot.tables.clear();
+    snapshot.columns.clear();
+    snapshot.indexes.clear();
+    snapshot.foreign_keys.clear();
+    for (name, marker) in [("Orders", "wholesale"), ("orders", "retail")] {
+        snapshot.tables.push(base_table("public", name));
+        let id = format!("{marker}_id");
+        snapshot.columns.push(ColumnInfo {
+            schema: "public".into(),
+            table: name.into(),
+            name: id.clone(),
+            data_type: "bigint".into(),
+            nullable: false,
+            generated: false,
+            default: None,
+            ordinal: 1,
+        });
+        index.base.table = name.into();
+        index.base.columns = vec![id.clone()];
+        index.base.name = format!("{marker}_pk");
+        snapshot.indexes.push(index.clone());
+        snapshot.foreign_keys.push(culprit_model::catalog::ForeignKey {
+            schema: "public".into(),
+            table: name.into(),
+            name: format!("{marker}_fk"),
+            columns: vec![id],
+            ref_schema: "public".into(),
+            ref_table: format!("{marker}_account"),
+            ref_columns: vec!["id".into()],
+            delete_rule: None,
+        });
+    }
+    let definitions = super::snapshot_table_ddls_for(&snapshot, engine);
+    assert_eq!(definitions.len(), 2);
+    let profile = engine.profile();
+    for (ddl, own, other) in [(&definitions[0], "wholesale", "retail"), (&definitions[1], "retail", "wholesale")] {
+        let sql =
+            ddl.render_text(culprit_model::AdviceDisclosure::Granted, profile.dialect(), profile.grammar()).unwrap();
+        for part in ["id", "pk", "fk", "account"] {
+            assert!(sql.contains(&format!("{own}_{part}")), "{sql}");
+            assert!(!sql.contains(&format!("{other}_{part}")), "{sql}");
+        }
+    }
+}
+
+#[test]
 fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_sharding() {
     let roster = culprit_portable_roster::builtin_roster();
     let postgres =
@@ -173,6 +230,13 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
     let [item] = missing_key.items.as_slice() else { panic!("one missing sharding note") };
     assert!(item.sql.is_none());
     assert_eq!(item.note, Some(culprit_model::message!("ui.schema_model.primary_key_sharding_missing")));
+    for hashes in [vec!["unrelated", "id"], vec!["id", "tenant"], vec!["tenant"], vec!["tenant", "tenant"]] {
+        let mut disputed = yb_pk.clone();
+        disputed.docdb.as_mut().unwrap().hash_columns = hashes.into_iter().map(str::to_owned).collect();
+        let definition = table_ddl_refs(yugabyte, &yb_table, &[], &[&disputed], &[]);
+        assert!(definition.items.iter().all(|item| item.sql.is_none()));
+        assert_eq!(definition.items[0].note, item.note);
+    }
     let generated = ColumnInfo { table: yb_table.name.clone(), ..pg_cols[0].clone() };
     let incomplete_columns = table_ddl_refs(yugabyte, &yb_table, &[&generated], &[&incomplete_key], &[]);
     let [item] = incomplete_columns.items.as_slice() else { panic!("one missing generated-column note") };

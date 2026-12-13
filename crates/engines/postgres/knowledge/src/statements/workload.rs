@@ -7,7 +7,6 @@ use crate::row_helpers::{number, opt_text, string};
 use crate::scan::PostgresStatement;
 use culprit_model::{
     Result,
-    catalog::Setting,
     i18n::{Message, MessageValue},
     native_counters::MeasurementValue,
     runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit},
@@ -37,23 +36,9 @@ pub fn decode_totals(row: Option<&impl NativeRow>) -> (f64, f64, f64, f64) {
     .unwrap_or_default()
 }
 
-pub fn dealloc_sql(info_relation: &crate::family::QuotedRelation) -> String {
-    format!("SELECT dealloc FROM {info_relation}")
-}
-
 /// Validate a server-returned `stats_reset` timestamp before binding it as `$1::timestamptz`.
 pub fn validated_reset(reset: &str) -> Result<String> {
     culprit_model::time::canonical_time(reset).map_err(|_| CollectionStop::InvalidPage.error())
-}
-
-pub fn decode_dealloc_setting(row: &impl NativeRow) -> Option<Setting> {
-    let dealloc = number(row, "dealloc")?;
-    Some(Setting {
-        name: crate::statements::EVICTIONS_SETTING.into(),
-        value: format!("{dealloc:.0}"),
-        default_value: None,
-        scope: "status".into(),
-    })
 }
 
 /// Bound window SQL when `pg_stat_statements_info.stats_reset` is known (`$1::text[]` element 1).
@@ -309,12 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn dealloc_sql_handles_quoted_schemas_with_whitespace() {
-        let profile = &culprit_postgres_portable::PROFILE;
-        let spaced = crate::probe::statements_info_relation("my schema", profile).unwrap();
-        assert_eq!(dealloc_sql(&spaced), "SELECT dealloc FROM \"my schema\".\"pg_stat_statements_info\"");
-        let quoted = crate::probe::statements_info_relation("ops \"one\"", profile).unwrap();
-        assert_eq!(dealloc_sql(&quoted), "SELECT dealloc FROM \"ops \"\"one\"\"\".\"pg_stat_statements_info\"");
+    fn reset_must_be_a_timestamp_before_parameter_binding() {
         assert!(validated_reset("2026-01-01T10:00:00Z").is_ok());
         assert!(validated_reset("2026-01-01'; DROP TABLE x; --").is_err());
     }

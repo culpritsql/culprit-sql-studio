@@ -3,10 +3,7 @@
 use super::*;
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_model::locate_error;
-use culprit_model::{
-    error_detail::{CollectionStop, DeliveryProblem},
-    plan::digest,
-};
+use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus,
@@ -65,7 +62,7 @@ pub(super) fn qualify_questions(
         }
         return source_read::qualify(input, assignment, update);
     }
-    if let Some(route) = NativeDiagnostics::retained_route(&input.source)
+    if let Some(route) = input.source.retained_diagnostic_route()
         && let Some(result) = super::pages::qualify(route, input, assignment, update)
     {
         return result;
@@ -206,23 +203,15 @@ pub(super) fn rebuild_revisions(input: &DiagnosticInput, update: &mut Diagnostic
         .map(|revision| (revision.episode.id.clone(), revision))
         .collect::<BTreeMap<_, _>>();
     for episode in &mut update.checkpoint.episodes {
-        let observed_revision = revisions.remove(&episode.id);
-        if let Some(mut revision) =
-            DiagnosticRevision::between(input.previous_episode(&episode.id), episode.clone(), &update.analyzed_at)?
-        {
-            // Recipe wording/status changes do not remove the authenticated native prerequisites already used
-            // by the observer, including a paired population's exact first Activity receipt.
-            if let Some(observed) = observed_revision {
-                for reference in observed.inputs {
-                    if !revision.inputs.contains(&reference) {
-                        revision.inputs.push(reference);
-                    }
-                }
-            }
-            revision.id = revision.expected_id()?;
-            if !revision.is_valid() {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            }
+        // Recipe decisions retain the observer's original prerequisites, including paired activity.
+        let observed = revisions.remove(&episode.id);
+        let originals = observed.iter().flat_map(|revision| &revision.inputs).collect::<Vec<_>>();
+        if let Some(revision) = DiagnosticRevision::with_inputs(
+            input.previous_episode(&episode.id),
+            episode.clone(),
+            &update.analyzed_at,
+            &originals,
+        )? {
             *episode = revision.episode.clone();
             revisions.insert(episode.id.clone(), revision);
         }

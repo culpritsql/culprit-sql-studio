@@ -1,17 +1,10 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, ReferencedObservation, focused_checkpoint, invalid};
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    ActivityWaitFocusResult, CollectionDescription, DiagnosticEpisode, DiagnosticInvestigationIntent,
-    DiagnosticRecoveryProof, DiagnosticReport, PageWaitObservation, SourceObservation, TelemetryRecord,
-    supports_page_wait_writers,
+    CollectionDescription, DiagnosticInvestigationIntent, PageWaitObservation, SourceObservation, TelemetryRecord,
 };
-use culprit_model::ObservationBounds;
 use culprit_model::error::Result;
-use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
-use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 pub(super) mod analysis;
 pub(crate) use analysis::MssqlFocusFact;
@@ -34,6 +27,7 @@ pub fn analyze_diagnostic_page_wait(
     previous: &DiagnosticCheckpoint,
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
+    original_activity: Option<&crate::telemetry::ActivityFrameEvidence<'_>>,
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
     let SourceObservation::Snapshot {
@@ -48,7 +42,7 @@ pub fn analyze_diagnostic_page_wait(
         return Err(culprit_model::locate_error!(invalid()));
     }
     for row in rows {
-        if row.reference.capture_ref() != *input || !result.accepts_observation(row.observation) {
+        if !row.reference.belongs_to(input) || !result.accepts_observation(row.observation) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         row.reference.validate_canonical_record(
@@ -65,65 +59,18 @@ pub fn analyze_diagnostic_page_wait(
     checkpoint.apply(
         [&result.focus.participant().parent],
         |before| before.analysis.needs_work() && before.matches_page_wait_focus(&result.focus),
-        |next| {
-            apply_result(next, source, result, input, rows.first());
-            Ok(())
+        |before| {
+            let row = rows.first().map(|row| (row.reference, row.observation));
+            let contexts = match (row, original_activity) {
+                (Some((_, point)), Some(frame)) => {
+                    crate::page_wait_blocking_participation(source, point, result.focus.participant(), frame)?
+                        .references()
+                        .cloned()
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            Ok(result.page_analysis(source, row, &before.last_seen_at, contexts))
         },
     )
-}
-
-fn apply_result(
-    episode: &mut DiagnosticEpisode,
-    source: &CollectionDescription,
-    result: &ActivityWaitFocusResult,
-    input: &DiagnosticCaptureRef,
-    row: Option<&DiagnosticFocusRow<'_>>,
-) {
-    if let Some(row) = row {
-        episode.report = Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait {
-            observation: row.reference.clone(),
-            blocking_contexts: vec![],
-        }));
-        let writer_question = supports_page_wait_writers(source, row.observation, &result.focus);
-        episode.analysis = if row.observation.target.is_some() && !writer_question {
-            DiagnosticAnalysisStatus::Analyzed
-        } else {
-            DiagnosticAnalysisStatus::Partial
-        };
-        episode.issue = match row.observation.resolution {
-            PageWaitResolution::ObservedAtBothBounds => {
-                writer_question.then_some(DiagnosticAnalysisIssue::EvidenceUnavailable)
-            }
-            PageWaitResolution::Limit => Some(DiagnosticAnalysisIssue::BudgetExhausted),
-            PageWaitResolution::Unsupported | PageWaitResolution::OutsideDatabase => {
-                Some(DiagnosticAnalysisIssue::Unsupported)
-            }
-            _ => Some(DiagnosticAnalysisIssue::EvidenceUnavailable),
-        };
-    } else {
-        episode.analysis = DiagnosticAnalysisStatus::Unresolved;
-        episode.issue = Some(match (result.source, result.request) {
-            (FocusSourceState::Changed, _) => DiagnosticAnalysisIssue::SourceChanged,
-            (FocusSourceState::Matched, PageWaitRequestState::Missing | PageWaitRequestState::Changed) => {
-                DiagnosticAnalysisIssue::NativeContextGone
-            }
-            _ => DiagnosticAnalysisIssue::EvidenceUnavailable,
-        });
-    }
-    // A delayed lookup remains historical evidence; it cannot clear or weaken a newer native observation.
-    if ObservationBounds::new(&episode.last_seen_at, &result.observed_until).is_none() {
-        return;
-    }
-    if episode.lifecycle != DiagnosticLifecycle::Resolved
-        && result.source == FocusSourceState::Matched
-        && result.request == PageWaitRequestState::Missing
-    {
-        episode.lifecycle = DiagnosticLifecycle::Resolved;
-        episode.recovery = Some(DiagnosticRecoveryProof::FocusedParticipantGone {
-            capture: input.clone(),
-            parent: Box::new(result.focus.participant().parent.clone()),
-        });
-    } else if episode.lifecycle != DiagnosticLifecycle::Resolved && !result.permits_page_lookup() {
-        episode.lifecycle = DiagnosticLifecycle::Uncertain;
-    }
 }

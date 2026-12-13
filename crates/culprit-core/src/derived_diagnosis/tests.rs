@@ -191,13 +191,30 @@ fn empty_capture_and_partial_selected_inputs_are_valid_without_a_dummy_row_or_he
     let mut output =
         DerivedDiagnosis { description: description(), incidents: vec![], findings: vec![], changes: vec![] };
     assert!(output.validate().is_ok());
-    assert_eq!(output.clone().into_records().count(), 0);
+    assert_eq!(output.clone().into_records::<TelemetryRecord>().count(), 0);
     output.description.input_read_complete = false;
     assert!(output.validate().is_ok());
     assert!(!output.description.input_read_complete);
     output.description.counts.incidents = 1;
     assert!(output.validate().is_err());
 }
+#[test]
+fn saved_diagnosis_counts_and_row_keys_cover_the_exact_published_families() {
+    let mut output = DerivedDiagnosis::empty(description());
+    output.incidents.push(incident());
+    assert!(output.validate().is_err());
+    output.description.counts = output.counts().unwrap();
+    output.validate().unwrap();
+    assert_eq!(output.referenced_evidence().collect::<Vec<_>>(), vec![&output.incidents[0].revision_reference]);
+    let restored: DerivedDiagnosis = serde_json::from_slice(&serde_json::to_vec(&output).unwrap()).unwrap();
+    assert_eq!(restored, output);
+    let records = restored.into_records::<TelemetryRecord>().collect::<Vec<_>>();
+    assert!(matches!(records.as_slice(), [TelemetryRecord::DerivedIncident(row)] if **row == output.incidents[0]));
+    output.incidents.push(incident());
+    output.description.counts = output.counts().unwrap();
+    assert!(output.validate().is_err(), "matching counts cannot authorize a repeated incident key");
+}
+
 #[test]
 fn capture_membership_does_not_claim_row_authentication_and_exact_manifest_change_is_rejected() {
     let header = description();
@@ -304,7 +321,11 @@ fn empty_evaluation_keeps_approved_labels_and_unknown_names_after_serialization(
     assert_eq!(restored.description.display, display());
     assert_eq!(restored.description.display.database_name, None);
     assert_eq!(restored.description.counts.total(), Some(0));
-    assert_eq!(restored.into_records().count(), 0, "an identifiable empty result needs no invented row");
+    assert_eq!(
+        restored.into_records::<TelemetryRecord>().count(),
+        0,
+        "an identifiable empty result needs no invented row"
+    );
 }
 #[test]
 fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_authority() {

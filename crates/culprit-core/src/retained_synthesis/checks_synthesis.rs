@@ -3,16 +3,11 @@
 
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::retained_access::RetainedAccess;
-use crate::{BlockingReport, ChangeEvent, Finding, JobExecutionProjection, ResolvedSnapshot, telemetry::*};
+use crate::{BlockingReport, Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{
-    ComponentVersion, LocalizedText, ResolvedEngine,
-    coverage::SourceOutcome,
-    engine_access::EngineAccess,
-    error::Error,
-    events::{EventKind, EventSource},
-    finding::SubjectKind,
-    locate_error,
+    ComponentVersion, ResolvedEngine, coverage::SourceOutcome, engine_access::EngineAccess, error::Error,
+    finding::SubjectKind, locate_error,
 };
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
@@ -22,6 +17,8 @@ use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
     OriginalProjection, SelectedOriginals,
     catalog::{CatalogSource, selection::CatalogInputs},
+    changes::{ChangeRows, JobChanges, ReplicationComparison},
+    finding::FindingRows,
     settings::ComparisonPlan,
 };
 use std::sync::Arc;
@@ -31,10 +28,9 @@ mod changes;
 mod finding_context;
 use finding_context::FindingContext;
 pub mod explanations;
+#[cfg(test)]
 mod finding_rows;
-mod job_executions;
 mod operational;
-mod replication_trends;
 mod settings;
 mod statement_counters;
 use crate::retained_synthesis::{
@@ -47,7 +43,7 @@ use crate::retained_synthesis::{
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
 use culprit_protocol::{
-    EvaluationSink, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
+    EvaluationSink, IncidentDatabaseSelector, ProjectedEvidence, ReplayOrigin, ReplaySource, SynthesisProjection,
     synthesis_output_budget::OutputBudget,
 };
 #[cfg(test)]
@@ -56,7 +52,8 @@ mod incidents;
 pub mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-28");
+// Revision 29 binds findings and changes to their assessed originals and preserves native label recipes.
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-29");
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,
@@ -129,8 +126,8 @@ impl ChecksSynthesizer {
         };
         let changes = catalog.changes.compare(&engine.id());
         let primary_settings = catalog.primary_settings.map(SettingsProjection::prepare).transpose()?.map(Box::new);
-        let job_executions = job_executions::JobExecutionPlan::select(primary)?;
-        let replication = replication_trends::ReplicationComparison::select(originals)?;
+        let job_executions = changes::jobs(primary)?;
+        let replication = ReplicationComparison::select(&selection)?;
         Ok(NativeReplay {
             selection,
             revisions,
@@ -171,12 +168,15 @@ pub struct NativeReplay<'a> {
     primary_settings: Option<Box<SettingsProjection<'a>>>,
     catalogs: CatalogContext,
     changes: ComparisonPlan<'a, NativeProjection>,
-    job_executions: Option<job_executions::JobExecutionPlan<'a>>,
-    replication: Option<replication_trends::ReplicationComparison<'a>>,
+    job_executions: Option<JobChanges<'a, TelemetryRecord, crate::JobExecutionIdentity>>,
+    replication: Option<ReplicationComparison<'a, TelemetryRecord>>,
 }
 
 impl SynthesisProjection for NativeReplay<'_> {
-    type Reply = DerivedDiagnosis;
+    type Session = SessionNativeContext;
+    type Cached = culprit_mssql::plan_cache::runtime::CachedStatementContext;
+    type Finding = crate::Finding;
+    type JobIdentity = crate::JobExecutionIdentity;
 
     fn context_issues(&self) -> Vec<DerivedContextIssue> {
         let catalogs =
@@ -193,7 +193,7 @@ impl SynthesisProjection for NativeReplay<'_> {
         let mut evaluations = Vec::new();
         evaluations.extend(self.changes.comparison.as_ref().map(|settings| settings.evaluation()));
         if let Some(comparison) = &self.replication {
-            evaluations.push(comparison.evaluation()?);
+            evaluations.push(comparison.evaluation());
         }
         if let Some(plan) = &self.job_executions {
             evaluations.push(plan.evaluation());
@@ -201,22 +201,14 @@ impl SynthesisProjection for NativeReplay<'_> {
         Ok(evaluations)
     }
 
-    fn empty(description: DerivedDiagnosisDescription) -> DerivedDiagnosis {
-        DerivedDiagnosis { description, incidents: vec![], findings: vec![], changes: vec![] }
-    }
-
     fn project(
         self,
-        output: &mut DerivedDiagnosis,
+        description: &DerivedDiagnosisDescription,
         budget: &mut OutputBudget,
         evaluations: &mut dyn EvaluationSink,
-    ) -> Result<ProjectedEvidence> {
-        let description = &output.description;
-        let mut result = ProjectedEvidence::default();
-        if let Some(revisions) = &self.revisions {
-            output.incidents = incidents::project(&self, revisions, description, budget)?;
-            result.incidents = Some(output.incidents.len());
-        }
+    ) -> Result<ProjectedEvidence<Self>> {
+        let incidents =
+            self.revisions.as_ref().map(|batch| incidents::project(&self, batch, description, budget)).transpose()?;
         let Self {
             selection,
             revisions: _,
@@ -232,52 +224,37 @@ impl SynthesisProjection for NativeReplay<'_> {
         } = self;
         let primary = selection.primary();
         let originals = selection.all();
-        let mut context = FindingContext { description, pipeline: builder, engine, budget, evaluations };
+        let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+        let rows = FindingRows::new(description, database, engine.owner().spec(), budget);
+        let mut context = FindingContext { pipeline: builder, engine, rows, evaluations, evaluated: false };
         let meaning = native_meaning.for_original(primary.source())?;
-        let findings = if primary.source().query_history().is_some() {
-            Some(queries::findings(&selection, &catalogs, &mut context)?)
+        if primary.source().query_history().is_some() {
+            queries::findings(&selection, &catalogs, &mut context)?;
         } else if statement_counters::supports(primary) {
-            statement_counters::project(primary, originals, &catalogs, &mut context)?
+            statement_counters::project(primary, originals, &catalogs, &mut context)?;
         } else if operational::supports(primary) || (meaning.is_some() && primary.source().target.database().is_some())
         {
-            Some(operational::findings(&selection, &catalogs, meaning, &mut context)?)
+            operational::findings(&selection, &catalogs, meaning, &mut context)?;
         } else if let Some(analysis) = standalone_catalog {
-            Some(catalog_findings::project(primary, originals, *analysis, &mut context)?)
+            catalog_findings::project(originals, *analysis, &mut context)?;
         } else if let Some(projection) = primary_settings {
-            Some(settings::findings(*projection, &mut context)?)
-        } else {
-            None
-        };
-        if let Some(findings) = findings {
-            result.findings = Some(findings.len());
-            output.findings = findings;
+            settings::findings(*projection, &mut context)?;
         }
-        output.changes = match changes.comparison {
-            Some(settings) => changes::project_in(settings, description, builder, engine, budget)?,
-            None => Vec::new(),
-        };
+        let findings = context.evaluated.then(|| context.rows.finish());
+        let mut rows = ChangeRows::new(description, engine.owner().grammar(), budget);
+        if let Some(settings) = changes.comparison {
+            changes::settings(settings, builder, engine, &mut rows)?;
+        }
         if let Some(comparison) = replication {
-            output.changes.extend(comparison.project(description, engine, budget)?);
+            comparison.project(&mut rows)?;
         }
-        if let Some(plan) = job_executions {
-            output.changes.extend(plan.project(description, engine, budget)?);
+        if let Some(jobs) = job_executions {
+            rows.jobs(jobs)?;
         }
-        result.changes = output.changes.len();
-        Ok(result)
-    }
-
-    fn description(output: &mut DerivedDiagnosis) -> &mut DerivedDiagnosisDescription {
-        &mut output.description
-    }
-
-    fn validate(output: &DerivedDiagnosis) -> Result<()> {
-        output.validate()
+        Ok(ProjectedEvidence { incidents, findings, changes: rows.finish() })
     }
 }
 
 fn invalid() -> Error {
     DeliveryProblem::Integrity.error()
-}
-fn capacity() -> Error {
-    DeliveryProblem::Capacity.error()
 }

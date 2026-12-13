@@ -4,7 +4,7 @@ use super::{EngineFact, MssqlFact, bind_query_compilation};
 use crate::telemetry::NativeDataset;
 use crate::{
     Observation,
-    read_adapter::{BoundPagedReader, PageBinding, SnapshotRecord, SnapshotSource},
+    read_adapter::{PageBinding, SnapshotRecord, SnapshotSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -45,7 +45,7 @@ impl LogicalBinding {
         };
         Ok((Self { read, focus_key: Some(focus.key()?) }, Some(LogicalFocus { owner: owner.clone(), query_id })))
     }
-    pub fn bind<R>(self, native: R, request: &CollectionRequest) -> Result<SnapshotSource<BoundPagedReader<R, Self>>>
+    pub fn bind<R>(self, native: R, request: &CollectionRequest) -> Result<SnapshotSource<R, Self>>
     where
         R: NativePagedCapture<
                 Header = LogicalHeader,
@@ -54,7 +54,7 @@ impl LogicalBinding {
                 Work = SourceReadMetrics,
             >,
     {
-        SnapshotSource::new(BoundPagedReader::new(native, self), request)
+        SnapshotSource::new(native, self, request)
     }
 }
 impl<R> PageBinding<R> for LogicalBinding
@@ -103,8 +103,5 @@ where
             _ => return Err(invalid_data()),
         };
         Ok(SnapshotRecord { source: source.into(), record: TelemetryRecord::Operational(record), complete_scope: true })
-    }
-    fn settings(&self, value: Infallible) -> Result<NativeSettingsContext> {
-        match value {}
     }
 }

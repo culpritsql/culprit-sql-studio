@@ -27,7 +27,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
     pub fn from_stages(stages: Vec<SourceReadStage<Focus, Answer>>) -> Result<Self> {
         let mut result = Self::new();
         for stage in stages {
-            result.insert(stage)?;
+            result.restore(stage)?;
         }
         result.validate()
     }
@@ -40,7 +40,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         self.len() <= Focus::STAGE_LIMIT
             && self.iter().enumerate().all(|(index, stage)| {
                 stage.is_valid()
-                    && self.0[..index].iter().all(|earlier| !same_observation(earlier, stage))
+                    && self.0[..index].iter().all(|earlier| !Self::same_observation(&earlier.focus, &stage.focus))
                     && stage.focus.follows(self)
             })
     }
@@ -70,9 +70,33 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         self.0.iter()
     }
 
+    /// Reorder pending siblings without changing the saved order or granting a route.
+    pub fn admission_order(
+        &self,
+        lifecycle: DiagnosticLifecycle,
+        reusable: impl Fn(&Focus) -> bool,
+    ) -> Vec<&SourceReadStage<Focus, Answer>> {
+        let mut stages = self
+            .iter()
+            .filter(|stage| stage.needs_admission() && stage.owes_work(lifecycle) && !reusable(&stage.focus))
+            .collect::<Vec<_>>();
+        for from in 1..stages.len() {
+            let Some(sibling) = stages[from].focus.question().admit_before() else { continue };
+            if let Some(before) = stages[..from].iter().position(|stage| stage.focus.question() == sibling) {
+                stages[before..=from].rotate_right(1);
+            }
+        }
+        stages
+    }
+
     pub fn needs_admission(&self, focus: &Focus, lifecycle: DiagnosticLifecycle) -> bool {
         focus.question().can_start_during(lifecycle)
-            && self.get_focus(focus).is_none_or(SourceReadStage::needs_admission)
+            && match self.get_focus(focus) {
+                Some(stage) => stage.needs_admission(),
+                None => {
+                    self.has_room_for(focus) && focus.accepts(&SourceReadStageState::Pending) && focus.follows(self)
+                }
+            }
     }
 
     /// Enrollment cannot supply its own answer or install a continuation without its first read.
@@ -83,31 +107,35 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         if self.get_focus(&stage.focus).is_some() {
             return Ok(());
         }
-        if !stage.focus.question().can_start_during(lifecycle) || !stage.focus.follows(self) {
+        if !self.needs_admission(&stage.focus, lifecycle) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        self.insert(stage)
+        self.insert_ordered(stage);
+        Ok(())
     }
 
-    fn insert(&mut self, stage: SourceReadStage<Focus, Answer>) -> Result<()> {
-        if self.len() >= Focus::STAGE_LIMIT
-            || !stage.is_valid()
-            || self.iter().any(|existing| same_observation(existing, &stage))
-        {
+    fn has_room_for(&self, focus: &Focus) -> bool {
+        self.len() < Focus::STAGE_LIMIT && self.iter().all(|existing| !Self::same_observation(&existing.focus, focus))
+    }
+
+    /// During restoration the first answer may follow its continuation on the wire.
+    fn restore(&mut self, stage: SourceReadStage<Focus, Answer>) -> Result<()> {
+        if !self.has_room_for(&stage.focus) || !stage.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
+        self.insert_ordered(stage);
+        Ok(())
+    }
+
+    fn insert_ordered(&mut self, stage: SourceReadStage<Focus, Answer>) {
         let position = stage.focus.position();
         let index = self.0.partition_point(|existing| existing.focus.position() <= position);
         self.0.insert(index, stage);
-        Ok(())
     }
-}
 
-fn same_observation<Focus: ReadFocus<Answer>, Answer>(
-    left: &SourceReadStage<Focus, Answer>,
-    right: &SourceReadStage<Focus, Answer>,
-) -> bool {
-    left.focus.question() == right.focus.question() && left.focus.position().1 == right.focus.position().1
+    fn same_observation(left: &Focus, right: &Focus) -> bool {
+        left.question() == right.question() && left.position().1 == right.position().1
+    }
 }
 
 impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer> {
@@ -142,7 +170,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
         Ok(())
     }
 
-    pub fn accepts_transition(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
+    pub(super) fn accepts_transition(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
         self.is_valid()
             && next.is_valid()
             && self.iter().all(|before| {
@@ -150,24 +178,20 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
             })
             && next.iter().all(|after| {
                 self.get_focus(&after.focus).is_some()
-                    || after.needs_admission()
-                        && after.focus.question().can_start_during(lifecycle)
-                        && after.focus.follows(self)
+                    || after.needs_admission() && self.needs_admission(&after.focus, lifecycle)
             })
     }
 
     /// A catalog refresh can defer a question, but cannot replace its owner or completed answer.
-    pub fn accepts_admission_refresh(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
-        self.accepts_transition(next, lifecycle)
-            && self.iter().all(|before| {
-                next.get_focus(&before.focus).is_some_and(|after| {
-                    before == after
-                        || before.needs_admission() && matches!(after.state, SourceReadStageState::Deferred { .. })
-                })
+    pub(super) fn is_admission_refresh(&self, next: &Self) -> bool {
+        self.iter().all(|before| {
+            next.get_focus(&before.focus).is_some_and(|after| {
+                before == after
+                    || before.needs_admission() && matches!(after.state, SourceReadStageState::Deferred { .. })
             })
-            && next.iter().all(|after| {
-                self.get_focus(&after.focus).is_some() || matches!(after.state, SourceReadStageState::Deferred { .. })
-            })
+        }) && next.iter().all(|after| {
+            self.get_focus(&after.focus).is_some() || matches!(after.state, SourceReadStageState::Deferred { .. })
+        })
     }
 }
 
@@ -195,7 +219,7 @@ where
             ) -> std::result::Result<Self::Value, S::Error> {
                 let mut result = SourceReadStages::new();
                 while let Some(stage) = values.next_element::<SourceReadStage<F, A>>()? {
-                    result.insert(stage).map_err(|_| serde::de::Error::custom("invalid source observation stages"))?;
+                    result.restore(stage).map_err(|_| serde::de::Error::custom("invalid source observation stages"))?;
                 }
                 result.validate().map_err(|_| serde::de::Error::custom("invalid source observation stages"))
             }

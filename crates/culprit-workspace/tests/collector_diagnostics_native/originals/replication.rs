@@ -12,6 +12,7 @@ use culprit_model::{
 };
 use culprit_mssql::replication::samples::{AvailabilityReplicaSample, MssqlReplicaDatabaseProgress};
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::replication_pressure::{ReplicationSource, replication_scope_complete};
 use culprit_protocol::{
     CollectionTarget, DiagnosticLifecycle, NativeReadContext, SourcePartition, collector_fleet::ActivityPolicy,
 };
@@ -275,11 +276,11 @@ fn delayed_channel(second: u32, lag: u64, upstream: &str) -> Frame {
 fn a_channel_measurement_requires_both_its_engine_and_its_declared_acquisition() {
     let frame = delayed_channel(1, 120, "upstream");
     let row = &frame.records[0];
-    assert_eq!(ReplicationGaugeSample::from_record(&frame.source, row).len(), 1);
+    assert_eq!(frame.source.replication_samples(row).len(), 1);
     let foreign = source(engine_ids::POSTGRES, "mysql-replication-channels", "replication-channels", 1, 1);
     let unrelated = source(engine_ids::MYSQL, "unrelated-acquisition", "replication-channels", 1, 1);
     for acquisition in [foreign, unrelated] {
-        assert!(ReplicationGaugeSample::from_record(&acquisition, row).is_empty());
+        assert!(acquisition.replication_samples(row).is_empty());
     }
 }
 
@@ -314,10 +315,10 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
     for (index, capture) in captures.iter().enumerate() {
         let input = harness.outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
         assert_eq!(input.parent.capture, *capture);
-        assert!(replication_trend_context(&input.source).is_some(), "missing native read owner at {index}");
+        assert!(input.source.replication_trend_context().is_some(), "missing native read owner at {index}");
         assert!(replication_scope_complete(&input.source), "incomplete channel at {index}");
         assert_eq!(
-            ReplicationGaugeSample::from_record(&input.source, &input.rows[0].row.record).len(),
+            input.source.replication_samples(&input.rows[0].row.record).len(),
             1,
             "missing channel measurement at {index}"
         );
@@ -390,9 +391,9 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
 
 fn verify_pressure_recovery(
     trigger: &culprit_core::telemetry::ReplicationPressureTrigger,
-    point: &culprit_core::telemetry::ReplicationPressurePoint,
+    point: &culprit_protocol::replication_pressure::ReplicationPressurePoint,
 ) {
-    use culprit_core::telemetry::ReplicationPressurePoint;
+    use culprit_protocol::replication_pressure::ReplicationPressurePoint;
     assert!(trigger.accepts_recovery(point));
     assert!(!trigger.accepts_recovery(&trigger.baseline), "an opening capture cannot close the episode");
     let mut other = point.clone();

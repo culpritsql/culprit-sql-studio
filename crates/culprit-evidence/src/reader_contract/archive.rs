@@ -12,7 +12,10 @@ use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, ExportedRecord, IncidentDatabaseSelector, PublishedResourceWindow, SourcePartition,
     WarehouseIncidentReplies, WindowNativeClock, WindowRowPlacement,
-    derived_diagnosis::{CachedStatementEvidence, DerivedDiagnosisDescription, DerivedIncident, DerivedQueryIdentity},
+    derived_diagnosis::{
+        CachedStatementEvidence, DerivedDiagnosisDescription, DerivedFinding, DerivedIncident, DerivedQueryIdentity,
+        RecordedFinding,
+    },
     reports::incident_history_report::{IncidentHistoryEntry, IncidentHistoryReport},
 };
 use serde::Serialize;
@@ -119,6 +122,18 @@ pub trait ArchivedFinding: Send + Sync {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef>;
     fn actionable(&self) -> bool;
     fn high_severity(&self) -> bool;
+}
+
+impl<F: RecordedFinding + Send + Sync> ArchivedFinding for DerivedFinding<F> {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.referenced_evidence()
+    }
+    fn actionable(&self) -> bool {
+        !self.finding.inactive && self.finding.actionability.is_actionable()
+    }
+    fn high_severity(&self) -> bool {
+        self.finding.severity == culprit_model::Severity::High
+    }
 }
 
 pub trait ArchivedChange: Send + Sync {

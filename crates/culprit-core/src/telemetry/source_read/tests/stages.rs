@@ -23,6 +23,36 @@ fn independent_stages() -> (Original, Original, SourceReadStages) {
     (compiler, log, stages)
 }
 #[test]
+fn native_question_policies_preserve_each_saved_position_and_the_activity_source() {
+    use crate::telemetry::{RecipeSelector, TelemetryCollection};
+    use culprit_mysql_knowledge::source_question::MYSQL_METADATA_LOCK_CONTEXT_SOURCE;
+    let metadata = SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext);
+    let canonical = [
+        SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
+        SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents),
+        SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
+        SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
+        SourceReadQuestion::ReadableSecondaryRecovery,
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
+        metadata,
+    ];
+    let mut declared: Vec<_> = SourceReadQuestion::all().collect();
+    declared.sort_by_key(|question| question.policy().order);
+    assert_eq!(declared, canonical);
+    for (position, question) in declared.into_iter().enumerate() {
+        assert_eq!(question.policy().order, position);
+        assert_eq!(question.dataset().is_none(), question == metadata);
+    }
+    assert_eq!(
+        metadata.selector(),
+        RecipeSelector::source(TelemetryCollection::Activity, MYSQL_METADATA_LOCK_CONTEXT_SOURCE)
+    );
+}
+
+#[test]
 fn recorded_question_collection_is_bounded_unique_and_canonical_without_becoming_episode_authority() {
     let (compiler, log, stages) = independent_stages();
     assert!(stages.is_valid());
@@ -35,6 +65,8 @@ fn recorded_question_collection_is_bounded_unique_and_canonical_without_becoming
     let duplicate = serde_json::to_vec(&vec![pending(&compiler.focus); SourceReadQuestion::COUNT + 1]).unwrap();
     assert!(serde_json::from_slice::<SourceReadStages>(&duplicate).is_err());
     let enrolled = compiler.episode.enroll_source_read(compiler.focus.clone()).unwrap();
+    assert!(enrolled.source_read_needs_admission(&compiler.focus).unwrap());
+    assert!(!enrolled.source_read_needs_admission(&log.focus).unwrap());
     assert!(enrolled.enroll_source_read(log.focus).is_err(), "structural data is not another incident's authority");
 }
 #[test]
@@ -47,6 +79,7 @@ fn exact_focus_transition_preserves_siblings_and_rejects_same_question_rebinding
     let mut foreign = compiler.focus.clone();
     foreign.basis.manifest_sha256 = digest(b"foreign-native-original");
     assert!(foreign.is_valid());
+    assert!(!stages.needs_admission(&foreign, DiagnosticLifecycle::Active));
     let before = stages.clone();
     assert!(
         stages
@@ -59,8 +92,14 @@ fn exact_focus_transition_preserves_siblings_and_rejects_same_question_rebinding
     );
     assert!(stages.enroll(pending(&foreign), DiagnosticLifecycle::Active).is_err());
     assert_eq!(stages, before);
-    assert!(stages.accepts_transition(&before, DiagnosticLifecycle::Active));
-    assert!(!stages.accepts_transition(&SourceReadStages::new(), DiagnosticLifecycle::Active));
+    // Only the original episode can authorize this question. Test replay against its actual owner.
+    let enrolled = compiler.episode.enroll_source_read(compiler.focus.clone()).unwrap();
+    let collecting = enrolled.transition_source_read(&compiler.focus, SourceReadStageState::Collecting).unwrap();
+    let restored: DiagnosticEpisode = serde_json::from_slice(&serde_json::to_vec(&collecting).unwrap()).unwrap();
+    assert!(enrolled.accepts_source_read_transition(&restored));
+    assert!(collecting.accepts_source_read_transition(&restored));
+    assert!(!collecting.accepts_source_read_transition(&compiler.episode));
+    assert!(!collecting.accepts_source_read_transition(&enrolled));
 }
 #[test]
 fn terminal_sibling_cannot_hide_or_rewind_another_admitted_question_after_roundtrip() {

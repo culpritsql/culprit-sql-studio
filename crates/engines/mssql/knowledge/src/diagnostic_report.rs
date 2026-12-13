@@ -1,5 +1,8 @@
 //! SQL Server’s focused diagnostic answers retain the exact page, participant and memory receipts.
 //! A writer or holder is never inferred from an unrelated observation with a similar name.
+mod focused;
+mod page_waits;
+
 use crate::{
     operations::compiler_receipts::CompilationAdmissionReport,
     request_work::{memory::receipts::GrantReceipts, page_waits::writers::MAX_PAGE_WAIT_WRITER_CANDIDATES},
@@ -38,6 +41,17 @@ pub enum MssqlDiagnosticReport {
     },
 }
 impl MssqlDiagnosticReport {
+    pub fn answers(&self, signal: &crate::diagnostic_signal::MssqlDiagnosticSignal) -> bool {
+        use crate::diagnostic_signal::MssqlDiagnosticSignal as Signal;
+        matches!(
+            (self, signal),
+            (Self::PageWait { .. } | Self::PageWaitWriters { .. }, Signal::PageWait { .. })
+                | (Self::PageTaskHolders { .. }, Signal::PageTaskWait { .. })
+                | (Self::RequestMemory { .. }, Signal::RequestMemory { .. })
+                | (Self::CompilationAdmission { .. }, Signal::CompilationAdmission { .. })
+        )
+    }
+
     pub fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
             Self::PageWait { observation, blocking_contexts } => {

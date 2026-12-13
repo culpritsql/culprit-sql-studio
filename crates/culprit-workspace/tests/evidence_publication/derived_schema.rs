@@ -11,7 +11,7 @@ fn every_derived_row_rejects_labels_that_differ_from_the_authenticated_analysis_
     let roster = culprit_portable_roster::builtin_roster();
     let (source, output) = crate::capture_fixtures::derived_diagnoses::derived_diagnosis_output(false, false);
     let capture = crate::capture_fixtures::fixture().0.capture;
-    for mut record in output.into_records() {
+    for mut record in output.into_records::<culprit_core::telemetry::TelemetryRecord>() {
         assert!(
             ExportedRecord::new_in(&source, &capture, record.clone(), roster.require(&source.target.engine()).unwrap())
                 .is_ok()
@@ -149,7 +149,7 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     let row = ExportedRecord::new_in(
         &source,
         &capture,
-        output.clone().into_records().next().unwrap(),
+        output.clone().into_records::<culprit_core::telemetry::TelemetryRecord>().next().unwrap(),
         roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap();

@@ -1,9 +1,9 @@
 //! Positive activity facts create durable episodes; only qualified absence can resolve one.
 use super::{
     ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
-    DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSignal, Error, ReferencedObservation, Result,
-    TelemetryRecord, diagnostic_baseline_can_resolve,
+    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticRecoveryProof,
+    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation, Result, TelemetryRecord,
+    diagnostic_baseline_can_resolve,
 };
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, time::ObservationBounds, waits::WaitMechanism};
 use culprit_protocol::{
@@ -17,22 +17,14 @@ mod replication_pressure;
 pub use replication_pressure::ReplicationHistoryFrame;
 /// Public name used by embedders of the sustained-pressure detector.
 pub type ReplicationPressureFrame = ReplicationHistoryFrame;
-pub use mssql::observe_diagnostic_page_task;
+pub use mssql::observe_diagnostic_page_tasks;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
-
-/// A retained source can request additional work against already collected evidence.
-pub enum RetainedDiagnosticRoute<'a> {
-    VerifyPageParents,
-    AnalyzePageTasks(&'a DiagnosticCaptureRef),
-    AttachPageContext,
-    QualifyCompilationAdmission,
-}
 
 pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;
 
 impl DiagnosticActivityRow<'_> {
     pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
-        if self.reference.capture_ref() != *input {
+        if !self.reference.belongs_to(input) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         self.reference.validate_canonical_record(source, &TelemetryRecord::from(self.observation.clone()))
@@ -43,6 +35,54 @@ pub struct DiagnosticObservationUpdate {
     pub revisions: Vec<DiagnosticRevision>,
     pub checkpoint: DiagnosticCheckpoint,
     pub focuses: Vec<(String, DiagnosticFocus)>,
+}
+
+type Baseline<'a> = culprit_protocol::diagnostic_revision::ObservationBatch<
+    'a,
+    DiagnosticEpisode,
+    crate::telemetry::DiagnosticInvestigationEvent,
+>;
+
+impl DiagnosticObservationUpdate {
+    fn finish(batch: Baseline<'_>, focuses: Vec<(String, DiagnosticFocus)>) -> Result<Self> {
+        let commit = batch.finish()?;
+        Ok(Self { revisions: commit.revisions, checkpoint: commit.checkpoint, focuses })
+    }
+}
+
+impl DiagnosticEpisode {
+    fn observed(
+        previous: Option<&Self>,
+        scope: &DiagnosticScope,
+        signal: &DiagnosticSignal,
+        at: &str,
+        reference: &culprit_protocol::DiagnosticEvidenceRef,
+    ) -> Result<Self> {
+        let Some(previous) = previous else {
+            return Self::start(scope.clone(), signal.clone(), at.to_owned(), reference.clone());
+        };
+        if ObservationBounds::new(&previous.last_seen_at, at).is_none() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let mut next = previous.clone();
+        next.lifecycle =
+            if next.signal.is_capture_point() { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active };
+        next.latest = reference.clone();
+        next.last_seen_at = at.to_owned();
+        Ok(next)
+    }
+
+    fn unobserved(&self, recovery: Option<DiagnosticRecoveryProof>) -> Result<Self> {
+        let mut next = self.clone();
+        if let Some(proof) = recovery {
+            next.lifecycle = DiagnosticLifecycle::Resolved;
+            next.recovery = Some(proof);
+            next.into_recovered_source_reads()
+        } else {
+            next.lifecycle = DiagnosticLifecycle::Uncertain;
+            Ok(next)
+        }
+    }
 }
 
 /// Detection records symptoms and a bounded question. It establishes neither a latch owner nor a causal fix.
@@ -64,31 +104,7 @@ pub fn observe_diagnostic_activity(
         return Err(culprit_model::locate_error!(invalid()));
     }
     let scope = source.diagnostic_scope()?;
-    let scope_key = scope.key()?;
-    if let Some(previous) = previous
-        && (!previous.is_valid()
-            || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
-            || previous.target.telemetry_id()? != source.target.telemetry_id()?)
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    let mut episodes = previous
-        .into_iter()
-        .flat_map(|checkpoint| &checkpoint.episodes)
-        .map(|episode| (episode.id.clone(), episode.clone()))
-        .collect::<BTreeMap<_, _>>();
-    let mut by_signal = BTreeMap::new();
-    for episode in episodes.values() {
-        if scope.partition.is_qualified()
-            && episode.lifecycle != DiagnosticLifecycle::Resolved
-            && episode.scope.key()? == scope_key
-            && by_signal.insert(episode.signal.key()?, episode.id.clone()).is_some()
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-    }
-    let mut observed = BTreeSet::new();
-    let mut revisions = Vec::new();
+    let mut batch = Baseline::admit(previous, &[], &scope, input, analyzed_at)?;
     let mut focuses = Vec::new();
     let mut native_keys = BTreeSet::new();
     let original_rows = rows
@@ -115,21 +131,8 @@ pub fn observe_diagnostic_activity(
             policy,
             source.target.engine(),
         ) {
-            let before = by_signal.get(&signal.key()?).and_then(|id| episodes.get(id)).cloned();
-            let mut episode = match &before {
-                Some(before) => {
-                    let mut next = before.clone();
-                    if ObservationBounds::new(&next.last_seen_at, &native.at).is_none() {
-                        return Err(culprit_model::locate_error!(invalid()));
-                    }
-                    next.lifecycle = DiagnosticLifecycle::Active;
-                    next.last_seen_at = native.at.clone();
-                    next.latest = row.reference.clone();
-                    next
-                }
-                None => DiagnosticEpisode::start(scope.clone(), signal, native.at.clone(), row.reference.clone())?,
-            };
-            observed.insert(episode.id.clone());
+            let before = batch.active(&signal.key()?);
+            let mut episode = DiagnosticEpisode::observed(before, &scope, &signal, &native.at, row.reference)?;
             match episode.plan_focus(source, row.observation, row.reference)? {
                 DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
                 DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
@@ -141,54 +144,29 @@ pub fn observe_diagnostic_activity(
                 DiagnosticFocusPlan::Unavailable(_) => (),
                 DiagnosticFocusPlan::NotRequired => (),
             }
-            record_transition(&mut revisions, before.as_ref(), &mut episode, analyzed_at)?;
-            episodes.insert(episode.id.clone(), episode);
+            batch.record(episode)?;
         }
     }
     let can_resolve = diagnostic_baseline_can_resolve(&scope, native.coverage.state, native.coverage.complete_scope);
-    for episode in episodes.values_mut() {
-        if !scope.partition.is_qualified()
-            || episode.signal.is_capture_point()
-            || observed.contains(&episode.id)
-            || episode.lifecycle == DiagnosticLifecycle::Resolved
-        {
+    for episode in batch.unobserved() {
+        if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
             continue;
         }
-        if !episode.scope.same_member(&scope) {
-            continue;
-        }
-        let before = episode.clone();
-        // Complete actor inventory can establish that an actor disappeared. A still-visible actor whose
-        // condition is no longer measured is uncertainty, not a negative lock/resource observation.
-        if episode.scope.key()? == scope_key
-            && can_resolve
+        // Only a missing actor in a complete native inventory can prove recovery.
+        let gone = can_resolve
+            && episode.scope.same_scope(&scope)
             && episode.signal.activity_key().is_some_and(|key| {
                 !native_keys.contains(key) && !frame.session_generation_is_disqualified(&key.session)
-            })
+            });
+        let mut next =
+            episode.unobserved(gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }))?;
+        if !gone && matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
         {
-            episode.lifecycle = DiagnosticLifecycle::Resolved;
-            episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: input.clone() });
-        } else {
-            episode.lifecycle = DiagnosticLifecycle::Uncertain;
-            if matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy) {
-                episode.issue = Some(DiagnosticAnalysisIssue::PolicyChanged);
-            }
+            next.issue = Some(DiagnosticAnalysisIssue::PolicyChanged);
         }
-        if episode.lifecycle == DiagnosticLifecycle::Resolved {
-            *episode = episode.recover_source_read_stages()?;
-        }
-        record_transition(&mut revisions, Some(&before), episode, analyzed_at)?;
+        batch.record(next)?;
     }
-    let checkpoint = DiagnosticCheckpoint {
-        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: source.target.clone(),
-        input: input.clone(),
-        episodes: episodes.into_values().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
-    };
-    if !checkpoint.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(DiagnosticObservationUpdate { revisions, checkpoint, focuses })
+    DiagnosticObservationUpdate::finish(batch, focuses)
 }
 
 fn signals(
@@ -254,19 +232,6 @@ impl<'a> RequestWaitObservation<'a> {
         }
         self.signals.extend(resources);
     }
-}
-
-pub(super) fn record_transition(
-    revisions: &mut Vec<DiagnosticRevision>,
-    before: Option<&DiagnosticEpisode>,
-    episode: &mut DiagnosticEpisode,
-    at: &str,
-) -> Result<()> {
-    if let Some(revision) = DiagnosticRevision::between(before, episode.clone(), at)? {
-        *episode = revision.episode.clone();
-        revisions.push(revision);
-    }
-    Ok(())
 }
 
 fn invalid() -> Error {

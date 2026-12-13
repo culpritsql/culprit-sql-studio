@@ -177,3 +177,22 @@ test("unavailable native statement reasons stay explicit without fallback SQL or
     expect(html).not.toContain(t("ui.statement_grants.missing"));
   }
 });
+
+test("a matching foreign database and member cannot supply a SQL Server cached statement", () => {
+  const read = statementGrantRead();
+  const { target, partition } = read.description;
+  if (target.scope !== "database" || partition.kind !== "instance-local" || !partition.member) throw new Error("grant fixture");
+  target.identity.engine = "postgres";
+  partition.member.engine = "postgres";
+  const snapshot = statementGrantSnapshot([read]);
+  snapshot.server.engine = "postgres";
+  expect(originalStatementGrant(snapshot, statementGrantReference(read))).toBeNull();
+});
+
+test("a local-resource header cannot turn a selected grant entry into snapshot-wide evidence", () => {
+  const read = statementGrantRead();
+  const observation = read.description.observation;
+  if (observation.kind !== "snapshot") throw new Error("grant snapshot fixture");
+  observation.data.header = { kind: "local-resource", data: { database_writable: true } };
+  expect(originalStatementGrant(statementGrantSnapshot([read]), statementGrantReference(read))).toBeNull();
+});

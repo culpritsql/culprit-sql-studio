@@ -1,12 +1,12 @@
 //! Bind original evidence roles once for both immutable diagnostic revisions and warehouse ancestry.
 use crate::telemetry::{
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,
-    DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, MAX_DIAGNOSTIC_INPUTS, SourceReadStageState,
+    DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
+    DiagnosticRecoveryProof, MAX_DIAGNOSTIC_INPUTS, SourceReadStageState,
 };
 use culprit_model::Result;
 use culprit_protocol::{
     DiagnosticAncestryRole as Role,
-    diagnostic_revision::{RevisionEpisode, RevisionEvent, RevisionEvidence},
+    diagnostic_revision::{EpisodeHistory, RevisionEpisode, RevisionEvent, RevisionEvidence},
 };
 
 impl RevisionEvent<DiagnosticEpisode> for DiagnosticInvestigationEvent {
@@ -20,30 +20,42 @@ impl RevisionEvent<DiagnosticEpisode> for DiagnosticInvestigationEvent {
 }
 
 impl RevisionEpisode<DiagnosticInvestigationEvent> for DiagnosticEpisode {
-    const CONTROLLER_VERSION: u32 = DIAGNOSTIC_CONTROLLER_VERSION;
     const MAX_INPUTS: usize = MAX_DIAGNOSTIC_INPUTS;
 
     fn is_valid(&self) -> bool {
         Self::is_valid(self)
     }
 
-    fn accepts_successor(&self, next: &Self) -> bool {
-        self.id == next.id
-            && self.first == next.first
-            && self.signal == next.signal
-            && self.accepts_source_read_transition(next)
+    type Source = crate::telemetry::DiagnosticSourceKind;
+    type Signal = crate::telemetry::DiagnosticSignal;
+
+    fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal> {
+        EpisodeHistory {
+            id: &self.id,
+            revision: &self.revision,
+            event_key: self.investigation_event.as_deref(),
+            scope: &self.scope,
+            signal: &self.signal,
+            first_seen_at: &self.first_seen_at,
+            last_seen_at: &self.last_seen_at,
+            first: &self.first,
+            latest: &self.latest,
+            peak: self.peak.as_ref(),
+            lifecycle: self.lifecycle,
+            recovery: self.recovery.as_ref(),
+        }
     }
 
-    fn revision(&self) -> &str {
-        &self.revision
+    fn signal_key(&self) -> Result<String> {
+        self.signal.key()
+    }
+
+    fn accepts_read_transition(&self, next: &Self) -> bool {
+        self.accepts_source_read_transition(next)
     }
 
     fn advance_to(&mut self, revision: u64) {
         self.revision = revision.to_string();
-    }
-
-    fn event_key(&self) -> Option<&str> {
-        self.investigation_event.as_deref()
     }
 
     fn install_event(&mut self, key: String) {

@@ -1,100 +1,60 @@
-//! Captured and reconstructed table definitions from snapshot catalogs.
-
-use culprit_model::{
-    catalog::{TableDdl, TableDdlSource},
-    dialect::{TableDdlHooks, TableDdlIndex, TableDdlTarget, table_ddl_for},
-};
-
+//! Bind each original catalog row to one exact native schema and table name.
 use crate::model::{IndexStat, SnapshotDraft as Snapshot, TableStat};
-use culprit_model::catalog::{ColumnInfo, ForeignKey};
+use culprit_model::{
+    catalog::{ColumnInfo, ForeignKey, TableDdl},
+    dialect::TableDefinition,
+    engine_access::EngineAccess,
+};
+use std::collections::BTreeMap;
 
-pub fn snapshot_table_ddls_for(
-    snapshot: &Snapshot,
-    engine: culprit_model::engine_access::EngineAccess,
-) -> Vec<TableDdl> {
+#[derive(Default)]
+struct TableRows<'a> {
+    columns: Vec<&'a ColumnInfo>,
+    indexes: Vec<&'a IndexStat>,
+    foreign_keys: Vec<&'a ForeignKey>,
+}
+
+pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: EngineAccess) -> Vec<TableDdl> {
+    let mut catalog: BTreeMap<(&str, &str), TableRows<'_>> = BTreeMap::new();
+    for column in &snapshot.columns {
+        catalog.entry((&column.schema, &column.table)).or_default().columns.push(column);
+    }
+    for index in &snapshot.indexes {
+        catalog.entry((&index.schema, &index.table)).or_default().indexes.push(index);
+    }
+    for key in &snapshot.foreign_keys {
+        catalog.entry((&key.schema, &key.table)).or_default().foreign_keys.push(key);
+    }
+    for rows in catalog.values_mut() {
+        rows.columns.sort_by_key(|column| column.ordinal);
+    }
+    let empty = TableRows::default();
     snapshot
         .tables
         .iter()
         .map(|table| {
-            let mut columns: Vec<&ColumnInfo> = snapshot
-                .columns
-                .iter()
-                .filter(|c| c.schema.eq_ignore_ascii_case(&table.schema) && c.table.eq_ignore_ascii_case(&table.name))
-                .collect();
-            columns.sort_by_key(|c| c.ordinal);
-            let indexes: Vec<&IndexStat> = snapshot
-                .indexes
-                .iter()
-                .filter(|i| i.schema.eq_ignore_ascii_case(&table.schema) && i.table.eq_ignore_ascii_case(&table.name))
-                .collect();
-            let outgoing: Vec<&ForeignKey> = snapshot
-                .foreign_keys
-                .iter()
-                .filter(|fk| {
-                    fk.schema.eq_ignore_ascii_case(&table.schema) && fk.table.eq_ignore_ascii_case(&table.name)
-                })
-                .collect();
-            table_ddl_refs(engine, table, &columns, &indexes, &outgoing)
+            let rows = catalog.get(&(table.schema.as_str(), table.name.as_str())).unwrap_or(&empty);
+            table_ddl_refs(engine, table, &rows.columns, &rows.indexes, &rows.foreign_keys)
         })
         .collect()
 }
 
-struct NativeTableDdlHooks<'a> {
-    native: &'static dyn crate::NativeEngineSpec,
-    table: &'a TableStat,
-    indexes: &'a [&'a IndexStat],
-}
-
-impl TableDdlHooks for NativeTableDdlHooks<'_> {
-    fn source(&self) -> TableDdlSource {
-        self.native.table_ddl_source(self.table)
-    }
-
-    fn primary_key_columns(
-        &self,
-        pk_index_position: usize,
-        syntax: &culprit_model::AdviceSyntax,
-        out: &mut culprit_model::AdviceSqlBuilder,
-    ) -> Result<(), culprit_model::i18n::Message> {
-        self.native.table_ddl_primary_key_columns(self.indexes[pk_index_position], syntax, out)
-    }
-
-    fn table_suffix(&self, out: &mut culprit_model::AdviceSqlBuilder) {
-        self.native.table_ddl_table_suffix(self.table, out)
-    }
-
-    fn leading_note(&self) -> Option<culprit_model::i18n::Message> {
-        self.native.table_ddl_leading_note(self.table)
-    }
-
-    fn skips_undefined_secondary_indexes(&self) -> bool {
-        self.native.table_ddl_skips_undefined_secondary_indexes()
-    }
-}
-
 fn table_ddl_refs(
-    engine: culprit_model::engine_access::EngineAccess,
+    engine: EngineAccess,
     table: &TableStat,
     columns: &[&ColumnInfo],
     indexes: &[&IndexStat],
     outgoing_foreign_keys: &[&ForeignKey],
 ) -> TableDdl {
-    let target = TableDdlTarget { schema: &table.schema, name: &table.name, definition: table.definition.as_deref() };
-    let index_views: Vec<TableDdlIndex<'_>> = indexes
-        .iter()
-        .map(|i| TableDdlIndex {
-            name: &i.name,
-            columns: &i.columns,
-            include: &i.include,
-            filter: i.filter.as_deref(),
-            definition: i.definition.as_deref(),
-            is_primary_key: i.is_primary_key,
-            is_unique: i.is_unique,
-            is_clustered: i.is_clustered,
-        })
-        .collect();
-    let hooks = NativeTableDdlHooks { native: crate::native_spec(engine.resolved()), table, indexes };
-    table_ddl_for(engine.profile(), &target, columns, &index_views, outgoing_foreign_keys, &hooks)
+    let primary_key = indexes.iter().copied().find(|index| index.is_primary_key);
+    let source = crate::native_spec(engine.resolved()).table_ddl_source(table, primary_key);
+    TableDefinition {
+        table: &table.base,
+        columns,
+        primary_key: primary_key.map(|index| &index.base),
+        outgoing_foreign_keys,
+    }
+    .render(engine.profile(), source, indexes.iter().map(|index| &index.base))
 }
 
 #[cfg(test)]

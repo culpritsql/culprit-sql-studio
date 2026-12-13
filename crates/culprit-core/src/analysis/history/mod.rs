@@ -134,23 +134,26 @@ pub fn counters(snapshot: &Snapshot) -> Option<Counters> {
     if !snapshot.measurement_consistency().allows_comparison() {
         return None;
     }
-    let evictions =
-        eviction_setting(snapshot).and_then(|name| snapshot.setting(name)).and_then(|s| s.value.trim().parse().ok());
     Some(Counters::capture(
         workload,
         ScanReference::from(snapshot),
         &snapshot.server.database,
         snapshot.identified_measurement(),
-        evictions,
     ))
 }
 
-fn eviction_setting(snapshot: &Snapshot) -> Option<&'static str> {
-    crate::engines::native_spec_for_id(&snapshot.server.engine).statement_evictions_setting()
-}
-
+/// Only counts from comparable, identified workloads can establish a prior eviction reading.
 pub fn eviction_comparison(previous: &Snapshot, current: &Snapshot) -> Option<CountBaseline> {
-    crate::signals::setting_baseline(previous, current, eviction_setting(current)?)
+    if !previous.same_database(current) {
+        return None;
+    }
+    CountBaseline::in_context(
+        ScanReference::from(previous),
+        previous.workload.as_ref()?.eviction_rounds?,
+        current.workload.as_ref()?.eviction_rounds?,
+        &previous.identified_measurement()?,
+        &current.identified_measurement()?,
+    )
 }
 
 pub fn index_event(event: &ChangeEvent) -> ages::Evidence<'_> {

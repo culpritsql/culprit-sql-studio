@@ -2,10 +2,11 @@
 use super::{
     CollectionDescription, EvidenceCapture, ReplicationObservation, ReplicationSnapshot, Result, SnapshotDataset,
 };
-use crate::collected_resource_analysis::CollectedReplicationAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::locate_error;
+use culprit_protocol::reports::replication_report::ReplicationReport;
 #[cfg(test)]
 use {
     super::{DeliveryProblem, SourceObservation, StateSnapshotDescription},
@@ -13,31 +14,28 @@ use {
     culprit_protocol::SourcePartition,
 };
 
-pub fn replication(capture: &EvidenceCapture) -> Result<CollectedReplicationAnalysis> {
+pub fn replication(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<ReplicationReport>> {
     replication_impl(capture, None)
 }
 
 pub fn replication_in(
     capture: &EvidenceCapture,
     roster: &culprit_model::Roster,
-) -> Result<CollectedReplicationAnalysis> {
+) -> Result<CollectedResourceAnalysis<ReplicationReport>> {
     replication_impl(capture, Some(roster))
 }
 
 fn replication_impl(
     capture: &EvidenceCapture,
     roster: Option<&culprit_model::Roster>,
-) -> Result<CollectedReplicationAnalysis> {
+) -> Result<CollectedResourceAnalysis<ReplicationReport>> {
     let inputs = CapturedRows::<ReplicationObservation>::sources(capture, SnapshotDataset::Replication)?;
     let mut rows = Vec::new();
     for input in inputs {
         rows.extend(input.into_rows().into_iter().cloned());
     }
     let report = explain_read_impl(capture.source(), rows, capture.is_read_complete(), roster)?;
-    Ok(CollectedReplicationAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }
 
 /// The same original-source interpretation serves local authenticated files and warehouse captures.
@@ -45,7 +43,7 @@ pub fn explain_read(
     source: &CollectionDescription,
     rows: Vec<ReplicationObservation>,
     read_complete: bool,
-) -> Result<culprit_protocol::reports::replication_report::ReplicationReport> {
+) -> Result<ReplicationReport> {
     explain_read_impl(source, rows, read_complete, None)
 }
 
@@ -54,7 +52,7 @@ fn explain_read_impl(
     rows: Vec<ReplicationObservation>,
     read_complete: bool,
     roster: Option<&culprit_model::Roster>,
-) -> Result<culprit_protocol::reports::replication_report::ReplicationReport> {
+) -> Result<ReplicationReport> {
     let snapshot = ReplicationSnapshot::from_source(source, rows)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     if let Some(roster) = roster {

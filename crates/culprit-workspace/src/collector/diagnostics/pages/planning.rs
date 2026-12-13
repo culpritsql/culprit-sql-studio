@@ -2,6 +2,7 @@ use super::*;
 use crate::collector::diagnostics::planning::{declared_issue, rebuild_revisions, source_read};
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDiagnosticReport;
+use culprit_core::telemetry::PageWaitWriterFocus;
 use culprit_model::locate_error;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::DiagnosticAnalysisStatus;
@@ -16,10 +17,10 @@ pub(in crate::collector::diagnostics) fn qualify(
 ) -> Option<Result<()>> {
     match route {
         RetainedRoute::QualifyQuestions => Some(source_read::qualify(input, assignment, update)),
-        RetainedRoute::AttachContext => {
+        RetainedRoute::AttachContext(_) => {
             Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
         }
-        RetainedRoute::AnalyzeTasks(_) => {
+        RetainedRoute::PairedActivity(_) => {
             Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update))
         }
         RetainedRoute::VerifyParents => None,
@@ -40,7 +41,7 @@ fn qualify_writer_question(
             .record
             .operational()
             .and_then(|row| row.body.page_wait())
-            .is_some_and(|page| supports_page_wait_writers(&input.source, page, &result.focus))
+            .is_some_and(|page| PageWaitWriterFocus::eligibility(&input.source, page, &result.focus).is_ok())
     }) {
         return Ok(());
     }

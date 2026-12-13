@@ -1,9 +1,8 @@
 //! Closed positive source conditions feed the existing journal. They never authorize a new native question.
 use super::{
-    BTreeMap, BTreeSet, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate,
-    DiagnosticRecoveryProof, DiagnosticSignal, ObservationBounds, ReplicationPressureFrame, Result, TelemetryRecord,
-    invalid, record_transition,
+    BTreeMap, BTreeSet, Baseline, CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
+    DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal,
+    ReplicationPressureFrame, Result, TelemetryRecord, invalid,
 };
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
 use crate::telemetry::{
@@ -11,7 +10,7 @@ use crate::telemetry::{
     OriginalObservationVerdict, ProviderIncident, diagnostic_original_observed_until, diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::{DiagnosticEvidenceRef, MAX_DIAGNOSTIC_EPISODES, NativeRecordIdentity};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 
 pub struct DiagnosticOriginalRow<'a> {
     pub reference: &'a DiagnosticEvidenceRef,
@@ -19,7 +18,7 @@ pub struct DiagnosticOriginalRow<'a> {
 }
 impl DiagnosticOriginalRow<'_> {
     pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
-        if self.reference.capture_ref() != *input {
+        if !self.reference.belongs_to(input) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         self.reference.validate_canonical_record(source, self.record)
@@ -299,118 +298,42 @@ impl DiagnosticOriginalEvidence {
         historical: &[DiagnosticEpisode],
         analyzed_at: &str,
     ) -> Result<DiagnosticObservationUpdate> {
-        let evidence = self;
-        let input = &self.parent;
-        let source = &self.source;
-        let scope = source.diagnostic_scope()?;
-        if !input.is_valid()
-            || source.captured_range()?.scope_id != input.source_scope_id
-            || previous.is_some_and(|checkpoint| {
-                !checkpoint.is_valid()
-                    || checkpoint.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
-                    || checkpoint.target != source.target
-            })
+        let scope = self.source.diagnostic_scope()?;
+        if self.source.captured_range()?.scope_id != self.parent.source_scope_id
+            || previous.is_some_and(|checkpoint| checkpoint.target != self.source.target)
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let at = diagnostic_original_observed_until(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let mut episodes = previous
-            .into_iter()
-            .flat_map(|checkpoint| &checkpoint.episodes)
-            .map(|episode| (episode.id.clone(), episode.clone()))
-            .collect::<BTreeMap<_, _>>();
-        let keys = evidence.group_keys()?.into_iter().collect::<BTreeSet<_>>();
-        for episode in historical {
-            let key = episode.original_group_key()?.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-            if !episode.is_valid()
-                || episode.retained_in_checkpoint()
-                || !keys.contains(&key)
-                || episode.scope.target.telemetry_id()? != source.target.telemetry_id()?
-                || episodes.insert(episode.id.clone(), episode.clone()).is_some()
-            {
-                return Err(culprit_model::locate_error!(invalid()));
+        let at =
+            diagnostic_original_observed_until(&self.source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        if !historical.is_empty() {
+            let keys = self.group_keys()?.into_iter().collect::<BTreeSet<_>>();
+            for episode in historical {
+                let key = episode.original_group_key()?.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+                if episode.retained_in_checkpoint() || !keys.contains(&key) {
+                    return Err(culprit_model::locate_error!(invalid()));
+                }
             }
         }
-        let mut by_condition = BTreeMap::new();
-        for episode in episodes.values() {
-            if episode.lifecycle != DiagnosticLifecycle::Resolved
-                && episode.scope.key()? == scope.key()?
-                && by_condition.insert(episode.signal.key()?, episode.id.clone()).is_some()
-            {
-                return Err(culprit_model::locate_error!(invalid()));
-            }
-        }
-        let mut revisions = Vec::new();
-        let mut observed = BTreeSet::new();
-        for (key, group) in &evidence.groups {
+        let mut batch = Baseline::admit(previous, historical, &scope, &self.parent, analyzed_at)?;
+        for (key, group) in &self.groups {
             let reference = group.references.first().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-            let before = by_condition.get(key).and_then(|id| episodes.get(id)).cloned();
-            let mut episode = match &before {
-                Some(before) => {
-                    if ObservationBounds::new(&before.last_seen_at, at).is_none() {
-                        return Err(culprit_model::locate_error!(invalid()));
-                    }
-                    let mut next = before.clone();
-                    next.lifecycle = if next.signal.is_capture_point() {
-                        DiagnosticLifecycle::Uncertain
-                    } else {
-                        DiagnosticLifecycle::Active
-                    };
-                    next.latest = reference.clone();
-                    next.last_seen_at = at.to_owned();
-                    next
-                }
-                None => {
-                    DiagnosticEpisode::start(scope.clone(), group.signal.clone(), at.to_owned(), reference.clone())?
-                }
-            };
-            observed.insert(episode.id.clone());
+            let mut episode = DiagnosticEpisode::observed(batch.active(key), &scope, &group.signal, at, reference)?;
             episode.report = Some(DiagnosticReport::OriginalObservation {
                 verdict: group.verdict,
                 observation: reference.clone(),
                 peers: group.references[1..].to_vec(),
             });
-            // Known original conditions do not establish a cause or authorize a new native question.
-            // New observations owe one local policy-planning pass. Existing terminal answers remain unchanged;
-            // a later capture or native fragment is not permission to ask the same question again.
-            if before.is_none() {
-                episode.analysis = DiagnosticAnalysisStatus::Pending;
-                episode.issue = None;
-            }
-            record_transition(&mut revisions, before.as_ref(), &mut episode, analyzed_at)?;
-            episodes.insert(episode.id.clone(), episode);
+            // A new episode owes one planning pass. A later observation cannot reopen a settled question.
+            batch.record(episode)?;
         }
-        for episode in episodes.values_mut() {
-            if !matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
-                || episode.lifecycle == DiagnosticLifecycle::Resolved
-                || observed.contains(&episode.id)
-                || episode.scope.key()? != scope.key()?
+        for episode in batch.unobserved() {
+            if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
+                && episode.scope.same_scope(&scope)
             {
-                continue;
+                batch.record(episode.unobserved(self.recovery_proof(episode))?)?;
             }
-            let before = episode.clone();
-            if let Some(proof) = evidence.recovery_proof(episode) {
-                episode.lifecycle = DiagnosticLifecycle::Resolved;
-                episode.recovery = Some(proof);
-                *episode = episode.recover_source_read_stages()?;
-            } else {
-                // Empty retained buffers, rollover, partial history and vanished task rows prove no recovery.
-                episode.lifecycle = DiagnosticLifecycle::Uncertain;
-            }
-            record_transition(&mut revisions, Some(&before), episode, analyzed_at)?;
         }
-        let checkpoint = DiagnosticCheckpoint {
-            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-            target: source.target.clone(),
-            input: input.clone(),
-            episodes: episodes.into_values().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
-        };
-        if checkpoint.episodes.len() > MAX_DIAGNOSTIC_EPISODES {
-            return Err(DeliveryProblem::Capacity.error());
-        }
-        if !checkpoint.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(DiagnosticObservationUpdate { revisions, checkpoint, focuses: vec![] })
+        DiagnosticObservationUpdate::finish(batch, vec![])
     }
 }

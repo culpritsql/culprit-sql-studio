@@ -5,6 +5,12 @@ use culprit_model::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod progress;
+pub use progress::{EpisodeQuestion, ReadProgress, StoredReport};
+mod policy;
+mod receipt;
+pub use policy::{QuestionDefinition, ReadPolicy, SnapshotQuestion, SnapshotRows};
+pub use receipt::SnapshotReceipts;
 mod scope;
 pub use scope::{ReadAuthority, SharedReadAuthority, SourceReadExecutionScope};
 mod stages;
@@ -19,8 +25,12 @@ pub enum ObservationOrdinal {
 /// Recovery closes admission to new live work. A previously admitted read still owns its result.
 pub trait ReadQuestion: Copy + Eq {
     fn admission_owner(&self) -> Option<culprit_model::EngineId>;
-    fn authority(self) -> ReadAuthority;
-    fn requires_live_episode(self) -> bool;
+    fn policy(self) -> ReadPolicy;
+    fn admit_before(self) -> Option<Self>;
+
+    fn requires_live_episode(self) -> bool {
+        self.policy().needs_live_episode
+    }
 
     fn accepts_engine(self, engine: &culprit_model::EngineId) -> bool {
         self.admission_owner().is_none_or(|owner| owner == *engine)
@@ -38,7 +48,10 @@ pub trait ReadFocus<Answer>: Clone + PartialEq {
     const STAGE_LIMIT: usize;
 
     fn question(&self) -> Self::Question;
-    fn position(&self) -> (usize, ObservationOrdinal);
+    fn observation_ordinal(&self) -> ObservationOrdinal;
+    fn position(&self) -> (usize, ObservationOrdinal) {
+        (self.question().policy().order, self.observation_ordinal())
+    }
     fn stage_key(&self, episode_id: &str) -> Result<String>;
     fn follows(&self, stages: &SourceReadStages<Self, Answer>) -> bool;
     fn accepts(&self, state: &SourceReadStageState<Answer>) -> bool;

@@ -159,6 +159,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     CloudLimitKind CloudPoint CloudSeries CloudSignals CloudUnit ThrottleEpisode ThrottleKind
     PreparedEditorSql CapturedEditorQuery EditorPreview
     Summary WorkloadAssessment DailyWorkload StatementAssessment StatementSignal StatementMetric
+    ParallelWorkerCounts StatementWorkBaseline
     ColumnSort SortDirection TablePreview TablePreviewOptions
     CheckAssessment CheckStatus PostureSnapshot
     AnalysisStage AnalysisExtension PipelineProvenance AnalysisOrigin CollectionProvenance AnalysisProvenance
@@ -206,7 +207,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind
-    CollectedAnalysisRecord CollectedEvidenceContext CollectedEvidenceMetrics EvidenceGap EvidenceGapReason
+    CollectedAnalysisRecord CollectedEvidenceContext CollectedResourceAnalysis CollectedEvidenceMetrics EvidenceGap EvidenceGapReason
     CollectedWindowInput CollectedWindowGap CollectedWindowSupersession CollectedComparisonGap
     protocol/PublishedDatabaseResourceFields protocol/PublishedResourcesFields PublishedResourceCoverage PublishedResourceCursor PublishedResourceGap
     PublishedResourcePosition PublishedResourceRequest PublishedResourceSelector PublishedResourceTime PublishedResourceWindow
@@ -279,6 +280,8 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedCaller DerivedQueryIdentity DerivedIncidentQuery
     DerivedIncident
     SourceReadExecutionScope
+    DerivedFinding
+    DerivedDiagnosis
     HeadKind
 """.split())
 
@@ -415,6 +418,7 @@ def binding_owners():
             MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
             CompilerWaiterObservation MssqlDiagnosticReport MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition
             CachedRuntimeRead CachedRuntimeReadOrigin
+            StatementGrantSnapshot
             ReadPhaseAccounting MssqlQualificationReadWork
             CurrentExecutionPrerequisite MssqlPrerequisite
             MssqlDiagnosticFocus

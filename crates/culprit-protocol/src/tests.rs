@@ -496,6 +496,7 @@ fn export_protocol_declarations() {
     CollectorConnectionOutcome::export(&config).unwrap();
     DefinitionContentKind::export(&config).unwrap();
     CollectedAnalysisRecord::<()>::export(&config).unwrap();
+    collected_analysis::CollectedResourceAnalysis::<(), (), ()>::export(&config).unwrap();
     collected_analysis::CollectedQueryAnalysis::<(), (), (), ()>::export(&config).unwrap();
     collected_analysis::CollectedQueryAnalysisResult::<(), ()>::export(&config).unwrap();
     CollectedEvidenceContext::<(), ()>::export(&config).unwrap();
@@ -656,12 +657,14 @@ fn export_protocol_declarations() {
     reports::session_census_report::SessionCensusRecentClients::export(&config).unwrap();
     derived_diagnosis::DerivedInputReference::export(&config).unwrap();
     derived_diagnosis::DerivedDiagnosisDescription::export(&config).unwrap();
+    derived_diagnosis::DerivedDiagnosis::<(), (), (), ()>::export(&config).unwrap();
     derived_diagnosis::DerivedFindingAssessment::export(&config).unwrap();
     derived_diagnosis::DerivedFindingEvaluations::export(&config).unwrap();
     derived_diagnosis::DerivedFindingScope::export(&config).unwrap();
     derived_diagnosis::DerivedChangeEvaluation::export(&config).unwrap();
     derived_diagnosis::DerivedChange::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedCaller::<()>::export(&config).unwrap();
+    derived_diagnosis::DerivedFinding::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedIncident::<(), ()>::export(&config).unwrap();
     derived_diagnosis::DerivedQueryIdentity::<()>::export(&config).unwrap();
     derived_diagnosis::DerivedIncidentQuery::<(), ()>::export(&config).unwrap();

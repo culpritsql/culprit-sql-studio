@@ -40,6 +40,20 @@ use stored::MAX_CHECKPOINT_BYTES;
 const MAX_RESTORED_INPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INVESTIGATION_BYTES: usize = crate::collector::collection_files::MAX_MANIFEST_BYTES;
 
+/// The committed revision ids already authenticate their complete evidence lists.
+fn replay_digest(update: &DiagnosticUpdate) -> Result<String> {
+    if !culprit_model::valid_digest(&update.step_id)
+        || culprit_model::parse_utc_instant(&update.analyzed_at).is_err()
+        || !update.checkpoint.is_valid()
+        || !update.revisions.iter().all(DiagnosticRevision::is_valid)
+    {
+        return Err(locate_error!(integrity()));
+    }
+    let revision_ids = update.revisions.iter().map(|revision| &revision.id).collect::<Vec<_>>();
+    culprit_protocol::capture_digest(&(&update.step_id, &update.checkpoint, &update.historical_episodes, revision_ids))
+        .map_err(|_| locate_error!(integrity()))
+}
+
 fn encode(value: &impl serde::Serialize) -> Result<String> {
     capture_journal::encode(value)
 }

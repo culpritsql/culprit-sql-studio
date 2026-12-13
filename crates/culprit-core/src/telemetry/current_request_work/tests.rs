@@ -206,7 +206,7 @@ pub(in crate::telemetry) fn focus(
     let original_source = CollectionDescription {
         target: input.context.target.clone(),
         partition,
-        source: "mysql-native-activity".into(),
+        source: crate::source_id::SESSIONS.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: input.context.partition.native_epoch().map(str::to_string),
@@ -218,7 +218,7 @@ pub(in crate::telemetry) fn focus(
             population: ActivityPopulation::DefaultDatabaseConnections,
             native_rows: 1,
             observations: 1,
-            coverage: StateSourceCoverage::observed("mysql-native-activity".into(), 1, false),
+            coverage: StateSourceCoverage::observed(crate::source_id::SESSIONS.into(), 1, false),
         }),
     };
     let capture = CaptureIdentity {
@@ -457,7 +457,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     let mut input = snapshot();
     let source = source(&input);
     let valid = TelemetryRecord::Operational(input.observations[0].clone());
-    assert!(valid.for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok());
+    assert!(valid.into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok());
 
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -509,7 +509,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
         (other_owner, "telemetry.export.current_request_work_matches_source"),
     ] {
         let error = TelemetryRecord::Operational(row)
-            .for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
         let rule = error.diagnostic().unwrap().locator().unwrap();

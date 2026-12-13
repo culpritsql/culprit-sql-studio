@@ -294,7 +294,7 @@ where
             Some(execution) => SourceObservation::paged_acquisition(
                 snapshot,
                 execution.clone(),
-                header.settings.clone().map(mysql_settings_context),
+                header.settings.clone().map(Into::into),
             ),
             None => SourceObservation::paged(snapshot),
         };
@@ -316,19 +316,13 @@ where
         if !header.accepts(&row.source, &row.record) {
             return Err(culprit_read::invalid_source());
         }
-        let record = bind_mysql_snapshot_row(row.record, &row.source, description)?;
-        Ok(super::SnapshotRecord { source: row.source, record, complete_scope: row.complete_scope })
-    }
-
-    fn settings(&self, settings: MysqlSettingsFrame) -> Result<crate::telemetry::NativeSettingsContext> {
-        Ok(mysql_settings_context(settings))
+        row.bind(|source, record| bind_mysql_snapshot_row(record, source, description))
     }
 }
 
-fn mysql_settings_context(settings: MysqlSettingsFrame) -> crate::telemetry::NativeSettingsContext {
-    crate::telemetry::NativeSettingsContext {
-        format: crate::telemetry::NativeSettingsFormat::from(settings.flavor),
-        version: settings.version,
+impl From<MysqlSettingsFrame> for crate::telemetry::NativeSettingsContext {
+    fn from(settings: MysqlSettingsFrame) -> Self {
+        Self { format: settings.flavor.into(), version: settings.version }
     }
 }
 

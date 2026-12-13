@@ -340,7 +340,7 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
     row.executions = "-1".into();
     let invalid_time = row.canonicalize_instants().unwrap_err();
     let error = TelemetryRecord::QueryRuntime(row)
-        .for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+        .into_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
         .err()
         .unwrap();
     assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
@@ -464,7 +464,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         (TelemetryRecord::QueryWaits(waits), &restricted_source, "telemetry.export.waits_measurement_matches"),
     ] {
         let error = record
-            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
         let actual = error.diagnostic().unwrap().locator().unwrap();
@@ -540,7 +540,7 @@ fn export_checks_history_instants_before_native_history_membership() {
         (TelemetryRecord::from(sample), &sample_source, "telemetry.export.retained_resource_sample_in_bounds"),
     ] {
         let error = record
-            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .into_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
             .err()
             .unwrap();
         let actual = error.diagnostic().unwrap().locator().unwrap();
@@ -625,12 +625,15 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
         (source(pg, SnapshotDataset::CheckConstraints), native_row),
         (source(pg, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedDefinitions))), portable_row),
     ];
-    let refusals = wrong.map(|(source, row)| {
-        ExportedRecord::new_in(&source, &capture, row, pg)
-            .err()
-            .and_then(|error| error.diagnostic().and_then(|diagnostic| diagnostic.locator().map(str::to_owned)))
-    });
-    assert_eq!(refusals.each_ref().map(Option::as_deref), [Some("telemetry.export.owner_matches_capture"); 2]);
+    assert_eq!(ExportedRecord::new(&matched, &capture, exported.record.clone()).unwrap(), exported);
+    for (source, row) in wrong {
+        for result in
+            [ExportedRecord::new_in(&source, &capture, row.clone(), pg), ExportedRecord::new(&source, &capture, row)]
+        {
+            let refused = result.expect_err("the source and native row must agree on their owner");
+            assert_eq!(refused.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+        }
+    }
 }
 
 #[test]

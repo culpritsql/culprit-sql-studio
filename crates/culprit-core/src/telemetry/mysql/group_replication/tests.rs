@@ -4,7 +4,6 @@ use super::{
 };
 use crate::telemetry::MysqlReplicationGauge;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::ReplicationGaugeSample;
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
     CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, RecordedOperationalRead,
@@ -19,6 +18,7 @@ use culprit_mysql_knowledge::group_replication::{
 use culprit_mysql_knowledge::group_replication::{
     MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
 };
+use culprit_protocol::replication_pressure::ReplicationSource;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 fn point() -> MysqlGroupReplicationPoint {
     MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
@@ -106,7 +106,7 @@ fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identi
 fn recorded_group_gauges_require_the_original_source_key_and_clock() {
     let source = source();
     let record = row(point());
-    let samples = ReplicationGaugeSample::from_record(&source, &record);
+    let samples = source.replication_samples(&record);
     assert_eq!(
         samples.iter().map(|sample| (sample.gauge, sample.value)).collect::<Vec<_>>(),
         [
@@ -118,17 +118,17 @@ fn recorded_group_gauges_require_the_original_source_key_and_clock() {
     let mut wrong_key = record.clone();
     let TelemetryRecord::Operational(point) = &mut wrong_key else { panic!() };
     point.key = "another-member".into();
-    assert!(ReplicationGaugeSample::from_record(&source, &wrong_key).is_empty());
+    assert!(source.replication_samples(&wrong_key).is_empty());
 
     let mut wrong_source = record.clone();
     let TelemetryRecord::Operational(point) = &mut wrong_source else { panic!() };
     point.source = MYSQL_GROUP_MEMBERS_SOURCE.into();
-    assert!(ReplicationGaugeSample::from_record(&source, &wrong_source).is_empty());
+    assert!(source.replication_samples(&wrong_source).is_empty());
 
     let mut wrong_clock = source;
     let SourceObservation::Snapshot { snapshot, .. } = &mut wrong_clock.observation else { panic!() };
     snapshot.observed_until = "2020-01-01T00:00:00.1Z".into();
-    assert!(ReplicationGaugeSample::from_record(&wrong_clock, &record).is_empty());
+    assert!(wrong_clock.replication_samples(&record).is_empty());
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
         let specimen = row(point());
         if change == "engine" {
             let owner = roster.require(&source.target.engine()).unwrap();
-            let native = specimen.for_export(&source, owner.spec()).expect_err(change);
+            let native = specimen.clone().into_export(&source, owner.spec()).expect_err(change);
             assert_eq!(native.diagnostic().unwrap().locator(), Some("telemetry.export.scoped_operational_row_matches"));
         }
         let error = ExportedRecord::new_in(

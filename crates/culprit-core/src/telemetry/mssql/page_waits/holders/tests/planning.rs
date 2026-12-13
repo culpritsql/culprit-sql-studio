@@ -84,6 +84,10 @@ impl Scenario {
     }
 
     fn rebind_page_as(&mut self, observation_id: &str) {
+        self.rebind_page_at(observation_id, 0);
+    }
+
+    fn rebind_page_at(&mut self, observation_id: &str, ordinal: u32) {
         let roster = culprit_portable_roster::builtin_roster();
         if let SourceObservation::Snapshot {
             header: None,
@@ -124,7 +128,7 @@ impl Scenario {
             &self.page_source,
             &digest(b"controlled original manifest"),
             &exported,
-            0,
+            ordinal,
         )
         .unwrap();
     }

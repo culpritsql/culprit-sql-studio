@@ -2,16 +2,17 @@
 use super::super::{
     CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, invalid,
 };
-use crate::collected_resource_analysis::CollectedPageWaitWriterAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
+use culprit_mssql::request_work::page_waits::report::writers::PageWaitWriterReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn page_wait_writers(
     capture: &EvidenceCapture,
     roster: &culprit_model::Roster,
-) -> Result<CollectedPageWaitWriterAnalysis> {
+) -> Result<CollectedResourceAnalysis<PageWaitWriterReport>> {
     let input =
         CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitWriters)))?;
     let SourceObservation::Snapshot {
@@ -53,8 +54,5 @@ pub fn page_wait_writers(
         Some(&source),
         owner,
     )?;
-    Ok(CollectedPageWaitWriterAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }

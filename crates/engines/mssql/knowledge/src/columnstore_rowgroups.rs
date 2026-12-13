@@ -20,7 +20,7 @@ use crate::{
 mod decode;
 pub use decode::with_schema;
 mod render;
-pub use render::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, explain};
+pub use render::{ColumnstoreRowgroupEntry, ColumnstoreRowgroupRead, ColumnstoreRowgroupReport};
 mod sql;
 pub use sql::{ROWGROUPS, TARGET};
 

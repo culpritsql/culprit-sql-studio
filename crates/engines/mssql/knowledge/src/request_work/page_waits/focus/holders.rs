@@ -1,4 +1,4 @@
-use super::super::holders::{MssqlPageTaskHolderPoint, PageTaskHolderObservation};
+use super::super::holders::{HolderLookup, MssqlPageTaskHolderPoint, PageTaskHolderObservation};
 use super::super::writers::PageWriterTargetState;
 use super::*;
 use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
@@ -112,7 +112,8 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
         }
         let origin = self.participant.request_origin();
         let task = &self.task;
-        let wait = MappedWait::new(origin, &self.page, &task.resource, self.address, &self.target, Some(task))?;
+        let wait =
+            MappedWait::new(&self.participant, &self.page, &task.resource, self.address, &self.target, Some(task))?;
         let observed_until = self.original_observed_until.as_str();
         (task.is_valid()
             && task.matches_activity_key(origin.actor)
@@ -123,6 +124,23 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
 
     pub fn is_valid(&self) -> bool {
         self.native_selection().is_some()
+    }
+
+    pub fn lookup(&self) -> Result<HolderLookup>
+    where
+        Self: Serialize,
+    {
+        Ok(HolderLookup {
+            origin: self.participant.request_origin().into_owned(),
+            epoch: self.participant.epoch.clone(),
+            query_hash: self.participant.original.query_hash.clone(),
+            participant_wait_type: self.participant.original.wait.as_ref().and_then(|wait| wait.native_type.clone()),
+            key: self.key()?,
+            address: self.address,
+            task: self.task.clone(),
+            target: self.target.clone(),
+            original_observed_until: self.original_observed_until.clone(),
+        })
     }
 
     pub fn key(&self) -> Result<String>
@@ -150,14 +168,17 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
     ) -> bool {
         self.native_selection().is_some_and(|selected| {
             selected.wait.belongs_to(source, row, reference)
-                && source.activity_receipt().is_none_or(|activity| *activity == self.participant.parent.capture_ref())
+                && source.activity_receipt().is_none_or(|activity| self.participant.parent.belongs_to(activity))
                 && source.observed_role().is_ok_and(|role| role == self.participant.database_writable)
                 && selected.matches_page(row)
         })
     }
 
-    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool {
-        self.is_valid() && frame.matches_page_activity(&self.participant)
+    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        self.is_valid() && frame.page_activity().matches_participant(frame.activity_source(), &self.participant)
     }
 
     pub fn accepts_observation(

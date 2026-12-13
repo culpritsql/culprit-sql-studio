@@ -1,13 +1,11 @@
 //! Current native work explains the original request without resolving its symptom or assigning its cause.
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, ReferencedObservation, focused_checkpoint, invalid};
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport, FocusedRequestResult,
-    StateSnapshotDescription, TelemetryRecord,
-};
+use crate::telemetry::{CollectionDescription, DiagnosticInvestigationIntent, DiagnosticReport, TelemetryRecord};
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+use culprit_protocol::diagnostic_revision::FocusResult;
 use culprit_protocol::{DiagnosticCaptureRef, MAX_FOCUSED_REQUEST_OBSERVATIONS};
 
 pub type DiagnosticCurrentRequestWorkRow<'a> = ReferencedObservation<'a, crate::Observation>;
@@ -48,37 +46,19 @@ pub fn analyze_diagnostic_current_request_work(
     checkpoint.apply(
         [&focus.parent],
         |before| before.analysis.needs_work() && before.matches_current_request_work_focus(focus),
-        |next| {
-            // The original remains pinned after symptom recovery; current counters are never copied into it.
-            apply_result(next, result, snapshot, rows.first());
-            Ok(())
+        |_| {
+            if result.binding == FocusedRequestBinding::Matched
+                && result.membership == FocusedRequestMembership::Observed
+                && let Some(row) = rows.first()
+            {
+                let report = DiagnosticReport::CurrentRequestWork { observation: row.reference.clone() };
+                if snapshot.coverage_state().is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected)
+                {
+                    return Ok(FocusResult::analyzed(report));
+                }
+                return Ok(FocusResult::partial(Some(report), DiagnosticAnalysisIssue::EvidenceUnavailable));
+            }
+            Ok(FocusResult::missing_detail(result.binding))
         },
     )
-}
-
-fn apply_result(
-    episode: &mut DiagnosticEpisode,
-    result: &FocusedRequestResult,
-    snapshot: &StateSnapshotDescription,
-    row: Option<&DiagnosticCurrentRequestWorkRow<'_>>,
-) {
-    if result.binding == FocusedRequestBinding::Matched
-        && result.membership == FocusedRequestMembership::Observed
-        && let Some(row) = row
-    {
-        episode.report = Some(DiagnosticReport::CurrentRequestWork { observation: row.reference.clone() });
-        if snapshot.coverage_state().is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected) {
-            episode.analysis = DiagnosticAnalysisStatus::Analyzed;
-            episode.issue = None;
-            return;
-        }
-    }
-    // Missing, partial and unverified points cannot complete an owed explanation, including after recovery.
-    episode.analysis = DiagnosticAnalysisStatus::Partial;
-    episode.issue = Some(match result.binding {
-        FocusedRequestBinding::ParticipantChanged | FocusedRequestBinding::ParticipantMissing => {
-            DiagnosticAnalysisIssue::NativeContextGone
-        }
-        _ => DiagnosticAnalysisIssue::EvidenceUnavailable,
-    });
 }

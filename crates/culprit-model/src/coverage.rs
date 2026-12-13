@@ -537,6 +537,12 @@ impl StateSourceCoverage {
             stopped: None,
         }
     }
+    /// A stopped source may have produced no rows. A partial read can supply a point only
+    /// when the original coverage declares at least one.
+    pub fn admits_row(&self) -> bool {
+        self.records > 0 && self.is_valid()
+    }
+
     pub fn is_valid(&self) -> bool {
         let observed = match self.state {
             SourceState::Collected => self.records > 0 && self.complete_scope,

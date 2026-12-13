@@ -281,6 +281,34 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
     }
 }
 #[test]
+fn retained_catalog_reasons_come_only_from_the_original_source_coverage() {
+    let observation = row(configuration());
+    let interpret = |description: &CollectionDescription, claim: &SourceOutcome, read_complete: bool| {
+        explain(MssqlCatalogEvidence { description, observations: &[&observation], source: claim, read_complete })
+    };
+    let complete = source(1);
+    let mut supplied = outcome(SourceState::Collected);
+    assert!(interpret(&complete, &supplied, true).unwrap().source_reason.is_none());
+    supplied.reason = Some(culprit_model::LocalizedText::raw("private-catalog-claim-1728"));
+    assert!(interpret(&complete, &supplied, true).is_err());
+
+    let partial = source(2);
+    let coverage = &partial.observation.snapshot().unwrap().sources[0];
+    let actual = culprit_model::coverage::read_outcome(coverage, 1, false).unwrap();
+    let expected = actual.reason.as_ref().unwrap();
+    assert!(expected.source().is_some());
+    for claim in [&actual, &outcome(SourceState::Partial)] {
+        let report = interpret(&partial, claim, false).unwrap();
+        assert_eq!(report.source_reason.unwrap().localized(), expected);
+    }
+    let mut wrong = actual.clone();
+    wrong.reason = Some(culprit_model::LocalizedText::raw(expected.text()));
+    assert!(interpret(&partial, &wrong, false).is_err(), "copied display text has no receipt");
+    wrong.reason = Some(culprit_model::message!("view.index_configuration.not_retained").into());
+    assert!(interpret(&partial, &wrong, false).is_err(), "another limitation is not interchangeable");
+}
+
+#[test]
 fn incomplete_original_and_presentation_prefix_remain_distinct_from_complete_native_scope() {
     let original = row(configuration());
     let source = source(2);

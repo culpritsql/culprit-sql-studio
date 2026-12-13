@@ -5,20 +5,57 @@ use culprit_model::{Result, error_detail::DeliveryProblem, parse_utc_instant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod focused_result;
+pub use focused_result::{FocusResult, FocusState, FocusedEpisode};
 mod focus;
-pub use focus::{DiagnosticFocusUpdate, FocusIntent, FocusedCheckpoint};
+pub use focus::{FocusIntent, FocusPlan, FocusedCheckpoint};
+mod baseline;
+pub use baseline::ObservationBatch;
 mod receipts;
 pub use receipts::RevisionEvidence;
+mod history;
+pub use history::{EpisodeHistory, RecoveryBasis, TransitionViolation, episode_id};
 
-pub trait RevisionEpisode<Event>: PartialEq + Serialize {
-    const CONTROLLER_VERSION: u32;
+pub struct DiagnosticCommit<Episode, Event> {
+    pub revisions: Vec<DiagnosticRevision<Episode, Event>>,
+    pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
+}
+
+impl<Episode: crate::CheckpointEpisode, Event> DiagnosticCommit<Episode, Event> {
+    /// Seal a checkpoint only after validating all retained episode owners and original receipts together.
+    pub fn publish(
+        target: &crate::CollectionTarget,
+        input: &crate::DiagnosticCaptureRef,
+        episodes: Vec<Episode>,
+        revisions: Vec<DiagnosticRevision<Episode, Event>>,
+    ) -> Result<Self> {
+        if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
+            return Err(DeliveryProblem::Capacity.error());
+        }
+        let checkpoint = crate::DiagnosticCheckpoint {
+            controller_version: Episode::CONTROLLER_VERSION,
+            target: target.clone(),
+            input: input.clone(),
+            episodes,
+        };
+        if !checkpoint.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(Self { revisions, checkpoint })
+    }
+}
+
+pub trait RevisionEpisode<Event>: crate::CheckpointEpisode + PartialEq + Serialize {
     const MAX_INPUTS: usize;
 
     fn is_valid(&self) -> bool;
-    fn accepts_successor(&self, next: &Self) -> bool;
-    fn revision(&self) -> &str;
+    type Source: crate::diagnostic_scope::DiagnosticSource;
+    type Signal: PartialEq;
+
+    fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal>;
+    fn signal_key(&self) -> Result<String>;
+    fn accepts_read_transition(&self, next: &Self) -> bool;
     fn advance_to(&mut self, revision: u64);
-    fn event_key(&self) -> Option<&str>;
     fn install_event(&mut self, key: String);
     fn visit_originals<'a>(&'a self, event: Option<&'a Event>, evidence: &mut RevisionEvidence<'a>) -> Result<()>;
 }
@@ -55,7 +92,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
     }
 
     fn follows_previous(&self) -> bool {
-        let Some(number) = revision_number(self.episode.revision()) else { return false };
+        let Some(number) = revision_number(self.episode.history().revision) else { return false };
         match &self.previous_revision {
             Some(previous) => revision_number(previous).and_then(|value| value.checked_add(1)) == Some(number),
             None => number == 1,
@@ -66,9 +103,9 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         match self.investigation.as_deref() {
             Some(event) => {
                 event.matches_episode(&self.episode)
-                    && event.key().is_ok_and(|key| self.episode.event_key() == Some(key.as_str()))
+                    && event.key().is_ok_and(|key| self.episode.history().event_key == Some(key.as_str()))
             }
-            None => self.previous_revision.is_some() || self.episode.event_key().is_none(),
+            None => self.previous_revision.is_some() || self.episode.history().event_key.is_none(),
         }
     }
 
@@ -106,13 +143,15 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         Self::with_inputs(before, next, at, &[])
     }
 
-    fn with_inputs(
+    /// Admit supplemental original receipts before sealing the revision. Repeated references
+    /// retain their first position, while conflicts at a single position are rejected.
+    pub fn with_inputs(
         before: Option<&Episode>,
         next: Episode,
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
-        if before.and_then(Episode::event_key) != next.event_key() {
+        if before.map(Episode::history).and_then(|history| history.event_key) != next.history().event_key {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Self::transition(before, next, None, at, focused_inputs)
@@ -124,7 +163,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         let key = event.key()?;
-        let changed = before.event_key() != Some(&key);
+        let changed = before.history().event_key != Some(&key);
         next.install_event(key);
         Self::transition(Some(before), next, changed.then(|| Box::new(event)), at, &[])
     }
@@ -136,14 +175,17 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
+        if parse_utc_instant(at).is_err() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
         if let Some(before) = before {
-            if !before.is_valid() || !before.accepts_successor(&next) {
+            if !before.is_valid() {
                 return Err(culprit_model::locate_error!(invalid_page()));
             }
             if before == &next {
                 return Ok(None);
             }
-            let number = revision_number(before.revision())
+            let number = revision_number(before.history().revision)
                 .and_then(|value| value.checked_add(1))
                 .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
             next.advance_to(number);
@@ -162,11 +204,12 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
             id: String::new(),
             controller_version: Episode::CONTROLLER_VERSION,
             episode: next,
-            previous_revision: before.map(|episode| episode.revision().to_owned()),
+            previous_revision: before.map(|episode| episode.history().revision.to_owned()),
             inputs,
             analyzed_at: at.into(),
             investigation,
         };
+        revision.check_predecessor(before).map_err(|_| culprit_model::locate_error!(invalid_page()))?;
         revision.id = revision.expected_id()?;
         if !revision.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));

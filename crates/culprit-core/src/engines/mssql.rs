@@ -164,7 +164,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(catalogs::SqlServerRelations::default())
+        Box::new(culprit_mssql::synthesis::catalog_projection::RetainedCatalog::default())
     }
 
     fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
@@ -213,7 +213,8 @@ impl NativeEngineSpec for Mssql {
         snapshot: &crate::SnapshotDraft,
         access: culprit_model::engine_access::EngineAccess,
     ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
-        use crate::analysis::pressure::{app_queries_in, signal};
+        use crate::analysis::pressure::signal;
+        use crate::analysis::support::app_queries_in;
         use culprit_mssql::worker_queue::{QUALIFYING_WAIT_MS, assess};
         let waiting = signal(snapshot, culprit_model::resources::signal_id::THREADPOOL_WAITING).unwrap_or(0.0);
         let total = signal(snapshot, culprit_model::resources::signal_id::THREADPOOL_WAIT_MS);

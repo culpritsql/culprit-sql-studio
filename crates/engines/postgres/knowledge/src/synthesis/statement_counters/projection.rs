@@ -1,9 +1,10 @@
 //! A measured PostgreSQL statement population over guarded points and exact SQL definitions.
 //! The caller owns receipt validation and binding to its concrete snapshot and report.
 use super::{
-    MAX_EXACT_COUNT, exact_calls, is_top_level, postgres_sample_metrics,
+    MAX_EXACT_COUNT, exact_calls, postgres_sample_metrics,
     window::{CounterPoint, Definition, Definitions, SOURCE, StatementWindows, entry_key},
 };
+use crate::statements::is_top_level;
 use culprit_model::{
     NativeQueryIdentity, Result, WaitClass, WorkloadKind,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation},
@@ -14,29 +15,21 @@ use culprit_model::{
     waits::WaitStat,
     workload::{QueryStat, StatementOrigin, Workload},
 };
-use culprit_protocol::{DiagnosticEvidenceRef, StatementCounterSample, StatementQueryMetrics};
+use culprit_protocol::{StatementContribution, StatementCounterSample, StatementQueryMetrics};
 
-pub struct QueryEvidence<'a> {
-    pub id: String,
-    pub counter: usize,
-    pub definition: Definition<'a>,
-    pub earlier: Option<DiagnosticEvidenceRef>,
-    pub baseline: Option<DiagnosticEvidenceRef>,
-}
-
-pub struct Population<'a> {
+pub struct Population {
     pub workload: Option<Workload>,
     pub limitations: Vec<CollectedAnalysisLimitation>,
     pub partial: bool,
-    pub evidence: Vec<QueryEvidence<'a>>,
+    pub evidence: Vec<StatementContribution>,
 }
 
-pub fn project_population<'a>(
+pub fn project_population(
     primary: CounterPoint<'_>,
-    definitions: &Definitions<'a>,
+    definitions: &Definitions<'_>,
     windows: StatementWindows,
     scoped_id: impl Fn(&NativeQueryIdentity) -> Result<String>,
-) -> Result<Population<'a>> {
+) -> Result<Population> {
     if windows.current.as_ref().is_some_and(|window| window.end_point != *primary.context) {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
@@ -46,33 +39,33 @@ pub fn project_population<'a>(
     let mut queries = Vec::new();
     let mut evidence = Vec::new();
 
-    for row in primary.rows.iter().filter(|row| is_top_level(row.sample)) {
+    for row in primary.rows.iter().filter(|row| is_top_level(&row.sample.identity)) {
         let key = entry_key(&row.sample.identity);
         let joined = definitions.entries.get(&key);
         if joined.is_some_and(|def| def.origin.excludes_application_work()) {
             continue;
         }
-        let (effective_sample, earlier_ref) = match &windows.current {
+        let (effective_sample, earlier) = match &windows.current {
             Some(window) => {
-                let (sample, earlier_ref) =
+                let (sample, earlier) =
                     window.samples.get(&key).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-                (sample, earlier_ref.clone())
+                (sample, *earlier)
             }
             None => (row.sample, None),
         };
         let Some(metrics) = StatementQueryMetrics::from_sample(effective_sample)? else {
             limitations.push(CollectedAnalysisLimitation::new(
-                row.record_id.clone(),
+                row.record_id.map(str::to_owned),
                 StatementQueryMetrics::unavailable_reason(effective_sample),
             ));
             denominator = None;
             partial = true;
-            record_definition_gap(&mut limitations, row.record_id.clone(), joined.copied());
+            record_definition_gap(&mut limitations, row.record_id.map(str::to_owned), joined.copied());
             continue;
         };
         let Some(calls) = exact_calls(effective_sample) else {
             limitations.push(CollectedAnalysisLimitation::new(
-                row.record_id.clone(),
+                row.record_id.map(str::to_owned),
                 CollectedAnalysisLimit::CounterPrecision,
             ));
             denominator = None;
@@ -82,7 +75,7 @@ pub fn project_population<'a>(
         // An unknown definition can hide the query, but never its measured work.
         denominator = denominator.and_then(|totals| totals.add(calls, metrics.total_time_ms));
         let Some((def, text)) = joined.copied().and_then(application_text) else {
-            record_definition_gap(&mut limitations, row.record_id.clone(), joined.copied());
+            record_definition_gap(&mut limitations, row.record_id.map(str::to_owned), joined.copied());
             partial = true;
             continue;
         };
@@ -91,18 +84,12 @@ pub fn project_population<'a>(
         }
         let id = scoped_id(&effective_sample.identity)?;
         let mut query = build_query_stat(id.clone(), text.to_owned(), metrics, effective_sample)?;
-        let baseline_ref = if earlier_ref.is_some() {
+        let baseline = if earlier.is_some() {
             windows.previous.as_ref().map(|window| window.attach_baseline(&key, &mut query)).transpose()?.flatten()
         } else {
             None
         };
-        evidence.push(QueryEvidence {
-            id,
-            counter: row.position,
-            definition: def,
-            earlier: earlier_ref,
-            baseline: baseline_ref,
-        });
+        evidence.push(StatementContribution { id, counter: row.position, definition: def.position, earlier, baseline });
         queries.push(query);
     }
 
@@ -134,6 +121,7 @@ pub fn project_population<'a>(
             min_logged_ms: None,
             history_inputs: vec![],
             counter_set: None,
+            eviction_rounds: None,
             source_label: None,
         })
     } else {

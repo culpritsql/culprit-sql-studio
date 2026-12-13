@@ -3,10 +3,9 @@ use super::{
     CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus,
     DiagnosticInvestigationIntent, RecipeCostScope, Result, Serialize, SourceReadExecutionScope, TS, invalid,
 };
-use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::{
-    ActivityCaptureHeader, CollectionSelection, DiagnosticSignal, ExportedRecord, RecordedExecutionFocus,
-    SourceObservation, TelemetryCollection, TelemetryRecord,
+    ActivityCaptureHeader, CollectionSelection, ExportedRecord, RecordedExecutionFocus, SourceObservation,
+    TelemetryCollection, TelemetryRecord,
 };
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::{CollectionSubject, NativeRecordIdentity, SourcePartition, TelemetryStream};
@@ -158,8 +157,7 @@ impl DiagnosticInvestigationIntent {
         self.is_valid()
             && episode.is_valid()
             && episode.scope == *scope
-            && matches!(&episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, .. })
-                if parent.capture_ref() == focus.parent.capture_ref())
+            && episode.signal.task_point().is_some_and(|point| point.parent.belongs_to(&focus.parent.capture_ref()))
     }
 
     /// Native result facts must retain this exact question and the separately admitted execution generation.

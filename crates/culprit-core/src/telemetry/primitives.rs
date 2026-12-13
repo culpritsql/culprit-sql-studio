@@ -19,11 +19,6 @@ impl DatabaseIdentityExt for DatabaseIdentity {
 }
 
 use culprit_model::identity::ConfiguredConnectionIdentity;
-use culprit_model::parse_utc_instant;
-
-pub(crate) fn valid_utc_instant(value: &str) -> bool {
-    parse_utc_instant(value).is_ok()
-}
 
 /// Qualify a configured connection for the collector's namespace.
 pub trait ConfiguredConnectionIdentityExt: Sized {

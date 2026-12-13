@@ -3,8 +3,10 @@ pub mod cache;
 mod evidence;
 pub mod layout;
 mod statement;
+mod stored;
 pub use evidence::{DefinitionRead, OriginalStatementEvidence, PlanInputOrigin};
 pub use statement::{native_statement_from_prefix, statement_from_prefix};
+pub use stored::StoredStatement;
 
 #[cfg(feature = "plan-codecs")]
 mod codec;

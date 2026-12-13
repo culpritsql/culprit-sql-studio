@@ -31,8 +31,8 @@ pub mod publication;
 
 mod primitives;
 use culprit_model::error_detail::CollectionStop;
+pub(crate) use primitives::valid_key;
 pub use primitives::{ConfiguredConnectionIdentityExt, DatabaseIdentityExt};
-pub(crate) use primitives::{valid_key, valid_utc_instant};
 
 mod activity;
 mod activity_census;
@@ -94,9 +94,8 @@ pub use mssql::{
     table_memory_from_original, validate_change_capture, worker_point_fits_source,
 };
 pub(crate) use mssql::{
-    backup_history_point_fits_source, component_fits_source, component_read, database_file_fits_source,
-    database_properties_point_fits_source, instance_resource_point_fits_source, qualified_backup_original,
-    qualified_columnstore_original, request_grant_fits_source, retained_suspect_pages_from_captured,
+    component_fits_source, component_read, database_file_fits_source, database_properties_point_fits_source,
+    instance_resource_point_fits_source, request_grant_fits_source, retained_suspect_pages_from_captured,
     selected_suspect_pages_description,
 };
 pub use mssql::{
@@ -209,8 +208,8 @@ pub use diagnostic_focus::{
 };
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
-    ReplicationHistoryFrame, ReplicationPressureFrame, RequestWaitObservation, RetainedDiagnosticRoute,
-    observe_diagnostic_activity, observe_diagnostic_original, observe_diagnostic_page_task,
+    ReplicationHistoryFrame, ReplicationPressureFrame, RequestWaitObservation, observe_diagnostic_activity,
+    observe_diagnostic_original, observe_diagnostic_page_tasks,
 };
 pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,
@@ -227,10 +226,13 @@ pub use focus::{
     ActivityCompilationAdmissionFocusResult, ActivityRequestFocus, ActivityRequestMemoryFocusResult, ActivityWaitFocus,
     ActivityWaitFocusResult, DiagnosticFocus, DiagnosticFocusPlan, MssqlDiagnosticFocus, PageWaitFocusPlan,
     RecordedExecutionFocus, RecordedExecutionLookup, RequestFocusPolicy, plan_page_task_holder_focus,
-    plan_page_wait_writer_focus, supports_page_wait_writers,
+    plan_page_wait_writer_focus,
 };
 pub use focused_request::FocusedRequestResult;
 pub use identity::ExportedRecord;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use identity::fixture;
 pub use investigation_events::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
 pub use investigations::{
     DiagnosticExecutionBinding, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner,
@@ -267,10 +269,7 @@ pub use recipes::{
 pub use replication::{ReplicationFact, ReplicationObservation, mysql_channel_observation};
 pub use replication_snapshot::{ReplicationReadContext, ReplicationSnapshot};
 pub use replication_trends::{
-    MysqlReplicationGauge, PostgresReplicationGauge, REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationGauge,
-    ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationHistory,
-    ReplicationHistoryBoundary, ReplicationPressureConfirmation, ReplicationPressurePoint, ReplicationPressureTrigger,
-    ReplicationReadings, replication_scope_complete, replication_trend_context,
+    MysqlReplicationGauge, PostgresReplicationGauge, ReplicationGauge, ReplicationPressureTrigger,
 };
 pub use resources::{
     CapturedManagedInstanceResourceRead, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, NativeResourceReplicaRole,
@@ -281,8 +280,8 @@ pub use retained_actual::RetainedActualPlan;
 pub use retained_plans::NativeRetainedPlan;
 pub use runtime::RuntimeMeasurement;
 pub use settings::{
-    CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, PostgresSettingsRead,
-    RecordedPoolSettingsRead, mssql_pool_settings_membership, validate_mssql_pool_settings_read,
+    CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, RecordedPoolSettingsRead,
+    mssql_pool_settings_membership, validate_mssql_pool_settings_read,
 };
 pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::{StatementCounterEvidence, StatementCounterSnapshot};

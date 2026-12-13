@@ -21,6 +21,14 @@ pub struct SnapshotRecord<R> {
     pub record: R,
     pub complete_scope: bool,
 }
+impl<R> SnapshotRecord<R> {
+    /// Bind one observed row without changing its native source or scope.
+    pub fn bind<T>(self, bind_row: impl FnOnce(&str, R) -> Result<T>) -> Result<SnapshotRecord<T>> {
+        let record = bind_row(&self.source, self.record)?;
+        Ok(SnapshotRecord { source: self.source, record, complete_scope: self.complete_scope })
+    }
+}
+
 /// The source owner qualifies coverage after observing the native rows.
 pub enum SnapshotScope {
     Available { source: String, complete: bool, error_code: Option<ErrorCode> },
@@ -215,9 +223,10 @@ impl<D> StateSnapshotDescription<D> {
 impl<D: SnapshotStreams> StateSnapshotDescription<D> {
     pub fn accepts(&self, stream: TelemetryStream, source_key: &str) -> bool {
         self.dataset.snapshot_streams().first() == Some(&stream)
-            && self.sources.iter().any(|source| {
-                source.source == source_key && matches!(source.state, SourceState::Collected | SourceState::Partial)
-            })
+            && self
+                .sources
+                .iter()
+                .any(|source| source.source == source_key && source.records <= self.records && source.admits_row())
     }
 }
 
@@ -281,6 +290,41 @@ mod tests {
             let SourceObservationEnvelope::StateSnapshot(snapshot) = decoded.envelope() else { panic!() };
             assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
         }
+    }
+
+    #[test]
+    fn a_zero_row_partial_source_cannot_borrow_a_row_from_a_peer_or_from_its_page_declaration() {
+        struct Inventory;
+        impl SnapshotStreams for Inventory {
+            fn snapshot_streams(&self) -> &'static [TelemetryStream] {
+                &[TelemetryStream::OperationalSamples]
+            }
+        }
+        let StateSnapshotDescription { observed_from, observed_until, records, sources, .. } = completed();
+        let pages = PagedSnapshotDescription {
+            dataset: Inventory,
+            sources: vec!["usage".into(), "catalog".into()],
+            observed_from: observed_from.clone(),
+        };
+        let mut snapshot =
+            StateSnapshotDescription { dataset: Inventory, observed_from, observed_until, records, sources };
+        let stream = TelemetryStream::OperationalSamples;
+        assert!(pages.accepts(stream, "usage"));
+        assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
+        assert!(snapshot.accepts(stream, "catalog"));
+        assert!(!snapshot.accepts(stream, "usage"));
+
+        snapshot.records = 0;
+        snapshot.sources.remove(0);
+        assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
+        assert!(!snapshot.accepts(stream, "usage"));
+
+        snapshot.records = 1;
+        snapshot.sources[0].records = 1;
+        assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
+        assert!(snapshot.accepts(stream, "usage"));
+        assert!(!snapshot.accepts(stream, "catalog"));
+        assert!(!snapshot.accepts(TelemetryStream::SettingObservations, "usage"));
     }
 
     #[test]

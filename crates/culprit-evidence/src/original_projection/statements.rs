@@ -1,0 +1,174 @@
+//! Choose a unique definition read or a preceding, disjoint counter roster.
+//! Ties stay ambiguous regardless of the order in which the originals arrived.
+mod roster;
+pub use roster::{CounterRoster, SelectedDefinitions, StatementRecord};
+
+use super::{
+    ExportProjection, OriginalProjection,
+    catalog::{CatalogSource, ReadOwner},
+    state::SnapshotEnvelope,
+};
+use chrono::{DateTime, Utc};
+use culprit_model::{Result, parse_utc_instant};
+use culprit_protocol::{DatasetFields, NativeReadContext, RetainedRecord};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Companion {
+    Definitions,
+    PrecedingCounters,
+}
+
+type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
+
+impl Companion {
+    /// The caller orders originals with the primary capture first. A second interval can
+    /// start at a previous capture, but the original primary can never serve as its own input.
+    fn select<'a, Row: RetainedRecord>(
+        self,
+        primary: Original<'_, Row>,
+        originals: &[Original<'a, Row>],
+    ) -> Result<Option<Original<'a, Row>>>
+    where
+        Row::Source: CatalogSource,
+    {
+        let Some(series) = primary.source().catalog_scope() else { return Ok(None) };
+        let Some(ReadOwner::CatalogAcquisition(context)) = series.owner else { return Ok(None) };
+        let dataset = match self {
+            Self::Definitions => DatasetFields::StatementDefinitions,
+            Self::PrecedingCounters => DatasetFields::StatementCounters,
+        };
+        let mut candidates = CompanionSelection::new(context, self)?;
+        for (position, &candidate) in originals.iter().enumerate().skip(1) {
+            let source = candidate.source();
+            if candidate.capture() == primary.capture()
+                || source.target() != primary.source().target()
+                || !candidate.is_read_complete()
+            {
+                continue;
+            }
+            let Some(header) = source.snapshot() else { continue };
+            if header.dataset != dataset || header.sources.len() != 1 || !header.sources[0].complete_scope {
+                continue;
+            }
+            let Some(scope) = source.catalog_scope() else { continue };
+            if scope.partition != series.partition || self == Self::PrecedingCounters && scope.name != series.name {
+                continue;
+            }
+            let Some(ReadOwner::CatalogAcquisition(acquisition)) = scope.owner else { continue };
+            candidates.offer(position, acquisition)?;
+        }
+        Ok(candidates.selected().map(|position| originals[position]))
+    }
+}
+
+struct Candidate {
+    clock: DateTime<Utc>,
+    position: Option<usize>,
+}
+
+impl Candidate {
+    fn offer(slot: &mut Option<Self>, clock: DateTime<Utc>, position: usize, better: impl Fn(DateTime<Utc>) -> bool) {
+        match slot {
+            Some(best) if clock == best.clock => best.position = None,
+            Some(best) if !better(best.clock) => {}
+            _ => *slot = Some(Self { clock, position: Some(position) }),
+        }
+    }
+}
+
+struct CompanionSelection<'a> {
+    primary: &'a NativeReadContext,
+    kind: Companion,
+    cutoff: DateTime<Utc>,
+    earlier: Option<Candidate>,
+    later: Option<Candidate>,
+}
+
+impl<'a> CompanionSelection<'a> {
+    fn new(primary: &'a NativeReadContext, kind: Companion) -> Result<Self> {
+        let cutoff = match kind {
+            Companion::Definitions => parse_utc_instant(&primary.observed_until)?,
+            Companion::PrecedingCounters => parse_utc_instant(&primary.observed_from)?,
+        };
+        Ok(Self { primary, kind, cutoff, earlier: None, later: None })
+    }
+
+    fn offer(&mut self, position: usize, candidate: &NativeReadContext) -> Result<()> {
+        if !self.primary.same_local_database_owner(candidate)
+            || self.primary.database_writable.is_none()
+            || self.primary.database_writable != candidate.database_writable
+        {
+            return Ok(());
+        }
+        let until = parse_utc_instant(&candidate.observed_until)?;
+        if until <= self.cutoff {
+            Candidate::offer(&mut self.earlier, until, position, |best| until > best);
+        } else if self.kind == Companion::Definitions {
+            let from = parse_utc_instant(&candidate.observed_from)?;
+            Candidate::offer(&mut self.later, from, position, |best| from < best);
+        }
+        Ok(())
+    }
+
+    fn selected(self) -> Option<usize> {
+        self.earlier.or(self.later).and_then(|best| best.position)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+    use culprit_protocol::SourcePartition;
+
+    fn context(from: u32, until: u32) -> NativeReadContext {
+        NativeReadContext {
+            target: DatabaseIdentity::server(
+                culprit_model::EngineId::from_static("test-owner"),
+                "orders",
+                "db.example",
+                5432,
+                None,
+            )
+            .into(),
+            partition: SourcePartition::InstanceLocal {
+                member: Some(SharedResourceIdentity {
+                    engine: culprit_model::EngineId::from_static("test-owner"),
+                    kind: SharedResourceKind::Instance,
+                    namespace: NativeIdentity::new("instance"),
+                    native: NativeIdentity::new("primary"),
+                }),
+                epoch: Some("first-generation".into()),
+            },
+            observed_from: format!("2026-10-01T{from:02}:00:00Z"),
+            observed_until: format!("2026-10-01T{until:02}:00:00Z"),
+            database_writable: Some(true),
+        }
+    }
+
+    #[test]
+    fn companions_use_the_nearest_unambiguous_clock_and_the_same_read_owner() {
+        let primary = context(10, 11);
+        let mut definitions = CompanionSelection::new(&primary, Companion::Definitions).unwrap();
+        let mut counters = CompanionSelection::new(&primary, Companion::PrecedingCounters).unwrap();
+        let mut role = context(9, 10);
+        role.database_writable = Some(false);
+        let mut other = context(9, 10);
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut other.partition else { unreachable!() };
+        *epoch = Some("later-generation".into());
+        for (position, read) in
+            [context(11, 12), context(7, 8), context(8, 9), context(8, 9), role, other, context(10, 11)]
+                .iter()
+                .enumerate()
+        {
+            definitions.offer(position, read).unwrap();
+            counters.offer(position, read).unwrap();
+        }
+        assert_eq!(definitions.selected(), Some(6));
+        assert_eq!(counters.selected(), None);
+        let mut fallback = CompanionSelection::new(&primary, Companion::Definitions).unwrap();
+        fallback.offer(8, &context(12, 13)).unwrap();
+        fallback.offer(9, &context(11, 12)).unwrap();
+        assert_eq!(fallback.selected(), Some(9));
+    }
+}

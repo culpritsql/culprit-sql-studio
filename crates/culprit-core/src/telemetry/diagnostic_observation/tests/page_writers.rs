@@ -13,7 +13,7 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
     MAX_DIAGNOSTIC_INPUTS, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
-    analyze_diagnostic_page_writers, plan_page_wait_writer_focus, supports_page_wait_writers,
+    analyze_diagnostic_page_writers, plan_page_wait_writer_focus,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
@@ -94,9 +94,16 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
         vec![page],
     );
     let rows = [DiagnosticFocusRow { reference: &focused.2[0].0, observation: &focused.2[0].1 }];
-    let mapped =
-        analyze_diagnostic_page_wait(&focused.0, &focused.1, &rows, &observed.checkpoint, "2020-01-01T00:02:03Z", None)
-            .unwrap();
+    let mapped = analyze_diagnostic_page_wait(
+        &focused.0,
+        &focused.1,
+        &rows,
+        &observed.checkpoint,
+        "2020-01-01T00:02:03Z",
+        None,
+        None,
+    )
+    .unwrap();
     Scenario {
         baseline,
         original,
@@ -127,7 +134,7 @@ fn rebind(baseline: &mut Baseline) {
 
 fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
     PageWaitObservation {
-        source: "page-wait-targets".into(),
+        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
         observed_from: "2020-01-01T00:02:00Z".into(),
         observed_until: "2020-01-01T00:02:01Z".into(),
         request: original.participant().original.clone(),
@@ -352,7 +359,10 @@ fn a_mapped_header_for_another_page_cannot_start_a_writer_investigation() {
         vec![page],
     );
     let (reference, page) = &focused.2[0];
-    assert!(!supports_page_wait_writers(&focused.0, page, &scenario.original));
+    assert_eq!(
+        PageWaitWriterFocus::eligibility(&focused.0, page, &scenario.original),
+        Err(DiagnosticAnalysisIssue::Unsupported)
+    );
     let frame = frame_evidence(&scenario.baseline, true);
     assert_eq!(
         plan_page_wait_writer_focus(&focused.0, page, reference, &scenario.original, &frame).unwrap(),
@@ -366,7 +376,10 @@ fn unknown_original_updateability_cannot_authorize_or_advertise_a_writer_questio
     let frame = frame_evidence(&scenario.baseline, true);
     assert!(scenario.original.is_valid(), "ordinary page evidence does not acquire stronger writer prerequisites");
     assert!(!PageWaitWriterFocus::accepts_waiter(&scenario.original));
-    assert!(!supports_page_wait_writers(&scenario.page_source, &scenario.page, &scenario.original));
+    assert_eq!(
+        PageWaitWriterFocus::eligibility(&scenario.page_source, &scenario.page, &scenario.original),
+        Err(DiagnosticAnalysisIssue::EvidenceUnavailable)
+    );
     assert_eq!(
         plan_page_wait_writer_focus(
             &scenario.page_source,
@@ -433,7 +446,10 @@ fn unsupported_outside_io_and_allocation_questions_do_not_become_missing_role_wr
             DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
             "{kind} retains its independent original question, without acquiring writer scope or a role",
         );
-        assert!(!supports_page_wait_writers(&focused.0, page, original));
+        assert_eq!(
+            PageWaitWriterFocus::eligibility(&focused.0, page, original),
+            Err(DiagnosticAnalysisIssue::Unsupported)
+        );
     }
 }
 
@@ -501,6 +517,25 @@ fn a_native_diagnostic_report_keeps_its_original_wire_shape_and_requires_its_eng
     assert_eq!(&restored, report);
     assert!(OwnerVisitor::walk(&restored, &mut |id| id == &culprit_mssql::ID).is_ok());
     assert_eq!(OwnerVisitor::walk(&restored, &mut |id| id != &culprit_mssql::ID), Err(OwnerWalkError::Refused));
+}
+
+#[test]
+fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
+    use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal};
+    let scenario = scenario(2);
+    let mut episode = scenario.mapped.checkpoint.episodes[0].clone();
+    assert!(episode.is_valid());
+    let Some(DiagnosticReport::Native(answer)) = &episode.report else { panic!("expected a mapped page") };
+    let DiagnosticSignal::Mssql(signal) = &episode.signal else { panic!("expected a native wait") };
+    assert!(answer.answers(signal));
+    let MssqlDiagnosticSignal::PageWait { key, statement_identity, .. } = signal else {
+        panic!("expected a page wait")
+    };
+    let grant =
+        MssqlDiagnosticSignal::RequestMemory { key: key.clone(), statement_identity: statement_identity.clone() };
+    assert!(!answer.answers(&grant));
+    episode.signal = DiagnosticSignal::Mssql(grant);
+    assert!(!episode.is_valid());
 }
 
 #[test]

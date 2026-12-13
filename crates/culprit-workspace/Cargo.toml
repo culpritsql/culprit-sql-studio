@@ -27,7 +27,7 @@ collector = ["dep:culprit-collector", "dep:culprit-collector-host", "evidence", 
 # Offline test captures bind portable engine facts. They never turn on a provider or a collector.
 test-support = [
     "culprit-collector?/test-support", "culprit-collector-host?/test-support",
-    "culprit-evidence/test-support", "dep:tempfile",
+    "culprit-core/test-support", "dep:tempfile",
     "dep:flate2",
 ]
 evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]

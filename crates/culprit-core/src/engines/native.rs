@@ -32,11 +32,6 @@ pub trait NativeEngineSpec: Send + Sync {
     ) {
     }
 
-    /// Running-total sources that record evictions name their counter alongside the native read.
-    fn statement_evictions_setting(&self) -> Option<&'static str> {
-        None
-    }
-
     fn replica_statuses(&self, _role: culprit_model::resources::ReplicaRole) -> ReplicaStatuses {
         ReplicaStatuses::default()
     }
@@ -355,42 +350,17 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     /// Choose the source for this table's definition using the selected owner's catalog.
-    fn table_ddl_source(&self, _table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+    fn table_ddl_source(
+        &self,
+        _table: &crate::TableStat,
+        _primary_key: Option<&crate::IndexStat>,
+    ) -> culprit_model::catalog::TableDdlSource {
         culprit_model::catalog::TableDdlSource::catalog()
     }
 
     /// The target catalog must support the source index's definition before drift can offer SQL.
     fn permits_drift_index(&self, _target: Option<&crate::TableStat>, _source: &crate::IndexStat) -> bool {
         true
-    }
-
-    /// Primary-key column list rendered inside `CONSTRAINT ... PRIMARY KEY (...)` in synthesized `CREATE TABLE` DDL.
-    fn table_ddl_primary_key_columns(
-        &self,
-        pk: &crate::IndexStat,
-        syntax: &culprit_model::AdviceSyntax,
-        out: &mut culprit_model::AdviceSqlBuilder,
-    ) -> Result<(), culprit_model::i18n::Message> {
-        for (i, col) in pk.columns.iter().enumerate() {
-            if i > 0 {
-                out.fragment(syntax.comma_space);
-            }
-            out.schema_object(crate::dialect::strip_asc_desc(col).0, culprit_model::AdviceIdentifierQuote::Strict);
-        }
-        Ok(())
-    }
-
-    /// Trailing storage/distribution clause appended before `;` on synthesized `CREATE TABLE` DDL (`YugabyteDB`).
-    fn table_ddl_table_suffix(&self, _table: &crate::TableStat, _out: &mut culprit_model::AdviceSqlBuilder) {}
-
-    /// Optional explanatory comment emitted ahead of `CREATE TABLE` in `TableDdl` (`YugabyteDB`).
-    fn table_ddl_leading_note(&self, _table: &crate::TableStat) -> Option<culprit_model::i18n::Message> {
-        None
-    }
-
-    /// Whether `table_ddl` skips secondary indexes that have no captured `CREATE INDEX` definition (`SQLite`).
-    fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
-        false
     }
 }
 

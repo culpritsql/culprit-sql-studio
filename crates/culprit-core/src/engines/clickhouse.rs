@@ -95,11 +95,12 @@ impl NativeEngineSpec for ClickHouse {
         &culprit_clickhouse_knowledge::wait_policy::WAITS
     }
 
-    fn table_ddl_source(&self, _table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
-        culprit_model::catalog::TableDdlSource::CapturedOnly(culprit_model::i18n::Message::catalog(
-            guidance::CAPTURED_DDL,
-            &[],
-        ))
+    fn table_ddl_source(
+        &self,
+        _table: &crate::TableStat,
+        _primary_key: Option<&crate::IndexStat>,
+    ) -> culprit_model::catalog::TableDdlSource {
+        guidance::table_ddl_source()
     }
 }
 

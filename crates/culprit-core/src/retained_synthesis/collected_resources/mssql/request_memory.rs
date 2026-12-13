@@ -1,15 +1,16 @@
 //! Request-memory investigation consumes only one authenticated database observation and its native generations.
 use super::super::{CapturedState, EvidenceCapture, Result, SnapshotDataset};
-use crate::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::{operational_reports::execution_grants, remap_integrity};
 use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn request_memory_in(
     capture: &EvidenceCapture,
     roster: &culprit_model::Roster,
-) -> Result<CollectedMemoryParticipantsAnalysis> {
+) -> Result<CollectedResourceAnalysis<MemoryParticipantsReport>> {
     let input =
         CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)))?;
     input.database()?;
@@ -25,8 +26,5 @@ pub fn request_memory_in(
         culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
     let report = culprit_core::analysis::request_memory::explain_in(evidence, Some(&source), engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    Ok(CollectedMemoryParticipantsAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report,
-    })
+    Ok(capture.with_report(report))
 }

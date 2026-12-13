@@ -419,7 +419,7 @@ fn redact_snapshot_with<E>(
         .filter_map(|b| b.reference.as_mut())
         .chain(s.contention_before.iter_mut().filter_map(|b| b.reference.as_mut()))
         .chain(s.sizes_before.iter_mut().filter_map(|b| b.reference.as_mut()))
-        .chain(s.evictions_before.iter_mut().filter_map(|b| b.reference.as_mut()))
+        .chain(s.evictions_before.iter_mut().map(|b| &mut b.reference))
         .chain(s.compilations_before.iter_mut().filter_map(|b| b.reference.as_mut()))
     {
         redact_reference(reference, &lookup);
@@ -429,7 +429,7 @@ fn redact_snapshot_with<E>(
             redact_reference(reference, &lookup);
         }
     }
-    if let Some(measurement) = s.evictions_before.as_mut().and_then(|b| b.measurement.as_mut()) {
+    if let Some(measurement) = s.evictions_before.as_mut().map(|b| &mut b.measurement) {
         redact_measurement_with(measurement, &lookup);
     }
     for wait in &mut s.waits {

@@ -253,7 +253,7 @@ async fn one_guarded_settings_read_uses_six_charges_and_paging_never_dispatches_
         assert_eq!(execution.observed_from, canonical_time(FROM).unwrap());
         assert_eq!(execution.observed_until, canonical_time(UNTIL).unwrap());
         assert_eq!(source.query_count(), 6, "one modeled owned SET plus five original native queries");
-        let calls = &source.reader().native().fixture_io().original.calls;
+        let calls = &source.reader().fixture_io().original.calls;
         assert_eq!(calls.len(), 5);
         assert_eq!(calls.iter().filter(|sql| sql.contains("FROM pg_catalog.pg_settings")).count(), 1);
         assert_eq!(calls[2], inspection::settings::capture_query(request.budget.max_snapshot_rows as usize + 1));
@@ -262,7 +262,7 @@ async fn one_guarded_settings_read_uses_six_charges_and_paging_never_dispatches_
         assert_eq!(nullable.scope, culprit_model::MeasurementScope::Session);
         assert!(final_source.observation.snapshot().unwrap().sources[0].complete_scope);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        assert!(source.reader().native().fixture_io().original.closed);
+        assert!(source.reader().fixture_io().original.closed);
     }
 }
 #[tokio::test]
@@ -275,7 +275,7 @@ async fn caller_five_cannot_complete_the_mandatory_final_member_and_cannot_refil
     read_all(&mut source).await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.finish().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 5);
-    assert_eq!(source.reader().native().fixture_io().original.calls.len(), 4);
+    assert_eq!(source.reader().fixture_io().original.calls.len(), 4);
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -326,7 +326,7 @@ async fn wrong_expected_database_member_epoch_role_and_missing_initial_owner_adm
             CollectionStop::SourceChanged,
             "{case}"
         );
-        assert_eq!(source.reader().native().fixture_io().original.calls.len(), 2, "{case}");
+        assert_eq!(source.reader().fixture_io().original.calls.len(), 2, "{case}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -344,9 +344,9 @@ async fn each_original_dispatch_and_final_verification_retain_permanent_retireme
         }
         .await;
         assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged, "{after}");
-        assert_eq!(source.reader().native().fixture_io().original.calls.len(), after);
+        assert_eq!(source.reader().fixture_io().original.calls.len(), after);
         active.store(true, Ordering::Release);
-        assert!(source.reader().native().fixture_io().profile.ensure_active().is_err());
+        assert!(source.reader().fixture_io().profile.ensure_active().is_err());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     for after in 1..=5 {
@@ -361,7 +361,7 @@ async fn each_original_dispatch_and_final_verification_retain_permanent_retireme
         }
         .await;
         assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged, "{after}");
-        assert_eq!(source.reader().native().fixture_io().original.calls.len(), after);
+        assert_eq!(source.reader().fixture_io().original.calls.len(), after);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

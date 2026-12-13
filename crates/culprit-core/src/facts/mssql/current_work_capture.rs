@@ -1,6 +1,5 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
 
-use crate::telemetry::CapturedActivity;
 use crate::telemetry::SnapshotInput;
 use crate::{
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
@@ -8,25 +7,12 @@ use crate::{
 };
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
-use culprit_mssql::request_work::original::{NativeCurrentWorkRead, validate_current_work_focus};
+use culprit_mssql::request_work::original::{NativeCurrentWorkRead, current_work_origin};
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::request_work::NativeRequestOrigin;
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
-}
-
-pub fn current_work_origin(focus: &ActivityRequestFocus) -> Result<NativeRequestOrigin> {
-    validate_current_work_focus(
-        CurrentRequestWorkProfile::MssqlRequest.accepts_focus(focus),
-        focus.original.has_session_generation_authority_for_engine(&focus.target.engine()),
-        &focus.original.key.session.generation,
-        &focus.source,
-        focus.database_writable,
-        &focus.partition,
-        &focus.epoch,
-    )?;
-    Ok(focus.request_origin().into_owned())
 }
 
 fn current_work_focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> {

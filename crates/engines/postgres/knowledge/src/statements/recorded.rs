@@ -41,11 +41,7 @@ impl ExpectedEntry {
             return Err(not_its_own());
         }
         for key in ["userid", "dbid"] {
-            if !identity
-                .qualifiers
-                .get(key)
-                .is_some_and(|value| value.parse::<u32>().is_ok_and(|id| id > 0 && id.to_string() == *value))
-            {
+            if super::entry_oid(identity, key).is_none() {
                 return Err(not_its_own());
             }
         }
@@ -62,7 +58,7 @@ impl ExpectedEntry {
     }
 
     pub fn is_top_level(&self) -> bool {
-        self.identity.qualifiers.get("toplevel").map(String::as_str) == Some("true")
+        super::is_top_level(&self.identity)
     }
 
     pub fn parameters(&self) -> Vec<String> {

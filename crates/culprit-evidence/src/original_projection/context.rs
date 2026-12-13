@@ -2,6 +2,7 @@
 use super::{OriginalProjection, VerifiedOriginal, admit_records_in, validate_native_records};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceReadMetrics};
 use culprit_model::{Result, Roster};
+use culprit_protocol::collected_analysis::CollectedResourceAnalysis;
 use culprit_protocol::{
     CollectedAnalysisRecord, CollectedEvidenceContext, CollectedEvidenceMetrics, ExportedRecord, RangeDomain,
 };
@@ -19,6 +20,17 @@ pub fn verified_in<'a, D: EvidenceDomain>(
     validate_native_records(original.source(), records())?;
     admit_records_in(original.source(), records(), roster)?;
     Ok((from_capture(capture), original))
+}
+
+impl<D: EvidenceDomain> EvidenceCapture<D> {
+    /// Attach the native interpretation without copying its input into the report.
+    /// This preserves the complete original record order and any read gaps.
+    pub fn with_report<Report>(
+        &self,
+        report: Report,
+    ) -> CollectedResourceAnalysis<D::Source, ExportedRecord<D::Row>, Report> {
+        CollectedResourceAnalysis { context: from_capture(self), report }
+    }
 }
 
 pub fn from_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Context<D> {

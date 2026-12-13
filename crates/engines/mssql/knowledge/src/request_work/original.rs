@@ -1,11 +1,13 @@
 //! Native request identities, exact live work, and independently acquired Showplan evidence.
 
-use crate::plan_cache::runtime::CachedStatementContext;
+use crate::{plan_cache::runtime::CachedStatementContext, request_work::participant::RequestObservation};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result,
     plan::DefinitionPayload,
     time::{ObservationBounds, canonical_time},
 };
+use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use culprit_protocol::request_work::NativeRequestOrigin;
 use culprit_protocol::{
     NativeReadContext,
     request_work::{
@@ -212,9 +214,28 @@ impl MssqlCurrentRequestWorkObservation {
     }
 }
 
-/// Validate an admitted SQL Server activity focus before looking up live request work.
+/// Only an original SQL Server request with an established session can authorize a live lookup.
+pub fn current_work_origin<N: RequestSession, L: ActivityLock>(
+    focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+) -> Result<NativeRequestOrigin> {
+    let request = &focus.original;
+    let accepts_profile = focus.target.engine() == crate::ID
+        && focus.is_valid()
+        && super::matches_identity(&request.key, request.scope, &focus.statement_identity);
+    validate_current_work_focus(
+        accepts_profile,
+        request.has_established_session(),
+        &request.key.session.generation,
+        &focus.source,
+        focus.database_writable,
+        &focus.partition,
+        &focus.epoch,
+    )?;
+    Ok(focus.request_origin().into_owned())
+}
+
 /// Structural/session authority defects fail as `InvalidPage` before missing writability or epoch (`SourceUnavailable`).
-pub fn validate_current_work_focus(
+fn validate_current_work_focus(
     accepts_profile: bool,
     has_session_generation_authority: bool,
     session_generation: &str,

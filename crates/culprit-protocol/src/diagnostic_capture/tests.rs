@@ -64,6 +64,8 @@ struct Episode {
     retained: bool,
 }
 impl CheckpointEpisode for Episode {
+    const CONTROLLER_VERSION: u32 = 1;
+
     fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)> {
         self.retained.then_some((&self.id, &self.target))
     }

@@ -17,4 +17,4 @@ pub use maintenance_kind::{MAX_MAINTENANCE_STATEMENT_BYTES, MaintenanceKind, Sta
 #[cfg(all(not(culprit_browser_catalog), feature = "native-profile"))]
 mod snapshot_ddl;
 #[cfg(all(not(culprit_browser_catalog), feature = "native-profile"))]
-pub use snapshot_ddl::{TableDdlHooks, TableDdlIndex, TableDdlTarget, table_ddl_for};
+pub use snapshot_ddl::TableDefinition;

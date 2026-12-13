@@ -1,18 +1,14 @@
 //! PostgreSQL `pg_stat_statements` retained counter guards, deltas, and page/I/O projections.
 mod projection;
-mod selection;
-pub use selection::{Companion, CompanionSelection};
 mod window;
-pub use projection::{Population, QueryEvidence, project_population};
-pub use window::{CounterPoint, CounterRow, Definition, Definitions, DeltaWindow, StatementWindows};
+pub use projection::{Population, project_population};
+pub use window::{CounterPoint, Definitions, DeltaWindow, StatementWindows};
 
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    MeasurementScope, ObservationBounds, ResetMarker,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     t,
-    time::canonical_time,
 };
 use culprit_protocol::StatementCounterSample;
 
@@ -26,29 +22,6 @@ pub struct PostgresSampleMetrics {
     pub logical_reads: Option<f64>,
     pub io_wait_ms: Option<f64>,
     pub io_wait_type: Option<String>,
-}
-
-/// Whether a PostgreSQL `pg_stat_statements` counter sample carries the full local-owner guard
-/// qualifiers (`stats_since`, `postmaster_started_at`, `dbid`, `userid`, `toplevel`) and exact reset marker.
-pub fn entry_is_guarded(sample: &StatementCounterSample) -> bool {
-    let Some(raw_since) = sample.identity.qualifiers.get("stats_since") else { return false };
-    let Ok(since) = canonical_time(raw_since) else { return false };
-    let Some(raw_started) = sample.identity.qualifiers.get("postmaster_started_at") else { return false };
-    let Ok(started) = canonical_time(raw_started) else { return false };
-    sample.member.is_none()
-        && sample.scope == MeasurementScope::Database
-        && raw_since == &since
-        && raw_started == &started
-        && sample.reset == ResetMarker::At(since.clone())
-        && ObservationBounds::new(&since, &sample.observed_at).is_some()
-        && sample.identity.qualifiers.get("dbid").is_some_and(|db| db.parse::<u32>().is_ok_and(|id| id > 0))
-        && sample.identity.qualifiers.get("userid").is_some_and(|u| u.parse::<u32>().is_ok_and(|id| id > 0))
-        && matches!(sample.identity.qualifiers.get("toplevel").map(String::as_str), Some("true" | "false"))
-}
-
-/// Whether a `pg_stat_statements` sample represents top-level SQL execution (`toplevel = true`).
-pub fn is_top_level(sample: &StatementCounterSample) -> bool {
-    sample.identity.qualifiers.get("toplevel").map(String::as_str) == Some("true")
 }
 
 /// Exact execution call count when representable within `MAX_EXACT_COUNT`.

@@ -157,12 +157,17 @@ where
 }
 
 impl<D> StatementSnapshot<'_, D> {
-    fn is_valid(&self) -> bool {
-        self.target.database().is_some_and(|db| db.engine == crate::ID)
-            && self.target.is_valid()
-            && valid_key(self.source)
-            && self.snapshot.is_valid()
+    pub(in crate::plan_cache) fn is_valid(&self) -> bool {
+        valid_cache_target(self.target) && valid_key(self.source) && self.snapshot.is_valid()
     }
+
+    pub(in crate::plan_cache) fn canonical_interval(&self) -> Result<(String, String)> {
+        Ok((canonical_time(&self.snapshot.observed_from)?, canonical_time(&self.snapshot.observed_until)?))
+    }
+}
+
+pub(in crate::plan_cache) fn valid_cache_target(target: &CollectionTarget) -> bool {
+    target.database().is_some_and(|db| db.engine == crate::ID) && target.is_valid()
 }
 
 fn runtime_snapshot<S: StatementSource>(source: &S) -> Option<StatementSnapshot<'_, S::Dataset>> {
@@ -188,8 +193,7 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let from = canonical_time(&snapshot.observed_from)?;
-    let until = canonical_time(&snapshot.observed_until)?;
+    let (from, until) = read.canonical_interval()?;
     serde_json::to_vec(&(
         "native-cached-statement-read-v1",
         read_id,
@@ -209,16 +213,20 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
 /// The completed source owner supplies its actual identity. Hashing it neither authenticates a capture nor
 /// establishes native continuity. Unknown members remain isolated to this independently owned read.
 pub fn cached_statement_read_id(capture: &CaptureIdentity) -> Result<String> {
-    if !valid_key(&capture.observation_id)
-        || capture.revision.as_ref().is_some_and(|revision| {
-            ![&revision.outbox_id, &revision.owner_epoch, &revision.sequence].into_iter().all(|field| valid_key(field))
-        })
-    {
+    if !valid_cache_capture(capture) {
         return Err(culprit_model::locate_error!(invalid()));
     }
     serde_json::to_vec(&("cached-statement-read-owner-v1", capture))
         .map(|bytes| digest(&bytes))
         .map_err(|_| culprit_model::locate_error!(invalid()))
+}
+
+/// Live cache reads can have an opaque caller ID without an archive revision.
+pub(in crate::plan_cache) fn valid_cache_capture(capture: &CaptureIdentity) -> bool {
+    valid_key(&capture.observation_id)
+        && capture.revision.as_ref().is_none_or(|revision| {
+            [&revision.outbox_id, &revision.owner_epoch, &revision.sequence].into_iter().all(|field| valid_key(field))
+        })
 }
 
 fn invalid() -> Error {

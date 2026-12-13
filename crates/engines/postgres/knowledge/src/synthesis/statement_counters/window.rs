@@ -1,6 +1,7 @@
 //! Only complete, owner-qualified counter rosters can establish an interval.
 //! Exact definition identity includes every recorded qualifier and reset epoch.
-use super::{difference_sample, entry_is_guarded, is_top_level, non_zero_executions};
+use super::{difference_sample, non_zero_executions};
+use crate::statements::{StatementOwner, guarded_sample_owner, is_top_level};
 use culprit_model::{
     NativeQueryIdentity, ObservationBounds, Result,
     error_detail::DeliveryProblem,
@@ -9,7 +10,10 @@ use culprit_model::{
     time::canonical_time,
     workload::{QueryStat, StatementOrigin, StatementWorkBaseline},
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, StatementCounterSample, StatementQueryMetrics};
+use culprit_protocol::{
+    NativeReadContext, StatementCounterRow, StatementCounterSample, StatementQueryMetrics,
+    query_definitions::QueryDefinition,
+};
 use std::collections::BTreeMap;
 
 pub(super) const SOURCE: &str = "pg_stat_statements";
@@ -33,7 +37,20 @@ pub struct Definitions<'a> {
 }
 
 impl<'a> Definitions<'a> {
-    pub fn record(&mut self, definition: Definition<'a>) -> Result<()> {
+    pub fn from_entries(entries: impl IntoIterator<Item = &'a QueryDefinition>) -> Result<Self> {
+        let mut definitions = Self::default();
+        for (position, entry) in entries.into_iter().enumerate() {
+            definitions.record(Definition {
+                position,
+                identity: &entry.identity,
+                origin: entry.origin,
+                sql: &entry.sql,
+            })?;
+        }
+        Ok(definitions)
+    }
+
+    pub(super) fn record(&mut self, definition: Definition<'a>) -> Result<()> {
         let std::collections::btree_map::Entry::Vacant(slot) = self.entries.entry(entry_key(definition.identity))
         else {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -43,16 +60,11 @@ impl<'a> Definitions<'a> {
     }
 }
 
-pub struct CounterRow<'a> {
-    pub position: usize,
-    pub record_id: Option<String>,
-    pub sample: &'a StatementCounterSample,
-}
-
 #[derive(Clone, Copy)]
 pub struct CounterPoint<'a> {
+    owner: Option<StatementOwner<'a>>,
     pub(super) context: &'a NativeReadContext,
-    pub(super) rows: &'a [CounterRow<'a>],
+    pub(super) rows: &'a [StatementCounterRow<'a>],
 }
 
 pub struct DeltaWindow {
@@ -61,7 +73,7 @@ pub struct DeltaWindow {
     pub(super) from: String,
     pub(super) until: String,
     pub(super) hours: f64,
-    pub(super) samples: BTreeMap<EntryKey, (StatementCounterSample, Option<DiagnosticEvidenceRef>)>,
+    pub(super) samples: BTreeMap<EntryKey, (StatementCounterSample, Option<usize>)>,
 }
 
 const MAX_COST_COMPARISON_HOURS: f64 = 1.0;
@@ -87,30 +99,33 @@ impl StatementWindows {
 
 impl<'a> CounterPoint<'a> {
     /// The caller validates the source receipt and complete coverage before offering its rows.
-    pub fn guarded(context: &'a NativeReadContext, rows: &'a [CounterRow<'a>]) -> Option<Self> {
+    pub fn guarded(context: &'a NativeReadContext, rows: &'a [StatementCounterRow<'a>]) -> Option<Self> {
         let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)?;
-        (context.target.engine() == crate::ID
-            && context.target.database().is_some()
-            && context.has_qualified_local_owner()
-            && context.database_writable.is_some()
-            && rows.iter().all(|row| entry_is_guarded(row.sample) && bounds.contains(&row.sample.observed_at)))
-        .then_some(Self { context, rows })
+        if context.target.engine() != crate::ID
+            || context.target.database().is_none()
+            || !context.has_qualified_local_owner()
+            || context.database_writable.is_none()
+        {
+            return None;
+        }
+        let mut owner = None;
+        for row in rows {
+            let identity = guarded_sample_owner(row.sample).ok()?;
+            if !bounds.contains(&row.sample.observed_at) || owner.is_some_and(|current| current != identity) {
+                return None;
+            }
+            owner = Some(identity);
+        }
+        Some(Self { owner, context, rows })
     }
 
-    pub fn context(self) -> &'a NativeReadContext {
-        self.context
-    }
-
-    pub fn interval_until(
-        self,
-        later: CounterPoint<'_>,
-        definitions: &Definitions<'_>,
-        reference: impl Fn(usize) -> Result<DiagnosticEvidenceRef>,
-    ) -> Result<Option<DeltaWindow>> {
+    pub fn interval_until(self, later: CounterPoint<'_>, definitions: &Definitions<'_>) -> Result<Option<DeltaWindow>> {
         let earlier_ctx = self.context;
         let primary_ctx = later.context;
         let primary_rows = later.rows;
-        if !primary_ctx.matches_earlier_scope(earlier_ctx) {
+        if !primary_ctx.matches_earlier_scope(earlier_ctx)
+            || self.owner.zip(later.owner).is_some_and(|(earlier, current)| earlier != current)
+        {
             return Ok(None);
         }
         let Some(elapsed) = ObservationBounds::new(&earlier_ctx.observed_from, &primary_ctx.observed_until)
@@ -122,13 +137,13 @@ impl<'a> CounterPoint<'a> {
         let hours = elapsed.as_secs_f64() / 3600.0;
         let mut earlier_top = BTreeMap::new();
         for row in self.rows {
-            if is_top_level(row.sample) {
+            if is_top_level(&row.sample.identity) {
                 earlier_top.insert(entry_key(&row.sample.identity), (row.position, row.sample));
             }
         }
         let primary_top: BTreeMap<EntryKey, &StatementCounterSample> = primary_rows
             .iter()
-            .filter(|row| is_top_level(row.sample))
+            .filter(|row| is_top_level(&row.sample.identity))
             .map(|row| (entry_key(&row.sample.identity), row.sample))
             .collect();
 
@@ -145,13 +160,13 @@ impl<'a> CounterPoint<'a> {
         }
         let earlier_from = parse_utc_instant(&earlier_ctx.observed_from)?;
         let mut samples = BTreeMap::new();
-        for row in primary_rows.iter().filter(|row| is_top_level(row.sample)) {
+        for row in primary_rows.iter().filter(|row| is_top_level(&row.sample.identity)) {
             let key = entry_key(&row.sample.identity);
             if let Some(&(earlier_pos, before)) = earlier_top.get(&key) {
                 let Some(differenced) = difference_sample(before, row.sample) else {
                     return Ok(None);
                 };
-                samples.insert(key, (differenced, Some(reference(earlier_pos)?)));
+                samples.insert(key, (differenced, Some(earlier_pos)));
             } else {
                 let Some(since) = row.sample.identity.qualifiers.get("stats_since") else { return Ok(None) };
                 if parse_utc_instant(since)? < earlier_from {
@@ -172,12 +187,8 @@ impl<'a> CounterPoint<'a> {
 }
 
 impl DeltaWindow {
-    pub(super) fn attach_baseline(
-        &self,
-        key: &EntryKey,
-        query: &mut QueryStat,
-    ) -> Result<Option<DiagnosticEvidenceRef>> {
-        let Some((prior, Some(reference))) = self.samples.get(key) else { return Ok(None) };
+    pub(super) fn attach_baseline(&self, key: &EntryKey, query: &mut QueryStat) -> Result<Option<usize>> {
+        let Some((prior, Some(position))) = self.samples.get(key) else { return Ok(None) };
         let Some(metrics) = StatementQueryMetrics::from_sample(prior)? else { return Ok(None) };
         let temporary_work = prior.temporary_work(SOURCE)?.into_iter().next();
         let parallel_workers = crate::statements::parallel_workers(&prior.totals);
@@ -192,6 +203,6 @@ impl DeltaWindow {
             temporary_work,
             parallel_workers,
         }));
-        Ok(Some(reference.clone()))
+        Ok(Some(*position))
     }
 }

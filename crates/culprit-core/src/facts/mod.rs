@@ -184,7 +184,7 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis> {
+    pub(crate) fn focused_analysis(&self) -> Option<crate::telemetry::FocusedAnalysis<'_>> {
         match self {
             Self::Mssql(fact) => fact.focused_analysis(),
             Self::Mysql(_) | Self::Postgres(_) | Self::Sqlite(_) | Self::Clickhouse(_) | Self::Yugabyte(_) => None,
@@ -668,11 +668,10 @@ impl EngineFact {
         &self,
         source: &crate::telemetry::CollectionDescription,
         dataset: crate::telemetry::SnapshotDataset,
-        execution: &culprit_protocol::NativeReadContext,
     ) -> bool {
         match self {
-            Self::Mssql(fact) => fact.fits_restricted_source_read(source, dataset, execution),
-            Self::Postgres(fact) => fact.fits_restricted_source_read(source, dataset, execution),
+            Self::Mssql(fact) => fact.fits_restricted_source_read(source, dataset),
+            Self::Postgres(fact) => fact.fits_restricted_source_read(source, dataset),
             Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }

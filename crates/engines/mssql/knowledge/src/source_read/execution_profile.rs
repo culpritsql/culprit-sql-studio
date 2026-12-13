@@ -1,5 +1,6 @@
 //! The saved execution profile is valid only for the original request, current-work receipt and observed point.
 use super::current_work::valid_work_receipt;
+use super::prerequisite::CurrentExecutionPrerequisite;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::request_work::execution_profile::{
     CURRENT_EXECUTION_PROFILE_SOURCE, CurrentExecutionProfileEvidence, ExecutionFocus, ExecutionProfileAvailability,
@@ -11,9 +12,11 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     locate_error,
 };
+use culprit_protocol::activity::ActivityRequestFocus;
+use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
-    NativeRecordIdentity, TelemetryStream,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -54,20 +57,55 @@ pub struct CurrentExecutionProfileAnswer {
     pub profiles: ExecutionProfileAvailability,
 }
 impl CurrentExecutionProfileAnswer {
+    pub fn from_point<Row>(
+        read: SnapshotReceipts,
+        prerequisite: &CurrentExecutionPrerequisite<Row>,
+        reference: &DiagnosticEvidenceRef,
+        point: &MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Row>>,
+    ) -> Result<Self>
+    where
+        ActivityRequestFocus<Row>: ExecutionFocus + PartialEq,
+    {
+        if point.context != read.result_context || point.focus != prerequisite.request {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let answer = Self {
+            basis: read.basis,
+            basis_context: read.basis_context,
+            current_work: prerequisite.observation.as_ref().clone(),
+            prerequisite_observed_until: prerequisite.observed_until.clone(),
+            result: read.result,
+            result_context: read.result_context,
+            observation: reference.clone(),
+            observed_at: point.observed_at.clone(),
+            checked_until: point.checked_until.clone(),
+            binding: point.binding,
+            membership: point.membership,
+            source_state: read.source_state,
+            evidence: CurrentExecutionProfileEvidence::from_point(point)?,
+            profiles: point.profiles.availability(),
+        };
+        answer.is_valid().then_some(answer).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
+    pub fn matches_prerequisite<Row>(&self, prerequisite: &CurrentExecutionPrerequisite<Row>) -> bool
+    where
+        ActivityRequestFocus<Row>: ExecutionFocus,
+    {
+        prerequisite.observation.as_ref() == &self.current_work
+            && prerequisite.observed_until == self.prerequisite_observed_until
+            && self.matches_request(prerequisite.request.as_ref())
+    }
+
     pub fn is_valid(&self) -> bool {
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && valid_work_receipt(&self.current_work)
             && self.current_work.capture != self.basis.capture
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.capture != self.current_work.capture
+            && self.result.is_source_result_for(&self.current_work)
             && self.observation.is_valid()
-            && self.observation.capture_ref() == self.result
+            && self.observation.belongs_to(&self.result)
             && matches!(&self.observation.native_key,NativeRecordIdentity::Operational{source,..} if source==CURRENT_EXECUTION_PROFILE_SOURCE)
-            && LocalResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::ID
             && ObservationBounds::new(&self.basis_context.observed_until, &self.prerequisite_observed_until).is_some()
             && ObservationBounds::new(&self.prerequisite_observed_until, &self.result_context.observed_from).is_some()
             && ObservationBounds::new(&self.observed_at, &self.checked_until).is_some()

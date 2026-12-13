@@ -1,7 +1,9 @@
 //! One structural receipt for an unchanged original. The source owner reconstructs
 //! its native export. Capture and manifest authentication stay with the caller.
 use super::{DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, invalid};
-use culprit_model::{CaptureIdentity, Result, plan::digest};
+use culprit_model::{CaptureIdentity, Result};
+use serde::Serialize;
+use std::io::{self, Write};
 
 /// Only a record checked against its exact original bytes can issue a diagnostic receipt.
 pub(crate) struct CanonicalRecord<Row> {
@@ -22,17 +24,11 @@ impl<Row: RetainedRecord> CanonicalRecord<Row> {
         if !record.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let row = Row::reconstruct_export(source, capture, record.clone())?;
-        if row.capture != *capture || row.record != *record {
+        let row = Row::export(source, capture, record.clone())?;
+        if row.capture != *capture {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let bytes = serde_json::to_vec(&row).map_err(|_| culprit_model::locate_error!(invalid()))?;
-        let original = serde_json::to_vec(record).map_err(|_| culprit_model::locate_error!(invalid()))?;
-        // Numeric equality alone cannot establish that the exported bytes were left intact.
-        if !exported_bytes_end_with_record(&bytes, &original) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(Self { row, payload_sha256: digest(&bytes) })
+        Self::checked_payload(row, record)
     }
 
     pub(crate) fn payload_sha256(&self) -> &str {
@@ -102,12 +98,87 @@ impl DiagnosticEvidenceRef {
     }
 }
 
-fn exported_bytes_end_with_record(exported_bytes: &[u8], record_bytes: &[u8]) -> bool {
-    const FIELD_PREFIX: &[u8] = b",\"record\":";
-    let suffix_len = FIELD_PREFIX.len() + record_bytes.len() + 1;
-    exported_bytes.len() > suffix_len
-        && exported_bytes.last() == Some(&b'}')
-        && &exported_bytes[exported_bytes.len() - suffix_len..exported_bytes.len() - record_bytes.len() - 1]
-            == FIELD_PREFIX
-        && &exported_bytes[exported_bytes.len() - record_bytes.len() - 1..exported_bytes.len() - 1] == record_bytes
+impl<Row: Serialize + PartialEq> CanonicalRecord<Row> {
+    /// Compare the record itself before hashing its envelope. A numeric comparison loses
+    /// the sign of zero, and record position within the envelope is not part of this check.
+    fn checked_payload(row: ExportedRecord<Row>, supplied: &Row) -> Result<Self> {
+        if row.record != *supplied {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let encoded =
+            serde_json::value::to_raw_value(&row.record).map_err(|_| culprit_model::locate_error!(invalid()))?;
+        ExactBytes(encoded.get().as_bytes()).verify(supplied)?;
+        // The envelope borrows the exact validated encoding. Its metadata and native row
+        // move back into the receipt without cloning or re-encoding the native payload.
+        let (envelope, record) = row.replace_record(encoded.as_ref());
+        let payload_sha256 = envelope.payload_sha256()?;
+        let (row, _) = envelope.replace_record(record);
+        Ok(Self { row, payload_sha256 })
+    }
+}
+
+impl<Row> ExportedRecord<Row> {
+    fn replace_record<Other>(self, record: Other) -> (ExportedRecord<Other>, Row) {
+        let Self { format_version, representation_version, capture, batch_id, record_id, record: original } = self;
+        (ExportedRecord { format_version, representation_version, capture, batch_id, record_id, record }, original)
+    }
+}
+
+/// Compare the supplied serialization incrementally. Never retain the second representation or an error payload.
+struct ExactBytes<'a>(&'a [u8]);
+
+impl ExactBytes<'_> {
+    fn verify(mut self, value: &impl Serialize) -> Result<()> {
+        serde_json::to_writer(&mut self, value).map_err(|_| culprit_model::locate_error!(invalid()))?;
+        if !self.0.is_empty() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(())
+    }
+}
+
+impl Write for ExactBytes<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.strip_prefix(bytes).ok_or(io::ErrorKind::InvalidData)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn envelope<Row>(record: Row) -> ExportedRecord<Row> {
+        ExportedRecord {
+            format_version: crate::EXPORT_FORMAT_VERSION,
+            representation_version: crate::REPRESENTATION_VERSION,
+            capture: CaptureIdentity { observation_id: "source".into(), revision: None },
+            batch_id: "batch".into(),
+            record_id: Some("record".into()),
+            record,
+        }
+    }
+
+    #[test]
+    fn exact_record_proof_checks_signed_zero_and_both_length_mismatches() {
+        assert_eq!(0.0, -0.0);
+        assert!(CanonicalRecord::checked_payload(envelope(-0.0), &0.0).is_err());
+        assert!(CanonicalRecord::checked_payload(envelope(0.0), &-0.0).is_err());
+        assert!(ExactBytes(b"123").verify(&12).is_err());
+        assert!(ExactBytes(b"12").verify(&123).is_err());
+    }
+
+    #[test]
+    fn verified_payload_preserves_the_original_encoding_and_digest_of_nested_rows() {
+        let value = (["é", "日本語", "line\n\"\\", &"x".repeat(8193)], -0.0, 9_007_199_254_740_993_u64);
+        let row = envelope(value);
+        let expected = culprit_model::Digest::sha256(&serde_json::to_vec(&row).unwrap());
+        let canonical = CanonicalRecord::checked_payload(row, &value).unwrap();
+        assert_eq!(canonical.payload_sha256, expected.as_str());
+        assert_eq!(canonical.row.record, value);
+    }
 }

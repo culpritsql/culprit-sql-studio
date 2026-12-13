@@ -3,6 +3,7 @@
 use super::*;
 use culprit_model::locate_error;
 use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
+use culprit_protocol::{counter_history::HistoryBoundary, replication_pressure::replication_history};
 
 pub(super) fn select(
     conn: &JournalRead<'_>,
@@ -13,7 +14,7 @@ pub(super) fn select(
     let scope = scope(context)?.ok_or_else(|| locate_error!(integrity()))?;
     let candidates = heads::select(conn, &scope)?;
     selection::validate_scope(&candidates, &scope)?;
-    let history = ReplicationHistory::select(
+    let history = replication_history(
         source,
         candidates
             .iter()
@@ -22,10 +23,10 @@ pub(super) fn select(
             .map(|(index, hint)| (index, &hint.source)),
     )?;
     let issue = match history.boundary {
-        Some(ReplicationHistoryBoundary::AmbiguousClock) => Some(SynthesisContextIssue::AmbiguousPointContext),
-        Some(ReplicationHistoryBoundary::ChangedRole) => Some(SynthesisContextIssue::IndependentPointRole),
-        Some(ReplicationHistoryBoundary::UnqualifiedCapture) => Some(SynthesisContextIssue::UnqualifiedPointScope),
-        Some(ReplicationHistoryBoundary::OutsideWindow) => Some(SynthesisContextIssue::PointOutsideObservationWindow),
+        Some(HistoryBoundary::AmbiguousClock) => Some(SynthesisContextIssue::AmbiguousPointContext),
+        Some(HistoryBoundary::ChangedRole) => Some(SynthesisContextIssue::IndependentPointRole),
+        Some(HistoryBoundary::UnqualifiedCapture) => Some(SynthesisContextIssue::UnqualifiedPointScope),
+        Some(HistoryBoundary::OutsideWindow) => Some(SynthesisContextIssue::PointOutsideObservationWindow),
         None if history.preceding.is_empty() => Some(SynthesisContextIssue::PointNotRetainedNearObservation),
         None => None,
     };

@@ -4,7 +4,7 @@ use crate::telemetry::NativeDataset;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
-use super::{MssqlFact, current_work_origin};
+use super::MssqlFact;
 use crate::{
     Observation,
     read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
@@ -22,10 +22,6 @@ fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub fn execution_profile_focus(focus: &ActivityRequestFocus) -> Result<NativeExecutionFocus> {
-    Ok(NativeExecutionFocus { origin: current_work_origin(focus)?, parent: focus.parent.clone() })
-}
-
 fn execution_selection(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceReadExecutionScope)> {
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else { return Err(invalid()) };
     if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
@@ -40,23 +36,7 @@ fn execution_selection(request: &CollectionRequest) -> Result<(&SourceReadFocus,
 pub fn execution_profile_request(request: &CollectionRequest) -> Result<NativeExecutionFocus> {
     request.validate()?;
     let (focus, _) = execution_selection(request)?;
-    execution_profile_focus(focus.execution_profile_request().ok_or_else(invalid)?)
-}
-
-pub fn bind_execution_point(
-    native: Box<NativeExecutionPoint>,
-    focus: &ActivityRequestFocus,
-) -> Result<Box<MssqlCurrentExecutionProfilePoint>> {
-    let origin = native.focus.origin.as_origin();
-    if native.focus.parent != focus.parent
-        || origin.actor != &focus.original.key
-        || origin.statement_identity != &focus.statement_identity
-        || origin.observed_at != focus.original_observed_at
-    {
-        return Err(invalid());
-    }
-    let point = Box::new(native.map_focus(|_| focus.clone()));
-    point.is_valid().then_some(point).ok_or_else(invalid)
+    NativeExecutionFocus::from_original(focus.execution_profile_request().ok_or_else(invalid)?)
 }
 
 fn bind_execution_read(point: Box<NativeExecutionPoint>, request: &CollectionRequest) -> Result<FrozenObservation> {
@@ -68,7 +48,7 @@ fn bind_execution_read(point: Box<NativeExecutionPoint>, request: &CollectionReq
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let point = bind_execution_point(point, participant)?;
+    let point = point.bind_original(participant)?;
     let key = point.key()?;
     let context = point.context.clone();
     let source = crate::source_id::CURRENT_EXECUTION_PROFILE;

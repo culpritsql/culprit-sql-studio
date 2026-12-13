@@ -1,60 +1,87 @@
 use super::*;
 use culprit_model::{format, t};
 
-pub fn explain<'a>(
+/// One native backup roster with its original database, member and coverage.
+pub struct BackupHistoryRead<'a> {
     context: NativeReadContext,
-    scope: &MssqlBackupHistoryScope,
-    coverage: &StateSourceCoverage,
-    observations: impl IntoIterator<Item = (&'a str, &'a MssqlBackupHistoryObservation)>,
-    read_complete: bool,
-) -> Result<BackupHistoryReport> {
-    if !scope.matches_context(&context) || !scope.accepts_coverage(coverage, coverage.records) {
-        return invalid();
+    scope: &'a MssqlBackupHistoryScope,
+    coverage: &'a StateSourceCoverage,
+}
+
+impl<'a> BackupHistoryRead<'a> {
+    pub(crate) fn from_original(
+        context: NativeReadContext,
+        scope: &'a MssqlBackupHistoryScope,
+        coverage: &'a StateSourceCoverage,
+    ) -> Result<Self> {
+        if !scope.matches_context(&context) || !scope.accepts_coverage(coverage, coverage.records) {
+            return invalid();
+        }
+        Ok(Self { context, scope, coverage })
     }
-    let mut points = Vec::new();
-    let mut keys = BTreeSet::new();
-    let mut positions = BTreeSet::new();
-    for (key, point) in observations {
-        if coverage.state != SourceState::Partial
-            || !point.fits_original(&context, scope, coverage.records)
-            || !keys.insert(key)
-            || point.key()? != key
-            || !positions.insert(point.position)
+
+    pub fn into_context(self) -> NativeReadContext {
+        self.context
+    }
+
+    pub fn contains(&self, point: &MssqlBackupHistoryObservation) -> bool {
+        self.coverage.state == SourceState::Partial
+            && self.coverage.admits_row()
+            && point.fits_original(&self.context, self.scope, self.coverage.records)
+    }
+
+    pub fn explain<'row>(
+        self,
+        observations: impl IntoIterator<Item = Result<(&'row str, &'row MssqlBackupHistoryObservation)>>,
+        read_complete: bool,
+    ) -> Result<BackupHistoryReport> {
+        let mut points = Vec::new();
+        let mut keys = BTreeSet::new();
+        let mut positions = BTreeSet::new();
+        for observation in observations {
+            let (key, point) = observation?;
+            if points.len() >= self.coverage.records as usize
+                || !self.contains(point)
+                || !keys.insert(key)
+                || point.key()? != key
+                || !positions.insert(point.position)
+            {
+                return invalid();
+            }
+            points.push((key, point));
+        }
+        let Self { context, scope, coverage } = self;
+        if read_complete && points.len() != coverage.records as usize
+            || !backup_history_roster_is_unique(points.iter().map(|(_, point)| &point.record))
         {
             return invalid();
         }
-        points.push((key, point));
+        points.sort_by_key(|(_, point)| point.position);
+        let source_state =
+            if coverage.state == SourceState::Unavailable { SourceState::Unavailable } else { SourceState::Partial };
+        let summary = if source_state == SourceState::Unavailable {
+            t!("view.backup_history.summary.unavailable")
+        } else if points.is_empty() {
+            t!("view.backup_history.summary.empty")
+        } else {
+            t!("view.backup_history.summary.recorded", count = format::digits(points.len().to_string()))
+        };
+        let limitations = limitations(scope, coverage, read_complete);
+        let entries = points.into_iter().map(|(key, point)| entry(key, point)).collect();
+        Ok(BackupHistoryReport {
+            context,
+            scope: scope.clone(),
+            source: coverage.clone(),
+            source_state,
+            read_complete,
+            title: t!("view.backup_history.title"),
+            summary,
+            limitations,
+            entries,
+        })
     }
-    if points.len() > coverage.records as usize
-        || read_complete && points.len() != coverage.records as usize
-        || !backup_history_roster_is_unique(points.iter().map(|(_, point)| &point.record))
-    {
-        return invalid();
-    }
-    points.sort_by_key(|(_, point)| point.position);
-    let source_state =
-        if coverage.state == SourceState::Unavailable { SourceState::Unavailable } else { SourceState::Partial };
-    let summary = if source_state == SourceState::Unavailable {
-        t!("view.backup_history.summary.unavailable")
-    } else if points.is_empty() {
-        t!("view.backup_history.summary.empty")
-    } else {
-        t!("view.backup_history.summary.recorded", count = format::digits(points.len().to_string()))
-    };
-    let limitations = limitations(scope, coverage, read_complete);
-    let entries = points.into_iter().map(|(key, point)| entry(key, point)).collect();
-    Ok(BackupHistoryReport {
-        context,
-        scope: scope.clone(),
-        source: coverage.clone(),
-        source_state,
-        read_complete,
-        title: t!("view.backup_history.title"),
-        summary,
-        limitations,
-        entries,
-    })
 }
+
 fn limitations(scope: &MssqlBackupHistoryScope, coverage: &StateSourceCoverage, read_complete: bool) -> Vec<String> {
     let mut words = vec![
         t!("view.backup_history.limit.retained"),

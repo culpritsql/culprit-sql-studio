@@ -1,5 +1,6 @@
 //! A recovery sample belongs to an observed read-only request on a qualified local member.
 //! Engines validate the pair of native endpoints before exposing the verified window.
+use crate::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, SnapshotQuestion, SnapshotRows};
 use crate::{DiagnosticEvidenceRef, NativeReadContext};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
@@ -8,6 +9,22 @@ use culprit_model::{
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+impl<Native> QuestionDefinition<crate::DatasetFields<Native>> {
+    pub const fn secondary_recovery() -> Self {
+        Self::Snapshot(SnapshotQuestion {
+            policy: ReadPolicy {
+                order: 4,
+                authority: ReadAuthority::ReadableSecondary,
+                source: None,
+                needs_live_episode: true,
+                prompt: Some(|| culprit_model::message!("view.secondary_recovery.question")),
+            },
+            dataset: crate::DatasetFields::ReadableSecondaryRecovery,
+            rows: SnapshotRows::Restricted,
+        })
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]

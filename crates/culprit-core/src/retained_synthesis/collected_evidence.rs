@@ -8,7 +8,7 @@ use culprit_evidence::original_projection::analysis::{
 };
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_evidence::original_projection::{OriginalProjection, coverage::RetainedCoverage};
-use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
+use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
 use culprit_model::{
     Environment,
     analysis_provenance::AnalysisOrigin,
@@ -62,18 +62,17 @@ pub fn analyze_with_limit_in(
         analyses: Vec::new(),
     };
     let budget = AnalysisBudget::for_capture(&analysis, limit)?;
-    analysis.analyses = analyze_original_with_limit(
+    analysis.analyses = budget.collect(analyze_populations(
         &input.index(population)?,
-        budget,
-        &AnalysisPolicy {
+        AnalysisPolicy {
             analysis_key: capture.range_id(),
             pipeline,
             origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
             catalogs: &catalogs::CatalogContext::default(),
         },
         roster,
-        &mut |_| Ok(()),
-    )?;
+        |_| Ok(()),
+    )?)?;
     Ok(analysis)
 }
 
@@ -97,24 +96,36 @@ pub fn analyze_original_for_findings(
     inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     let history = HistoryInput::<NativeRange>::require(capture)?.index(None)?;
-    analyze_history(&history, analysis_key, pipeline, catalogs, roster, inspect)
+    AnalysisBudget::for_populations().collect(analyze_history(
+        &history,
+        analysis_key,
+        pipeline,
+        catalogs,
+        roster,
+        |checked| inspect(checked.report),
+    )?)
 }
 
-pub(super) fn analyze_history(
+/// Every link is projected while the exact population's admitted snapshot
+/// and its original measurements are still available together.
+pub(super) struct CheckedPopulation<'a> {
+    pub report: &'a crate::Report,
+    pub population: &'a CollectedQueryPopulation,
+    pub query_inputs: &'a [CollectedQueryInput],
+    pub limitations: &'a [CollectedAnalysisLimitation],
+}
+
+pub(super) fn analyze_history<'policy>(
     history: &QueryHistory<'_, NativeRange>,
-    analysis_key: &str,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    catalogs: &catalogs::CatalogContext,
+    analysis_key: &'policy str,
+    pipeline: &'policy dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
+    catalogs: &'policy catalogs::CatalogContext,
     roster: &Roster,
-    inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
-) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_limit(
-        history,
-        AnalysisBudget::for_populations(),
-        &AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs },
-        roster,
-        inspect,
-    )
+    inspect: impl FnMut(CheckedPopulation<'_>) -> Result<()>,
+) -> Result<impl Iterator<Item = Result<CollectedQueryAnalysisResult>>> {
+    let policy: AnalysisPolicy<'policy> =
+        AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs };
+    analyze_populations(history, policy, roster, inspect)
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
 pub fn settings_snapshot_in(
@@ -139,21 +150,18 @@ pub fn settings_snapshot_in(
     snapshot.settings = settings;
     Ok(snapshot)
 }
-fn analyze_original_with_limit(
+fn analyze_populations(
     history: &QueryHistory<'_, NativeRange>,
-    budget: AnalysisBudget,
-    policy: &AnalysisPolicy<'_>,
+    policy: AnalysisPolicy<'_>,
     roster: &Roster,
-    inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
-) -> Result<Vec<CollectedQueryAnalysisResult>> {
+    mut inspect: impl FnMut(CheckedPopulation<'_>) -> Result<()>,
+) -> Result<impl Iterator<Item = Result<CollectedQueryAnalysisResult>>> {
     let capture = history.original();
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
-    budget.collect(
-        history
-            .prepare(|text| engine.parse(text), retained_summary)
-            .map(|prepared| finish_population(capture, history.database(), prepared?, policy, engine, inspect)),
-    )
+    Ok(history
+        .prepare(move |text| engine.parse(text), retained_summary)
+        .map(move |prepared| finish_population(capture, history.database(), prepared?, &policy, engine, &mut inspect)))
 }
 
 type PreparedPopulation = culprit_evidence::original_projection::window::PreparedPopulation<Workload>;
@@ -164,7 +172,7 @@ fn finish_population(
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
-    inspect: &mut dyn FnMut(&crate::Report) -> Result<()>,
+    inspect: &mut dyn FnMut(CheckedPopulation<'_>) -> Result<()>,
 ) -> Result<CollectedQueryAnalysisResult> {
     let PreparedPopulation { population, totals, query_inputs, workload, partial, limitations: observations } =
         prepared;
@@ -177,7 +185,12 @@ fn finish_population(
     );
     limitations.extend(observations);
     let report = finish_retained_report(engine.run(policy.pipeline, snapshot)?, policy.origin, &mut limitations);
-    inspect(&report)?;
+    inspect(CheckedPopulation {
+        report: &report,
+        population: &population,
+        query_inputs: &query_inputs,
+        limitations: &limitations,
+    })?;
     Ok(CollectedQueryAnalysisResult {
         runtime_totals,
         population,

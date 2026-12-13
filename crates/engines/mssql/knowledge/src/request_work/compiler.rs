@@ -434,10 +434,13 @@ mod participant_tests {
         };
 
         assert!(read(FocusedRequestMembership::Observed, None).is_complete_scope());
-        assert!(
-            !read(FocusedRequestMembership::Observed, Some(Error::new(ErrorCode::PermissionDenied, "denied")),)
-                .is_complete_scope()
-        );
+        let denied = read(FocusedRequestMembership::Observed, Some(Error::new(ErrorCode::PermissionDenied, "denied")));
+        assert!(!denied.is_complete_scope());
+        let coverage = denied.coverage().unwrap();
+        assert_eq!(coverage.records, 0);
+        assert!(!coverage.complete_scope);
+        assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
+        assert_eq!(coverage.stopped, Some(super::CollectionStop::SourceUnavailable));
         assert!(!read(FocusedRequestMembership::NotObserved, None).is_complete_scope());
         assert!(!read(FocusedRequestMembership::Unavailable, None).is_complete_scope());
     }

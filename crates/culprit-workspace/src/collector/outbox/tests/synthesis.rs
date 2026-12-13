@@ -257,6 +257,40 @@ async fn cumulative_context_limits_duplicate_captures_and_a_late_corrupt_file_ne
 }
 
 #[tokio::test]
+async fn a_self_consistent_reply_cannot_reorder_originals_or_replace_approved_display_labels() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let primary = original(&root, &complete(&mut outbox).await);
+    let context = original(&root, &complete(&mut outbox).await);
+    let operation = OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap();
+    let accepted = outbox
+        .delivery()
+        .with_synthesis_inputs(selected(primary, vec![context]), operation.handle(), (), |input| {
+            let analyzer = analyzer();
+            let original = analyzer.synthesize(&input)?;
+            let component = analyzer.analyzer();
+            input.validate_diagnosis(&original, &component)?;
+            let accepts = |mut output: DerivedDiagnosis| -> Result<bool> {
+                let header = &mut output.description;
+                header.analysis_id = header.expected_analysis_id()?;
+                output.findings[0].analysis_id.clone_from(&header.analysis_id);
+                output.findings[0].display.clone_from(&header.display);
+                // Only the separately selected inputs distinguish these structurally valid replies.
+                output.validate()?;
+                Ok(input.validate_diagnosis(&output, &component).is_ok())
+            };
+            let mut swapped = original.clone();
+            swapped.description.inputs.swap(0, 1);
+            let mut relabeled = original;
+            relabeled.description.display.database_name = Some("unapproved-name".into());
+            Ok((accepts(swapped)?, accepts(relabeled)?))
+        })
+        .await
+        .unwrap();
+    assert_eq!(accepted, (false, false));
+}
+
+#[tokio::test]
 async fn an_invented_output_row_reference_and_caller_cancellation_cannot_publish_a_diagnosis() {
     let temp = tempfile::TempDir::new().unwrap();
     let (root, mut outbox) = box_at(&temp);

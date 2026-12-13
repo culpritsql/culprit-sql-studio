@@ -490,7 +490,7 @@ fn stale_statistics_name_heavy_reads_only_where_there_are_some() {
 fn pg_stat_statements_evictions_are_the_servers_when_this_database_has_few_entries() {
     let evicting = |entries: f64| {
         let mut s = snapshot("postgres-demo.json");
-        set(&mut s, "pg_stat_statements.dealloc", "15000");
+        s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(15000));
         set(&mut s, "pg_stat_statements.max", "5000");
         s.workload.as_mut().unwrap().query_count = entries;
         find(
@@ -550,7 +550,7 @@ fn planner_cost_constants_alone_never_request_a_database_wide_change() {
 #[test]
 fn pg_stat_statements_evictions_are_rounds_counted_since_the_reset() {
     let mut s = snapshot("postgres-demo.json");
-    set(&mut s, "pg_stat_statements.dealloc", "15397");
+    s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(15397));
     set(&mut s, "pg_stat_statements.max", "5000");
     s.workload.as_mut().unwrap().query_count = 22.0;
     s.workload.as_mut().unwrap().window_start = Some("2023-04-17T10:00:21Z".into());
@@ -617,7 +617,7 @@ fn pg_stat_statements_evictions_are_rounds_counted_since_the_reset() {
 #[test]
 fn pg_stat_statements_evictions_are_graded_on_the_rounds_since_the_previous_scan() {
     let mut s = snapshot("postgres-demo.json");
-    set(&mut s, "pg_stat_statements.dealloc", "15397");
+    s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(15397));
     set(&mut s, "pg_stat_statements.max", "5000");
     s.workload.as_mut().unwrap().query_count = 4_000.0;
     s.workload.as_mut().unwrap().window_start = Some("2023-04-17T10:00:21Z".into());
@@ -625,9 +625,9 @@ fn pg_stat_statements_evictions_are_graded_on_the_rounds_since_the_previous_scan
     let id = "config:pg_stat_statements.max";
     let with_before = |before: &Snapshot, s: &Snapshot, dealloc: &str| {
         let mut before = before.clone();
-        set(&mut before, "pg_stat_statements.dealloc", dealloc);
+        before.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::parse(dealloc).unwrap());
         let mut s = s.clone();
-        s.evictions_before = culprit_core::signals::setting_baseline(&before, &s, "pg_stat_statements.dealloc");
+        s.evictions_before = culprit_core::analysis::history::eviction_comparison(&before, &s);
         {
             let snapshot = s;
             let roster =
@@ -706,7 +706,7 @@ fn pg_stat_statements_evictions_are_graded_on_the_rounds_since_the_previous_scan
 fn pg_stat_statements_evictions_after_the_limit_was_raised_are_a_floor() {
     let evicting = |default: &str| {
         let mut s = snapshot("postgres-demo.json");
-        set(&mut s, "pg_stat_statements.dealloc", "15397");
+        s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(15397));
         s.settings.retain(|x| x.name != "pg_stat_statements.max");
         s.settings.push(Setting {
             name: "pg_stat_statements.max".into(),
@@ -765,7 +765,7 @@ fn every_config_finding_says_how_to_verify_it() {
     };
     set(&mut pg, "random_page_cost", "4");
     set(&mut pg, "seq_page_cost", "1");
-    set(&mut pg, "pg_stat_statements.dealloc", "15000");
+    pg.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(15000));
     set(&mut pg, "pg_stat_statements.max", "5000");
     let report = {
         let snapshot = pg;
@@ -994,7 +994,7 @@ fn set_with_default(s: &mut Snapshot, name: &str, value: &str, default: &str) {
 #[test]
 fn pg_stat_statements_evictions_close_only_once_the_raised_room_has_had_time_to_fill() {
     let mut s = snapshot("postgres-demo.json");
-    set(&mut s, "pg_stat_statements.dealloc", "15397");
+    s.workload.as_mut().unwrap().eviction_rounds = Some(culprit_model::Counter::new(15397));
     set_with_default(&mut s, "pg_stat_statements.max", "5000", "5000");
     let w = s.workload.as_mut().unwrap();
     w.query_count = 22.0;
@@ -1033,7 +1033,7 @@ fn pg_stat_statements_evictions_close_only_once_the_raised_room_has_had_time_to_
         let mut before = s.clone();
         before.taken_at = chrono_like(&s.taken_at, -days_quiet);
         let mut s = s.clone();
-        s.evictions_before = culprit_core::signals::setting_baseline(&before, &s, "pg_stat_statements.dealloc");
+        s.evictions_before = culprit_core::analysis::history::eviction_comparison(&before, &s);
         {
             let snapshot = s;
             let roster =

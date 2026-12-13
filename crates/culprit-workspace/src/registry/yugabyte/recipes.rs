@@ -1,7 +1,7 @@
 //! Native YSQL declarations and dispatch use the same routes; PostgreSQL wire sharing grants no extra sources.
 
 use culprit_core::{
-    read_adapter::{BoundPagedReader, SnapshotSource, YugabytePageBinding},
+    read_adapter::{SnapshotSource, YugabytePageBinding},
     telemetry::*,
 };
 use culprit_model::error::{Error, ErrorCode, Result};
@@ -51,17 +51,11 @@ fn open_route(
         }
         Route::Operational => {
             let native = driver.read_operational(&request.budget);
-            Ok(Box::new(SnapshotSource::new(
-                culprit_core::read_adapter::BoundPagedReader::new(
-                    native,
-                    culprit_core::read_adapter::YugabyteOperationalBinding,
-                ),
-                request,
-            )?))
+            Ok(Box::new(SnapshotSource::new(native, culprit_core::read_adapter::YugabyteOperationalBinding, request)?))
         }
         Route::Snapshot(recipe) => {
             let native = driver.read_page_stream(recipe, &request.budget);
-            Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(native, YugabytePageBinding), request)?))
+            Ok(Box::new(SnapshotSource::new(native, YugabytePageBinding, request)?))
         }
     }
 }

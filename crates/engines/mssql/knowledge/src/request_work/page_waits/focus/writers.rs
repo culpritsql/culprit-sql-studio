@@ -1,5 +1,6 @@
 use super::super::writers::{
     MAX_PAGE_WAIT_WRITER_CANDIDATES, PageWaitWriterObservation, PageWaitWriterRequest, PageWriterTargetState,
+    WriterLookup,
 };
 use super::*;
 use culprit_protocol::ActivityWaitOwner;
@@ -140,6 +141,32 @@ impl<Row> PageWaitWriterFocus<Row> {
 }
 
 impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>> {
+    /// Only a checked coordinator page in its original database and native generation
+    /// admits a writer question. Missing role and unsupported page are distinct refusals.
+    pub fn eligibility(
+        source: &impl culprit_protocol::activity::ActivityFocusSource,
+        page: &PageWaitObservation<RequestPoint<N, L>>,
+        original: &ActivityWaitFocus<RequestPoint<N, L>>,
+    ) -> std::result::Result<(), culprit_protocol::collector_fleet::DiagnosticAnalysisIssue> {
+        use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+        let (target, partition) = source.target_partition();
+        let participant = original.participant();
+        if target != &participant.target
+            || partition != &participant.partition
+            || !partition.is_qualified_for(target)
+            || !page.supports_writers(&original.resource)
+        {
+            return Err(DiagnosticAnalysisIssue::Unsupported);
+        }
+        if participant.database_writable.is_none() {
+            return Err(DiagnosticAnalysisIssue::EvidenceUnavailable);
+        }
+        if !Self::accepts_waiter(original) {
+            return Err(DiagnosticAnalysisIssue::Unsupported);
+        }
+        Ok(())
+    }
+
     /// This SQL Server question needs a known original database role and one qualified native local owner.
     /// Read-only is a known role; neither role permits mutation or establishes that a plan executed a write.
     pub fn accepts_waiter(waiter: &ActivityWaitFocus<RequestPoint<N, L>>) -> bool {
@@ -152,13 +179,26 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
         }
         let waiter = self.waiter.participant();
         let origin = waiter.request_origin();
-        let wait = MappedWait::new(origin, &self.page, &self.waiter.resource, self.address, &self.target, None)?;
+        let wait = MappedWait::new(waiter, &self.page, &self.waiter.resource, self.address, &self.target, None)?;
         PageWaitWriterRequest::valid_roster(&waiter.parent, origin, &self.candidates)
             .then_some(WriterSelection { wait, candidates: &self.candidates })
     }
 
     pub fn is_valid(&self) -> bool {
         self.native_selection().is_some()
+    }
+
+    pub fn lookup(&self) -> Result<WriterLookup>
+    where
+        Self: Serialize,
+    {
+        Ok(WriterLookup {
+            waiter: super::super::capture::PageWaitLookup::for_wait(&self.waiter)?,
+            key: self.key()?,
+            address: self.address,
+            target: self.target.clone(),
+            candidates: self.candidates.clone(),
+        })
     }
 
     pub fn key(&self) -> Result<String>
@@ -177,12 +217,16 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
     }
 
     /// The frame authenticates request generations and statements for the entire candidate roster.
-    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool {
+    pub fn matches_activity_frame(&self, frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
         let original = self.waiter.participant();
+        let activity = frame.page_activity();
         self.is_valid()
-            && frame.matches_page_activity(original)
+            && activity.matches_participant(frame.activity_source(), original)
             && self.candidates.iter().all(|candidate| {
-                frame.established_request(&candidate.key).is_some_and(|(request, reference)| {
+                activity.established_request(&candidate.key).is_some_and(|(request, reference)| {
                     reference == &candidate.parent && candidate.matches_request(&original.target, request)
                 })
             })

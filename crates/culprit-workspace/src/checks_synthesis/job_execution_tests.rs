@@ -36,11 +36,14 @@ fn display() -> DerivedDisplayContext {
     DerivedDisplayContext { connection_alias: "Explicit job alias".into(), environment: None, database_name: None }
 }
 async fn read_case(case: Case) -> EvidenceCapture {
+    read_case_at(case, 800).await
+}
+async fn read_case_at(case: Case, sequence: u64) -> EvidenceCapture {
     let (source, records) = crate::capture_fixtures::job_executions::job_execution_evidence(case);
     let fixture = Fixture::with_collector_bounds_and_sequence(
         source,
         records,
-        800,
+        sequence,
         "2026-11-22T10:00:00Z",
         "2026-11-22T10:00:01Z",
     )
@@ -102,6 +105,75 @@ async fn canonical_job_profiles_share_one_projection_and_publish_only_actual_utc
         output.validate().unwrap();
     }
 }
+#[tokio::test]
+async fn a_job_event_requires_one_original_from_its_recorded_execution_assessment() {
+    let primary = read_case_at(Case::TimescaleFailed, 800).await;
+    let context = read_case_at(Case::TimescaleFailed, 801).await;
+    let recorded_at = "2026-11-22T10:01:00Z";
+    let output = policy().synthesize_captures(&primary, &[&context], recorded_at, &display()).unwrap();
+    let other = policy().synthesize_captures(&context, &[], recorded_at, &display()).unwrap();
+    output.validate().unwrap();
+    let [row] = output.changes.as_slice() else { panic!("one UTC job event") };
+    let receipt = &other.changes[0].inputs[0];
+    assert_eq!(row.inputs[0].native_key, receipt.native_key);
+    assert_ne!(row.inputs[0].capture, receipt.capture);
+    assert!(output.description.contains_capture_for(receipt));
+
+    let mut substituted = row.clone();
+    substituted.inputs[0] = receipt.clone();
+    let mut extra = row.clone();
+    extra.inputs.push(receipt.clone());
+
+    let accepts = |mut header: culprit_protocol::derived_diagnosis::DerivedDiagnosisDescription| {
+        header.analysis_id = header.expected_analysis_id().unwrap();
+        assert!(header.is_valid());
+        let mut candidate = row.clone();
+        candidate.analysis_id.clone_from(&header.analysis_id);
+        candidate.fits_description(&header)
+    };
+    let mut missing = output.description.clone();
+    missing.change_evaluations.clear();
+    let mut unplaced = output.description.clone();
+    let DerivedChangeEvaluation::JobExecutions { assessment, .. } = &mut unplaced.change_evaluations[0] else {
+        panic!("job assessment")
+    };
+    assessment.unplaced_records += assessment.utc_placed_records;
+    assessment.utc_placed_records = 0;
+    let mut uncovered = output.description.clone();
+    let DerivedChangeEvaluation::JobExecutions { assessment, .. } = &mut uncovered.change_evaluations[0] else {
+        panic!("job assessment")
+    };
+    let source = &row.change.job_execution.as_ref().unwrap().reference.source;
+    let coverage = assessment.sources.iter_mut().find(|entry| &entry.source == source).unwrap();
+    coverage.source = "unrelated-job-history".into();
+    assert_eq!(
+        (
+            substituted.fits_description(&output.description),
+            extra.fits_description(&output.description),
+            accepts(missing),
+            accepts(unplaced),
+            accepts(uncovered),
+        ),
+        (false, false, false, false, false)
+    );
+}
+
+#[tokio::test]
+async fn lowering_a_reply_count_cannot_hide_a_placed_job_execution() {
+    let capture = read_case(Case::TimescaleFailed).await;
+    let mut output = policy().synthesize_captures(&capture, &[], "2026-11-22T10:01:00Z", &display()).unwrap();
+    let [DerivedChangeEvaluation::JobExecutions { assessment, .. }] = output.description.change_evaluations.as_slice()
+    else {
+        panic!("one job source")
+    };
+    assert_eq!(assessment.utc_placed_records, 1);
+    assert_eq!(output.changes.len(), 1);
+    output.validate().unwrap();
+    output.changes.clear();
+    output.description.counts.changes = 0;
+    assert!(output.validate().is_err());
+}
+
 #[tokio::test]
 async fn summary_retry_and_step_records_are_not_summed_as_runs_or_attached_to_current_definitions() {
     let capture = read_case(Case::AgentSummaryAndRetries).await;

@@ -12,14 +12,6 @@ use culprit_protocol::{
 };
 
 impl SourceReadFocus {
-    pub(in crate::telemetry) fn observation_ordinal(&self) -> ObservationOrdinal {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) if proof.continuation().is_some() => {
-                ObservationOrdinal::Continuation
-            }
-            _ => ObservationOrdinal::Initial,
-        }
-    }
     /// One identity owner serves model transitions and durable scheduler deduplication.
     pub fn stage_key(&self, episode_id: &str) -> Result<String> {
         if !self.is_valid() {
@@ -51,8 +43,13 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
         self.question
     }
 
-    fn position(&self) -> (usize, ObservationOrdinal) {
-        (self.question.order(), self.observation_ordinal())
+    fn observation_ordinal(&self) -> ObservationOrdinal {
+        match &self.prerequisite {
+            SourceReadPrerequisite::Postgres(proof) if proof.continuation().is_some() => {
+                ObservationOrdinal::Continuation
+            }
+            _ => ObservationOrdinal::Initial,
+        }
     }
 
     fn stage_key(&self, episode_id: &str) -> Result<String> {
@@ -71,10 +68,7 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
             SourceReadStageState::Answered { answer } => answer.matches_focus(self),
             _ if !self.is_valid() => false,
             SourceReadStageState::Captured { capture } => {
-                !self.retains_result_rows()
-                    && capture.is_valid()
-                    && capture.capture != self.basis.capture
-                    && capture.source_scope_id != self.basis.source_scope_id
+                !self.retains_result_rows() && capture.is_source_result_for(&self.basis)
             }
             SourceReadStageState::Recovered => self.question.requires_live_episode(),
             _ => true,
@@ -102,6 +96,20 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 }
 
 impl SourceReadFocus {
+    pub(super) fn qualifies_for_enrollment(&self, existing: &SourceReadStages, episode: &DiagnosticEpisode) -> bool {
+        if existing.get_focus(self).is_some() {
+            // The episode has already verified this immutable receipt. A newer observation cannot replace it.
+            return true;
+        }
+        self.matches_episode(&SourceReadStageState::Pending, episode)
+            && match &self.prerequisite {
+                SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original() => {
+                    self.basis.as_ref() == &episode.latest
+                }
+                _ => true,
+            }
+    }
+
     fn basis_matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         match &self.prerequisite {
             SourceReadPrerequisite::Postgres(proof) => proof.continuation().map_or_else(

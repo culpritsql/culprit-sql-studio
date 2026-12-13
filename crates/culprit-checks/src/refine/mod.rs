@@ -1270,6 +1270,7 @@ mod tests {
             min_logged_ms: None,
             history_inputs: Vec::new(),
             counter_set: None,
+            eviction_rounds: None,
             source_label: None,
         };
         (server, table, workload)

@@ -89,6 +89,17 @@ pub(super) fn configured_log_rates(read: &CapturedOperationalRead) -> Result<Loc
 
 use crate::local_capture_analysis::MssqlCaptureAnalysis;
 
+fn recorded_tables(
+    read: &CapturedOperationalRead,
+) -> Result<culprit_mssql::catalog::interpretation::CatalogOriginal<'_>> {
+    crate::analysis::table_catalog::original(
+        &read.description,
+        read.observations.iter(),
+        culprit_mssql::catalog::interpretation::CatalogSource::Recorded,
+        read.read_complete,
+    )
+}
+
 impl MssqlCaptureAnalysis {
     pub(super) fn explain_retained_read(
         self,
@@ -130,10 +141,14 @@ impl MssqlCaptureAnalysis {
                 ))))
             }
             MssqlCaptureAnalysis::TableTemporal => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableTemporal(
-                Box::new(crate::retained_synthesis::collected_resources::table_temporal_from_read(read)?),
+                Box::new(recorded_tables(read).and_then(|tables| tables.temporal()).map_err(|cause| {
+                    crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error))
+                })?),
             ))),
             MssqlCaptureAnalysis::TableFullText => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TableFullText(
-                Box::new(crate::retained_synthesis::collected_resources::table_full_text_from_read(read)?),
+                Box::new(recorded_tables(read).and_then(|tables| tables.full_text()).map_err(|cause| {
+                    crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error))
+                })?),
             ))),
             MssqlCaptureAnalysis::DatabaseProperties => {
                 required_source(read, DATABASE_PROPERTIES_SOURCE)?;

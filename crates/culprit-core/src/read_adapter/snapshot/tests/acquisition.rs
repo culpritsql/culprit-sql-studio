@@ -1,9 +1,9 @@
 use super::{
     CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, CollectionStop,
-    CollectionSubject, DatabaseIdentity, FROM, MeasurementScope, NativeIdentity, PagedSnapshotDescription, ReadBatch,
-    ReadWorkMetrics, Reader, Result, Row, SnapshotDataset, SnapshotReader, SnapshotRecheck, SnapshotRecord,
-    SnapshotSource, SourceCompletion, SourceObservation, SourcePartition, SourceShutdown, TelemetryRecord,
-    TelemetrySource, TelemetryStream, UNTIL, batch,
+    CollectionSubject, DatabaseIdentity, FROM, MeasurementScope, NativeIdentity, NativePagedCapture, PageBinding,
+    PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Reader, Result, Row, SnapshotDataset, SnapshotRecheck,
+    SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, SourcePartition, SourceShutdown,
+    TelemetryRecord, TelemetrySource, TelemetryStream, UNTIL, batch,
 };
 use crate::telemetry::{NativeSettingsContext, NativeSettingsFormat};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
@@ -16,7 +16,6 @@ struct Acquired {
     execution: NativeReadContext,
     final_owner: Option<NativeReadContext>,
     final_settings: Option<NativeSettingsContext>,
-    value: Option<String>,
 }
 fn execution() -> NativeReadContext {
     NativeReadContext {
@@ -35,29 +34,16 @@ fn execution() -> NativeReadContext {
         database_writable: Some(true),
     }
 }
-#[async_trait::async_trait]
-impl SnapshotReader for Acquired {
-    type Row = Row;
-    async fn describe(&mut self, request: &CollectionRequest) -> Result<CollectionDescription> {
-        let mut source = self.inner.describe(request).await?;
-        source.observation = SourceObservation::paged_acquisition(
-            PagedSnapshotDescription {
-                dataset: SnapshotDataset::Settings,
-                observed_from: FROM.into(),
-                sources: vec!["fixture".into()],
-            },
-            Box::new(self.execution.clone()),
-            Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
-        );
-        Ok(source)
+struct SettingBinding {
+    value: Option<String>,
+}
+
+impl PageBinding<Acquired> for SettingBinding {
+    fn description(&self, header: &CollectionDescription) -> Result<CollectionDescription> {
+        Ok(header.clone())
     }
-    async fn begin(&mut self, request: &CollectionRequest) -> Result<()> {
-        self.inner.begin(request).await
-    }
-    async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
-        self.inner.next_batch().await
-    }
-    fn decode(&self, row: Row, _: &CollectionDescription) -> Result<SnapshotRecord> {
+
+    fn record(&self, row: Row, _: &CollectionDescription, _: &CollectionDescription) -> Result<SnapshotRecord> {
         Ok(SnapshotRecord {
             source: row.source.into(),
             complete_scope: row.complete_scope,
@@ -80,8 +66,35 @@ impl SnapshotReader for Acquired {
             }),
         })
     }
-    async fn recheck(&mut self, source: &CollectionDescription) -> Result<SnapshotRecheck> {
-        let mut recheck = self.inner.recheck(source).await?;
+}
+
+#[async_trait::async_trait]
+impl NativePagedCapture for Acquired {
+    type Header = CollectionDescription;
+    type Settings = NativeSettingsContext;
+    type Work = ReadWorkMetrics;
+    type Row = Row;
+    async fn describe(&mut self) -> Result<CollectionDescription> {
+        let mut source = self.inner.describe().await?;
+        source.observation = SourceObservation::paged_acquisition(
+            PagedSnapshotDescription {
+                dataset: SnapshotDataset::Settings,
+                observed_from: FROM.into(),
+                sources: vec!["fixture".into()],
+            },
+            Box::new(self.execution.clone()),
+            Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+        );
+        Ok(source)
+    }
+    async fn begin(&mut self) -> Result<()> {
+        self.inner.begin().await
+    }
+    async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
+        self.inner.next_batch().await
+    }
+    async fn recheck(&mut self) -> Result<SnapshotRecheck> {
+        let mut recheck = self.inner.recheck().await?;
         recheck.execution = self.final_owner.clone().map(Box::new);
         recheck.settings_context = self.final_settings.clone();
         Ok(recheck)
@@ -109,7 +122,6 @@ async fn same_snapshot_pager_requires_typed_final_owner_and_keeps_data_namespace
             inner: Reader::new([batch(&[1], true)]),
             execution: initial,
             final_owner: (case != "missing").then_some(final_owner),
-            value: None,
             final_settings: (case != "missing-format").then(|| NativeSettingsContext {
                 format: NativeSettingsFormat::PostgresSettings,
                 version: if case == "changed-format" { "180007" } else { "180006" }.into(),
@@ -120,7 +132,7 @@ async fn same_snapshot_pager_requires_typed_final_owner_and_keeps_data_namespace
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
             budget: CollectionBudget::default(),
         };
-        let mut source = SnapshotSource::new(reader, &request).unwrap();
+        let mut source = SnapshotSource::new(reader, SettingBinding { value: None }, &request).unwrap();
         let original = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::SettingObservations, None).await.unwrap()
@@ -151,7 +163,6 @@ async fn oversized_setting_cannot_seal_or_trigger_final_native_work() {
         execution: execution(),
         final_owner: None,
         final_settings: None,
-        value: Some("x".repeat(8192)),
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -165,7 +176,7 @@ async fn oversized_setting_cannot_seal_or_trigger_final_native_work() {
         },
     };
     let calls = reader.inner.calls.clone();
-    let mut source = SnapshotSource::new(reader, &request).unwrap();
+    let mut source = SnapshotSource::new(reader, SettingBinding { value: Some("x".repeat(8192)) }, &request).unwrap();
     source.describe().await.unwrap();
     let error = source.read_page(TelemetryStream::SettingObservations, None).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);

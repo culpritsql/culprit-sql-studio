@@ -1,10 +1,10 @@
-use super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
+use super::super::{MssqlPrerequisite, NativeQueryIdentity, TelemetryRecord};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
-    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord, RuntimeMeasurement,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStage, SourceReadStageState, StateSnapshotDescription,
-    observe_diagnostic_original,
+    CollectionDescription, DiagnosticOriginalCondition, DiagnosticOriginalRow, ExportedRecord, MssqlAnswer,
+    RuntimeMeasurement, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadAnswer,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
+    SourceReadStageState, StateSnapshotDescription, observe_diagnostic_original,
 };
 use culprit_model::error::Result;
 use culprit_model::{
@@ -115,6 +115,10 @@ fn point() -> MssqlQueryCompilation {
     }
 }
 fn originals() -> Originals {
+    originals_for(query())
+}
+
+fn originals_for(nomination: NativeQueryIdentity) -> Originals {
     let roster = culprit_portable_roster::builtin_roster();
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
@@ -189,7 +193,7 @@ fn originals() -> Originals {
         target: original_source.target.clone(),
         question: SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
         prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure {
-            query: query.clone(),
+            query: nomination,
         }),
     };
     context.observed_from = "2020-01-01T12:00:02.000000000Z".into();
@@ -243,8 +247,32 @@ fn exact_query_incarnation_keeps_original_plan_population_and_independent_lifeti
     assert_eq!(serde_json::from_value::<QueryCompilationAnswer>(wire).unwrap(), answer);
 }
 #[test]
+fn an_equivalent_compile_instant_selects_the_candidate_without_rewriting_the_original_identity() {
+    let mut nominee = query();
+    nominee.qualifiers.insert("initial_compile_at".into(), "2020-01-01T12:00:00+02:00".into());
+    let originals = originals_for(nominee);
+    let answer = originals.answer().unwrap();
+    assert_eq!(answer.query, query());
+    assert_eq!(answer.plan.query, answer.query);
+    assert!(matches!(answer.selection, QueryCompilationSelection::Observed { .. }));
+    let stored = SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)));
+    assert!(stored.matches_focus(&originals.focus));
+}
+
+#[test]
+fn a_compilation_lookup_cannot_claim_the_scope_of_its_runtime_basis() {
+    let mut answer = originals().answer().unwrap();
+    assert!(answer.is_valid());
+    let QueryCompilationSelection::Observed { observation, .. } = &mut answer.selection else { panic!() };
+    answer.result.source_scope_id = answer.basis.source_scope_id.clone();
+    observation.source_scope_id = answer.result.source_scope_id.clone();
+    assert!(observation.is_valid() && observation.belongs_to(&answer.result));
+    assert_ne!(answer.result.capture, answer.basis.capture);
+    assert!(!answer.is_valid());
+}
+
+#[test]
 fn detached_compilation_answers_stay_with_their_failed_runtime_population_and_original_query() {
-    use crate::telemetry::{MssqlAnswer, SourceReadAnswer};
     let values = originals();
     let answer = values.answer().unwrap();
     assert!(answer.is_valid());

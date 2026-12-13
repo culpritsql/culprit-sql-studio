@@ -1,5 +1,6 @@
 //! A cache-selection answer preserves the distinction between an observed input, an empty observation and a replaced incarnation.
 use super::current_work::{admits_relational_input, valid_work_receipt};
+use super::prerequisite::MssqlPrerequisite;
 use crate::{
     plan_cache::{
         definitions::{MssqlRelationalInputProof, MssqlRetainedPlanDefinition},
@@ -8,9 +9,9 @@ use crate::{
     plan_capture::cache::RETAINED_PLANS_SOURCE,
 };
 use culprit_model::{ObservationBounds, Result, error_detail::CollectionStop, locate_error};
+use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext, NativeRecordIdentity,
-    TelemetryStream,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -108,18 +109,53 @@ pub struct RelationalInputAnswer {
     pub unresolved: Vec<RelationalInputGap>,
 }
 impl RelationalInputAnswer {
+    pub fn from_retained<Row>(
+        read: SnapshotReceipts,
+        prerequisite: &MssqlPrerequisite<Row>,
+        plan: Option<(&DiagnosticEvidenceRef, &MssqlRetainedPlanDefinition)>,
+    ) -> Result<Self> {
+        let MssqlPrerequisite::ObservedCurrentRequestPlan { observation, context, observed_from, observed_until } =
+            prerequisite
+        else {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        };
+        let selection = match plan {
+            Some((receipt, retained)) if receipt.belongs_to(&read.result) => {
+                RelationalInputSelection::from_retained(context, receipt, retained)?
+            }
+            None => RelationalInputSelection::NotObserved,
+            _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
+        };
+        let answer = Self {
+            basis: read.basis,
+            basis_context: read.basis_context,
+            work: observation.as_ref().clone(),
+            current_cache: context.as_ref().clone(),
+            cache_observed_from: observed_from.clone(),
+            cache_observed_until: observed_until.clone(),
+            result: read.result,
+            result_context: read.result_context,
+            source_state: read.source_state,
+            selection,
+            unresolved: RelationalInputGap::ALL.to_vec(),
+        };
+        answer.is_valid().then_some(answer).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
+    pub fn matches_prerequisite<Row>(&self, prerequisite: &MssqlPrerequisite<Row>) -> bool {
+        matches!(prerequisite, MssqlPrerequisite::ObservedCurrentRequestPlan {
+            observation, context, observed_from, observed_until,
+        } if observation.as_ref() == &self.work && context.as_ref() == &self.current_cache
+            && observed_from == &self.cache_observed_from && observed_until == &self.cache_observed_until)
+    }
+
     pub fn is_valid(&self) -> bool {
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && valid_work_receipt(&self.work)
             && self.work.capture != self.basis.capture
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.capture != self.work.capture
+            && self.result.is_source_result_for(&self.work)
             && admits_relational_input(&self.current_cache, &self.cache_observed_from, &self.cache_observed_until)
-            && LocalResourceReadScope::from_context(&self.result_context)
-                .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
-            && self.result_context.target.engine() == crate::ID
             && ObservationBounds::new(&self.basis_context.observed_until, &self.cache_observed_from).is_some()
             && ObservationBounds::new(&self.cache_observed_until, &self.result_context.observed_from).is_some()
             && self.unresolved == RelationalInputGap::ALL
@@ -127,7 +163,7 @@ impl RelationalInputAnswer {
                 RelationalInputSelection::Observed { observation, input_proof, retained_plan_available } => {
                     retained_plan_key(observation)
                         .is_some_and(|key| self.current_cache.identity.key().is_ok_and(|expected| key == expected))
-                        && observation.capture_ref() == self.result
+                        && observation.belongs_to(&self.result)
                         && input_proof.as_ref().is_none_or(|proof| proof.is_valid() && *retained_plan_available)
                         && matches!(
                             self.source_state,

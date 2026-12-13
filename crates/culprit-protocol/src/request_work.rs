@@ -52,7 +52,7 @@ pub fn redact_request_statement(statement: &mut DefinitionPayload, grammar: &cul
 
 /// The native coordinates of a participant selected by an authenticated host.
 /// The request admission and its evidence receipt stay with that host.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct RequestOrigin<'a> {
     pub target: &'a CollectionTarget,
     pub partition: &'a SourcePartition,

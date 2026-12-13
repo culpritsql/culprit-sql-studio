@@ -28,7 +28,7 @@ fn page<'a, Request: StatementPayload>(
 }
 
 impl<Request: StatementPayload> PageTaskHolderObservation<Request> {
-    pub(super) fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+    pub(crate) fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
         page(fields, self.page.as_deref());
         for (bound, point) in [("before", &self.before), ("after", &self.after)] {
             if let Some(request) = &point.holder.request {

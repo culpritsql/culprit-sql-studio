@@ -15,8 +15,6 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionStop, NativeRow, StatementCounterSample, StatementDistribution};
 
-pub const EVICTIONS_SETTING: &str = "pg_stat_statements.dealloc";
-
 pub const PG_WORKERS_REQUESTED: &str = "postgres.parallel-workers-requested";
 pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
 
@@ -299,15 +297,33 @@ pub fn validate_guarded_counters(meta: &Metadata, max_entries: u32) -> Result<()
     Ok(())
 }
 
-/// Guarded snapshots retain native entry/reset identity, not a fabricated execution interval. A saved entry
-/// may precede this postmaster start; its own stats_since remains the only per-entry reset witness.
+/// All rows in one pg_stat_statements snapshot belong to one database and one postmaster.
+/// The per-entry stats_since witness can predate the postmaster after statistics are restored.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StatementOwner<'a> {
+    database_oid: u32,
+    started_at: &'a str,
+}
+
+impl StatementOwner<'_> {
+    fn require(self, meta: &Metadata) -> Result<()> {
+        if self.database_oid != meta.database_oid || self.started_at != canonical_time(&meta.started_at)? {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
 pub fn validate_guarded_sample(sample: &StatementCounterSample, meta: &Metadata) -> Result<()> {
-    validate_guarded_entry(&sample.identity, &sample.observed_at, meta)?;
-    let Some(since) = sample.identity.qualifiers.get("stats_since") else { return Err(invalid()) };
-    let since = canonical_time(since)?;
+    guarded_sample_owner(sample)?.require(meta)
+}
+
+/// Native collection and retained interpretation admit the same reset and extrema evidence.
+pub(crate) fn guarded_sample_owner(sample: &StatementCounterSample) -> Result<StatementOwner<'_>> {
+    let owner = guarded_entry(&sample.identity, &sample.observed_at)?;
     if sample.member.is_some()
         || sample.scope != MeasurementScope::Database
-        || sample.reset != ResetMarker::At(since)
+        || !matches!(&sample.reset, ResetMarker::At(at) if sample.identity.qualifiers.get("stats_since") == Some(at))
         || sample.distributions.iter().any(|distribution| match &distribution.extrema_reset {
             ResetMarker::At(at) => ObservationBounds::new(at, &sample.observed_at).is_none(),
             ResetMarker::Unknown | ResetMarker::Generation(_) => true,
@@ -315,7 +331,7 @@ pub fn validate_guarded_sample(sample: &StatementCounterSample, meta: &Metadata)
     {
         return Err(invalid());
     }
-    Ok(())
+    Ok(owner)
 }
 
 pub fn validate_guarded_definition(
@@ -325,27 +341,37 @@ pub fn validate_guarded_definition(
     observed_from: Option<&str>,
 ) -> Result<()> {
     let observed_at = canonical_time(observed_at)?;
-    validate_guarded_entry(identity, &observed_at, meta)?;
+    guarded_entry(identity, &observed_at)?.require(meta)?;
     if observed_from.is_some_and(|from| ObservationBounds::new(from, &observed_at).is_none()) {
         return Err(invalid());
     }
     Ok(())
 }
 
-fn validate_guarded_entry(identity: &NativeQueryIdentity, observed_at: &str, meta: &Metadata) -> Result<()> {
-    let Some(since) = identity.qualifiers.get("stats_since") else { return Err(invalid()) };
-    let since = canonical_time(since)?;
-    let started_at = canonical_time(&meta.started_at)?;
-    let database_oid = meta.database_oid.to_string();
-    if identity.qualifiers.get("dbid") != Some(&database_oid)
-        || identity.qualifiers.get("postmaster_started_at") != Some(&started_at)
-        || !identity.qualifiers.get("userid").is_some_and(|user| user.parse::<u32>().is_ok_and(|user| user > 0))
+fn guarded_entry<'a>(identity: &'a NativeQueryIdentity, observed_at: &str) -> Result<StatementOwner<'a>> {
+    let since = identity.qualifiers.get("stats_since").ok_or_else(invalid)?;
+    let started_at = identity.qualifiers.get("postmaster_started_at").ok_or_else(invalid)?;
+    let database_oid = entry_oid(identity, "dbid").ok_or_else(invalid)?;
+    if entry_oid(identity, "userid").is_none()
+        || *since != canonical_time(since)?
+        || *started_at != canonical_time(started_at)?
         || !matches!(identity.qualifiers.get("toplevel").map(String::as_str), Some("true" | "false"))
-        || ObservationBounds::new(&since, observed_at).is_none()
+        || ObservationBounds::new(since, observed_at).is_none()
+        || ObservationBounds::new(started_at, observed_at).is_none()
     {
         return Err(invalid());
     }
-    Ok(())
+    Ok(StatementOwner { database_oid, started_at })
+}
+
+fn entry_oid(identity: &NativeQueryIdentity, field: &str) -> Option<u32> {
+    let value = identity.qualifiers.get(field)?;
+    let id = value.parse::<u32>().ok()?;
+    (id != 0 && id.to_string() == *value).then_some(id)
+}
+
+pub(crate) fn is_top_level(identity: &NativeQueryIdentity) -> bool {
+    identity.qualifiers.get("toplevel").map(String::as_str) == Some("true")
 }
 
 pub fn query(
@@ -878,17 +904,12 @@ mod tests {
             "families_sql must take &StatementsBase"
         );
         assert!(
-            workload.contains("pub fn dealloc_sql(info_relation: &crate::family::QuotedRelation)")
-                || workload.contains("pub fn dealloc_sql(info_relation: &QuotedRelation)"),
-            "dealloc_sql must take &QuotedRelation"
-        );
-        assert!(
             probe.contains("pub fn statements_access_sql(relation: &QuotedRelation)"),
             "statements_access_sql must take &QuotedRelation"
         );
         assert!(
-            probe.contains("pub fn statements_info_reset_sql(info_relation: &QuotedRelation,"),
-            "statements_info_reset_sql must take &QuotedRelation"
+            probe.contains("pub fn statements_info_sql(info_relation: &QuotedRelation,"),
+            "statements_info_sql must take &QuotedRelation"
         );
         assert!(
             recorded.contains("QuotedRelation::qualified(") && !recorded.contains("FROM {schema}.pg_stat_statements"),

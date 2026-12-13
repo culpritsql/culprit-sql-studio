@@ -1,10 +1,13 @@
 //! A finite source answer carries exact receipts and the observed cache-overflow candidates.
+use super::{PostgresTransactionMetadata, TransactionActor};
+use culprit_model::{ActivityKey, Result, locate_error};
+use culprit_protocol::CollectionStop;
+use culprit_protocol::source_read::SnapshotReceipts;
 use std::collections::BTreeSet;
 
-use culprit_model::{NativeActivityIdentity, ObservationBounds, SourceState, identity::BlockingRequestState};
+use culprit_model::{NativeActivityIdentity, SourceState, identity::BlockingRequestState};
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext, NativeRecordIdentity,
-    TelemetryStream,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -31,21 +34,44 @@ pub struct TransactionMetadataAnswer {
     pub overflowed_backends: Vec<NativeActivityIdentity>,
 }
 impl TransactionMetadataAnswer {
+    /// An admitted empty result preserves the original wait and leaves all cache findings unknown.
+    pub fn from_observation<Actor: TransactionActor>(
+        read: SnapshotReceipts,
+        key: &ActivityKey,
+        mechanism: TransactionMetadataWait,
+        sample: Option<(&DiagnosticEvidenceRef, &PostgresTransactionMetadata<Actor>)>,
+    ) -> Result<Self> {
+        let (observation, request_end, overflowed_backends) = match sample {
+            Some((receipt, point))
+                if point.focus == *key && point.matches_result(&read.result_context, read.source_state) =>
+            {
+                (Some(receipt.clone()), Some(point.request_end), point.overflowed_backends())
+            }
+            None => (None, None, Vec::new()),
+            _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
+        };
+        let answer = Self {
+            basis: read.basis,
+            basis_context: read.basis_context,
+            result: read.result,
+            result_context: read.result_context,
+            source_state: read.source_state,
+            mechanism,
+            observation,
+            request_end,
+            overflowed_backends,
+        };
+        answer.is_valid().then_some(answer).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
     pub fn is_valid(&self) -> bool {
-        let Ok(execution) = LocalResourceReadScope::from_context(&self.result_context) else { return false };
         let mut sessions = BTreeSet::new();
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && execution.matches_original_context(&self.basis_context)
-            && self.result_context.target.engine() == crate::ID
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self
                 .observation
                 .as_ref()
-                .is_none_or(|reference| metadata_observation(reference) && reference.capture_ref() == self.result)
+                .is_none_or(|reference| metadata_observation(reference) && reference.belongs_to(&self.result))
             && self.observation.is_some() == self.request_end.is_some()
             && self.request_end.is_none_or(|end| {
                 matches!(

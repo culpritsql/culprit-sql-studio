@@ -3,11 +3,14 @@ use super::super::{
     CapturedManagedInstanceResourceRead, EvidenceCapture, ResourceSampleRecord, Result, SourceObservation,
     TelemetryRecord, invalid,
 };
-use crate::collected_resource_analysis::CollectedManagedInstanceResourceAnalysis;
+use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use culprit_model::locate_error;
+use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{DiagnosticCaptureRef, SampleHistoryHeader, TelemetryStream};
-pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<CollectedManagedInstanceResourceAnalysis> {
+pub fn managed_instance_resources(
+    capture: &EvidenceCapture,
+) -> Result<CollectedResourceAnalysis<Box<ManagedInstanceResourceReport>>> {
     culprit_evidence::original_projection::references::validate_capture(capture)?;
     let SourceObservation::SampleHistory {
         header: SampleHistoryHeader::BoundedSource { .. },
@@ -51,8 +54,5 @@ pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<Collected
         read_complete,
     )?;
     let report = culprit_core::analysis::managed_instance_resources::explain_captured(&read)?;
-    Ok(CollectedManagedInstanceResourceAnalysis {
-        context: culprit_evidence::original_projection::context::from_capture(capture),
-        report: Box::new(report),
-    })
+    Ok(capture.with_report(Box::new(report)))
 }

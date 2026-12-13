@@ -215,15 +215,13 @@ fn bind_native_source(
     request: &culprit_core::telemetry::CollectionRequest,
 ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
     use culprit_core::read_adapter::{
-        BoundFrozenReader, BoundPagedReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
+        BoundFrozenReader, FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen,
     };
     match source {
         MysqlNativeSource::Frozen(reader) => {
             Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(reader, bind_mysql_frozen), request)?))
         }
-        MysqlNativeSource::Paged(reader) => {
-            Ok(Box::new(SnapshotSource::new(BoundPagedReader::new(reader, MysqlPageBinding), request)?))
-        }
+        MysqlNativeSource::Paged(reader) => Ok(Box::new(SnapshotSource::new(reader, MysqlPageBinding, request)?)),
     }
 }
 

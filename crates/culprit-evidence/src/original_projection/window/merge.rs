@@ -90,7 +90,7 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
             return Err(locate_error!(invalid()));
         }
         let rows = history.populations().flat_map(|population| population.runtime.iter().map(|(_, row)| *row));
-        if self.source.scoped_id("outbox-source-v1", &())? != input.original.source_scope_id {
+        if self.source.scoped_id(culprit_protocol::CAPTURE_SCOPE_DOMAIN, &())? != input.original.source_scope_id {
             return Err(locate_error!(invalid()));
         }
         let mut selected = HashMap::new();

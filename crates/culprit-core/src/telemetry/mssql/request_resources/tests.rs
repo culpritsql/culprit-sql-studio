@@ -379,3 +379,23 @@ fn shared_resource_counters_require_the_enclosing_native_resource_but_never_chan
     row.resource_observation = None;
     assert!(row.is_valid(), "unavailable resource acquisition retains the original grant");
 }
+
+#[test]
+fn an_output_grant_without_group_counters_still_requires_the_live_owner_and_point_clock() {
+    let point = grant();
+    assert!(point.workload_group_tempdb.is_none());
+    let owner = context(&point.observed_at);
+    assert!(point.fits_output_read(&owner, &owner.target));
+    let mut stale = owner.clone();
+    stale.observed_from = "2020-01-01T08:02:00Z".into();
+    stale.observed_until = stale.observed_from.clone();
+    assert!(stale.is_valid());
+    assert!(!point.fits_output_read(&stale, &owner.target));
+    let mut unknown = owner.clone();
+    unknown.database_writable = None;
+    assert!(!point.fits_output_read(&unknown, &owner.target));
+    let mut other = owner.target.clone();
+    let CollectionTarget::Database(database) = &mut other else { panic!() };
+    database.database = "another-database".into();
+    assert!(!point.fits_output_read(&owner, &other));
+}

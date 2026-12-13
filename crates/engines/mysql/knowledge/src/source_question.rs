@@ -1,11 +1,12 @@
 //! The native follow-up question and the typed witness it publishes.
 use crate::metadata_locks::queue::{MetadataQueueCandidate, valid_projection};
-use culprit_model::{ActivityKey, NativeIdentity, ObservationBounds, SourceState, i18n::Message};
+use culprit_model::{ActivityKey, NativeIdentity, SourceState, i18n::Message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
+use culprit_protocol::source_read::{ReadAuthority, ReadPolicy};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
-    NativeRecordIdentity, SourcePartition, TelemetryStream,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -23,15 +24,15 @@ pub enum MysqlQuestion {
 impl MysqlQuestion {
     pub const ALL: &[Self] = &[Self::MetadataLockContext];
 
-    pub const fn order(self) -> usize {
+    pub const fn policy(self) -> ReadPolicy {
         match self {
-            Self::MetadataLockContext => 9,
-        }
-    }
-
-    pub const fn source(self) -> &'static str {
-        match self {
-            Self::MetadataLockContext => MYSQL_METADATA_LOCK_CONTEXT_SOURCE,
+            Self::MetadataLockContext => ReadPolicy {
+                order: 9,
+                authority: ReadAuthority::Local,
+                source: Some(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
+                needs_live_episode: true,
+                prompt: None,
+            },
         }
     }
 }
@@ -71,20 +72,13 @@ impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, Metadat
         let NativeRecordIdentity::Activity(subject) = &self.basis.native_key else { return false };
         let mut record_ids = BTreeSet::new();
         let mut cohort = BTreeSet::new();
-        self.basis.is_valid()
+        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.result.is_valid()
-            && self.result.capture != self.basis.capture
-            && self.result.source_scope_id != self.basis.source_scope_id
-            && self.result_context.target.engine() == crate::ID
-            && self.result_context.database_writable.is_some()
-            && self.result_context.same_local_database_owner(&self.basis_context)
-            && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
             && self.observations.len() <= MAX_BLOCKING_PARTICIPANTS as usize
             && self.observations.iter().enumerate().all(|(ordinal, reference)| {
                 reference.is_valid()
                     && reference.stream == TelemetryStream::ActivityObservations
-                    && reference.capture_ref() == self.result
+                    && reference.belongs_to(&self.result)
                     && reference.row_ordinal as usize == ordinal
                     && record_ids.insert(&reference.record_id)
                     && matches!(&reference.native_key, NativeRecordIdentity::Activity(actor) if cohort.insert(actor))
@@ -94,22 +88,6 @@ impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, Metadat
 }
 
 impl<Evidence> MetadataLockContextAnswer<Evidence> {
-    pub fn matches_basis(
-        &self,
-        parent: &DiagnosticEvidenceRef,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        database_writable: Option<bool>,
-        observed_at: &str,
-    ) -> bool {
-        *parent == self.basis
-            && *target == self.basis_context.target
-            && *partition == self.basis_context.partition
-            && database_writable == self.basis_context.database_writable
-            && ObservationBounds::new(&self.basis_context.observed_from, &self.basis_context.observed_until)
-                .is_some_and(|bounds| bounds.contains(observed_at))
-    }
-
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(&self.observations)
     }

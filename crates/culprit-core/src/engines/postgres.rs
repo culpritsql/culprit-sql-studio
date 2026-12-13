@@ -25,7 +25,7 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
         modify_existing_index: culprit_postgres_knowledge::index_advice::modify_existing_index,
         plan: &PLAN_ANALYSIS_POLICY,
         brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &["datfrozenxid_age", culprit_postgres_knowledge::statements::EVICTIONS_SETTING],
+        non_config_settings: &["datfrozenxid_age"],
         short_plan_rule_labels: culprit_postgres_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
         connection_detail_signals: &[
             culprit_model::resources::signal_id::SESSION_LENGTH,
@@ -34,10 +34,6 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Postgres {
-    fn statement_evictions_setting(&self) -> Option<&'static str> {
-        Some(culprit_postgres_knowledge::statements::EVICTIONS_SETTING)
-    }
-
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
     }
@@ -179,7 +175,6 @@ impl NativeEngineSpec for Postgres {
                     && culprit_postgres_knowledge::settings::SELECTED.names().any(|key| key == name)
             }
             "database" => name == "datfrozenxid_age",
-            "status" => name == culprit_postgres_knowledge::statements::EVICTIONS_SETTING,
             _ => false,
         }
     }
@@ -246,7 +241,11 @@ impl NativeEngineSpec for Postgres {
         culprit_postgres_knowledge::connection_outcomes::profile(source, counters)
     }
 
-    fn table_ddl_source(&self, table: &crate::TableStat) -> culprit_model::catalog::TableDdlSource {
+    fn table_ddl_source(
+        &self,
+        table: &crate::TableStat,
+        _primary_key: Option<&crate::IndexStat>,
+    ) -> culprit_model::catalog::TableDdlSource {
         culprit_postgres_knowledge::timescale::table_ddl_source(table.kind.as_deref())
     }
 

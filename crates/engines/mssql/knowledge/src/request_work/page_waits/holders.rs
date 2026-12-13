@@ -27,6 +27,18 @@ pub struct HolderRead {
 }
 
 impl HolderRead {
+    pub fn coverage(&self) -> culprit_model::StateSourceCoverage {
+        let mut fields = culprit_protocol::DefinitionFields::new("");
+        self.observation.record_definitions(&mut fields);
+        let mut coverage = super::capture::page_coverage(1);
+        coverage.error_code = self.optional_sql_error;
+        coverage.stopped = Self::stopped(
+            self.task_visibility_unavailable,
+            fields.into_references().into_iter().map(|field| field.payload),
+        );
+        coverage
+    }
+
     /// Task or payload source unavailability takes precedence over oversized payload truncation.
     pub fn stopped<'a>(
         task_visibility_unavailable: bool,

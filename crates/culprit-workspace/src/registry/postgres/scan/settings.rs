@@ -1,7 +1,7 @@
 //! Uses the existing nonce guard and application ReadSession, not a collector request or new native owner.
 use super::inspection;
 use culprit_pgwire_host::{ApplicationReadScope, COLLECTOR, NativeRead, QueryRead, ReadSession};
-use culprit_postgres_knowledge::settings::cohort::PostgresSettingsAcquisition;
+use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsRead};
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
@@ -38,10 +38,9 @@ async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_
     assert!(context.database_writable.is_some());
     assert!(collected.read.observations.iter().any(|setting| setting.name == "autovacuum"));
     assert!(collected.values.iter().any(|setting| setting.name == "datfrozenxid_age"));
-    let bound = culprit_core::facts::postgres::bind_settings_read(collected.read.clone()).unwrap();
-    let saved = serde_json::to_vec(&bound).unwrap();
-    let restored: culprit_core::telemetry::PostgresSettingsRead = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(restored, bound);
+    let saved = serde_json::to_vec(&collected.read).unwrap();
+    let restored: PostgresSettingsRead = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(restored, collected.read);
     culprit_postgres_provider::native_test_support::write_automatic_receipt(
         "builtin-safety",
         "ordinary-settings-read-role.json",

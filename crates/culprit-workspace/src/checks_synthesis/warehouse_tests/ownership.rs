@@ -10,7 +10,7 @@ use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::Roster;
 use culprit_model::{
     NativeActivityIdentity,
-    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage},
+    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap},
     error_detail::DeliveryProblem,
     identity::SessionLifecycle,
     time::{SourceContinuity, canonical_time},
@@ -50,6 +50,10 @@ fn replay_with_both_policies(
     );
     assert_eq!(full.description.inputs, scoped.description.inputs);
     assert_eq!(full.description.analysis_id, scoped.description.analysis_id);
+    assert_eq!(full.description.output_coverage, scoped.description.output_coverage);
+    for output in [&full, &scoped] {
+        assert_eq!(Some(output.description.counts), output.counts());
+    }
     (full, scoped)
 }
 
@@ -67,6 +71,11 @@ async fn scoped_incident_redaction_preserves_the_serialized_incident() {
     let (full, scoped) = replay_with_both_policies(&primary, &[]);
     assert_eq!(full.description.inputs[0].role, DerivedInputRole::Revision);
     assert_eq!(full.description.output_coverage.incidents, DerivedOutputCoverage::Evaluated);
+    assert_eq!(
+        full.description.output_coverage.findings,
+        DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::AnalysisSourceUnavailable }
+    );
+    assert!(full.findings.is_empty());
     assert_eq!(full.incidents.len(), 1);
     assert_eq!(serde_json::to_vec(&full.incidents).unwrap(), serde_json::to_vec(&scoped.incidents).unwrap());
 }
@@ -144,6 +153,11 @@ async fn scoped_replication_redaction_preserves_the_serialized_change() {
     assert_eq!(full.description.observed_from, canonical_time(earlier.collected_from()).unwrap());
     assert_eq!(full.description.observed_until, canonical_time(later.collected_until()).unwrap());
     assert_eq!(full.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert_eq!(
+        full.description.output_coverage.incidents,
+        DerivedOutputCoverage::ContextUnavailable { reason: DerivedOutputGap::NoDiagnosticRevisions }
+    );
+    assert!(full.incidents.is_empty());
     assert_eq!(full.description.counts.changes, 1);
     assert_eq!(full.changes.len(), 1);
     assert_eq!(full.changes[0].change.kind, culprit_model::events::EventKind::Replication);
@@ -187,6 +201,35 @@ async fn scoped_setting_redaction_preserves_the_serialized_change() {
     assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
 }
 
+/// The constructor now refuses the foreign scope. Also exercise the independent archive check with
+/// a locally consistent claim that still points at the exact foreign capture, manifest, row and payload.
+fn incident_claim(
+    scope: &DiagnosticScope,
+    actor: &ActivityObservation,
+    mut reference: DiagnosticEvidenceRef,
+    foreign_scope: bool,
+) -> DiagnosticEpisode {
+    let open = |reference| {
+        DiagnosticEpisode::start(
+            scope.clone(),
+            DiagnosticSignal::Activity {
+                key: actor.key.clone(),
+                condition: ActivityCondition::LongRunning,
+                policy: ActivityPolicy::default(),
+            },
+            "2020-01-01T12:00:02Z".into(),
+            reference,
+        )
+    };
+    if foreign_scope {
+        assert!(open(reference.clone()).is_err());
+        let claimed = scope.receipt_scope_id().unwrap();
+        assert_ne!(reference.source_scope_id, claimed);
+        reference.source_scope_id = claimed;
+    }
+    open(reference).unwrap()
+}
+
 #[tokio::test]
 async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     let (source, rows) =
@@ -208,27 +251,18 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
     assert_eq!(source.target.engine(), culprit_portable_roster::engine_ids::MSSQL);
     let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::DiagnosticRevision(saved) = &mut observation.body else { panic!() };
-    let episode = DiagnosticEpisode::start(
-        saved.episode.scope.clone(),
-        DiagnosticSignal::Activity {
-            key: actor.key.clone(),
-            condition: ActivityCondition::LongRunning,
-            policy: ActivityPolicy::default(),
-        },
-        "2020-01-01T12:00:02Z".into(),
-        reference.clone(),
-    )
-    .unwrap();
+    let episode = incident_claim(&saved.episode.scope, actor, reference, true);
+    let parent = episode.first.capture_ref();
     let at = "2020-01-01T12:00:03Z";
     **saved = DiagnosticRevision::between(None, episode, at).unwrap().unwrap();
     let current = saved.episode.clone();
     observation.key.clone_from(&saved.id);
     let TelemetryRecord::DiagnosticCheckpoint(checkpoint) = &mut rows[1] else { panic!() };
     checkpoint.episodes = vec![current];
-    checkpoint.input = reference.capture_ref();
+    checkpoint.input = parent.clone();
     checkpoint.id = checkpoint.expected_id().unwrap();
     let SourceObservation::Diagnostics(header) = &mut source.observation else { panic!() };
-    header.parent = reference.capture_ref();
+    header.parent = parent;
     header.analyzed_at = at.into();
 
     let primary = ReadOnlyFixture::capture_selected(source, rows, 581, at, &[EvidenceFamily::OperationalSamples]).await;
@@ -316,17 +350,8 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         let (mut diagnosis, mut records) = crate::capture_fixtures::diagnostics::diagnostic_evidence_cases().remove(0);
         diagnosis.target = scope.target.clone();
         let at = "2020-01-01T12:00:03Z";
-        let episode = DiagnosticEpisode::start(
-            scope.clone(),
-            DiagnosticSignal::Activity {
-                key: actor.key.clone(),
-                condition: ActivityCondition::LongRunning,
-                policy: ActivityPolicy::default(),
-            },
-            "2020-01-01T12:00:02Z".into(),
-            reference.clone(),
-        )
-        .unwrap();
+        let episode = incident_claim(&scope, actor, reference, foreign_database);
+        let parent = episode.first.capture_ref();
         let revision = DiagnosticRevision::between(None, episode, at).unwrap().unwrap();
         let [TelemetryRecord::Operational(record), TelemetryRecord::DiagnosticCheckpoint(checkpoint)] =
             records.as_mut_slice()
@@ -335,12 +360,12 @@ async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
         };
         checkpoint.target = diagnosis.target.clone();
         checkpoint.episodes = vec![revision.episode.clone()];
-        checkpoint.input = reference.capture_ref();
+        checkpoint.input = parent.clone();
         checkpoint.id = checkpoint.expected_id().unwrap();
         record.key.clone_from(&revision.id);
         record.body = culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision));
         let SourceObservation::Diagnostics(header) = &mut diagnosis.observation else { panic!("diagnostics") };
-        header.parent = reference.capture_ref();
+        header.parent = parent;
         header.analyzed_at = at.into();
         header.scope_bindings = [(scope.key().unwrap(), scope.clone())].into();
         let primary =

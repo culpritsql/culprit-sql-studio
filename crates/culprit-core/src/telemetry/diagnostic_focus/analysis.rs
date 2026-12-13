@@ -10,6 +10,7 @@ use crate::telemetry::{
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 pub struct ReferencedObservation<'a, T> {
@@ -18,6 +19,7 @@ pub struct ReferencedObservation<'a, T> {
 }
 
 pub struct FocusedAnalysisInput<'a> {
+    pub original_activity: Option<&'a crate::telemetry::ActivityFrameEvidence<'a>>,
     pub source: &'a CollectionDescription,
     pub capture: &'a DiagnosticCaptureRef,
     pub rows: &'a [DiagnosticOriginalRow<'a>],
@@ -42,7 +44,8 @@ impl<'a> FocusedAnalysisInput<'a> {
 
 type Interpret = fn(&FocusedAnalysisInput<'_>, &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate>;
 
-pub struct FocusedAnalysis {
+pub struct FocusedAnalysis<'a> {
+    retained: Option<RetainedRoute<'a>>,
     interpret: Interpret,
     prior: PriorEpisode,
     admits_shared_owner: bool,
@@ -55,9 +58,18 @@ pub(super) enum PriorEpisode {
     Optional,
 }
 
-impl FocusedAnalysis {
+impl<'a> FocusedAnalysis<'a> {
+    pub(super) fn with_retained(mut self, route: RetainedRoute<'a>) -> Self {
+        self.retained = Some(route);
+        self
+    }
+
+    pub(crate) fn retained_route(&self) -> Option<RetainedRoute<'a>> {
+        self.retained
+    }
+
     pub(super) fn database(interpret: Interpret, prior: PriorEpisode) -> Self {
-        Self { interpret, prior, admits_shared_owner: false, admits_database: true }
+        Self { interpret, prior, retained: None, admits_shared_owner: false, admits_database: true }
     }
     pub(super) fn with_shared_owner(mut self) -> Self {
         self.admits_shared_owner = true;
@@ -95,7 +107,11 @@ impl FocusedAnalysis {
 }
 
 impl CollectionDescription {
-    pub fn focused_analysis(&self) -> Option<FocusedAnalysis> {
+    pub fn retained_diagnostic_route(&self) -> Option<RetainedRoute<'_>> {
+        self.focused_analysis()?.retained_route()
+    }
+
+    pub fn focused_analysis(&self) -> Option<FocusedAnalysis<'_>> {
         if self.observation.focused_blocking_result().is_some() {
             return Some(FocusedAnalysis::database(blocking, PriorEpisode::Optional));
         }

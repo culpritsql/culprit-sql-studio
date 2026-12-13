@@ -4,9 +4,8 @@ use crate::telemetry::{
     NativeDataset, ObjectDefinitionFact, PagedCaptureHeader, SnapshotCaptureHeader, SourceObservation,
     SourceReadQuestion,
 };
-use culprit_mssql::plan_cache::definitions::scope::{
-    DefinitionCapture, OriginalDefinitions, cached_plan_proofs_match, retained_plan_proofs_match,
-};
+use culprit_mssql::plan_cache::definitions::scope::{DefinitionCapture, OriginalDefinitions};
+use culprit_mssql::plan_capture::StoredStatement;
 
 impl OriginalDefinitions for CollectionDescription {
     fn definition_capture(&self) -> Option<DefinitionCapture<'_>> {
@@ -47,14 +46,16 @@ impl OriginalDefinitions for CollectionDescription {
 
 impl ObjectDefinitionFact {
     pub fn native_plan_proofs_match(&self, source: &CollectionDescription) -> bool {
+        self.stored_mssql_statement(source).is_ok()
+    }
+
+    pub(crate) fn stored_mssql_statement(
+        &self,
+        source: &CollectionDescription,
+    ) -> culprit_model::Result<Option<StoredStatement<'_>>> {
         match self {
-            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedDefinition(value))) => {
-                cached_plan_proofs_match(value, source)
-            }
-            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(value))) => {
-                retained_plan_proofs_match(value, source)
-            }
-            _ => true,
+            Self::Engine(crate::facts::EngineFact::Mssql(row)) => row.stored_statement(source),
+            _ => Ok(None),
         }
     }
 }

@@ -126,6 +126,7 @@ pub async fn from_plan_cache(
         population_catalog: None,
         source_label: None,
         counter_set: None,
+        eviction_rounds: None,
         history_inputs: Vec::new(),
         source: "Plan cache".into(),
         kind: Some(culprit_model::WorkloadKind::PlanCache),

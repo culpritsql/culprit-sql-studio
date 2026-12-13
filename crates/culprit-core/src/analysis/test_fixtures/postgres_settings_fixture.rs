@@ -4,10 +4,11 @@ use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObs
 
 /// These are explicit controlled native facts for the existing pure rule tests, never provider admission.
 pub(crate) fn record_settings_acquisition(snapshot: &mut Snapshot, writable: bool) {
-    use crate::telemetry::*;
     use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
     use culprit_model::{DatabaseIdentity, MeasurementScope};
-    use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAcquisition, PostgresSettingsContext};
+    use culprit_postgres_knowledge::settings::cohort::{
+        PostgresSettingsAcquisition, PostgresSettingsContext, PostgresSettingsRead,
+    };
     use culprit_protocol::{NativeReadContext, SourcePartition};
     assert_eq!(snapshot.server.engine, culprit_portable_roster::engine_ids::POSTGRES);
     let database = DatabaseIdentity::server(

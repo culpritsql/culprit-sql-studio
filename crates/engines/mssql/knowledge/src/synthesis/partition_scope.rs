@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::partitions::MssqlPartitionBoundary;
+use crate::facts::MssqlFact;
 
 use super::catalog_subjects::local_timestamp;
 
@@ -45,15 +46,33 @@ fn descriptor(value: &MssqlPartitionBoundary, function: &[u8]) -> Option<Vec<u8>
     serde_json::to_vec(&(scheme, function, index)).ok()
 }
 
+impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
+    pub fn complete_partitions<'a>(rows: impl IntoIterator<Item = Option<&'a Self>>) -> bool
+    where
+        Self: 'a,
+    {
+        let mut checker = MssqlPartitionScopeChecker::default();
+        for row in rows {
+            let Some(Self::MssqlPartitionBoundary(value)) = row else {
+                return false;
+            };
+            if !checker.observe(value) {
+                return false;
+            }
+        }
+        checker.is_complete()
+    }
+}
+
 /// Accumulates retained [`MssqlPartitionBoundary`] rows and checks dense boundary completeness.
 #[derive(Default)]
-pub struct MssqlPartitionScopeChecker {
+struct MssqlPartitionScopeChecker {
     groups: BTreeMap<(u32, u32, u32, u32, u16), Group>,
     functions: BTreeMap<(u32, u32, u16), Vec<u8>>,
 }
 
 impl MssqlPartitionScopeChecker {
-    pub fn observe(&mut self, value: &MssqlPartitionBoundary) -> bool {
+    fn observe(&mut self, value: &MssqlPartitionBoundary) -> bool {
         if !value.value_identity_complete() {
             return false;
         }
@@ -77,7 +96,7 @@ impl MssqlPartitionScopeChecker {
         group.descriptor == descriptor && group.boundaries.insert(value.boundary_id)
     }
 
-    pub fn is_complete(&self) -> bool {
+    fn is_complete(&self) -> bool {
         self.groups.values().all(Group::complete)
     }
 }
